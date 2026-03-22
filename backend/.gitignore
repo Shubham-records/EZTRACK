@@ -1,0 +1,12 @@
+venv/
+.venv/
+__pycache__/
+alembic/
+tests/
+alembic.ini
+alembic_error.txt
+alembic_full_out.txt
+run_alembic.py
+scripts/
+
+.vercel

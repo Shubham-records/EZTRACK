@@ -143,12 +143,6 @@ class User(Base):
     createdAt = Column(DateTime(timezone=True), default=func.now())
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
-    # SCH-01: Composite index for cleanup and session verification queries
-    __table_args__ = (
-        Index("idx_refresh_active_sessions", "gymId", "isRevoked", 
-              postgresql_where=text('"isRevoked" = false')),
-    )
-
     gym  = relationship("Gym")
     # Branch access managed via UserBranchAccess junction table
     branchAccess = relationship("UserBranchAccess", back_populates="user",

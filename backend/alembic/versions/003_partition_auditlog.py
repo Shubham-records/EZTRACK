@@ -10,14 +10,17 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision = '003'
-down_revision = '002'
+revision = '003_partition_auditlog'
+down_revision = '002_member_status_indexes'
 branch_labels = None
 depends_on = None
 
 def upgrade():
     # 1. Rename existing table
     op.rename_table('AuditLog', 'AuditLog_old')
+    op.execute('ALTER INDEX IF EXISTS ix_audit_gym_created RENAME TO ix_audit_gym_created_old')
+    op.execute('ALTER INDEX IF EXISTS ix_audit_gym_entity RENAME TO ix_audit_gym_entity_old')
+    op.execute('ALTER INDEX IF EXISTS ix_audit_created_at RENAME TO ix_audit_created_at_old')
     
     # 2. Create the new partitioned table
     # Postgres doesn't allow 'ALTER TABLE ... PARTITION BY' on an existing table.
@@ -54,10 +57,15 @@ def upgrade():
     """)
     
     # 5. Migrate data from old table to new
-    # NOTE: If rows exist from months other than March/April, this will fail unless partitions exist.
-    # We could create a 'default' partition or just migrate what we have.
-    # For a production fix, we create a catch-all if needed, but here we assume recent data.
-    op.execute('INSERT INTO "AuditLog" SELECT * FROM "AuditLog_old"')
+    op.execute('''
+        INSERT INTO "AuditLog" (
+            id, "gymId", "entityType", "entityId", action, 
+            changes, "userId", "userName", "ipAddress", "createdAt"
+        )
+        SELECT id, "gymId", "entityType", "entityId", action, 
+               changes, "userId", "userName", "ipAddress", "createdAt"
+        FROM "AuditLog_old"
+    ''')
     
     # 6. Drop the old unpartitioned table
     op.drop_table('AuditLog_old')

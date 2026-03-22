@@ -105,7 +105,7 @@ def upgrade() -> None:
             WHERE tablename = 'Member'
               AND indexname  = 'ix_member_gym_status_computed'
           ) THEN
-            CREATE INDEX CONCURRENTLY ix_member_gym_status_computed
+            CREATE INDEX ix_member_gym_status_computed
               ON "Member" ("gymId", status_computed)
               WHERE "isDeleted" = false;
           END IF;

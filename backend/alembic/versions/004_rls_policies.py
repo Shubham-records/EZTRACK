@@ -5,6 +5,13 @@ Revises: 003
 Create Date: 2026-03-20
 """
 from alembic import op
+import sqlalchemy as sa
+
+# revision identifiers, used by Alembic.
+revision = '004_rls_policies'
+down_revision = '003_partition_auditlog'
+branch_labels = None
+depends_on = None
 
 # List of tables to enable RLS on. These are the primary "Data" tables.
 # Metadata/Auth tables like Gym, User, RefreshToken are excluded to avoid 
@@ -25,7 +32,7 @@ DATA_TABLES = [
     ("AuditLog", "gymId"),
     ("TermsAndConditions", "gymId"),
     ("WhatsAppTemplate", "gymId"),
-    ("SoftDeleteArchive", "gymId"),
+    ("SoftDeleteArchives", "gymId"),
     ("Branch", "gymId"),
     ("GymSubscription", "gymId"),
 ]
