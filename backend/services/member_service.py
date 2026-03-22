@@ -9,21 +9,11 @@ from core.date_utils import parse_date
 from core.aadhaar_crypto import encrypt_aadhaar, hash_aadhaar
 from services.invoice_service import create_membership_invoice
 
+from core.subscription import check_plan_limit
+
 async def check_gym_member_limit(db: AsyncSession, gym_id: str) -> bool:
-    """Check if gym has reached member subscription limit. Raises ValueError if exceeded."""
-    sub_stmt = select(GymSubscription).where(GymSubscription.gymId == gym_id)
-    sub_res = await db.execute(sub_stmt)
-    subscription = sub_res.scalars().first()
-    
-    if subscription and subscription.maxMembers and subscription.maxMembers > 0:
-        c_stmt = select(func.count(Member.id)).where(
-            Member.gymId == gym_id,
-            Member.isDeleted == False,
-        )
-        c_res = await db.execute(c_stmt)
-        current_count = c_res.scalar() or 0
-        if current_count >= subscription.maxMembers:
-            raise ValueError(f"Member limit reached ({subscription.maxMembers}). Upgrade your plan to add more members.")
+    """Check if gym has reached member subscription limit. Raises HTTPException if exceeded."""
+    await check_plan_limit(db, gym_id, "members")
     return True
 
 async def process_member_creation(
@@ -74,10 +64,9 @@ async def process_member_creation(
         PlanPeriod=data.PlanPeriod,
         PlanType=data.PlanType,
         MembershipExpiryDate=parse_date(data.MembershipExpiryDate),
-        LastPaymentDate=parse_date(data.LastPaymentDate),
         NextDuedate=parse_date(data.NextDuedate),
-        LastPaymentAmount=data.LastPaymentAmount,
-        RenewalReceiptNumber=data.RenewalReceiptNumber,
+        # WA-02 Phase 1: Terminating writes to denormalized fields (LastPaymentAmount, Date, Receipt)
+        # These will henceforth be derived from the Invoice system for consistency.
         Aadhaar=aadhaar_encrypted,
         AadhaarHash=aadhaar_hash,
         Remark=data.Remark,
@@ -150,10 +139,12 @@ async def process_re_admission(
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
     member.MembershipExpiryDate = parse_date(data.MembershipExpiryDate)
-    member.LastPaymentDate = parse_date(data.LastPaymentDate)
     member.NextDuedate = parse_date(data.NextDuedate)
-    member.LastPaymentAmount = data.LastPaymentAmount
-    member.RenewalReceiptNumber = data.RenewalReceiptNumber
+    # WA-02 Phase 1: Stopped writes to Member.LastPayment*
+    # member.LastPaymentDate = parse_date(data.LastPaymentDate)
+    # member.LastPaymentAmount = data.LastPaymentAmount
+    # member.RenewalReceiptNumber = data.RenewalReceiptNumber
+    
     member.Aadhaar = getattr(data, 'Aadhaar', member.Aadhaar)
     member.Remark = data.Remark
     member.Mobile = data.Mobile
@@ -212,10 +203,12 @@ async def process_renew_member(
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
     member.MembershipExpiryDate = parse_date(data.MembershipExpiryDate)
-    member.LastPaymentDate = parse_date(data.LastPaymentDate)
     member.NextDuedate = parse_date(data.NextDuedate)
-    member.LastPaymentAmount = data.LastPaymentAmount
-    member.RenewalReceiptNumber = data.RenewalReceiptNumber
+    # WA-02 Phase 1: Stopped writes to Member.LastPayment*
+    # member.LastPaymentDate = parse_date(data.LastPaymentDate)
+    # member.LastPaymentAmount = data.LastPaymentAmount
+    # member.RenewalReceiptNumber = data.RenewalReceiptNumber
+    
     member.Remark = data.Remark
     member.extraDays = data.extraDays
     

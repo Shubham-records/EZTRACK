@@ -109,7 +109,17 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     from core.storage import get_signed_url_or_none
     m_dict['imageUrl'] = get_signed_url_or_none(getattr(member, 'imageUrl', None))
 
-    return MemberResponse.model_validate(m_dict).model_dump(by_alias=True)
+    # WA-02 Phase 1: Derive latest payment info from joined data if available
+    # Overrides the potentially stale denormalized columns in the Member object.
+    if hasattr(member, 'latest_invoice_total'):
+        m_dict['LastPaymentAmount'] = getattr(member, 'latest_invoice_total', None)
+        m_dict['LastPaymentDate'] = format_date(getattr(member, 'latest_invoice_date', None))
+    # If not joined (e.g. detail view), we'll keep the current column values for now
+    # or fetch them if null. For Phase 1, we prioritize the joined values.
+
+    # PB-04 FIX: Return raw dict for performance in list views. 
+    # For single detail routes, FastAPI's response_model will handle the final Pydantic validation.
+    return m_dict
 
 @router.get("/generate-client-number")
 async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
@@ -130,7 +140,8 @@ async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db
         next_number = (max_number or 0) + 1
         return {"clientNumber": next_number}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(str(e))
+        raise HTTPException(status_code=500, detail="Operation failed. Please try again.")
 
 
 
@@ -155,9 +166,22 @@ async def get_members(
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
 
     # Base query for data
-    stmt = select(Member).where(
-        Member.gymId == current_gym.id,
-        Member.isDeleted == False
+    Member.isDeleted == False
+    )
+    
+    # WA-02 Phase 1: Lateral Join to fetch latest invoice info per member efficiently
+    from sqlalchemy import select, desc
+    latest_inv_sub = select(
+        Invoice.total.label("total"),
+        Invoice.invoiceDate.label("invoiceDate"),
+        Invoice.memberId.label("memberId")
+    ).where(
+        Invoice.isDeleted == False
+    ).order_by(Invoice.memberId, desc(Invoice.createdAt)).distinct(Invoice.memberId).subquery()
+
+    stmt = stmt.outerjoin(latest_inv_sub, Member.id == latest_inv_sub.c.memberId).add_columns(
+        latest_inv_sub.c.total.label("latest_invoice_total"),
+        latest_inv_sub.c.invoiceDate.label("latest_invoice_date")
     )
     
     # Base query for count
@@ -209,10 +233,18 @@ async def get_members(
     # Fetch page_size + 1 to determine hasMore
     stmt = stmt.order_by(Member.createdAt.desc()).offset(offset).limit(page_size + 1)
     res = await db.execute(stmt)
-    members_fetched = res.scalars().all()
+    rows = res.all()
     
-    has_more = len(members_fetched) > page_size
-    members = members_fetched[:page_size]
+    has_more = len(rows) > page_size
+    page_rows = rows[:page_size]
+    
+    members = []
+    for row in page_rows:
+        m = row[0] # The Member object
+        # Attach the joined columns to the object for map_member_response to pick up
+        m.latest_invoice_total = row.latest_invoice_total
+        m.latest_invoice_date = row.latest_invoice_date
+        members.append(m)
     
     total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
     next_cursor = members[-1].createdAt.isoformat() if members and members[-1].createdAt else None
@@ -578,7 +610,8 @@ async def bulk_delete_members(
         return {"message": f"Deleted {result.rowcount} members", "count": result.rowcount}
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(str(e))
+        raise HTTPException(status_code=500, detail="Operation failed. Please try again.")
 
 
 @router.post("/bulk-update")
@@ -774,6 +807,10 @@ async def _apply_member_update(member: Member, update_data: MemberUpdate, curren
         key = str(key)  # Pyre2: key is `object` from dict — cast to str
         if hasattr(member, key):
             try:
+                # WA-02 Phase 1: Block direct updates to denormalized payment fields
+                if key in ['LastPaymentAmount', 'LastPaymentDate', 'RenewalReceiptNumber']:
+                    continue
+
                 # Value coercion
                 if key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber']:
                     value = int(str(value)) if value is not None and str(value).strip() != '' else None

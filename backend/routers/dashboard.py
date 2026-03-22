@@ -31,7 +31,7 @@ from sqlalchemy.future import select
 from sqlalchemy import func, text
 
 from core.database import get_async_db, AsyncSessionLocal  # RD-01: removed unused sync get_db
-from core.dependencies import get_current_gym
+from core.dependencies import get_current_gym, require_owner_or_manager
 from core.cache import get_async_gym_settings
 from models.all_models import (
     Gym, Member, Invoice, ProteinStock, ProteinLot, Expense, GymSettings, GymDailySummary
@@ -49,6 +49,9 @@ SSE_MAX_DURATION_SECONDS = 600  # P0-5: Force reconnect after 10 min — prevent
 SSE_HEARTBEAT_SECONDS    = 30   # Periodic heartbeat to detect dead connections
 SSE_MAX_CONNECTIONS_PER_GYM = 50 # Fall back to polling if too many clients
 _SUMMARY_STALE_SECONDS  = 300   # ARCH-NEW-02: recompute after 5 minutes
+
+# WA-04: Thundering herd protection — lock per gym to prevent concurrent recomputes
+_recompute_locks: dict[str, asyncio.Lock] = {}
 
 
 async def invalidate_dashboard_stats(gym_id: str, db: AsyncSession):
@@ -143,106 +146,117 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
                 "_source":          "summary_cache" if is_today else "yesterday_fallback",
             }
 
-    # ── Cache miss: single CTE computes everything in ONE round-trip ───────────
-    # PB-06: All 10 stats are scalar subqueries projected in a single SELECT.
-    # PostgreSQL executes each scalar subquery once; the planner may hoist them
-    # into CTEs automatically. Explicit binding avoids N+1 query anti-pattern.
+    # ── WA-04: Acquisition of per-gym lock to prevent thundering herd ──────────
+    lock = _recompute_locks.setdefault(gym_id, asyncio.Lock())
+    async with lock:
+        # Double-check freshness: another coroutine might have finished 
+        # the recompute while we were waiting for the lock.
+        summary_stmt = select(GymDailySummary).where(
+            GymDailySummary.gymId == gym_id,
+            GymDailySummary.summaryDate == today,
+        )
+        summary_res = await db.execute(summary_stmt)
+        summary = summary_res.scalars().first()
+        
+        if summary and summary.updatedAt:
+            age_seconds = (datetime.now() - summary.updatedAt).total_seconds()
+            if (summary.summaryDate == today and age_seconds < _SUMMARY_STALE_SECONDS):
+                return {
+                    "activeMembers":    summary.activeMembers or 0,
+                    "expiringToday":    summary.expiringToday or 0,
+                    "expiringThisWeek": 0,
+                    "todayCollection":  round(float(summary.totalIncome or 0), 2),
+                    "weekCollection":   round(float(summary.weekToDateIncome or 0), 2),
+                    "monthCollection":  round(float(summary.monthToDateIncome or 0), 2),
+                    "pendingBalance":   round(float(summary.pendingBalance or 0), 2),
+                    "todayExpenses":    0,
+                    "monthExpenses":    round(float(summary.totalExpenses or 0), 2),
+                    "netProfit":        round(float(summary.monthToDateIncome or 0) - float(summary.totalExpenses or 0), 2),
+                    "lowStockItems":    summary.lowStockCount or 0,
+                    "lastUpdated":      summary.updatedAt.isoformat(),
+                    "_source":          "summary_cache_post_lock",
+                }
+
+    # ── Cache miss: single query with CTEs computes everything in ONE round-trip ───────────
+    # PB-01: Use 4 CTEs (members, invoices, expenses, protein) then select from them.
+    # PostgreSQL executes CTEs much more efficiently than correlated scalar subqueries.
     settings       = await get_async_gym_settings(gym_id, db)
     default_thresh = int(getattr(settings, "lowStockThreshold", None) or 5)
 
-    # Each sub-select is a correlated scalar subquery resolved inside one outer SELECT.
-    active_members_sq = (
-        select(func.count(Member.id))
-        .where(Member.gymId == gym_id, Member.status_computed == "Active", Member.isDeleted == False)  # SW-08: stored column → index scan
-        .scalar_subquery()
-        .label("active_members")
-    )
-    expiring_today_sq = (
-        select(func.count(Member.id))
-        .where(Member.gymId == gym_id, Member.NextDuedate == today, Member.isDeleted == False)
-        .scalar_subquery()
-        .label("expiring_today")
-    )
-    expiring_week_sq = (
-        select(func.count(Member.id))
-        .where(
-            Member.gymId == gym_id,
-            Member.NextDuedate >= today,
-            Member.NextDuedate <= week_end,
-            Member.status_computed == "Active",  # SW-08: stored column → index scan
-            Member.isDeleted == False,
+    # ── 1. Member stats CTE ───────────────────────────────────────────────────
+    member_cte = (
+        select(
+            func.count(Member.id).filter(Member.status_computed == "Active").label("active_members"),
+            func.count(Member.id).filter(Member.NextDuedate == today).label("expiring_today"),
+            func.count(Member.id).filter(
+                (Member.NextDuedate >= today) & 
+                (Member.NextDuedate <= week_end) & 
+                (Member.status_computed == "Active")
+            ).label("expiring_this_week")
         )
-        .scalar_subquery()
-        .label("expiring_this_week")
+        .where(Member.gymId == gym_id, Member.isDeleted == False)
+        .cte("member_stats")
     )
-    today_income_sq = (
-        select(func.coalesce(func.sum(Invoice.total), 0))
-        .where(Invoice.gymId == gym_id, Invoice.invoiceDate >= today_start, Invoice.isDeleted == False)
-        .scalar_subquery()
-        .label("today_collection")
-    )
-    week_income_sq = (
-        select(func.coalesce(func.sum(Invoice.total), 0))
-        .where(Invoice.gymId == gym_id, Invoice.invoiceDate >= week_start, Invoice.isDeleted == False)
-        .scalar_subquery()
-        .label("week_collection")
-    )
-    month_income_sq = (
-        select(func.coalesce(func.sum(Invoice.total), 0))
-        .where(Invoice.gymId == gym_id, Invoice.invoiceDate >= month_start, Invoice.isDeleted == False)
-        .scalar_subquery()
-        .label("month_collection")
-    )
-    pending_balance_sq = (
-        select(func.coalesce(func.sum(Invoice.total - func.coalesce(Invoice.paidAmount, 0)), 0))
-        .where(
-            Invoice.gymId == gym_id,
-            Invoice.status.in_(["PENDING", "PARTIAL"]),
-            Invoice.isDeleted == False,
+
+    # ── 2. Invoice stats CTE ──────────────────────────────────────────────────
+    invoice_cte = (
+        select(
+            func.coalesce(func.sum(Invoice.total).filter(Invoice.invoiceDate >= today_start), 0).label("today_collection"),
+            func.coalesce(func.sum(Invoice.total).filter(Invoice.invoiceDate >= week_start), 0).label("week_collection"),
+            func.coalesce(func.sum(Invoice.total).filter(Invoice.invoiceDate >= month_start), 0).label("month_collection"),
+            func.coalesce(
+                func.sum(Invoice.total - func.coalesce(Invoice.paidAmount, 0))
+                .filter(Invoice.status.in_(["PENDING", "PARTIAL"])),
+                0
+            ).label("pending_balance")
         )
-        .scalar_subquery()
-        .label("pending_balance")
+        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False)
+        .cte("invoice_stats")
     )
-    today_expenses_sq = (
-        select(func.coalesce(func.sum(Expense.amount), 0))
-        .where(Expense.gymId == gym_id, Expense.date == today, Expense.isDeleted == False)
-        .scalar_subquery()
-        .label("today_expenses")
+
+    # ── 3. Expense stats CTE ──────────────────────────────────────────────────
+    expense_cte = (
+        select(
+            func.coalesce(func.sum(Expense.amount).filter(Expense.date == today), 0).label("today_expenses"),
+            func.coalesce(func.sum(Expense.amount).filter(Expense.date >= month_start.date()), 0).label("month_expenses")
+        )
+        .where(Expense.gymId == gym_id, Expense.isDeleted == False)
+        .cte("expense_stats")
     )
-    month_expenses_sq = (
-        select(func.coalesce(func.sum(Expense.amount), 0))
-        .where(Expense.gymId == gym_id, Expense.date >= month_start.date(), Expense.isDeleted == False)
-        .scalar_subquery()
-        .label("month_expenses")
-    )
-    # PB-06 fix: use ProteinStock.Quantity (consistent with automation.py + alerts)
-    # instead of the previous ProteinLot join which counted lots, not products
-    low_stock_sq = (
-        select(func.count(ProteinStock.id))
+
+    # ── 4. Protein low stock stats CTE ────────────────────────────────────────
+    protein_cte = (
+        select(
+            func.count(ProteinStock.id).label("low_stock_count")
+        )
         .where(
             ProteinStock.gymId == gym_id,
             ProteinStock.isDeleted == False,
-            ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_thresh),
+            ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_thresh)
         )
-        .scalar_subquery()
-        .label("low_stock_count")
+        .cte("protein_stats")
     )
 
-    # ── Single DB round-trip: all 10 values projected in one SELECT ───────────
+    # ── Single DB round-trip ─────
+    # Select from all CTEs at once. Since they are aggregates without GROUP BY, 
+    # they each return exactly one row, making a cross join safe. 
     stats_row = (
         await db.execute(
             select(
-                active_members_sq,
-                expiring_today_sq,
-                expiring_week_sq,
-                today_income_sq,
-                week_income_sq,
-                month_income_sq,
-                pending_balance_sq,
-                today_expenses_sq,
-                month_expenses_sq,
-                low_stock_sq,
-            )
+                member_cte.c.active_members,
+                member_cte.c.expiring_today,
+                member_cte.c.expiring_this_week,
+                invoice_cte.c.today_collection,
+                invoice_cte.c.week_collection,
+                invoice_cte.c.month_collection,
+                invoice_cte.c.pending_balance,
+                expense_cte.c.today_expenses,
+                expense_cte.c.month_expenses,
+                protein_cte.c.low_stock_count
+            ).select_from(member_cte)
+             .join(invoice_cte, text("1=1"))
+             .join(expense_cte, text("1=1"))
+             .join(protein_cte, text("1=1"))
         )
     ).first()
 
@@ -457,6 +471,7 @@ async def get_dashboard_stats(
 async def get_dashboard_alerts(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Member expiry + low stock + overdue balance alerts."""
     today    = datetime.now().date()
@@ -666,6 +681,7 @@ async def get_dashboard_stock_alerts(
 # ─── Payment reconciliation (ARCH-03, on-demand) ─────────────────────────────
 
 @router.post("/reconcile-payments", status_code=status.HTTP_200_OK)
+@rate_limit("10/minute")
 async def reconcile_payments(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
@@ -675,26 +691,37 @@ async def reconcile_payments(
     Scoped to the current gym — never touches other gyms' data.
     Call this manually when you suspect payment inconsistencies.
     """
-    res = await db.execute(text("""
-        SELECT i.id, i."paidAmount",
-               COALESCE(SUM(pe.amount), 0) AS actual_paid
-        FROM "Invoice" i
-        LEFT JOIN "PaymentEvent" pe ON pe."invoiceId" = i.id
-        WHERE i."gymId" = :gym_id
-          AND i."isDeleted" = FALSE
-          AND i.status IN ('PENDING', 'PARTIAL')
-        GROUP BY i.id, i."paidAmount"
-        HAVING ABS(i."paidAmount" - COALESCE(SUM(pe.amount), 0)) > 0.01
-    """), {"gym_id": current_gym.id})
+    from sqlalchemy import select, update, func
+    from models.all_models import Invoice, PaymentEvent
+
+    stmt = (
+        select(
+            Invoice.id, 
+            Invoice.paidAmount,
+            func.coalesce(func.sum(PaymentEvent.amount), 0).label("actual_paid")
+        )
+        .outerjoin(PaymentEvent, PaymentEvent.invoiceId == Invoice.id)
+        .where(
+            Invoice.gymId == current_gym.id, 
+            Invoice.isDeleted == False,
+            Invoice.status.in_(["PENDING", "PARTIAL"])
+        )
+        .group_by(Invoice.id, Invoice.paidAmount)
+        .having(func.abs(Invoice.paidAmount - func.coalesce(func.sum(PaymentEvent.amount), 0)) > 0.01)
+    )
+    
+    res = await db.execute(stmt)
     rows = res.fetchall()
 
     corrected = []
     for row in rows:
         inv_id, stored_paid, actual_paid = row
-        await db.execute(
-            text('UPDATE "Invoice" SET "paidAmount" = :p WHERE id = :id'),
-            {"p": float(actual_paid), "id": inv_id},
+        update_stmt = (
+            update(Invoice)
+            .where(Invoice.id == inv_id)
+            .values(paidAmount=float(actual_paid))
         )
+        await db.execute(update_stmt)
         corrected.append({
             "invoiceId": inv_id,
             "was": float(stored_paid),

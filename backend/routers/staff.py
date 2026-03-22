@@ -27,6 +27,7 @@ from core.dependencies import (
     get_current_gym, require_owner, require_owner_or_manager, get_caller_role
 )
 from core.security import get_password_hash
+from core.rate_limit import rate_limit
 from models.all_models import Gym, User, UserBranchAccess, RefreshToken
 from schemas.staff import UserCreate, UserUpdate, UserResponse
 
@@ -65,22 +66,8 @@ async def create_staff(
     P14: Enforces GymSubscription.maxStaff limit.
     """
     # P14: Enforce maxStaff subscription limit
-    from models.all_models import GymSubscription
-    sub_stmt = select(GymSubscription).where(
-        GymSubscription.gymId == current_gym.id
-    )
-    sub_res = await db.execute(sub_stmt)
-    subscription = sub_res.scalars().first()
-    
-    if subscription and subscription.maxStaff:
-        count_stmt = select(func.count(User.id)).where(User.gymId == current_gym.id)
-        count_res = await db.execute(count_stmt)
-        current_count = count_res.scalar() or 0
-        if current_count >= subscription.maxStaff:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Staff limit reached ({subscription.maxStaff}). Upgrade subscription to add more staff.",
-            )
+    from core.subscription import check_plan_limit
+    await check_plan_limit(db, current_gym.id, "staff")
 
     # Check for duplicate username within this gym
     exist_stmt = select(User).where(
@@ -130,6 +117,7 @@ async def create_staff(
 
 
 @router.put("/{user_id}", response_model=UserResponse)
+@rate_limit("10/minute")
 async def update_staff(
     user_id: str,
     data: UserUpdate,   # SEC-NEW-05: typed schema replaces raw dict

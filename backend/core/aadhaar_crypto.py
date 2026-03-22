@@ -6,8 +6,8 @@ The ENCRYPTION_KEY env var (64 hex chars = 32 bytes) is derived into a Fernet ke
 
 Design decisions
 ----------------
-- encrypt(value)          → base64 ciphertext (stored in DB)
-- decrypt(ciphertext)     → plaintext (never sent to API clients)
+- encrypt(value)          → Envelope encrypted base64 ciphertext (encrypted_dek:encrypted_data)
+- decrypt(ciphertext)     → plaintext (never sent to API clients). Supports legacy decryption.
 - hash_for_search(value)  → HMAC-SHA256 hex (deterministic, used for dedup search)
   Fernet uses a random IV — you cannot SQL-compare two Fernet ciphertexts.
   We store a *separate* HMAC hash (AadhaarHash column) for dedup detection.
@@ -43,10 +43,12 @@ logger = logging.getLogger(__name__)
 
 def _derive_fernet_key() -> bytes:
     """
-    Derive a 32-byte key from ENCRYPTION_KEY  env var (64 hex chars).
+    Derive a 32-byte key from ENCRYPTION_KEY env var (64 hex chars).
     Returns URL-safe base64-encoded 32-byte key (Fernet requirement).
+    In production, this KEK should be fetched from AWS/GCP Secrets Manager.
     """
-    raw_hex = os.getenv("ENCRYPTION_KEY", "")
+    from core.config import settings
+    raw_hex = settings.ENCRYPTION_KEY
     if not raw_hex or len(raw_hex) < 32:
         raise RuntimeError(
             "ENCRYPTION_KEY env var must be set to at least 64 hex characters "
@@ -81,7 +83,8 @@ def _hmac_key() -> bytes:
     """Return a cached HMAC key (derived once from ENCRYPTION_KEY)."""
     global _HMAC_KEY_INSTANCE
     if _HMAC_KEY_INSTANCE is None:
-        raw_hex = os.getenv("ENCRYPTION_KEY", "")
+        from core.config import settings
+        raw_hex = settings.ENCRYPTION_KEY
         if len(raw_hex) < 64:
             _HMAC_KEY_INSTANCE = bytes.fromhex(raw_hex.ljust(64, "0"))[:32]
         else:
@@ -93,27 +96,47 @@ def _hmac_key() -> bytes:
 
 def encrypt_aadhaar(plaintext: str) -> str:
     """
-    Encrypt a 12-digit Aadhaar number.
-    Returns a Fernet token (URL-safe base64 string).
-    Each call produces a different ciphertext (random IV) — use hash_aadhaar() for search.
+    Encrypt a 12-digit Aadhaar number using envelope encryption.
+    Generates a DEK, encrypts data with DEK, encrypts DEK with KEK.
+    Returns: "encrypted_dek:encrypted_data"
     """
     if not plaintext:
         return plaintext
-    f = _fernet()
-    return f.encrypt(plaintext.strip().encode()).decode()
+        
+    from cryptography.fernet import Fernet
+    # 1. Generate DEK
+    dek = Fernet.generate_key()
+    f_dek = Fernet(dek)
+    
+    # 2. Encrypt plaintext with DEK
+    encrypted_data = f_dek.encrypt(plaintext.strip().encode()).decode()
+    
+    # 3. Encrypt DEK with KEK
+    f_kek = _fernet()
+    encrypted_dek = f_kek.encrypt(dek).decode()
+    
+    return f"{encrypted_dek}:{encrypted_data}"
 
 
 def decrypt_aadhaar(ciphertext: str) -> str:
     """
-    Decrypt a Fernet-encrypted Aadhaar back to plaintext.
-    Returns empty string on failure (DB corruption, key rotation).
-    This value MUST NOT be sent to API clients — use mask_aadhaar() instead.
+    Decrypt envelope-encrypted Aadhaar (or fallback to legacy).
     """
     if not ciphertext:
         return ""
     try:
-        f = _fernet()
-        return f.decrypt(ciphertext.encode()).decode()
+        from cryptography.fernet import Fernet
+        f_kek = _fernet()
+        
+        if ":" in ciphertext:
+            # Envelope encryption logic
+            encrypted_dek, encrypted_data = ciphertext.split(":", 1)
+            dek = f_kek.decrypt(encrypted_dek.encode())
+            f_dek = Fernet(dek)
+            return f_dek.decrypt(encrypted_data.encode()).decode()
+        else:
+            # Legacy direct KEK encryption logic
+            return f_kek.decrypt(ciphertext.encode()).decode()
     except Exception:
         logger.warning("Failed to decrypt Aadhaar — returning empty string. Key rotation needed?")
         return ""

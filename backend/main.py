@@ -191,6 +191,20 @@ app.add_middleware(
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """
+    SEC-V-07: Ensure minimal security headers to protect against clickjacking, MIME-sniffing and caching sensitive API responses.
+    """
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        return response
+
+app.add_middleware(SecurityHeadersMiddleware)
+
 # ─── HSTS Middleware (SEC-NEW-10) ─────────────────────────────────────────────
 
 class HSTSMiddleware(BaseHTTPMiddleware):
@@ -208,6 +222,7 @@ class HSTSMiddleware(BaseHTTPMiddleware):
         return response
 
 app.add_middleware(HSTSMiddleware)
+
 
 
 # ─── Request Body Size Limit (P0-7 / SEC-V-04) ───────────────────────────────

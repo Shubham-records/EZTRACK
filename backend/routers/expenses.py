@@ -14,6 +14,7 @@ from models.all_models import Gym, Expense
 from schemas.expense import ExpenseCreate, ExpenseUpdate, ExpenseResponse, BulkExpenseCreate, BulkDeleteRequest
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
+from core.cache import get_expense_summary_cache, invalidate_expense_cache
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -95,6 +96,7 @@ async def create_expense(
     log_audit(db, current_gym.id, "Expense", expense.id, "CREATE",
               {"category": expense.category, "amount": expense.amount},
               current_gym.username)
+    await invalidate_expense_cache(current_gym.id)
     await db.commit()
     # await db.refresh(expense)
     return map_expense_response(expense)
@@ -141,6 +143,7 @@ async def bulk_create_expenses(
             failed_count += len(batch)
             continue
 
+    await invalidate_expense_cache(current_gym.id)
     await db.commit()
     return {"message": f"Created {created_count} expenses, {failed_count} failed", "count": created_count, "failed": failed_count}
 
@@ -169,6 +172,7 @@ async def bulk_delete_expenses(
         log_audit(db, current_gym.id, "Expense", "bulk", "DELETE",
                   {"ids_count": result.rowcount, "requested_ids": len(ids)},
                   current_gym.username)
+        await invalidate_expense_cache(current_gym.id)
         await db.commit()
         return {"message": f"Deleted {result.rowcount} expenses", "count": result.rowcount}
     except Exception as e:
@@ -205,6 +209,7 @@ async def update_expense(
     
     log_audit(db, current_gym.id, "Expense", expense.id, "UPDATE",
               update_data, current_gym.username)
+    await invalidate_expense_cache(current_gym.id)
     await db.commit()
     # await db.refresh(expense)
     return map_expense_response(expense)
@@ -235,6 +240,7 @@ async def delete_expense(
     from datetime import datetime, timezone
     expense.isDeleted = True
     expense.deletedAt = datetime.now(timezone.utc)
+    await invalidate_expense_cache(current_gym.id)
     await db.commit()
     return None
 
@@ -274,6 +280,7 @@ async def upload_receipt(
 
     expense.receiptUrl      = storage_key
     expense.hasReceipt      = True
+    await invalidate_expense_cache(current_gym.id)
     await db.commit()
 
     return {
@@ -303,15 +310,12 @@ async def get_receipt(
 
     if not expense or not expense.receiptUrl:
         raise HTTPException(status_code=404, detail="Receipt not found")
-
     # FIX: generate a short-lived signed URL and redirect the client to it
     signed_url = get_signed_url(expense.receiptUrl)
     return RedirectResponse(url=signed_url, status_code=302)
 
 
-from core.cache import LRUTTLCache
-
-_expense_summary_cache = LRUTTLCache(maxsize=500, ttl=300) # 5m TTL
+# Expense summary cache is now managed centrally in core/cache.py for multi worker consistency.
 
 @router.get("/summary")
 async def get_expense_summary(
@@ -326,7 +330,8 @@ async def get_expense_summary(
     PB-09 fix: Cache full-table aggregations.
     """
     cache_key = f"{current_gym.id}:{start_date}:{end_date}"
-    cached_entry = _expense_summary_cache.get(cache_key)
+    _cache = get_expense_summary_cache()
+    cached_entry = _cache.get(cache_key)
     if cached_entry:
         return cached_entry["data"]
 
@@ -369,7 +374,7 @@ async def get_expense_summary(
     }
     
     from datetime import datetime
-    _expense_summary_cache.set(cache_key, {"data": response_data, "ts": datetime.now()})
+    _cache.set(cache_key, {"data": response_data, "ts": datetime.now()})
     return response_data
 
 

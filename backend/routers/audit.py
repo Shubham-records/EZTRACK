@@ -18,6 +18,7 @@ router = APIRouter()
 
 
 @router.get("/")
+@rate_limit("30/minute")
 async def get_audit_logs(
     entity_type: Optional[str] = None,
     entity_id: Optional[str] = None,

@@ -90,7 +90,13 @@ class LRUTTLCache:
         return len(self.cache)
 
 _settings_cache = LRUTTLCache()
-_lock = Lock()               # thread-safe writes
+_lock = Lock()               # thread-safe writes for settings
+
+_expense_cache = LRUTTLCache(maxsize=1000, ttl=300)
+_expense_lock = Lock()         # thread-safe writes for expenses
+
+def get_expense_summary_cache():
+    return _expense_cache
 
 
 def _orm_to_dict(settings) -> dict:
@@ -235,6 +241,32 @@ async def invalidate_gym_settings(gym_id: str) -> None:
     await _broadcast_invalidation(gym_id)
 
 
+def _invalidate_expense_cache_local(gym_id: str) -> None:
+    """Clear all cached expense summaries for a specific gym locally."""
+    with _expense_lock:
+        # LRUTTLCache uses OrderedDict, we can iterate keys
+        keys_to_del = [k for k in _expense_cache.cache.keys() if k.startswith(f"{gym_id}:")]
+        for k in keys_to_del:
+            _expense_cache.pop(k, None)
+    logger.debug("Expense cache invalidated locally for gym %s", gym_id)
+
+
+async def invalidate_expense_cache(gym_id: str) -> None:
+    """
+    Clear expense summaries for a gym and broadcast to all workers.
+    Call this after any Expense CREATE, UPDATE, or DELETE.
+    """
+    _invalidate_expense_cache_local(gym_id)
+    from core.database import async_engine
+    from sqlalchemy import text
+    try:
+        async with async_engine.connect() as conn:
+            await conn.execute(text(f"NOTIFY expenses_changed, '{gym_id}'"))
+            await conn.commit()
+    except Exception as exc:
+        logger.error("Failed to broadcast expense cache invalidation for gym %s: %s", gym_id, exc)
+
+
 async def gym_settings_cache_listener():
     """
     Background worker that listens for 'gym_settings_changed' signals via Postgres LISTEN/NOTIFY.
@@ -259,8 +291,13 @@ async def gym_settings_cache_listener():
                 logger.info("Refreshed GymSettings for gym %s (notified by other worker)", payload)
                 _invalidate_local(payload)
 
+            def notify_expenses_callback(connection, pid, channel, payload):
+                logger.debug("Invalidating expense cache for gym %s (notified by other worker)", payload)
+                _invalidate_expense_cache_local(payload)
+
             await conn.add_listener('gym_settings_changed', notify_callback)
-            logger.info("LISTEN 'gym_settings_changed' active.")
+            await conn.add_listener('expenses_changed', notify_expenses_callback)
+            logger.info("LISTEN 'gym_settings_changed' and 'expenses_changed' active.")
 
             # Keep the connection alive indefinitely
             while True:

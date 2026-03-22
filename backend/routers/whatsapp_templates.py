@@ -6,7 +6,7 @@ from sqlalchemy.future import select
 from typing import Optional
 
 from core.database import get_async_db  # RD-01: removed unused sync get_db
-from core.dependencies import get_current_gym
+from core.dependencies import get_current_gym, require_owner_or_manager
 from core.rate_limit import rate_limit
 from models.all_models import Gym, WhatsAppTemplate
 from schemas.whatsapp import (
@@ -150,7 +150,8 @@ async def update_template(
     template_type: str,
     data: WhatsAppTemplateUpdate,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Create or update a template for a specific type."""
     if template_type not in VALID_TYPES:

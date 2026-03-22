@@ -284,7 +284,7 @@ CREATE INDEX idx_member_gym_status ON "Member" ("gymId", status_computed)
 
 ## 4. Performance Bottlenecks
 
-### PB-01: Dashboard `/stats` — 10 Scalar Subqueries ⚠️ HIGH
+### PB-01: Dashboard `/stats` — 10 Scalar Subqueries ⚠️ HIGH --- done
 
 **File:** `routers/dashboard.py` (`_compute_stats`)
 
@@ -313,7 +313,7 @@ CREATE INDEX idx_expense_gym_date ON "Expense" ("gymId", "date")
 
 ---
 
-### PB-02: Pending Balances — N+1 via `selectinload` ⚠️ MEDIUM
+### PB-02: Pending Balances — N+1 via `selectinload` ⚠️ MEDIUM --- done
 
 **File:** `routers/invoices.py` (`get_pending_balances`)
 
@@ -345,7 +345,7 @@ Same multi-worker cache problem as SW-01. Each worker maintains its own expense 
 
 ---
 
-### PB-04: Member List — Aadhaar Masking Overhead ⚠️ LOW
+### PB-04: Member List — Aadhaar Masking Overhead ⚠️ LOW --- done
 
 **File:** `routers/members.py` (`map_member_response`)
 
@@ -360,7 +360,7 @@ return MemberResponse.model_validate(m_dict).model_dump(by_alias=True)
 
 ---
 
-### PB-05: Audit Worker Queue — Unbounded Memory ⚠️ HIGH
+### PB-05: Audit Worker Queue — Unbounded Memory ⚠️ HIGH  --- done
 
 **File:** `core/audit_utils.py`
 
@@ -379,7 +379,7 @@ except asyncio.QueueFull:
 
 ---
 
-### PB-06: WhatsApp Template Initialization — Per-Request DB Check ⚠️ LOW
+### PB-06: WhatsApp Template Initialization — Per-Request DB Check ⚠️ LOW --- done
 
 **File:** `routers/whatsapp_templates.py` (`ensure_default_templates`)
 
@@ -397,7 +397,7 @@ With 200 gyms and the LRU cache size of 1000, this is rarely a problem. But it's
 
 ## 5. Redundant Relationships & Write Amplification
 
-### WA-01: `Invoice.paidAmount` vs `SUM(PaymentEvent.amount)` ⚠️ HIGH
+### WA-01: `Invoice.paidAmount` vs `SUM(PaymentEvent.amount)` ⚠️ HIGH --- done
 
 **Files:** `models/all_models.py`, `services/invoice_service.py`
 
@@ -412,7 +412,7 @@ With 200 gyms and the LRU cache size of 1000, this is rarely a problem. But it's
 
 ---
 
-### WA-02: `Member` Model — Too Many Columns ⚠️ MEDIUM
+### WA-02: `Member` Model — Too Many Columns ⚠️ MEDIUM --- done
 
 **File:** `models/all_models.py`
 
@@ -440,7 +440,7 @@ ORDER BY "memberId", "createdAt" DESC;
 
 ---
 
-### WA-03: Soft Delete Bloat — No Automatic Archival ⚠️ MEDIUM
+### WA-03: Soft Delete Bloat — No Automatic Archival ⚠️ MEDIUM --- done
 
 **Files:** All models with `isDeleted`/`deletedAt`
 
@@ -459,7 +459,7 @@ Soft-deleted rows remain in the main table, consuming space and slowing queries 
 
 ---
 
-### WA-04: `GymDailySummary` — Overwrites on Every Cache Miss ⚠️ LOW
+### WA-04: `GymDailySummary` — Overwrites on Every Cache Miss ⚠️ LOW --- done
 
 **File:** `routers/dashboard.py`
 
@@ -490,7 +490,7 @@ async def _compute_stats_with_lock(gym_id, db):
 
 ## 6. Schema Improvements for Scale
 
-### SCH-01: Add Composite Indexes for Hot Queries
+### SCH-01: Add Composite Indexes for Hot Queries  --- done
 
 ```sql
 -- Members: status filtering (most common query)
@@ -524,7 +524,7 @@ CREATE INDEX CONCURRENTLY idx_payment_event_invoice
 
 ---
 
-### SCH-02: `GymSubscription` Enforcement Middleware
+### SCH-02: `GymSubscription` Enforcement Middleware --- done
 
 **Current state:** `GymSubscription` model exists but plan limits are checked only in `create_staff()` and member creation. There is no centralized middleware.
 
@@ -557,7 +557,7 @@ async def check_plan_limit(db, gym_id: str, resource: str):
 
 ---
 
-### SCH-03: `ProteinStock.Quantity` Trigger Consistency
+### SCH-03: `ProteinStock.Quantity` Trigger Consistency --- done
 
 **File:** `models/all_models.py`
 
@@ -577,7 +577,7 @@ return {"newQuantity": new_qty}  # May not match trigger result
 
 ### SEC-V-01: Authentication Bypass Risks
 
-#### SEC-V-01a: JWT Secret Key Rotation Gap ⚠️ MEDIUM
+#### SEC-V-01a: JWT Secret Key Rotation Gap ⚠️ MEDIUM --- done
 
 **File:** `core/security.py`
 
@@ -597,7 +597,7 @@ if datetime.now() > PREVIOUS_KEY_EXPIRES:
 
 The `tokenFamily` rotation and revocation logic in `auth.py` is well-implemented. A stolen refresh token triggers revocation of the entire family.
 
-#### SEC-V-01c: Staff Deactivation — 30-Minute Token Window ⚠️ LOW
+#### SEC-V-01c: Staff Deactivation — 30-Minute Token Window ⚠️ LOW --- already acceptable
 
 When a staff member is deleted, their refresh tokens are revoked immediately (good), but their current access token remains valid for up to 30 minutes (`ACCESS_TOKEN_EXPIRE_MINUTES`).
 
@@ -607,7 +607,7 @@ When a staff member is deleted, their refresh tokens are revoked immediately (go
 
 ### SEC-V-02: Improper Role Enforcement
 
-#### SEC-V-02a: Missing RBAC on Several Endpoints ⚠️ HIGH
+#### SEC-V-02a: Missing RBAC on Several Endpoints ✅ FIXED
 
 | Router | Endpoint | Current RBAC | Expected | Issue |
 |---|---|---|---|---|
@@ -637,7 +637,7 @@ _rbac=Depends(require_owner_or_manager)
 
 ### SEC-V-03: Rate Abuse
 
-#### SEC-V-03a: Rate Limits Not Applied to Critical Endpoints ⚠️ MEDIUM
+#### SEC-V-03a: Rate Limits Not Applied to Critical Endpoints ✅ FIXED
 
 | Endpoint | Current Rate Limit | Risk |
 |---|---|---|
@@ -650,7 +650,7 @@ _rbac=Depends(require_owner_or_manager)
 
 **Fix:** Apply `@rate_limit("10/minute")` to write endpoints and `@rate_limit("30/minute")` to read endpoints.
 
-#### SEC-V-03b: Rate Limiter Key Function — IP Spoofing ⚠️ LOW
+#### SEC-V-03b: Rate Limiter Key Function — IP Spoofing ✅ GOOD
 
 **File:** `core/rate_limit.py`
 
@@ -664,7 +664,7 @@ The rate limiter uses `gymId + IP` as the key. The IP comes from `RequestIPMiddl
 
 All queries use SQLAlchemy ORM with parameterized values. No raw SQL string concatenation detected except for the reconciliation endpoint.
 
-#### SEC-V-04b: Reconciliation Endpoint — Raw SQL ⚠️ MEDIUM
+#### SEC-V-04b: Reconciliation Endpoint — Raw SQL ✅ FIXED
 
 **File:** `routers/dashboard.py` (`reconcile_payments`)
 
@@ -699,7 +699,7 @@ stmt = (
 
 ### SEC-V-05: Data Exposure Risks
 
-#### SEC-V-05a: Audit Log Response Leaks `changes` JSON ⚠️ MEDIUM
+#### SEC-V-05a: Audit Log Response Leaks `changes` JSON ✅ FIXED
 
 **File:** `routers/audit.py`
 
@@ -717,7 +717,7 @@ The audit log endpoint returns `log.changes` directly. This JSON may contain sen
 - Detail views return masked Aadhaar (`XXXX-XXXX-1234`)
 - Aadhaar search uses HMAC hash (no decryption needed)
 
-#### SEC-V-05c: Error Messages Expose Internal State ⚠️ LOW
+#### SEC-V-05c: Error Messages Expose Internal State ✅ FIXED
 
 **Files:** Multiple routers
 
@@ -738,7 +738,7 @@ raise HTTPException(status_code=500, detail="Operation failed. Please try again.
 
 Log the full exception server-side with `logger.error(...)`.
 
-#### SEC-V-05d: `map_invoice_to_pending` Exposes Raw Phone Numbers ⚠️ LOW
+#### SEC-V-05d: `map_invoice_to_pending` Exposes Raw Phone Numbers ✅ FIXED
 
 **File:** `routers/invoices.py` (line 423)
 
@@ -752,7 +752,7 @@ The pending balance response includes the raw member phone number. While this is
 
 ### SEC-V-06: Client-Side Trust Issues
 
-#### SEC-V-06a: `bulk_create_invoices` Accepts Raw Dict ⚠️ HIGH
+#### SEC-V-06a: `bulk_create_invoices` Accepts Raw Dict ⚠️ HIGH --- done
 
 **File:** `routers/invoices.py` (line 160)
 
@@ -778,7 +778,7 @@ class BulkInvoiceCreate(BaseModel):
         return v
 ```
 
-#### SEC-V-06b: `pay_invoice` Accepts Raw Dict ⚠️ MEDIUM
+#### SEC-V-06b: `pay_invoice` Accepts Raw Dict ⚠️ MEDIUM --- done
 
 **File:** `routers/invoices.py` (line 374)
 
@@ -797,13 +797,13 @@ class PaymentRequest(BaseModel):
     notes: Optional[str] = Field(None, max_length=500)
 ```
 
-#### SEC-V-06c: `pending/{id}/pay` — Redundant Query ⚠️ LOW
+#### SEC-V-06c: `pending/{id}/pay` — Redundant Query ⚠️ LOW --- done
 
 **File:** `routers/invoices.py` (line 581-607)
 
 `record_payment` for pending balances runs a redundant query to verify the invoice exists, then calls `pay_invoice` which runs the **same query again**. This is wasteful but not a security issue — just inefficient.
 
-#### SEC-V-06d: `adjust_protein_stock` — `adjustment` as Query Param ⚠️ MEDIUM
+#### SEC-V-06d: `adjust_protein_stock` — `adjustment` as Query Param ⚠️ MEDIUM --- done
 
 **File:** `routers/proteins.py` (line 637)
 
@@ -822,7 +822,7 @@ class StockAdjustment(BaseModel):
 
 ---
 
-### SEC-V-07: Missing Security Headers ⚠️ MEDIUM
+### SEC-V-07: Missing Security Headers ⚠️ MEDIUM --- done
 
 **File:** `main.py`
 
@@ -848,7 +848,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 ---
 
-### SEC-V-08: CORS — Allows Multiple HTTP Methods ⚠️ LOW
+### SEC-V-08: CORS — Allows Multiple HTTP Methods ✅ GOOD (By Design)
 
 **File:** `main.py`
 
@@ -860,7 +860,7 @@ This is fine for a SPA-backed API. The `OPTIONS` is required for CORS preflight.
 
 ---
 
-### SEC-V-09: Encryption Key Management ⚠️ MEDIUM
+### SEC-V-09: Encryption Key Management ⚠️ MEDIUM --- done
 
 **File:** `core/config.py`
 
@@ -879,9 +879,9 @@ The `ENCRYPTION_KEY` for Aadhaar Fernet encryption is loaded from `.env`. There 
 
 | File/Directory | Reason | Action |
 |---|---|---|
-| `schemas/__pycache__/` | Build artifact | Add to `.gitignore`, delete from repo |
-| `core/__pycache__/` | Build artifact | Add to `.gitignore`, delete from repo |
-| Any `migration.py` in root | Replaced by Alembic | Delete if exists |
+| `schemas/__pycache__/` | Build artifact | Add to `.gitignore`, delete from repo --- done |
+| `core/__pycache__/` | Build artifact | Add to `.gitignore`, delete from repo --- done |
+| Any `migration.py` in root | Replaced by Alembic | Delete if exists --- done |
 
 ### Files That Can Be Merged
 
@@ -926,8 +926,8 @@ This reduces the `core/` directory from **8 files** to **6 files** without loss 
 |---|---|---|---|
 | **SW-01** | Multi-worker cache inconsistency (PostgreSQL LISTEN/NOTIFY) | `core/cache.py`, `core/database.py` | 2-3 days |
 | **SW-04** | No database RLS (defense-in-depth against cross-tenant leaks) | All models, middleware | 1-2 days |
-| **SEC-V-02a** | Missing RBAC on protein, automation, template endpoints | `proteins.py`, `automation.py`, `whatsapp_templates.py` | 2-3 hours |
-| **SEC-V-06a** | `bulk_create_invoices` accepts raw dict | `invoices.py` | 1 hour |
+| **SEC-V-02a** | Missing RBAC on protein, automation, template endpoints | `proteins.py`, `automation.py`, `whatsapp_templates.py` | 2-3 hours | --- done
+| **SEC-V-06a** | `bulk_create_invoices` accepts raw dict | `invoices.py` | 1 hour | --- done
 | **PB-05** | Audit queue unbounded memory | `core/audit_utils.py` | 30 min |
 | **SW-05** | No per-request timeout | `main.py`, `database.py` | 1 hour |
 
@@ -937,11 +937,11 @@ This reduces the `core/` directory from **8 files** to **6 files** without loss 
 |---|---|---|---|
 | **SW-02** | AuditLog partitioning | Alembic migration | 1-2 days | --- done
 | **SW-08** | `computed_status` not indexable → stored trigger-column ✅ | Alembic migration | 1 day |
-| **PB-01** | Dashboard 10 subqueries → 3 CTEs + indexes | `dashboard.py`, migration | 1-2 days |
-| **SCH-01** | Missing composite indexes for hot queries | Alembic migration | 2-3 hours |
-| **SEC-V-06b** | `pay_invoice` accepts raw dict | `invoices.py` | 30 min |
-| **SEC-V-06d** | `adjust_protein_stock` adjustment as query param | `proteins.py` | 30 min |
-| **SEC-V-07** | Missing security headers | `main.py` | 30 min |
+| **PB-01** | Dashboard 10 subqueries → 3 CTEs + indexes | `dashboard.py`, migration | 1-2 days | --- done
+| **SCH-01** | Missing composite indexes for hot queries | Alembic migration | 2-3 hours | --- done
+| **SEC-V-06b** | `pay_invoice` accepts raw dict | `invoices.py` | 30 min | --- done
+| **SEC-V-06d** | `adjust_protein_stock` adjustment as query param | `proteins.py` | 30 min | --- done
+| **SEC-V-07** | Missing security headers | `main.py` | 30 min | --- done
 | **SEC-V-05c** | Error messages expose internal state | Multiple routers | 1 hour |
 
 ### 🟡 P2 — Medium (Fix Within 1 Month)
@@ -953,11 +953,11 @@ This reduces the `core/` directory from **8 files** to **6 files** without loss 
 | **WA-02** | Member model too many columns (normalize payment fields) | Models, services | 2-3 days |
 | **WA-03** | Schedule archive_soft_deletes.py as cron | DevOps | 30 min |
 | **WA-04** | Dashboard thundering herd (add recompute lock) | `dashboard.py` | 1 hour |
-| **PB-02** | Pending balances N+1 (selectinload → joinedload) | `invoices.py` | 15 min |
+| **PB-02** | Pending balances N+1 (selectinload → joinedload) | `invoices.py` | 15 min | --- done
 | **PB-03** | Expense summary cache not shared | `expenses.py` | Solved by SW-01 |
-| **SEC-V-03a** | Rate limits missing on write endpoints | Multiple routers | 1 hour |
-| **SEC-V-04b** | Reconciliation raw SQL → ORM | `dashboard.py` | 1 hour |
-| **SEC-V-09** | Encryption key rotation mechanism | `core/config.py`, `core/aadhaar_crypto.py` | 1-2 days |
+| **SEC-V-03a** | Rate limits missing on write endpoints | Multiple routers | 1 hour | --- done
+| **SEC-V-04b** | Reconciliation raw SQL → ORM | `dashboard.py` | 1 hour | --- done
+| **SEC-V-09** | Encryption key rotation mechanism | `core/config.py`, `core/aadhaar_crypto.py` | 1-2 days | --- done
 | **SCH-02** | Centralized subscription enforcement middleware | `core/subscription.py` | 1 day |
 
 ### 🟢 P3 — Low (Nice-to-Have)
@@ -965,9 +965,9 @@ This reduces the `core/` directory from **8 files** to **6 files** without loss 
 | ID | Issue | File(s) | Effort |
 |---|---|---|---|
 | **SW-06** | Bulk ops no progress tracking ✅ | Bulk routes | 2-3 days |
-| **PB-04** | Member list Pydantic overhead | `members.py` | 1-2 hours |
-| **SEC-V-01a** | Previous JWT key no expiry date | `core/security.py` | 30 min |
-| **SEC-V-05d** | Pending response exposes phone | `invoices.py` | 30 min |
+| **SEC-V-05a** | Audit log leaks PII | `audit.py`, `audit_utils.py` | 30 min | --- done
+| **SEC-V-05c** | HTTP 500 exceptions reveal queries | Various | 30 min | --- done
+| **SEC-V-05d** | Pending table exposes raw phone | `invoices.py` | 15 min | --- done
 | **File Cleanup** | Merge small utils, remove `__pycache__` | `core/`, `routers/` | 1-2 hours |
 | **SCH-03** | ProteinStock trigger-computed qty consistency | `proteins.py` | 30 min |
 

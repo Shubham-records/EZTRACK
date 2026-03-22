@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 import urllib.parse
 
 from core.database import get_async_db  # RD-01: removed unused sync get_db
-from core.dependencies import get_current_gym
+from core.dependencies import get_current_gym, require_owner_or_manager
+from core.rate_limit import rate_limit
 from models.all_models import Gym, Member, ProteinStock, Invoice
 
 router = APIRouter()
@@ -16,7 +17,8 @@ router = APIRouter()
 async def get_expiring_memberships(
     days: int = 7,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get memberships expiring within the specified days."""
     today = datetime.now().date()
@@ -52,7 +54,8 @@ async def get_expiring_memberships(
 @router.get("/low-stock-items")
 async def get_low_stock_items(
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get products with low stock."""
     from sqlalchemy import func
@@ -81,7 +84,8 @@ async def get_low_stock_items(
 @router.get("/overdue-payments")
 async def get_overdue_payments(
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get overdue pending payments. P9: Use date() comparison to avoid timezone drift."""
     # P9: dueDate is TIMESTAMPTZ — compare using today's date to avoid 5.5-hour IST offset
@@ -109,7 +113,8 @@ async def get_overdue_payments(
 @router.get("/smart-suggestions")
 async def get_smart_suggestions(
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Generate smart suggestions based on current data."""
     suggestions = []
@@ -173,10 +178,12 @@ async def get_smart_suggestions(
 
 
 @router.post("/bulk-whatsapp-reminder")
+@rate_limit("10/minute")
 async def generate_bulk_whatsapp_links(
     reminder_type: str = "expiring",   # 'expiring' | 'overdue'
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Generate WhatsApp links for bulk reminders."""
     links = []

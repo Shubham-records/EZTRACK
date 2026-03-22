@@ -7,6 +7,8 @@ from sqlalchemy.future import select
 from sqlalchemy import update, delete
 from typing import List, Optional
 
+from pydantic import BaseModel, Field
+
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
 from core.date_utils import parse_date, format_date
@@ -20,6 +22,10 @@ from core.rate_limit import rate_limit
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+class StockAdjustment(BaseModel):
+    adjustment: int = Field(..., ge=-10000, le=10000)
+    reason: Optional[str] = Field(None, max_length=500)
 
 
 def calculate_selling_price(landing_price, margin: float, offer: float) -> float:
@@ -460,7 +466,8 @@ async def bulk_delete_proteins(
         return {"message": f"Deleted {result.rowcount} proteins", "count": result.rowcount}
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(str(e))
+        raise HTTPException(status_code=500, detail="Operation failed. Please try again.")
 
 
 async def _apply_protein_update(protein: ProteinStock, update_dict: dict, current_gym: Gym, db: AsyncSession):
@@ -503,7 +510,8 @@ async def update_protein(
     protein_id: str,
     data: ProteinUpdate,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Update a protein stock entry."""
     stmt = select(ProteinStock).where(
@@ -532,7 +540,8 @@ async def update_protein(
 async def update_protein_body(
     data: ProteinInlineUpdate,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Update protein with ID in body (for table inline edit compatibility).
     SEC-CRIT-01: Now uses ProteinInlineUpdate typed schema — no raw dict.
@@ -686,11 +695,13 @@ async def delete_protein_image(
 @router.post("/{protein_id}/adjust-stock")
 async def adjust_protein_stock(
     protein_id: str,
-    adjustment: int,
-    reason: Optional[str] = None,
+    data: StockAdjustment,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
+    adjustment = data.adjustment
+    reason = data.reason
     """Adjust protein stock quantity by creating an adjustment lot."""
     stmt = select(ProteinStock).where(
         ProteinStock.id == protein_id,
@@ -735,12 +746,13 @@ async def adjust_protein_stock(
               current_gym.username)
               
     await db.commit()
-    # await db.refresh(protein)
+    # SCH-03: Refresh the protein stock to get the trigger-updated Quantity
+    await db.refresh(protein)
 
     return {
         "message": f"Stock adjusted by {adjustment}",
         "previousQuantity": current_qty,
-        "newQuantity": new_qty, # PB-07: Return computed new_qty to avoid reading stale model state before trigger applies
+        "newQuantity": protein.Quantity,
         "reason": reason
     }
 
@@ -782,7 +794,8 @@ async def create_protein_lot(
     protein_id: str,
     data: ProteinLotCreate,   # SW-07: typed schema replaces raw dict
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     stmt = select(ProteinStock).where(ProteinStock.id == protein_id, ProteinStock.gymId == current_gym.id)
     res = await db.execute(stmt)
@@ -829,7 +842,8 @@ async def update_protein_lot(
     lot_id: str,
     data: ProteinLotUpdate,   # SW-07: typed schema replaces raw dict
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     stmt = select(ProteinLot).where(ProteinLot.id == lot_id, ProteinLot.gymId == current_gym.id)
     res = await db.execute(stmt)

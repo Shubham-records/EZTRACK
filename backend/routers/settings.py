@@ -9,6 +9,7 @@ from models.all_models import Gym, GymSettings, PricingConfig
 from schemas.settings import GymSettingsCreate, GymSettingsUpdate, GymSettingsResponse, BulkPricingMatrixRequest, BulkProteinPricingRequest, BulkPTPricingRequest
 from schemas.pricing import PricingConfigCreate, PricingConfigUpdate, PricingConfigResponse
 from core.cache import invalidate_gym_settings
+from core.rate_limit import rate_limit
 
 router = APIRouter()
 
@@ -35,6 +36,7 @@ async def get_settings(current_gym: Gym = Depends(get_current_gym), db: AsyncSes
 
 @router.put("", response_model=GymSettingsResponse)
 @router.put("/", response_model=GymSettingsResponse)
+@rate_limit("10/minute")
 async def update_settings(
     data: GymSettingsUpdate,
     current_gym: Gym = Depends(get_current_gym),

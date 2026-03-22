@@ -76,6 +76,17 @@ def decode_access_token(token: str) -> dict:
         return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=algorithms, **kwargs)
     except jwt.JWTError as e:
         if settings.JWT_SECRET_KEY_PREVIOUS:
+            from datetime import datetime
+            
+            # Check if an expiration deadline is configured for the old key
+            if settings.PREVIOUS_KEY_EXPIRES_AT:
+                try:
+                    expires_at = datetime.fromisoformat(settings.PREVIOUS_KEY_EXPIRES_AT)
+                    if datetime.now() > expires_at:
+                        raise e # The previous key has expired
+                except ValueError:
+                    pass # Keep using it if the string is malformed rather than crashing existing sessions
+            
             try:
                 return jwt.decode(token, settings.JWT_SECRET_KEY_PREVIOUS, algorithms=algorithms, **kwargs)
             except jwt.JWTError:

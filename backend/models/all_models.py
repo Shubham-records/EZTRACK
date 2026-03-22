@@ -143,7 +143,13 @@ class User(Base):
     createdAt = Column(DateTime(timezone=True), default=func.now())
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
-    gym = relationship("Gym", back_populates="users")
+    # SCH-01: Composite index for cleanup and session verification queries
+    __table_args__ = (
+        Index("idx_refresh_active_sessions", "gymId", "isRevoked", 
+              postgresql_where=text('"isRevoked" = false')),
+    )
+
+    gym  = relationship("Gym")
     # Branch access managed via UserBranchAccess junction table
     branchAccess = relationship("UserBranchAccess", back_populates="user",
                                 cascade="all, delete-orphan")
@@ -214,10 +220,10 @@ class RefreshToken(Base):
     """
     __tablename__ = "RefreshToken"
     __table_args__ = (
-        Index("ix_refresh_gym",     "gymId"),
-        Index("ix_refresh_token",   "tokenHash", unique=True),
-        Index("ix_refresh_expires", "expiresAt"),
         Index("ix_refresh_family",  "tokenFamily"),
+        # SCH-01: Cleanup/revocation index for current active tokens
+        Index("idx_refresh_gym_revoked", "gymId", "isRevoked", 
+              postgresql_where=text('"isRevoked" = false')),
     )
 
     id         = Column(String, primary_key=True, default=generate_uuid)
@@ -303,6 +309,9 @@ class Invoice(Base):
         CheckConstraint("\"paidAmount\" >= 0", name="ck_invoice_paid_positive"),
         # Prevent paidAmount from exceeding total
         CheckConstraint("\"paidAmount\" <= total", name="ck_invoice_paid_le_total"),
+        # SCH-01: Optimized dashboard aggregation (includes status)
+        Index("idx_invoice_gym_date_status_v2", "gymId", "invoiceDate", "status", 
+              postgresql_where=text('"isDeleted" = false')),
     )
 
     id     = Column(String, primary_key=True, default=generate_uuid)
@@ -454,6 +463,9 @@ class Member(Base):
             "\"Whatsapp\" IS NULL OR \"Whatsapp\" ~ '^\\+[1-9]\\d{6,14}$'", 
             name="ck_member_whatsapp_e164"
         ),
+        # PB-01: Optimized dashboard index
+        Index("idx_member_gym_active_v2", "gymId", "NextDuedate",
+              postgresql_where=text('"isDeleted" = false')),
     )
 
     id    = Column(String, primary_key=True, default=generate_uuid)
@@ -749,6 +761,9 @@ class Expense(Base):
         Index("ix_expense_gym_category", "gymId", "category"),
         # SCH-REC-04 (P2-6): Financial integrity constraints
         CheckConstraint("amount >= 0", name="ck_expense_amount_positive"),
+        # SCH-01: Optimized summary aggregation (includes category)
+        Index("idx_expense_gym_date_cat_v2", "gymId", "date", "category",
+              postgresql_where=text('"isDeleted" = false')),
     )
 
     id    = Column(String, primary_key=True, default=generate_uuid)
@@ -889,10 +904,8 @@ class PricingConfig(Base):
 class AuditLog(Base):
     __tablename__ = "AuditLog"
     __table_args__ = (
-        # P13: primary composite index for all gym-scoped + date-range audit queries
-        # e.g. GET /audit?from=2026-03-01&to=2026-03-31 — uses this index.
-        # This is also the future partition key column order.
-        Index("ix_audit_gym_created", "gymId", "createdAt"),
+        # SCH-01: Optimized time-range queries (chronological traversal)
+        Index("idx_audit_gym_created_desc", "gymId", text('"createdAt" DESC')),
         # Secondary: entity-level lookup (e.g. 'show all changes to Member abc123')
         Index("ix_audit_gym_entity",  "gymId", "entityType", "entityId"),
         # P13: createdAt-only index for partition pruning and cleanup queries

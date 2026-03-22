@@ -1,12 +1,12 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, Request
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import update, delete
 from typing import List, Optional
 from datetime import datetime, date
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
@@ -31,6 +31,21 @@ class InvoiceUpdateRequest(BaseModel):
     # NOTE: total, subTotal, tax, discount, paidAmount, gymId are NOT accepted here.
     # Financial recalculation must happen through create_invoice or pay_invoice.
 
+
+class BulkInvoiceCreate(BaseModel):
+    invoices: List[InvoiceCreate]
+    
+    @field_validator("invoices")
+    @classmethod
+    def cap_size(cls, v):
+        if len(v) > 1000:
+            raise ValueError("Max 1000 invoices per bulk request")
+        return v
+
+class PaymentRequest(BaseModel):
+    amount: float = Field(..., gt=0, le=10_000_000)
+    paymentMode: str = Field(default="CASH", pattern="^(CASH|UPI|CARD|BANK|cash|upi|card|bank)$")
+    notes: Optional[str] = Field(None, max_length=500)
 
 
 def map_invoice_response(invoice: Invoice):
@@ -157,13 +172,13 @@ async def create_invoice(
 
 @router.post("/bulk-create", status_code=202)
 @rate_limit("5/minute")
-async def bulk_create_invoices(request: Request, data: dict, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
     """SW-06: Bulk create invoices — returns 202 with jobId for large imports."""
     import asyncio
     from core.job_utils import create_job, update_job, complete_job, fail_job
     from core.database import AsyncSessionLocal
 
-    invoices_list = data.get("invoices", [])
+    invoices_list = [inv.model_dump(by_alias=True) for inv in data.invoices]
 
     # Small imports (≤100 rows) — process inline for snappy UX
     if len(invoices_list) <= 100:
@@ -313,7 +328,8 @@ async def bulk_delete_invoices(
         return {"message": f"Deleted {result.rowcount} invoices", "count": result.rowcount}
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(str(e))
+        raise HTTPException(status_code=500, detail="Operation failed. Please try again.")
 
 
 @router.get("/{invoice_id}")
@@ -327,6 +343,7 @@ async def get_invoice(invoice_id: str, current_gym: Gym = Depends(get_current_gy
 
 
 @router.patch("/update")
+@rate_limit("10/minute")
 async def update_invoice(
     data: InvoiceUpdateRequest,   # SEC-04: typed schema, not raw dict
     current_gym: Gym = Depends(get_current_gym),
@@ -421,14 +438,14 @@ async def get_payment_history(
 @router.post("/{invoice_id}/pay")
 async def pay_invoice(
     invoice_id: str,
-    data: dict,
+    data: PaymentRequest,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-02: MANAGER+ can record payments
     ):
-    amount = float(data.get("amount", 0))
-    mode   = str(data.get("paymentMode", "CASH")).upper()
-    notes  = data.get("notes", "") or ""
+    amount = float(data.amount)
+    mode   = str(data.paymentMode).upper()
+    notes  = data.notes or ""
 
     # SW-04: Delegate core business logic
     try:
@@ -470,8 +487,9 @@ def map_invoice_to_pending(invoice: Invoice):
         paid_amt = invoice.total
         
     phone = None
-    if invoice.member and hasattr(invoice.member, 'Mobile'):
-        phone = str(invoice.member.Mobile)
+    if invoice.member and hasattr(invoice.member, 'Mobile') and invoice.member.Mobile:
+        raw_phone = str(invoice.member.Mobile)
+        phone = f"******{raw_phone[-4:]}" if len(raw_phone) >= 4 else raw_phone
 
     return {
         "_id": invoice.id,
@@ -496,7 +514,7 @@ async def get_pending_balances(
     db: AsyncSession = Depends(get_async_db)
 ):
     """Get all pending balances from invoices."""
-    stmt = select(Invoice).options(selectinload(Invoice.member)).where(Invoice.gymId == current_gym.id)
+    stmt = select(Invoice).options(joinedload(Invoice.member)).where(Invoice.gymId == current_gym.id)
     
     if status_filter:
         stmt = stmt.where(Invoice.status == status_filter.upper())
@@ -600,7 +618,7 @@ async def get_overdue_balances(
     """Get overdue pending balances from invoices."""
     today = datetime.now().date()
     
-    stmt = select(Invoice).options(selectinload(Invoice.member)).where(
+    stmt = select(Invoice).options(joinedload(Invoice.member)).where(
         Invoice.gymId == current_gym.id,
         Invoice.status.in_(['PENDING', 'PARTIAL']),
         Invoice.dueDate < today
@@ -617,7 +635,7 @@ async def get_pending_balance(
     db: AsyncSession = Depends(get_async_db)
 ):
     """Get single pending balance from invoice."""
-    stmt = select(Invoice).options(selectinload(Invoice.member)).where(
+    stmt = select(Invoice).options(joinedload(Invoice.member)).where(
         Invoice.id == pending_id,
         Invoice.gymId == current_gym.id
     )
@@ -632,7 +650,7 @@ async def get_pending_balance(
 @pending_router.post("/{pending_id}/pay")
 async def record_payment(
     pending_id: str,
-    data: dict,
+    data: PaymentRequest,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),
@@ -640,19 +658,9 @@ async def record_payment(
     """Record a payment against pending balance (invoice).
     Uses the same logic as pay_invoice internally.
     """
-    stmt = select(Invoice).where(
-        Invoice.id == pending_id,
-        Invoice.gymId == current_gym.id
-    )
-    res = await db.execute(stmt)
-    invoice = res.scalars().first()
-
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Pending balance not found")
-
     return await pay_invoice(
         invoice_id=pending_id,
-        data={"amount": data.get("amount", 0), "paymentMode": data.get("paymentMode", "CASH"), "notes": data.get("notes")},
+        data=data,
         current_gym=current_gym,
         db=db
     )
@@ -664,7 +672,7 @@ async def get_whatsapp_reminder_link(
     db: AsyncSession = Depends(get_async_db)
 ):
     """Generate WhatsApp reminder link."""
-    stmt = select(Invoice).options(selectinload(Invoice.member)).where(
+    stmt = select(Invoice).options(joinedload(Invoice.member)).where(
         Invoice.id == pending_id,
         Invoice.gymId == current_gym.id
     )

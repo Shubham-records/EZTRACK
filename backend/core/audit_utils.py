@@ -24,8 +24,9 @@ logger = logging.getLogger(__name__)
 
 # WA-02: Asynchronous Audit Queue
 # Buffers audit entries in memory and flushes them periodically, completely removing
-# the INSERT penalty from the main business transaction.
-audit_queue: asyncio.Queue = asyncio.Queue()
+# the INSERT penalty from the main business transaction. 
+# PB-05: Bounded to 10,000 to prevent OOM on massive bursts.
+audit_queue: asyncio.Queue = asyncio.Queue(maxsize=10000)
 
 # SEC-NEW-08: Context variable to store the originating IP address
 request_ip_var = contextvars.ContextVar("request_ip", default=None)
@@ -33,7 +34,10 @@ request_ip_var = contextvars.ContextVar("request_ip", default=None)
 # SEC-13: Fields that must never appear in audit log diffs
 SENSITIVE_FIELDS = frozenset({
     "Aadhaar", "AadhaarHash", "password", "Mobile", "Whatsapp",
-    "cardNumber", "cvv", "bankAccount",
+    "cardNumber", "cvv", "bankAccount", "Email", "Address",
+    "EmergencyContactName", "EmergencyContactNumber", "Dob",
+    "phone", "email", "address", "DateOfBirth", "bloodGroup", 
+    "medicalConditions", "Gender"
 })
 
 
@@ -84,6 +88,8 @@ def log_audit(
     # WA-02: Non-blocking queue insertion instead of db.add(entry)
     try:
         audit_queue.put_nowait(entry)
+    except asyncio.QueueFull:
+        logger.warning("PB-05: Audit queue full — dropping entry for %s:%s", entity_type, entity_id)
     except Exception as exc:
         logger.error(f"Failed to queue audit log: {exc}")
 
