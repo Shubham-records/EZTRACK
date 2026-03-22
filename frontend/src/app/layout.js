@@ -18,6 +18,8 @@ export const metadata = {
 
 import { ToastProvider } from "@/context/ToastContext";
 
+import FetchInterceptor from "@/components/FetchInterceptor";
+
 export default function RootLayout({ children }) {
   return (
     <html lang="en" suppressHydrationWarning>
@@ -31,6 +33,7 @@ export default function RootLayout({ children }) {
         suppressHydrationWarning
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
+        <FetchInterceptor />
         <ToastProvider>
           {children}
         </ToastProvider>

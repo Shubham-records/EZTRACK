@@ -34,13 +34,18 @@ const handleUnauthorized = () => {
  * @returns {Promise<{ok: boolean, data: any, status: number}>}
  */
 export const apiFetch = async (url, options = {}) => {
+    // If the URL is relative, prepend the backend API URL
+    // This connects the browser directly to Vercel instead of proxying through Cloudflare (which triggers bot challenges)
+    const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
+    const fullUrl = url.startsWith('/') ? `${baseUrl}${url}` : url;
+
     const headers = {
         ...getAuthHeaders(),
         ...options.headers,
     };
 
     try {
-        const response = await fetch(url, {
+        const response = await fetch(fullUrl, {
             ...options,
             headers,
         });
