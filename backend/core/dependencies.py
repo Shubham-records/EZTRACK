@@ -60,7 +60,7 @@ async def get_current_gym(
             raise credentials_exception
             
         # SW-04: Set session variable for PostgreSQL RLS isolation
-        await db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": gymId})
+        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gymId})
         
     except JWTError:
         raise credentials_exception
@@ -108,7 +108,7 @@ async def get_caller_role(
     # SW-04: Set session variable for PostgreSQL RLS isolation
     from sqlalchemy import text
     if gymId:
-        await db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": gymId})
+        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gymId})
 
     userId: str | None = payload.get("userId")  # staff tokens include this
     username: str = payload.get("username", "")

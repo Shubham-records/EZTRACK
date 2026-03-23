@@ -42,5 +42,5 @@ async def get_async_db():
     async with AsyncSessionLocal() as session:
         from sqlalchemy import text
         # SW-04: Default to no-access state for connection-pool safety
-        await session.execute(text("SET app.current_gym_id = ''"))
+        await session.execute(text("SELECT set_config('app.current_gym_id', '', false)"))
         yield session

@@ -137,7 +137,7 @@ async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends
 
     from sqlalchemy import text
     # SW-04: Set session variable now that we know the gym
-    await db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": gym.id})
+    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gym.id})
 
     access_token = create_access_token(data={"gymId": gym.id, "username": gym.username})
 
@@ -170,7 +170,7 @@ async def staff_login(body: StaffLoginRequest, request: Request, db: AsyncSessio
 
     if gym:
         from sqlalchemy import text
-        await db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": gym.id})
+        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gym.id})
 
     user = None
     if gym:
@@ -268,7 +268,7 @@ async def refresh_access_token(body: RefreshRequest, request: Request, db: Async
         raise HTTPException(status_code=401, detail="Gym not found.")
 
     from sqlalchemy import text
-    await db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": gym.id})
+    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gym.id})
 
     # Rotate: revoke old token, issue new pair in the SAME family
     rt.isRevoked = True
@@ -383,7 +383,7 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     await db.flush()
 
     from sqlalchemy import text
-    await db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": new_gym.id})
+    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": new_gym.id})
 
     default_branch = Branch(
         id=str(uuid.uuid4()),
