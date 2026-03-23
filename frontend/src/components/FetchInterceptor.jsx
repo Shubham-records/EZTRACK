@@ -16,7 +16,7 @@ export default function FetchInterceptor() {
     window.__eztrack_fetch_intercepted = true;
 
     const originalFetch = window.fetch;
-    const backendUrl = process.env.NEXT_PUBLIC_API_URL || 'https://eztrack-backend.vercel.app';
+    const backendUrl = process.env.NEXT_PUBLIC_API_URL;
 
     window.fetch = async function (resource, config) {
       if (typeof resource === 'string' && resource.startsWith('/api/')) {
