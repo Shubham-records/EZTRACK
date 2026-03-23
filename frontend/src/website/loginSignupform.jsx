@@ -23,37 +23,16 @@ export function Signupform() {
   const router = useRouter();
   const { showToast } = useToast();
 
-  async function handleRequestSignupOtp(event) {
+  async function handleSignup(event) {
     event.preventDefault();
     setIsLoading(true);
     try {
-      const response = await api.post("/api/auth/request_signup_otp", {
-        email: EMAILID,
+      const response = await api.post("/api/auth/signup", {
+        username,
+        password,
+        GYMNAME,
+        EMAILID,
       });
-      showToast(response.data.message, 'success');
-      setOtpToken(response.data.otp_token);
-      setShowOtpInput(true);
-    } catch (err) {
-      console.error(err);
-      if (err.response && err.response.data) {
-        showToast(err.response.data.detail || "Failed to send OTP. Check console.", 'error');
-      } else {
-        showToast("Failed to send OTP. Backend may be offline.", 'error');
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  }
-
-  async function handleVerifySignup(event) {
-    event.preventDefault();
-    setIsLoading(true);
-    try {
-      const response = await api.post(
-        "/api/auth/signup",
-        { username, password, GYMNAME, EMAILID, otp, otp_token: otpToken }
-      );
-
       showToast(response.data, 'success');
       router.push("/login");
     } catch (err) {
@@ -61,7 +40,7 @@ export function Signupform() {
       if (err.response && err.response.data) {
         showToast(err.response.data.detail || "Signup failed.", 'error');
       } else {
-        showToast("Signup failed.", 'error');
+        showToast("Signup failed. Backend may be offline.", 'error');
       }
     } finally {
       setIsLoading(false);
@@ -93,88 +72,64 @@ export function Signupform() {
             <h2 className="text-3xl font-bold text-zinc-900 dark:text-white mb-2">Create Account</h2>
             <p className="text-zinc-500 dark:text-zinc-400 mb-8">Join the EZTRACK community today</p>
 
-            {showOtpInput ? (
-              <form onSubmit={handleVerifySignup} className="flex flex-col gap-5">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">ENTER OTP (emailed to you)</label>
-                  <input
-                    type="text"
-                    required
-                    readOnly={isLoading}
-                    placeholder="123456"
-                    value={otp}
-                    onChange={(event) => setOtp(event.target.value)}
-                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
-                  />
-                </div>
-                <button 
-                  type="submit" 
-                  disabled={isLoading}
-                  className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4 disabled:opacity-50"
-                >
-                  {isLoading ? "Verifying..." : "Verify & Register"}
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleRequestSignupOtp} className="flex flex-col gap-5">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">GYM NAME</label>
-                  <input
-                    type="text"
-                    required
-                    readOnly={isLoading}
-                    placeholder="The Iron Temple"
-                    value={GYMNAME}
-                    onChange={(event) => setGYMNAME(event.target.value)}
-                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">EMAIL ADDRESS</label>
-                  <input
-                    type="email"
-                    required
-                    readOnly={isLoading}
-                    placeholder="contact@gym.com"
-                    value={EMAILID}
-                    onChange={(event) => setEMAILID(event.target.value)}
-                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">USERNAME</label>
-                  <input
-                    type="text"
-                    required
-                    readOnly={isLoading}
-                    placeholder="admin_iron"
-                    value={username}
-                    onChange={(event) => setUsername(event.target.value)}
-                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">PASSWORD</label>
-                  <input
-                    type="password"
-                    required
-                    readOnly={isLoading}
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
-                  />
-                </div>
+            <form onSubmit={handleSignup} className="flex flex-col gap-5">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">GYM NAME</label>
+                <input
+                  type="text"
+                  required
+                  readOnly={isLoading}
+                  placeholder="The Iron Temple"
+                  value={GYMNAME}
+                  onChange={(event) => setGYMNAME(event.target.value)}
+                  className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">EMAIL ADDRESS</label>
+                <input
+                  type="email"
+                  required
+                  readOnly={isLoading}
+                  placeholder="contact@gym.com"
+                  value={EMAILID}
+                  onChange={(event) => setEMAILID(event.target.value)}
+                  className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">USERNAME</label>
+                <input
+                  type="text"
+                  required
+                  readOnly={isLoading}
+                  placeholder="admin_iron"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">PASSWORD</label>
+                <input
+                  type="password"
+                  required
+                  readOnly={isLoading}
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                />
+              </div>
 
-                <button 
-                  type="submit" 
-                  disabled={isLoading}
-                  className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4 disabled:opacity-50"
-                >
-                  {isLoading ? "Processing..." : "Start Free Trial"}
-                </button>
-              </form>
-            )}
+              <button 
+                type="submit" 
+                disabled={isLoading}
+                className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4 disabled:opacity-50"
+              >
+                {isLoading ? "Creating Account..." : "Start Free Trial"}
+              </button>
+            </form>
 
             <p className="text-center mt-8 text-zinc-500 text-sm">
               Already registered? {' '}
