@@ -25,7 +25,9 @@ async_engine = create_async_engine(
         "server_settings": {
             "statement_timeout": "30000"  # 30s DB side
         },
-        "command_timeout": 30             # 30s Driver side
+        "command_timeout": 30,             # 30s Driver side
+        "statement_cache_size": 0,         # REQUIRED FOR PGBOUNCER (Supabase pooler)
+        "prepared_statement_cache_size": 0
     }
 )
 AsyncSessionLocal = sessionmaker(

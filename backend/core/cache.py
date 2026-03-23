@@ -284,7 +284,7 @@ async def gym_settings_cache_listener():
         conn = None
         try:
             logger.info("Connecting to Postgres for GymSettings cache listener...")
-            conn = await asyncpg.connect(dsn)
+            conn = await asyncpg.connect(dsn, statement_cache_size=0)
             
             def notify_callback(connection, pid, channel, payload):
                 # payload is the gym_id string
