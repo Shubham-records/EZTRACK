@@ -683,6 +683,7 @@ async def get_dashboard_stock_alerts(
 @router.post("/reconcile-payments", status_code=status.HTTP_200_OK)
 @rate_limit("10/minute")
 async def reconcile_payments(
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
 ):

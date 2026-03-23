@@ -130,6 +130,7 @@ async def get_invoices(
 @rate_limit("30/minute")
 async def create_invoice(
     data: InvoiceCreate,
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-02: MANAGER+ can create invoices
@@ -346,6 +347,7 @@ async def get_invoice(invoice_id: str, current_gym: Gym = Depends(get_current_gy
 @rate_limit("10/minute")
 async def update_invoice(
     data: InvoiceUpdateRequest,   # SEC-04: typed schema, not raw dict
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),

@@ -41,8 +41,10 @@ SENSITIVE_FIELDS = frozenset({
 })
 
 
+from core.config import settings
+
 def log_audit(
-    db, # Can be Sync or Async Session, ignored now since we use the background queue
+    db, 
     gym_id: str,
     entity_type: str,
     entity_id: str,
@@ -52,19 +54,9 @@ def log_audit(
     ip_address: Optional[str] = None,
 ):
     """
-    Push one row to the async AuditLog queue.
-
-    Args:
-        db:          Active SQLAlchemy session (must be committed by caller).
-        gym_id:      The gym this entity belongs to.
-        entity_type: One of: Member, ProteinStock, Invoice, Expense, GymSettings
-        entity_id:   PK of the entity being changed.
-        action:      CREATE | UPDATE | DELETE
-        changes:     Diff dict: { "fieldName": { "from": old, "to": new } }
-        user_name:   Username of the staff performing the action.
-        ip_address:  SEC-NEW-08: Originating IP for compliance audit trail.
-                     Pass request.client.host from the FastAPI Request object.
-                     None if called from a background context.
+    Push one row to the AuditLog. 
+    On Vercel: db.add(entry) immediately.
+    On VPS: Push to async queue.
     """
     from models.all_models import AuditLog
 
@@ -85,13 +77,23 @@ def log_audit(
         ipAddress=ip_address,   # SEC-NEW-08: populated when request context is available
     )
     
-    # WA-02: Non-blocking queue insertion instead of db.add(entry)
-    try:
-        audit_queue.put_nowait(entry)
-    except asyncio.QueueFull:
-        logger.warning("PB-05: Audit queue full — dropping entry for %s:%s", entity_type, entity_id)
-    except Exception as exc:
-        logger.error(f"Failed to queue audit log: {exc}")
+    # Check if running on Vercel
+    if settings.is_vercel:
+        # PB-VERCEL: Bypass queue — no background worker in serverless
+        try:
+            db.add(entry)
+            # We don't commit here — caller commits. 
+            # This is safe as long as the caller is using the same session.
+        except Exception as exc:
+            logger.error(f"Failed to add audit log on Vercel: {exc}")
+    else:
+        # WA-02: Non-blocking queue insertion for dedicated workers (VPS)
+        try:
+            audit_queue.put_nowait(entry)
+        except asyncio.QueueFull:
+            logger.warning("PB-05: Audit queue full — dropping entry for %s:%s", entity_type, entity_id)
+        except Exception as exc:
+            logger.error(f"Failed to queue audit log: {exc}")
 
 
 async def audit_worker():

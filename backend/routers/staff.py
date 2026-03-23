@@ -15,7 +15,7 @@ P14: create_staff() now enforces GymSubscription.maxStaff.
 P12: update_staff() syncs UserBranchAccess junction table in addition to branchIds JSON.
 """
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -121,6 +121,7 @@ async def create_staff(
 async def update_staff(
     user_id: str,
     data: UserUpdate,   # SEC-NEW-05: typed schema replaces raw dict
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     caller: tuple = Depends(get_caller_role),

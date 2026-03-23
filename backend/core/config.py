@@ -27,6 +27,10 @@ class Settings(BaseSettings):
             raise ValueError("ENCRYPTION_KEY must be a valid hex string.")
         return v
 
+    @property
+    def is_vercel(self) -> bool:
+        return os.getenv("VERCEL") == "1" or os.getenv("VERCEL_ENV") is not None
+
     model_config = SettingsConfigDict(
         env_file=(".env", "fastapi_app/.env"),
         env_file_encoding="utf-8",

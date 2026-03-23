@@ -19,11 +19,13 @@ export function Signupform() {
   const [otp, setOtp] = useState("");
   const [otpToken, setOtpToken] = useState("");
   const [showOtpInput, setShowOtpInput] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
   const { showToast } = useToast();
 
   async function handleRequestSignupOtp(event) {
     event.preventDefault();
+    setIsLoading(true);
     try {
       const response = await api.post("/api/auth/request_signup_otp", {
         email: EMAILID,
@@ -34,15 +36,18 @@ export function Signupform() {
     } catch (err) {
       console.error(err);
       if (err.response && err.response.data) {
-        showToast(err.response.data.detail || "Failed to send OTP.", 'error');
+        showToast(err.response.data.detail || "Failed to send OTP. Check console.", 'error');
       } else {
-        showToast("Failed to send OTP.", 'error');
+        showToast("Failed to send OTP. Backend may be offline.", 'error');
       }
+    } finally {
+      setIsLoading(false);
     }
   }
 
   async function handleVerifySignup(event) {
     event.preventDefault();
+    setIsLoading(true);
     try {
       const response = await api.post(
         "/api/auth/signup",
@@ -58,6 +63,8 @@ export function Signupform() {
       } else {
         showToast("Signup failed.", 'error');
       }
+    } finally {
+      setIsLoading(false);
     }
   }
 
@@ -93,14 +100,19 @@ export function Signupform() {
                   <input
                     type="text"
                     required
+                    readOnly={isLoading}
                     placeholder="123456"
                     value={otp}
                     onChange={(event) => setOtp(event.target.value)}
                     className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
                   />
                 </div>
-                <button type="submit" className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4">
-                  Verify & Register
+                <button 
+                  type="submit" 
+                  disabled={isLoading}
+                  className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4 disabled:opacity-50"
+                >
+                  {isLoading ? "Verifying..." : "Verify & Register"}
                 </button>
               </form>
             ) : (
@@ -110,6 +122,7 @@ export function Signupform() {
                   <input
                     type="text"
                     required
+                    readOnly={isLoading}
                     placeholder="The Iron Temple"
                     value={GYMNAME}
                     onChange={(event) => setGYMNAME(event.target.value)}
@@ -121,6 +134,7 @@ export function Signupform() {
                   <input
                     type="email"
                     required
+                    readOnly={isLoading}
                     placeholder="contact@gym.com"
                     value={EMAILID}
                     onChange={(event) => setEMAILID(event.target.value)}
@@ -132,6 +146,7 @@ export function Signupform() {
                   <input
                     type="text"
                     required
+                    readOnly={isLoading}
                     placeholder="admin_iron"
                     value={username}
                     onChange={(event) => setUsername(event.target.value)}
@@ -143,6 +158,7 @@ export function Signupform() {
                   <input
                     type="password"
                     required
+                    readOnly={isLoading}
                     placeholder="••••••••"
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
@@ -150,8 +166,12 @@ export function Signupform() {
                   />
                 </div>
 
-                <button type="submit" className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4">
-                  Start Free Trial
+                <button 
+                  type="submit" 
+                  disabled={isLoading}
+                  className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4 disabled:opacity-50"
+                >
+                  {isLoading ? "Processing..." : "Start Free Trial"}
                 </button>
               </form>
             )}
@@ -172,11 +192,13 @@ export function Signupform() {
 export function Loginform() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
   const { showToast } = useToast();
 
   async function handlelogin(event) {
     event.preventDefault();
+    setIsLoading(true);
     try {
       const response = await api.post(
         "/api/auth/login",
@@ -196,9 +218,9 @@ export function Loginform() {
       console.error("Login error:", err);
       if (err.response && err.response.data) {
         showToast(err.response.data.detail || "Login failed.", 'error');
-      } else {
-        showToast("Login failed.", 'error');
       }
+    } finally {
+      setIsLoading(false);
     }
   }
 
@@ -232,6 +254,7 @@ export function Loginform() {
                 <input
                   type="text"
                   required
+                  readOnly={isLoading}
                   placeholder="admin"
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
@@ -246,6 +269,7 @@ export function Loginform() {
                 <input
                   type="password"
                   required
+                  readOnly={isLoading}
                   placeholder="••••••••"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
@@ -253,8 +277,12 @@ export function Loginform() {
                 />
               </div>
 
-              <button type="submit" className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4">
-                Sign In
+              <button 
+                type="submit" 
+                disabled={isLoading}
+                className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4 disabled:opacity-50"
+              >
+                {isLoading ? "Signing In..." : "Sign In"}
               </button>
             </form>
 
@@ -280,11 +308,13 @@ export function ForgotPassword() {
   const [showPasswordInputs, setShowPasswordInputs] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
   const { showToast } = useToast();
 
   const handleRequestOtp = async (event) => {
     event.preventDefault();
+    setIsLoading(true);
     try {
       const response = await api.post("/api/auth/request_otp", { email });
       showToast(response.data.message, 'success');
@@ -297,11 +327,14 @@ export function ForgotPassword() {
       } else {
         showToast("Error requesting OTP.", 'error');
       }
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const handleVerifyOtp = async (event) => {
     event.preventDefault();
+    setIsLoading(true);
     try {
       const response = await api.post("/api/auth/verify_otp", { email, otp, otp_token: otpToken });
       showToast(response.data.message, 'success');
@@ -315,6 +348,8 @@ export function ForgotPassword() {
       } else {
         showToast("Error verifying OTP.", 'error');
       }
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -324,6 +359,7 @@ export function ForgotPassword() {
       showToast("Passwords do not match. Please try again.", 'error');
       return;
     }
+    setIsLoading(true);
     try {
       const response = await api.post("/api/auth/reset_password", {
         email,
@@ -339,6 +375,8 @@ export function ForgotPassword() {
       } else {
         showToast("Error resetting password.", 'error');
       }
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -365,10 +403,17 @@ export function ForgotPassword() {
                     type="text"
                     value={otp}
                     onChange={(e) => setOtp(e.target.value)}
+                    readOnly={isLoading}
                     className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary transition-all"
                   />
                 </div>
-                <button className="w-full py-3.5 rounded-lg border-none bg-primary text-white font-bold cursor-pointer hover:bg-teal-700 transition-all" type="submit">Check OTP</button>
+                <button 
+                  className="w-full py-3.5 rounded-lg border-none bg-primary text-white font-bold cursor-pointer hover:bg-teal-700 transition-all disabled:opacity-50" 
+                  type="submit"
+                  disabled={isLoading}
+                >
+                  {isLoading ? "Checking..." : "Check OTP"}
+                </button>
               </form>
             ) : showPasswordInputs ? (
               <form autoComplete="off" className="flex flex-col gap-5" onSubmit={handleResetPassword}>
@@ -378,6 +423,7 @@ export function ForgotPassword() {
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    readOnly={isLoading}
                     className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary transition-all"
                   />
                 </div>
@@ -387,10 +433,17 @@ export function ForgotPassword() {
                     type="password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
+                    readOnly={isLoading}
                     className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary transition-all"
                   />
                 </div>
-                <button className="w-full py-3.5 rounded-lg border-none bg-primary text-white font-bold cursor-pointer hover:bg-teal-700 transition-all" type="submit">Reset Password</button>
+                <button 
+                  className="w-full py-3.5 rounded-lg border-none bg-primary text-white font-bold cursor-pointer hover:bg-teal-700 transition-all disabled:opacity-50" 
+                  type="submit"
+                  disabled={isLoading}
+                >
+                  {isLoading ? "Resetting..." : "Reset Password"}
+                </button>
               </form>
             ) : (
               <form autoComplete="off" className="flex flex-col gap-5" onSubmit={handleRequestOtp}>
@@ -401,10 +454,17 @@ export function ForgotPassword() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
+                    readOnly={isLoading}
                     className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary transition-all"
                   />
                 </div>
-                <button className="w-full py-3.5 rounded-lg border-none bg-primary text-white font-bold cursor-pointer hover:bg-teal-700 transition-all" type="submit">Send OTP</button>
+                <button 
+                  className="w-full py-3.5 rounded-lg border-none bg-primary text-white font-bold cursor-pointer hover:bg-teal-700 transition-all disabled:opacity-50" 
+                  type="submit"
+                  disabled={isLoading}
+                >
+                  {isLoading ? "Sending..." : "Send OTP"}
+                </button>
               </form>
             )}
             <div className="mt-8 text-center text-sm">

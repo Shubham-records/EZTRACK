@@ -83,6 +83,7 @@ async def get_expenses(
 @rate_limit("30/minute")
 async def create_expense(
     data: ExpenseCreate,
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-03: MANAGER+ only
@@ -249,6 +250,7 @@ async def delete_expense(
 @rate_limit("10/minute")
 async def upload_receipt(
     expense_id: str,
+    request: Request,
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),

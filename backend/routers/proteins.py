@@ -1,5 +1,5 @@
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request
 from fastapi.responses import Response, RedirectResponse
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -298,6 +298,7 @@ async def get_protein(
 @rate_limit("30/minute")
 async def create_protein(
     data: ProteinCreate,
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager)  # SEC-VULN-12: only owner/manager can create protein stock
@@ -334,6 +335,7 @@ async def create_protein(
 @rate_limit("10/minute")
 async def bulk_create_proteins(
     data: BulkProteinCreate,
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db)
 ):
@@ -607,6 +609,7 @@ async def delete_protein(
 @rate_limit("10/minute")
 async def upload_protein_image(
     protein_id: str,
+    request: Request,
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db)
@@ -792,6 +795,7 @@ async def get_protein_lots(
 @rate_limit("30/minute")
 async def create_protein_lot(
     protein_id: str,
+    request: Request,
     data: ProteinLotCreate,   # SW-07: typed schema replaces raw dict
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),

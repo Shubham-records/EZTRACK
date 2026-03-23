@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from typing import List
@@ -39,6 +39,7 @@ async def get_settings(current_gym: Gym = Depends(get_current_gym), db: AsyncSes
 @rate_limit("10/minute")
 async def update_settings(
     data: GymSettingsUpdate,
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager)

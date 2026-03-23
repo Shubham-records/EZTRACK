@@ -165,8 +165,10 @@ async def get_members(
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
 
-    # Base query for data
-    Member.isDeleted == False
+    # Base query for data (PB-04: optimized keyset order)
+    stmt = select(Member).where(
+        Member.gymId == current_gym.id,
+        Member.isDeleted == False
     )
     
     # WA-02 Phase 1: Lateral Join to fetch latest invoice info per member efficiently
@@ -753,6 +755,7 @@ async def renew_member(
 @rate_limit("30/minute")
 async def create_member(
     data: MemberCreate,
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-01: MANAGER+ can create members
@@ -894,6 +897,7 @@ async def update_member_body(
 @rate_limit("10/minute")
 async def upload_member_image(
     member_id: str,
+    request: Request,
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),

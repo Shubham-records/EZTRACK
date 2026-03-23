@@ -56,9 +56,15 @@ async def lifespan(app: FastAPI):
     
     from core.audit_utils import audit_worker, ensure_audit_partitions
     from core.cache import gym_settings_cache_listener
+    from core.config import settings as app_settings
     
-    audit_task = asyncio.create_task(audit_worker())
-    cache_listener_task = asyncio.create_task(gym_settings_cache_listener())
+    if not app_settings.is_vercel:
+        audit_task = asyncio.create_task(audit_worker())
+        cache_listener_task = asyncio.create_task(gym_settings_cache_listener())
+    else:
+        logger.info("Vercel environment detected: skipping baseline background workers.")
+        audit_task = None
+        cache_listener_task = None
     
     # SW-02: Ensure AuditLog partitions exist for current/next month
     await ensure_audit_partitions()
@@ -71,12 +77,15 @@ async def lifespan(app: FastAPI):
         logger.info("Production mode: skipping Base.metadata.create_all. Using Alembic.")
 
     # Install performance indexes (safe on every startup — IF NOT EXISTS)
-    try:
-        from db_setup import install_indexes
-        install_indexes()
-    except Exception as exc:
-        # Non-fatal: indexes are for performance only. Log and continue.
-        logger.warning("Could not install performance indexes: %s", exc)
+    # Skip on Vercel: opening a second DB connection during cold start triggers
+    # OSError [Errno 99] due to serverless port restrictions. Indexes are
+    # already present from the initial migration; no need to re-check every call.
+    if not app_settings.is_vercel:
+        try:
+            from db_setup import install_indexes
+            await install_indexes()
+        except Exception as exc:
+            logger.warning("Could not install performance indexes: %s", exc)
 
     # SEC-08: Ensure seed data is NEVER enabled in production
     allow_seed = os.getenv("ALLOW_SEED_DATA", "false").lower() == "true"
@@ -89,8 +98,10 @@ async def lifespan(app: FastAPI):
 
     yield
     # Cleanup background tasks
-    audit_task.cancel()
-    cache_listener_task.cancel()
+    if audit_task:
+        audit_task.cancel()
+    if cache_listener_task:
+        cache_listener_task.cancel()
 
 
 # ─── App ─────────────────────────────────────────────────────────────────────

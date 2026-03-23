@@ -9,16 +9,23 @@ ASYNC_DATABASE_URL = SQLALCHEMY_DATABASE_URL.replace("postgresql://", "postgresq
 
 # Only async engine ensures we don't hold synchronous connection pools hostage.
 
-# Async engine (new)
+# ARCH-01 / VERCEL: Optimization for serverless.
+# Lower pool size prevents "Cannot assign requested address" (Errno 99) 
+# and avoids hitting Supabase/DB connection limits in distributed environments.
+pool_size = 5 if settings.is_vercel else 50
+max_overflow = 10 if settings.is_vercel else 100
+
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
-    pool_size=50,           # ARCH-01: matches sync pool sizing
-    max_overflow=100,
+    pool_size=pool_size,
+    max_overflow=max_overflow,
     pool_recycle=300,       # PB-02: 300 instead of 3600
     pool_pre_ping=True,
     connect_args={
-        "server_settings": {"statement_timeout": "30000"},  # 30s DB side
-        "command_timeout": 30                               # 30s Driver side
+        "server_settings": {
+            "statement_timeout": "30000"  # 30s DB side
+        },
+        "command_timeout": 30             # 30s Driver side
     }
 )
 AsyncSessionLocal = sessionmaker(

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from typing import Optional
@@ -180,6 +180,7 @@ async def get_smart_suggestions(
 @router.post("/bulk-whatsapp-reminder")
 @rate_limit("10/minute")
 async def generate_bulk_whatsapp_links(
+    request: Request,
     reminder_type: str = "expiring",   # 'expiring' | 'overdue'
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
