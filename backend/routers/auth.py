@@ -348,10 +348,9 @@ async def request_signup_otp(body: RequestOTPRequest, request: Request, db: Asyn
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
 @router.post("/signup/", status_code=status.HTTP_201_CREATED, include_in_schema=False)
-@router.post("/signup-direct", status_code=status.HTTP_201_CREATED, include_in_schema=False)
 @_rate_limit("5/minute")
-async def signup(body: SignupRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
-    """ARCH-10: Rate limited to 5 req/min/IP. [DISABLED FOR NOW] Upgraded to require OTP via email."""
+async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+    """ARCH-10: Rate limited to 5 req/min/IP. Upgraded to require OTP via email."""
     # from core.security import decode_access_token, verify_password
     # from jose import jwt
     # try:
