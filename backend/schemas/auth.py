@@ -35,3 +35,23 @@ class StaffLoginRequest(BaseModel):
     username: str
     password: str
 
+class RequestOTPRequest(BaseModel):
+    email: str
+
+class VerifySignupRequest(BaseModel):
+    username: str
+    password: str
+    GYMNAME: str
+    EMAILID: str
+    otp: str
+    otp_token: str
+
+class VerifyOTPRequest(BaseModel):
+    email: str
+    otp: str
+    otp_token: str
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    password: str
+    reset_token: str

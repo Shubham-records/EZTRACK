@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     # Short-lived tokens limit exposure of stolen tokens.
     # TODO Sprint 2: implement refresh tokens (SEC-03) so frontend can silently renew.
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    SMTP_USERNAME: str | None = None
+    SMTP_PASSWORD: str | None = None
 
     @field_validator("ENCRYPTION_KEY")
     @classmethod

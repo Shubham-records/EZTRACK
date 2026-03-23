@@ -7,20 +7,46 @@ import img from "@/assets/img.png";
 import axios from "axios";
 import { useToast } from "@/context/ToastContext";
 
+const api = axios.create({
+  baseURL: process.env.NEXT_PUBLIC_API_URL,
+});
+
 export function Signupform() {
   const [GYMNAME, setGYMNAME] = useState("");
   const [EMAILID, setEMAILID] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [otp, setOtp] = useState("");
+  const [otpToken, setOtpToken] = useState("");
+  const [showOtpInput, setShowOtpInput] = useState(false);
   const router = useRouter();
   const { showToast } = useToast();
 
-  async function handleSignup(event) {
+  async function handleRequestSignupOtp(event) {
     event.preventDefault();
     try {
-      const response = await axios.post(
+      const response = await api.post("/api/auth/request_signup_otp", {
+        email: EMAILID,
+      });
+      showToast(response.data.message, 'success');
+      setOtpToken(response.data.otp_token);
+      setShowOtpInput(true);
+    } catch (err) {
+      console.error(err);
+      if (err.response && err.response.data) {
+        showToast(err.response.data.detail || "Failed to send OTP.", 'error');
+      } else {
+        showToast("Failed to send OTP.", 'error');
+      }
+    }
+  }
+
+  async function handleVerifySignup(event) {
+    event.preventDefault();
+    try {
+      const response = await api.post(
         "/api/auth/signup",
-        { username, password, GYMNAME, EMAILID }
+        { username, password, GYMNAME, EMAILID, otp, otp_token: otpToken }
       );
 
       showToast(response.data, 'success');
@@ -60,56 +86,75 @@ export function Signupform() {
             <h2 className="text-3xl font-bold text-zinc-900 dark:text-white mb-2">Create Account</h2>
             <p className="text-zinc-500 dark:text-zinc-400 mb-8">Join the EZTRACK community today</p>
 
-            <form onSubmit={handleSignup} className="flex flex-col gap-5">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">GYM NAME</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="The Iron Temple"
-                  value={GYMNAME}
-                  onChange={(event) => setGYMNAME(event.target.value)}
-                  className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">EMAIL ADDRESS</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="contact@gym.com"
-                  value={EMAILID}
-                  onChange={(event) => setEMAILID(event.target.value)}
-                  className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">USERNAME</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="admin_iron"
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">PASSWORD</label>
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
-                />
-              </div>
+            {showOtpInput ? (
+              <form onSubmit={handleVerifySignup} className="flex flex-col gap-5">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">ENTER OTP (emailed to you)</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="123456"
+                    value={otp}
+                    onChange={(event) => setOtp(event.target.value)}
+                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                  />
+                </div>
+                <button type="submit" className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4">
+                  Verify & Register
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleRequestSignupOtp} className="flex flex-col gap-5">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">GYM NAME</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="The Iron Temple"
+                    value={GYMNAME}
+                    onChange={(event) => setGYMNAME(event.target.value)}
+                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">EMAIL ADDRESS</label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="contact@gym.com"
+                    value={EMAILID}
+                    onChange={(event) => setEMAILID(event.target.value)}
+                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">USERNAME</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="admin_iron"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">PASSWORD</label>
+                  <input
+                    type="password"
+                    required
+                    placeholder="••••••••"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                  />
+                </div>
 
-              <button type="submit" className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4">
-                Start Free Trial
-              </button>
-            </form>
+                <button type="submit" className="w-full py-3.5 rounded-lg border-none bg-gradient-to-r from-primary to-teal-700 text-white font-bold text-base cursor-pointer shadow-lg shadow-primary/30 hover:shadow-primary/50 transform hover:-translate-y-0.5 transition-all mt-4">
+                  Start Free Trial
+                </button>
+              </form>
+            )}
 
             <p className="text-center mt-8 text-zinc-500 text-sm">
               Already registered? {' '}
@@ -133,7 +178,7 @@ export function Loginform() {
   async function handlelogin(event) {
     event.preventDefault();
     try {
-      const response = await axios.post(
+      const response = await api.post(
         "/api/auth/login",
         { username, password }
       );
@@ -229,6 +274,8 @@ export function Loginform() {
 export function ForgotPassword() {
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
+  const [otpToken, setOtpToken] = useState("");
+  const [resetToken, setResetToken] = useState("");
   const [showOtpInput, setShowOtpInput] = useState(false);
   const [showPasswordInputs, setShowPasswordInputs] = useState(false);
   const [password, setPassword] = useState("");
@@ -238,18 +285,15 @@ export function ForgotPassword() {
 
   const handleRequestOtp = async (event) => {
     event.preventDefault();
-
     try {
-      const response = await axios.post("http://127.0.0.1:5000/request_otp", {
-        email,
-      });
-
+      const response = await api.post("/api/auth/request_otp", { email });
       showToast(response.data.message, 'success');
+      setOtpToken(response.data.otp_token);
       setShowOtpInput(true);
     } catch (err) {
       console.error(err);
       if (err.response && err.response.data) {
-        showToast(err.response.data.message, 'error');
+        showToast(err.response.data.detail || "Error requesting OTP.", 'error');
       } else {
         showToast("Error requesting OTP.", 'error');
       }
@@ -258,23 +302,16 @@ export function ForgotPassword() {
 
   const handleVerifyOtp = async (event) => {
     event.preventDefault();
-
     try {
-      const response = await axios.post(
-        "http://127.0.0.1:5000/verify_otp",
-        {
-          email,
-          otp,
-        }
-      );
-
+      const response = await api.post("/api/auth/verify_otp", { email, otp, otp_token: otpToken });
       showToast(response.data.message, 'success');
+      setResetToken(response.data.reset_token);
       setShowPasswordInputs(true);
       setShowOtpInput(false);
     } catch (err) {
       console.error(err);
       if (err.response && err.response.data) {
-        showToast(err.response.data.message, 'error');
+        showToast(err.response.data.detail || "Error verifying OTP.", 'error');
       } else {
         showToast("Error verifying OTP.", 'error');
       }
@@ -283,28 +320,22 @@ export function ForgotPassword() {
 
   const handleResetPassword = async (event) => {
     event.preventDefault();
-
     if (password !== confirmPassword) {
       showToast("Passwords do not match. Please try again.", 'error');
       return;
     }
-
     try {
-      const response = await axios.post(
-        "http://127.0.0.1:5000/reset_password",
-        {
-          email,
-          password,
-        }
-      );
-
+      const response = await api.post("/api/auth/reset_password", {
+        email,
+        password,
+        reset_token: resetToken
+      });
       showToast(response.data.message, 'success');
-
       router.push("/login");
     } catch (err) {
       console.error(err);
       if (err.response && err.response.data) {
-        showToast(err.response.data.message, 'error');
+        showToast(err.response.data.detail || "Error resetting password.", 'error');
       } else {
         showToast("Error resetting password.", 'error');
       }
@@ -362,7 +393,7 @@ export function ForgotPassword() {
                 <button className="w-full py-3.5 rounded-lg border-none bg-primary text-white font-bold cursor-pointer hover:bg-teal-700 transition-all" type="submit">Reset Password</button>
               </form>
             ) : (
-              <form autoComplete="off" autoComplete="off" className="flex flex-col gap-5" onSubmit={handleRequestOtp}>
+              <form autoComplete="off" className="flex flex-col gap-5" onSubmit={handleRequestOtp}>
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Enter Email</label>
                   <input

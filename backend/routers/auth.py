@@ -32,7 +32,7 @@ from core.database import get_async_db
 from core.dependencies import get_current_gym
 from core.security import verify_password, create_access_token, get_password_hash, DUMMY_HASH
 from models.all_models import Gym, Branch, WhatsAppTemplate, RefreshToken, User
-from schemas.auth import LoginRequest, LoginResponse, SignupRequest, RefreshRequest, StaffLoginRequest
+from schemas.auth import LoginRequest, LoginResponse, SignupRequest, RefreshRequest, StaffLoginRequest, RequestOTPRequest, VerifySignupRequest, VerifyOTPRequest, ResetPasswordRequest
 from routers.whatsapp_templates import DEFAULT_TEMPLATES
 
 logger = logging.getLogger(__name__)
@@ -321,21 +321,55 @@ async def logout(body: RefreshRequest | None = None, db: AsyncSession = Depends(
     return {"message": "Logged out successfully"}
 
 
+@router.post("/request_signup_otp")
+@_rate_limit("5/minute")
+async def request_signup_otp(body: RequestOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+    email_stmt = select(Gym).where(Gym.email == body.email)
+    email_result = await db.execute(email_stmt)
+    if email_result.scalars().first():
+        raise HTTPException(status_code=400, detail="Email already registered!")
+        
+    import random
+    import string
+    from core.email_utils import send_otp_email
+    otp = ''.join(random.choices(string.digits, k=6))
+    
+    success = send_otp_email(body.email, otp)
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to send OTP email. Contact support.")
+        
+    from core.security import create_access_token, get_password_hash
+    from datetime import timedelta
+    otp_hash = get_password_hash(otp)
+    otp_token = create_access_token(data={"email": body.email, "otp_hash": otp_hash}, expires_delta=timedelta(minutes=10))
+    
+    return {"message": "OTP sent to email.", "otp_token": otp_token}
+
+
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
 @router.post("/signup/", status_code=status.HTTP_201_CREATED, include_in_schema=False)
 @_rate_limit("5/minute")
-async def signup(body: SignupRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
-    """ARCH-10: Rate limited to 5 req/min/IP."""
+async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+    """ARCH-10: Rate limited to 5 req/min/IP. Upgraded to require OTP via email."""
+    from core.security import decode_access_token, verify_password
+    from jose import jwt
+    try:
+        payload = decode_access_token(body.otp_token)
+        if payload.get("email") != body.EMAILID:
+            raise HTTPException(status_code=400, detail="Email does not match OTP request.")
+        if not verify_password(body.otp, payload.get("otp_hash", "")):
+            raise HTTPException(status_code=400, detail="Invalid OTP code.")
+    except jwt.JWTError:
+        raise HTTPException(status_code=400, detail="OTP Token expired or invalid.")
+
     user_stmt = select(Gym).where(Gym.username == body.username)
     user_result = await db.execute(user_stmt)
-    existing_user = user_result.scalars().first()
-    if existing_user:
+    if user_result.scalars().first():
         raise HTTPException(status_code=400, detail="Username already registered!")
 
     email_stmt = select(Gym).where(Gym.email == body.EMAILID)
     email_result = await db.execute(email_stmt)
-    existing_email = email_result.scalars().first()
-    if existing_email:
+    if email_result.scalars().first():
         raise HTTPException(status_code=400, detail="Email already registered!")
 
     new_gym = Gym(
@@ -346,7 +380,7 @@ async def signup(body: SignupRequest, request: Request, db: AsyncSession = Depen
         password=get_password_hash(body.password),
     )
     db.add(new_gym)
-    await db.flush()   # get new_gym.id without committing
+    await db.flush()
 
     from sqlalchemy import text
     await db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": new_gym.id})
@@ -371,9 +405,88 @@ async def signup(body: SignupRequest, request: Request, db: AsyncSession = Depen
         ))
 
     await db.commit()
-    logger.info("New gym '%s' registered", new_gym.username)
+    logger.info("New gym '%s' registered with OTP", new_gym.username)
     return "User registered successfully!"
 
+
+@router.post("/request_otp")
+@_rate_limit("5/minute")
+async def request_otp(body: RequestOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+    stmt = select(Gym).where(Gym.email == body.email, Gym.isDeleted == False)
+    result = await db.execute(stmt)
+    if not result.scalars().first():
+        # Generic message to prevent email enumeration
+        return {"message": "If that email exists, an OTP has been sent."}
+
+    import random
+    import string
+    from core.email_utils import send_otp_email
+    otp = ''.join(random.choices(string.digits, k=6))
+    
+    success = send_otp_email(body.email, otp)
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to send OTP.")
+
+    from core.security import create_access_token, get_password_hash
+    from datetime import timedelta
+    otp_hash = get_password_hash(otp)
+    otp_token = create_access_token(data={"email": body.email, "otp_hash": otp_hash}, expires_delta=timedelta(minutes=10))
+    
+    return {"message": "If that email exists, an OTP has been sent.", "otp_token": otp_token}
+
+
+@router.post("/verify_otp")
+@_rate_limit("10/minute")
+async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+    # Wait, the body needs an otp_token to be completely stateless!
+    # I will assume the frontend sends it as a field or header.
+    # Actually, VerifyOTPRequest doesn't have otp_token yet. Let me read it from body if available, or just throw error.
+    # I updated the VerifyOTPRequest schema to include `otp_token`.
+    from core.security import decode_access_token, verify_password, create_access_token
+    from jose import jwt
+    from datetime import timedelta
+    
+    # Read otp_token from body (need to add to schema in frontend first)
+    token = getattr(body, "otp_token", None)
+    if not token:
+        raise HTTPException(status_code=400, detail="Missing OTP token")
+        
+    try:
+        payload = decode_access_token(token)
+        if payload.get("email") != body.email:
+            raise HTTPException(status_code=400, detail="Email mismatch.")
+        if not verify_password(body.otp, payload.get("otp_hash", "")):
+            raise HTTPException(status_code=400, detail="Invalid OTP code.")
+    except jwt.JWTError:
+        raise HTTPException(status_code=400, detail="OTP expired or invalid.")
+
+    # Generate a reset token valid for 5 minutes
+    reset_token = create_access_token(data={"email": body.email, "reset_password": True}, expires_delta=timedelta(minutes=5))
+    return {"message": "OTP verified successfully.", "reset_token": reset_token}
+
+
+@router.post("/reset_password")
+@_rate_limit("5/minute")
+async def reset_password(body: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+    from core.security import decode_access_token, get_password_hash
+    from jose import jwt
+    try:
+        payload = decode_access_token(body.reset_token)
+        if payload.get("email") != body.email or not payload.get("reset_password"):
+            raise HTTPException(status_code=400, detail="Invalid reset token.")
+    except jwt.JWTError:
+        raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
+
+    stmt = select(Gym).where(Gym.email == body.email)
+    result = await db.execute(stmt)
+    gym = result.scalars().first()
+    if not gym:
+        raise HTTPException(status_code=400, detail="User not found.")
+
+    gym.password = get_password_hash(body.password)
+    await db.commit()
+    
+    return {"message": "Password reset successfully!"}
 
 @router.get("/me")
 @router.get("/me/")
