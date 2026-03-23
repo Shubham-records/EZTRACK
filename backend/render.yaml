@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: eztrack-backend
+    runtime: docker
+    region: singapore   # Closest to India — lowest latency
+    plan: free
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: JWT_SECRET_KEY_PREVIOUS
+        sync: false
+      - key: PREVIOUS_KEY_EXPIRES_AT
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: STORAGE_BACKEND
+        sync: false
+      - key: STORAGE_ENDPOINT_URL
+        sync: false
+      - key: STORAGE_ACCESS_KEY
+        sync: false
+      - key: STORAGE_SECRET_KEY
+        sync: false
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_REGION
+        sync: false
+      - key: STORAGE_SIGNED_URL_EXPIRY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
