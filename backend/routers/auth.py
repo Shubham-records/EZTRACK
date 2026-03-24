@@ -145,13 +145,14 @@ async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends
     await _revoke_all_refresh_tokens(db, gym.id)
     await _maybe_cleanup_tokens(db)
     raw_refresh = await _create_refresh_token(db, gym.id)
+    gym_id = gym.id
     await db.commit()
 
     logger.info("Gym '%s' logged in", body.username)
     return {
         "message": "Login successful!",
         "eztracker_jwt_access_control_token": access_token,
-        "eztracker_jwt_databaseName_control_token": gym.id,
+        "eztracker_jwt_databaseName_control_token": gym_id,
         "refresh_token": raw_refresh,
     }
 
@@ -202,15 +203,18 @@ async def staff_login(body: StaffLoginRequest, request: Request, db: AsyncSessio
     # Revoke old staff refresh tokens and issue a new one scoped to this user
     await _revoke_all_refresh_tokens(db, gym.id, user_id=user.id)
     raw_refresh = await _create_refresh_token(db, gym.id, user_id=user.id)
+    gym_id = gym.id
+    user_role = user.role
+    gym_username = gym.username
     await db.commit()
 
-    logger.info("Staff '%s' (role=%s) logged into gym '%s'", body.username, user.role, gym.username)
+    logger.info("Staff '%s' (role=%s) logged into gym '%s'", body.username, user_role, gym_username)
     return {
         "message": "Login successful!",
         "eztracker_jwt_access_control_token": access_token,
-        "eztracker_jwt_databaseName_control_token": gym.id,
+        "eztracker_jwt_databaseName_control_token": gym_id,
         "refresh_token": raw_refresh,
-        "role": user.role,
+        "role": user_role,
     }
 
 
