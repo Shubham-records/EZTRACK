@@ -147,7 +147,7 @@ async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends
     raw_refresh = await _create_refresh_token(db, gym.id)
     await db.commit()
 
-    logger.info("Gym '%s' logged in", gym.username)
+    logger.info("Gym '%s' logged in", body.username)
     return {
         "message": "Login successful!",
         "eztracker_jwt_access_control_token": access_token,
@@ -204,7 +204,7 @@ async def staff_login(body: StaffLoginRequest, request: Request, db: AsyncSessio
     raw_refresh = await _create_refresh_token(db, gym.id, user_id=user.id)
     await db.commit()
 
-    logger.info("Staff '%s' (role=%s) logged into gym '%s'", user.username, user.role, gym.username)
+    logger.info("Staff '%s' (role=%s) logged into gym '%s'", body.username, user.role, gym.username)
     return {
         "message": "Login successful!",
         "eztracker_jwt_access_control_token": access_token,
@@ -405,7 +405,7 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
         ))
 
     await db.commit()
-    logger.info("New gym '%s' registered with OTP", new_gym.username)
+    logger.info("New gym '%s' registered with OTP", body.username)
     return "User registered successfully!"
 
 
