@@ -39,7 +39,7 @@ export default function Analytics() {
 
     // Filter states
     const [filters, setFilters] = useState({
-        dateRange: 'all', // 'thisMonth', 'thisQuarter', 'thisYear', 'all'
+        dateRange: 'thisMonth', // 'thisMonth', 'thisQuarter', 'thisYear', 'all'
         month: '', // 0-11
         year: new Date().getFullYear(),
         status: 'all', // 'Active', 'Expired', 'Inactive', 'all'
@@ -143,34 +143,44 @@ export default function Analytics() {
     const fetchAllData = async () => {
         try {
             const headers = getAuthHeaders();
-            const [membersRes, invoicesRes, proteinsRes, expensesRes, pendingRes] = await Promise.all([
+            const [membersRes, invoicesRes, proteinsRes, expensesRes] = await Promise.all([
                 fetch('/api/members', { 
-                    headers: { ...headers, 'X-Page-Size': '1000' } 
+                    headers: { ...headers, 'X-Page-Size': '5000' } 
                 }),
                 fetch('/api/invoices', { 
-                    headers: { ...headers, 'X-Page-Size': '1000' } 
+                    headers: { ...headers, 'X-Page-Size': '5000' } 
                 }),
                 fetch('/api/proteins', { 
-                    headers: { ...headers, 'X-Page-Size': '1000' } 
+                    headers: { ...headers, 'X-Page-Size': '5000' } 
                 }),
                 fetch('/api/expenses', { 
-                    headers: { ...headers, 'X-Page-Size': '1000' } 
+                    headers: { ...headers, 'X-Page-Size': '5000' } 
                 }),
-                fetch('/api/invoices/pending', { headers })
             ]);
+
+            // Check for server errors (non-200)
+            const responses = [membersRes, invoicesRes, proteinsRes, expensesRes];
+            const hasServerError = responses.some(r => !r.ok && r.status >= 500);
+            if (hasServerError) {
+                showToast('Server error while loading analytics. Please try again.', 'error');
+            }
 
             const membersData = membersRes.ok ? await membersRes.json() : [];
             const invoicesData = invoicesRes.ok ? await invoicesRes.json() : [];
             const proteinsData = proteinsRes.ok ? await proteinsRes.json() : [];
             const expensesData = expensesRes.ok ? await expensesRes.json() : [];
-            const pendingData = pendingRes.ok ? await pendingRes.json() : [];
 
             // Handle paginated structure (result.data) or fallback to plain array
             const members = Array.isArray(membersData) ? membersData : (membersData.data || []);
             const invoices = Array.isArray(invoicesData) ? invoicesData : (invoicesData.data || []);
             const proteins = Array.isArray(proteinsData) ? proteinsData : (proteinsData.data || []);
             const expenses = Array.isArray(expensesData) ? expensesData : (expensesData.data || []);
-            const pending = Array.isArray(pendingData) ? pendingData : (pendingData.data || []);
+
+            // Derive pending from invoices with outstanding balance
+            const pending = invoices.filter(inv => {
+                const balance = (inv.total || 0) - (inv.paidAmount || 0);
+                return balance > 0;
+            });
 
             // Store raw data for filters
             setRawData({ members, invoices, proteins, expenses, pending });
@@ -483,7 +493,8 @@ export default function Analytics() {
             }));
 
         } catch (error) {
-            showToast('Failed to load analytics', 'error');
+            console.error('Analytics fetch error:', error);
+            showToast('Failed to connect to server. Please check your connection.', 'error');
         } finally {
             setLoading(false);
         }

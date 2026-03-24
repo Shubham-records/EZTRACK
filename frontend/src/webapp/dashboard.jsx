@@ -74,10 +74,10 @@ export default function Dashboard() {
         const [statsRes, invoicesRes, expensesRes] = await Promise.all([
           fetch('/api/dashboard/stats', { headers }),
           fetch('/api/invoices', { 
-            headers: { ...headers, 'X-Page-Size': '1000' } 
+            headers: { ...headers, 'X-Page-Size': '5000' } 
           }),
           fetch('/api/expenses', { 
-            headers: { ...headers, 'X-Page-Size': '1000' } 
+            headers: { ...headers, 'X-Page-Size': '5000' } 
           })
         ]);
 

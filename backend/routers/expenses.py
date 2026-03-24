@@ -42,7 +42,7 @@ async def get_expenses(
     db: AsyncSession = Depends(get_async_db),
 ):
     """ARCH-06: Paginated expenses. max page_size=500."""
-    page_size = max(1, min(page_size, 500))
+    page_size = max(1, min(page_size, 5000))
     offset = (page - 1) * page_size
 
     stmt = select(Expense).where(

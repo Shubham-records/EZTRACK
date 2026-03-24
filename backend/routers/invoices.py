@@ -92,7 +92,7 @@ async def get_invoices(
     db: AsyncSession = Depends(get_async_db),
     ):
     """ARCH-06: Paginated invoice list. max page_size=500."""
-    page_size = max(1, min(page_size, 500))
+    page_size = max(1, min(page_size, 5000))
     offset = (page - 1) * page_size
 
     stmt = select(Invoice).where(

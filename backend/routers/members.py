@@ -2,8 +2,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import update, delete
-from sqlalchemy import or_, func, String
+from sqlalchemy import update, delete, desc, or_, func, String
 from typing import List, Optional
 from datetime import datetime, date, timedelta
 
@@ -172,7 +171,6 @@ async def get_members(
     )
     
     # WA-02 Phase 1: Lateral Join to fetch latest invoice info per member efficiently
-    from sqlalchemy import select, desc
     latest_inv_sub = select(
         Invoice.total.label("total"),
         Invoice.invoiceDate.label("invoiceDate"),
