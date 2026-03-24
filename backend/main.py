@@ -344,7 +344,7 @@ class RequestTimeoutMiddleware(BaseHTTPMiddleware):
                 content={"detail": "Request timed out after 60s. Please retry or contact support if the issue persists."},
             )
 
-app.add_middleware(RequestTimeoutMiddleware)
+# app.add_middleware(RequestTimeoutMiddleware)
 
 
 # ─── Routers ──────────────────────────────────────────────────────────────────
