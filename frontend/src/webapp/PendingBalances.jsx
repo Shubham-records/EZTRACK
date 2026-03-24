@@ -57,10 +57,15 @@ export default function PendingBalances() {
             const res = await fetch(url, { headers: getAuthHeaders() });
             if (res.ok) {
                 const data = await res.json();
+                // Empty array = no pending balances, which is fine — show nothing
                 setBalances(data);
+            } else if (res.status !== 404) {
+                // Genuine server error (not just "no data")
+                console.warn('Pending balances fetch returned', res.status);
             }
         } catch (e) {
-            showToast('Failed to load pending balances', 'error');
+            // Network failure only
+            showToast('Could not reach the server. Check your connection.', 'error');
         } finally {
             setLoading(false);
         }

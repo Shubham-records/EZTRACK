@@ -143,6 +143,7 @@ async def get_proteins(
     total = total_res.scalar() or 0
     
     if page_size > 0:
+        page_size = min(page_size, 5000)
         offset = (page - 1) * page_size
         query = query.order_by(ProteinStock.createdAt.desc()).offset(offset).limit(page_size)
         proteins_res = await db.execute(query)

@@ -37,10 +37,15 @@ export default function AuditLogs() {
 
             const res = await fetch(url, { headers: getAuthHeaders() });
             if (res.ok) {
+                // Empty array = no audit events yet, perfectly valid
                 setLogs(await res.json());
+            } else {
+                // Real server error (4xx/5xx) — log to console, no user toast for a background log page
+                console.warn('Audit log fetch returned', res.status);
             }
         } catch (error) {
-            showToast('Failed to load audit logs', 'error');
+            // Network failure
+            showToast('Could not load audit logs. Check your connection.', 'error');
         } finally {
             setLoading(false);
         }

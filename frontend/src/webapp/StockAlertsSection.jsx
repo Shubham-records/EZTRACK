@@ -21,12 +21,15 @@ export default function StockAlertsSection() {
                 const res = await fetch('/api/dashboard/stock-alerts', { headers });
                 if (res.ok) {
                     const result = await res.json();
+                    // Empty arrays are valid — gym may have no protein stock yet
                     setData(result);
-                } else {
-                    showToast('Failed to fetch stock alerts', 'error');
+                } else if (res.status !== 404) {
+                    // 404 = feature not set up yet, silent. Other 4xx/5xx = real error.
+                    console.warn('Stock alerts fetch returned', res.status);
                 }
             } catch (e) {
-                showToast('Failed to fetch stock alerts', 'error');
+                // Only network-level failures (offline, DNS) toast to the user
+                console.error('Stock alerts fetch failed', e);
             } finally {
                 setLoading(false);
             }

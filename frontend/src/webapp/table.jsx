@@ -134,11 +134,12 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       });
 
       if (!response.ok) {
-        throw new Error('Failed to fetch data');
+        throw new Error(`Fetch failed (${response.status})`);
       }
 
       const result = await response.json();
       // Handle paginated response { data, total, page, pageSize, totalPages }
+      // An empty result (total: 0) is valid — no error toast needed
       if (result.data && result.totalPages !== undefined) {
         setData(result.data);
         setCurrentPage(result.page);
@@ -150,6 +151,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         setData(Array.isArray(result) ? result : []);
       }
     } catch (err) {
+      // Only fires on real network errors or non-2xx status — not on empty data
       showToast(err.message, 'error');
     }
     setshowloading(false)

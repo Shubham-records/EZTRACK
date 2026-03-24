@@ -163,7 +163,7 @@ export default function WebappMain() {
         setSearchResults(results);
         setSelectedPage('SearchResults');
       } else {
-        showToast(`No ${category} record found for "${searchTerm}"`, 'error');
+        showToast(`No ${category} records found for "${searchTerm}"`, 'info');
       }
     } catch (err) {
       showToast('Search failed', 'error');
@@ -219,12 +219,13 @@ export default function WebappMain() {
           return;
         }
 
-        if (!response.ok) throw new Error('Failed to fetch data');
+        if (!response.ok) throw new Error(`Members fetch failed (${response.status})`);
 
         const result = await response.json();
-        // Store the full paginated response
+        // Store the full paginated response — empty list (total:0) is valid
         Setgymmemberdata(result);
       } catch (err) {
+        // Only show toast on real network / server errors, not empty data
         showToast(err.message, 'error');
       }
     };
@@ -257,9 +258,10 @@ export default function WebappMain() {
           return;
         }
 
-        if (!response.ok) throw new Error('Failed to fetch data');
+        if (!response.ok) throw new Error(`Proteins fetch failed (${response.status})`);
 
         const result = await response.json();
+        // Empty list (total:0) is valid — no toast needed
         Setproteinsdata(result);
       } catch (err) {
         showToast(err.message, 'error');

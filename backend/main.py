@@ -40,7 +40,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from routers import (
     auth, members, staff, proteins, invoices, dashboard,
     settings, expenses, contacts, automation, audit,
-    terms, branch_details, whatsapp_templates, jobs,
+    terms, branch_details, whatsapp_templates, jobs, analytics,
 )
 from core.database import Base, async_engine
 
@@ -364,6 +364,7 @@ app.include_router(terms.router,              prefix="/api/terms",              
 app.include_router(branch_details.router,     prefix="/api/branch-details",      tags=["Branch Details"])
 app.include_router(whatsapp_templates.router, prefix="/api/whatsapp-templates",  tags=["WhatsApp Templates"])
 app.include_router(jobs.router,               prefix="/api/jobs",               tags=["Jobs"])
+app.include_router(analytics.router,          prefix="/api/analytics",           tags=["Analytics"])
 
 
 # ─── Health ───────────────────────────────────────────────────────────────────
