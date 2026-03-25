@@ -34,6 +34,7 @@ from contextlib import asynccontextmanager
 import asyncio
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -345,6 +346,32 @@ class RequestTimeoutMiddleware(BaseHTTPMiddleware):
             )
 
 # app.add_middleware(RequestTimeoutMiddleware)
+
+
+# ─── Global 500 Handler (CORS-safe) ─────────────────────────────────────────
+# When an unhandled exception escapes a route, Starlette's default error handler
+# generates the response BEFORE CORSMiddleware runs, so the browser never sees
+# the Access-Control-Allow-Origin header — making every 500 look like a CORS
+# error. This handler re-generates the error response after CORS headers are
+# already in place (the handler fires inside the CORS middleware stack).
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    origin = request.headers.get("origin", "")
+    allowed = origins  # the list built from ALLOWED_ORIGINS env var
+
+    headers = {}
+    if origin in allowed:
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Access-Control-Allow-Credentials"] = "true"
+        headers["Vary"] = "Origin"
+
+    logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An unexpected server error occurred. Please try again later."},
+        headers=headers,
+    )
 
 
 # ─── Routers ──────────────────────────────────────────────────────────────────
