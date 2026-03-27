@@ -223,8 +223,7 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                 logger.error("Bulk invoice batch %d failed: %s", i // batch_size, type(e).__name__)
                 failed_count += len(batch)
                 continue
-        from routers.dashboard import invalidate_dashboard_stats
-        await invalidate_dashboard_stats(current_gym.id, db)
+
         await db.commit()
         return {"message": f"Created {created_count} invoices, {failed_count} failed", "count": created_count, "failed": failed_count}
 
@@ -281,8 +280,7 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                         continue
                     update_job(job.id, created_count + failed_count)
 
-                from routers.dashboard import invalidate_dashboard_stats
-                await invalidate_dashboard_stats(gym_id, bg_db)
+
                 await bg_db.commit()
             complete_job(job.id, {"count": created_count, "failed": failed_count})
         except Exception as exc:

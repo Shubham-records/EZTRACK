@@ -5,6 +5,19 @@ import { ArrowRight, Menu, X } from "lucide-react";
 
 export default function WebsiteMain() {
   const [isMenuOpen, setIsMenuOpen] = React.useState(false);
+  const [isLoggedIn, setIsLoggedIn] = React.useState(false);
+  const [mounted, setMounted] = React.useState(false);
+
+  React.useEffect(() => {
+    setMounted(true);
+    const token = localStorage.getItem('eztracker_jwt_access_control_token');
+    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    setIsLoggedIn(!!(token && dbName));
+  }, []);
+
+  if (!mounted) return (
+    <div className="min-h-screen bg-[#050505] text-white font-sans" />
+  );
 
   return (
     <div className="min-h-screen bg-[#050505] text-white font-sans selection:bg-teal-500/30">
@@ -21,12 +34,19 @@ export default function WebsiteMain() {
           </div>
 
           <div className="hidden md:flex items-center gap-4">
-            <Link href="/login" className="text-sm font-medium hover:text-white text-zinc-400 transition-colors">
-              Log In
+            <Link href={isLoggedIn ? "/webapp" : "/login"} className="text-sm font-medium hover:text-white text-zinc-400 transition-colors">
+              {isLoggedIn ? "Dashboard" : "Log In"}
             </Link>
-            <Link href="/Signup" className="px-5 py-2.5 bg-white text-black text-sm font-bold rounded-full hover:bg-zinc-200 transition-colors">
-              Sign Up
-            </Link>
+            {!isLoggedIn && (
+              <Link href="/Signup" className="px-5 py-2.5 bg-white text-black text-sm font-bold rounded-full hover:bg-zinc-200 transition-colors">
+                Sign Up
+              </Link>
+            )}
+            {isLoggedIn && (
+              <Link href="/webapp" className="px-5 py-2.5 bg-teal-500 text-black text-sm font-bold rounded-full hover:bg-teal-400 transition-colors">
+                Go to Webapp
+              </Link>
+            )}
           </div>
 
           {/* Mobile Menu Button */}
@@ -51,8 +71,11 @@ export default function WebsiteMain() {
           </p>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-20">
-            <Link href="/Signup" className="px-8 py-4 bg-teal-500 hover:bg-teal-400 text-black font-bold rounded-full transition-all hover:scale-105 flex items-center gap-2 group">
-              Get Started Free
+            <Link 
+              href={isLoggedIn ? "/webapp" : "/Signup"} 
+              className="px-8 py-4 bg-teal-500 hover:bg-teal-400 text-black font-bold rounded-full transition-all hover:scale-105 flex items-center gap-2 group"
+            >
+              {isLoggedIn ? "Go to Dashboard" : "Get Started Free"}
               <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
             </Link>
             <button className="px-8 py-4 bg-white/5 hover:bg-white/10 border border-white/10 text-white font-bold rounded-full transition-all">

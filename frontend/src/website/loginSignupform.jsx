@@ -23,6 +23,14 @@ export function Signupform() {
   const router = useRouter();
   const { showToast } = useToast();
 
+  React.useEffect(() => {
+    const token = localStorage.getItem('eztracker_jwt_access_control_token');
+    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    if (token && dbName) {
+      router.push("/webapp");
+    }
+  }, [router]);
+
   async function handleRequestSignupOtp(event) {
     event.preventDefault();
     /*
@@ -191,6 +199,14 @@ export function Loginform() {
   const router = useRouter();
   const { showToast } = useToast();
 
+  React.useEffect(() => {
+    const token = localStorage.getItem('eztracker_jwt_access_control_token');
+    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    if (token && dbName) {
+      router.push("/webapp");
+    }
+  }, [router]);
+
   async function handlelogin(event) {
     event.preventDefault();
     setIsLoading(true);
@@ -306,6 +322,14 @@ export function ForgotPassword() {
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
   const { showToast } = useToast();
+
+  React.useEffect(() => {
+    const token = localStorage.getItem('eztracker_jwt_access_control_token');
+    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    if (token && dbName) {
+      router.push("/webapp");
+    }
+  }, [router]);
 
   const handleRequestOtp = async (event) => {
     event.preventDefault();

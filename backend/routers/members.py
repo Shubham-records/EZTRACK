@@ -505,8 +505,7 @@ async def bulk_create_members(
                 logger.error("Bulk member batch %d failed: %s", i // batch_size, type(e).__name__)
                 failed_count += len(batch)
                 continue
-        from routers.dashboard import invalidate_dashboard_stats
-        await invalidate_dashboard_stats(current_gym.id, db)
+
         await db.commit()
         return {"message": f"Created {created_count} members, {failed_count} failed", "count": created_count, "failed": failed_count}
 
@@ -566,8 +565,7 @@ async def bulk_create_members(
                         continue
                     update_job(job.id, created_count + failed_count)
 
-                from routers.dashboard import invalidate_dashboard_stats
-                await invalidate_dashboard_stats(gym_id, bg_db)
+
                 await bg_db.commit()
             complete_job(job.id, {"count": created_count, "failed": failed_count})
         except Exception as exc:
@@ -603,8 +601,7 @@ async def bulk_delete_members(
         
         result = await db.execute(stmt)
         
-        from routers.dashboard import invalidate_dashboard_stats
-        await invalidate_dashboard_stats(current_gym.id, db)
+
         
         await db.commit()
         return {"message": f"Deleted {result.rowcount} members", "count": result.rowcount}
@@ -661,8 +658,7 @@ async def bulk_update_members(
         member.editReason = 'Bulk Update/Merge'
         updated_count += 1
     
-    from routers.dashboard import invalidate_dashboard_stats
-    await invalidate_dashboard_stats(current_gym.id, db)
+
     await db.commit()
     return {"message": f"Updated {updated_count} members", "count": updated_count}
 

@@ -77,6 +77,18 @@ export default function Dashboard() {
       }
     };
     fetchStatic();
+
+    // ── Poll stats every 60s — fresh data without SSE connection overhead ──
+    const pollInterval = setInterval(async () => {
+      try {
+        const res = await fetch('/api/dashboard/stats', { headers: getHeaders() });
+        if (res.ok) setStats(await res.json());
+      } catch (e) {
+        // Silent fail on poll — stale data is fine, don't show error on auto-refresh
+      }
+    }, 60_000);
+
+    return () => clearInterval(pollInterval);
   }, []);
 
   // ── Re-fetch Sankey whenever date range changes ────────────────────────────

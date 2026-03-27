@@ -653,37 +653,9 @@ class ProteinLot(Base):
     gym     = relationship("Gym", backref="proteinLots")
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# GymDailySummary  (SSE dashboard stats cache — written by dashboard.py)
-# ─────────────────────────────────────────────────────────────────────────────
-
-class GymDailySummary(Base):
-    __tablename__ = "GymDailySummary"
-    __table_args__ = (
-        Index("ix_summary_gym_date", "gymId", "summaryDate", unique=True),
-    )
-
-    id          = Column(String, primary_key=True, default=generate_uuid)
-    gymId       = Column(String, ForeignKey("Gym.id"), nullable=False, index=True)
-    summaryDate = Column(Date, nullable=False)
-
-    activeMembers  = Column(Integer, default=0)
-    newMembers     = Column(Integer, default=0)
-    renewals       = Column(Integer, default=0)
-    expiringToday  = Column(Integer, default=0)
-
-    totalIncome    = Column(MONEY, default=0)
-    totalExpenses  = Column(MONEY, default=0)
-    pendingBalance = Column(MONEY, default=0)
-    lowStockCount  = Column(Integer, default=0)
-
-    weekToDateIncome  = Column(MONEY, default=0)
-    monthToDateIncome = Column(MONEY, default=0)
-
-    createdAt = Column(DateTime(timezone=True), default=func.now())
-    updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
-
-    gym = relationship("Gym", backref="dailySummaries")
+# GymDailySummary removed — stats are computed live via 4-CTE query on every
+# GET /api/dashboard/stats request. Frontend polls every 60s via setInterval.
+# If Redis is added in the future, cache at the application layer (not DB table).
 
 
 # ─────────────────────────────────────────────────────────────────────────────

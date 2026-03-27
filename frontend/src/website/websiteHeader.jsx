@@ -1,7 +1,22 @@
-import React from "react";
+"use client";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 
 export default function WebsiteHeader() {
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+    const token = localStorage.getItem('eztracker_jwt_access_control_token');
+    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    setIsLoggedIn(!!(token && dbName));
+  }, []);
+
+  if (!mounted) return (
+    <header className="sticky top-0 z-50 h-[72px] bg-surface-light/80 dark:bg-surface-dark/80 backdrop-blur border-b border-zinc-200 dark:border-zinc-800" />
+  );
+
   return (
     <>
       <header className="sticky top-0 z-50 flex items-center justify-between px-8 py-4 bg-surface-light/80 dark:bg-surface-dark/80 backdrop-blur border-b border-zinc-200 dark:border-zinc-800">
@@ -16,8 +31,11 @@ export default function WebsiteHeader() {
           <Link href="/about" className="text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:text-primary transition-colors">About</Link>
         </nav>
         <div className="flex items-center gap-4">
-          <Link href="/login" className="px-5 py-2.5 bg-primary hover:bg-teal-700 text-white text-sm font-bold rounded-lg shadow-md hover:shadow-lg transition-all transform hover:-translate-y-0.5">
-            LOGIN
+          <Link 
+            href={isLoggedIn ? "/webapp" : "/login"} 
+            className="px-5 py-2.5 bg-primary hover:bg-teal-700 text-white text-sm font-bold rounded-lg shadow-md hover:shadow-lg transition-all transform hover:-translate-y-0.5"
+          >
+            {isLoggedIn ? "DASHBOARD" : "LOGIN"}
           </Link>
         </div>
       </header>

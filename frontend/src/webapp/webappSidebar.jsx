@@ -101,19 +101,22 @@ export default function WebappSidebar({ clickedBUTTON }) {
       dropdownItems: []
     },
     {
-      name: 'Registration', // "Billing" in main
+      name: 'Billing',
+      label: 'Registration',
       icon: UserCheck,
-      dropdownItems: ['Billing'] // Points to Billing component
+      dropdownItems: []
     },
     {
-      name: 'Members',
+      name: 'AllMember',
+      label: 'Members',
       icon: Users,
-      dropdownItems: ['All Member']
+      dropdownItems: []
     },
     {
-      name: 'Supplements',
+      name: 'Protein',
+      label: 'Supplements',
       icon: Package,
-      dropdownItems: ['Protein']
+      dropdownItems: []
     },
     {
       name: 'Finance',
@@ -121,9 +124,10 @@ export default function WebappSidebar({ clickedBUTTON }) {
       dropdownItems: ['Invoices', 'Expenses']
     },
     {
-      name: 'diet',
+      name: 'Bmi',
+      label: 'diet',
       icon: Utensils,
-      dropdownItems: ['Bmi']
+      dropdownItems: []
     },
     {
       name: 'Attendance',
@@ -224,7 +228,7 @@ export default function WebappSidebar({ clickedBUTTON }) {
           const Icon = item.icon || Activity;
 
           return (
-            <div key={item.name} title={isCollapsed ? item.name : undefined}>
+            <div key={item.name} title={isCollapsed ? (item.label || item.name) : undefined}>
               <button
                 className={`w-full group flex items-center ${isCollapsed ? 'justify-center py-3' : 'justify-between px-3 py-2.5'} text-sm font-medium rounded-md transition-colors ${isActive
                   ? 'bg-primary/10 text-primary'
@@ -242,7 +246,7 @@ export default function WebappSidebar({ clickedBUTTON }) {
               >
                 <div className="flex items-center overflow-hidden">
                   <Icon className={`${isCollapsed ? '' : 'mr-3'} h-5 w-5 shrink-0 ${isActive ? 'text-primary' : 'text-zinc-400 group-hover:text-primary transition-colors'}`} />
-                  {!isCollapsed && <span className="truncate">{item.name}</span>}
+                  {!isCollapsed && <span className="truncate">{item.label || item.name}</span>}
                 </div>
                 {!isCollapsed && item.dropdownItems.length > 0 && (
                   openDropdown === item.name ? <ChevronDown size={16} className="shrink-0" /> : <ChevronRight size={16} className="shrink-0" />

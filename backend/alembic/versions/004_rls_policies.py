@@ -24,7 +24,6 @@ DATA_TABLES = [
     ("PaymentEvent", "gymId"),
     ("ProteinStock", "gymId"),
     ("ProteinLot", "gymId"),
-    ("GymDailySummary", "gymId"),
     ("GymSettings", "gymId"),
     ("Expense", "gymId"),
     ("ExternalContact", "gymId"),
