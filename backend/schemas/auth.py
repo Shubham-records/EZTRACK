@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from schemas.base import AppBaseModel as BaseModel
 
 
 class LoginRequest(BaseModel):

@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from schemas.base import AppBaseModel as BaseModel
 from typing import Optional
 from datetime import datetime
 

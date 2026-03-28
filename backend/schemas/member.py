@@ -1,4 +1,5 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
+from schemas.base import AppBaseModel as BaseModel
 from typing import Optional, List, Any
 from core.phone_utils import normalize_phone
 from datetime import datetime, date

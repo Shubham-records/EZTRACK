@@ -1,4 +1,5 @@
-from pydantic import BaseModel, field_validator
+from pydantic import field_validator
+from schemas.base import AppBaseModel as BaseModel
 from typing import List, Optional, Literal
 from datetime import datetime
 
