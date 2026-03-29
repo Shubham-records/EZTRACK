@@ -167,7 +167,7 @@ async def create_invoice(
               {"customerName": data.customerName, "total": new_invoice.total, "status": data.status},
               current_gym.username)
     await db.commit()
-
+    await db.refresh(new_invoice)
     return map_invoice_response(new_invoice)
 
 
@@ -377,7 +377,7 @@ async def update_invoice(
     invoice.editReason = data.editReason or 'Invoice Updated'
     
     await db.commit()
-    # await db.refresh(invoice)
+    await db.refresh(invoice)
     return map_invoice_response(invoice)
 
 

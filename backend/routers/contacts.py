@@ -106,7 +106,7 @@ async def create_contact(
     contact = ExternalContact(gymId=current_gym.id, **data.model_dump())
     db.add(contact)
     await db.commit()
-    # await db.refresh(contact)
+    await db.refresh(contact)
     return map_contact_response(contact)
 
 
@@ -137,7 +137,7 @@ async def update_contact(
         setattr(contact, key, value)
     
     await db.commit()
-    # await db.refresh(contact)
+    await db.refresh(contact)
     return map_contact_response(contact)
 
 

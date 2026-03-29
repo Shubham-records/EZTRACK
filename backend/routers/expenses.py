@@ -99,7 +99,7 @@ async def create_expense(
               current_gym.username)
     await invalidate_expense_cache(current_gym.id)
     await db.commit()
-    # await db.refresh(expense)
+    await db.refresh(expense)
     return map_expense_response(expense)
 
 
@@ -212,7 +212,7 @@ async def update_expense(
               update_data, current_gym.username)
     await invalidate_expense_cache(current_gym.id)
     await db.commit()
-    # await db.refresh(expense)
+    await db.refresh(expense)
     return map_expense_response(expense)
 
 

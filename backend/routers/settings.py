@@ -29,7 +29,7 @@ async def get_settings(current_gym: Gym = Depends(get_current_gym), db: AsyncSes
         settings = GymSettings(gymId=current_gym.id)
         db.add(settings)
         await db.commit()
-        # await db.refresh(settings)
+        await db.refresh(settings)
     
     return settings
 
@@ -61,7 +61,7 @@ async def update_settings(
     gym_id = current_gym.id
 
     await db.commit()
-    # await db.refresh(settings)
+    await db.refresh(settings)
     await invalidate_gym_settings(gym_id)
     return settings
 
@@ -96,7 +96,7 @@ async def create_pricing_config(
     config = PricingConfig(gymId=current_gym.id, **data.model_dump())
     db.add(config)
     await db.commit()
-    # await db.refresh(config)
+    await db.refresh(config)
     return config
 
 
@@ -124,7 +124,7 @@ async def update_pricing_config(
         setattr(config, key, value)
     
     await db.commit()
-    # await db.refresh(config)
+    await db.refresh(config)
     return config
 
 

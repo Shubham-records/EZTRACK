@@ -695,7 +695,7 @@ async def re_admission(
         await db.rollback()
         raise
 
-    # await db.refresh(member)
+    await db.refresh(member)
     return {
         "message": "Re-instate member successfully",
         "id": member.id,
@@ -736,7 +736,7 @@ async def renew_member(
         await db.rollback()
         raise
 
-    # await db.refresh(member)
+    await db.refresh(member)
     return {
         "message": "Renewal successful",
         "id": member.id,
@@ -883,7 +883,7 @@ async def update_member_body(
     # Use the shared update logic
     await _apply_member_update(member, update_model, current_gym, db)
     await db.commit()
-    
+    await db.refresh(member)
     return map_member_response(member)
 
 

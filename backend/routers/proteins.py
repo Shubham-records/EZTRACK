@@ -327,7 +327,7 @@ async def create_protein(
     protein = ProteinStock(gymId=current_gym.id, **protein_data)
     db.add(protein)
     await db.commit()
-    # await db.refresh(protein)
+    await db.refresh(protein)
 
     return map_protein_response(protein)
 
@@ -535,7 +535,7 @@ async def update_protein(
         
     await _apply_protein_update(protein, update_data, current_gym, db)
     await db.commit()
-    
+    await db.refresh(protein)
     return map_protein_response(protein)
 
 
@@ -571,7 +571,7 @@ async def update_protein_body(
 
     await _apply_protein_update(protein, updatable_data, current_gym, db)
     await db.commit()
-
+    await db.refresh(protein)
     return map_protein_response(protein)
 
 
@@ -828,8 +828,8 @@ async def create_protein_lot(
 
     db.add(lot)
     await db.commit()
-    # await db.refresh(lot)
-    # await db.refresh(protein)
+    await db.refresh(lot)
+    await db.refresh(protein)
 
     return {
         'id': lot.id,
@@ -875,10 +875,10 @@ async def update_protein_lot(
         lot.lotNumber = update_data['batchNumber']
 
     await db.commit()
-    # await db.refresh(lot)
+    await db.refresh(lot)
     # if protein:
-    #     await db.refresh(protein)
-    #     await db.refresh(lot)
+    await db.refresh(protein)
+    await db.refresh(lot)
 
     return {
         'id': lot.id,

@@ -46,7 +46,7 @@ async def create_term(
     )
     db.add(new_term)
     await db.commit()
-    # await db.refresh(new_term)
+    await db.refresh(new_term)
     return new_term
 
 
@@ -73,7 +73,7 @@ async def update_term(
         setattr(term, key, value)
         
     await db.commit()
-    # await db.refresh(term)
+    await db.refresh(term)
     return term
 
 

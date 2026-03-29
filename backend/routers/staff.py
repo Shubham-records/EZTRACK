@@ -111,7 +111,7 @@ async def create_staff(
               current_gym.username)
 
     await db.commit()
-    # await db.refresh(new_user)
+    await db.refresh(new_user)
     logger.info("New staff '%s' (role=%s) created for gym %s", new_user.username, new_user.role, current_gym.id)
     return new_user
 
@@ -195,7 +195,7 @@ async def update_staff(
               caller_username)
 
     await db.commit()
-    # await db.refresh(user)
+    await db.refresh(user)
     logger.info(
         "Staff '%s' updated by '%s' (caller_role=%s)",
         user.username, caller_username, caller_role

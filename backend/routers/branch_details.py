@@ -92,7 +92,7 @@ async def _get_default_branch(gym_id: str, db: AsyncSession) -> Branch:
         )
         db.add(branch)
         await db.commit()
-        # await db.refresh(branch)
+    await db.refresh(branch)
 
     return branch
 
@@ -189,7 +189,7 @@ async def update_gym_details(
         if hasattr(branch, key):
             setattr(branch, key, value)
     await db.commit()
-    # await db.refresh(branch)
+    await db.refresh(branch)
     return _to_response(branch, include_logo=True)  # include logo after update
 
 
@@ -219,7 +219,7 @@ async def update_branch_details(
         if hasattr(branch, key):
             setattr(branch, key, value)
     await db.commit()
-    # await db.refresh(branch)
+    await db.refresh(branch)
     return _to_response(branch)
 
 

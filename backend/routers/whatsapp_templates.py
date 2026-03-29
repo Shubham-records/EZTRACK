@@ -182,7 +182,7 @@ async def update_template(
             template.isActive = data.isActive
 
     await db.commit()
-    # await db.refresh(template)
+    await db.refresh(template)
 
     return {
         "id": template.id,
