@@ -58,9 +58,11 @@ async def update_settings(
     for key, value in update_data.items():
         setattr(settings, key, value)
     
+    gym_id = current_gym.id
+
     await db.commit()
     # await db.refresh(settings)
-    await invalidate_gym_settings(current_gym.id)
+    await invalidate_gym_settings(gym_id)
     return settings
 
 
