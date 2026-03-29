@@ -686,7 +686,7 @@ class GymSettings(Base):
     # Billing
     invoicePrefix      = Column(String, default="EZT-")
     receiptPrefix      = Column(String, default="RCP-")
-    invoiceStartNumber = Column(Integer, default=1001)
+    invoiceStartNumber = Column(Integer, default=1)
     showLogoOnInvoice  = Column(Boolean, default=True)
     showTermsOnInvoice = Column(Boolean, default=True)
     invoiceTermsText   = Column(Text, nullable=True)

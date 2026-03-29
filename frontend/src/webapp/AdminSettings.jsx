@@ -34,7 +34,7 @@ export default function AdminSettings() {
         // Billing
         invoicePrefix: 'EZT-',
         receiptPrefix: 'RCP-',
-        invoiceStartNumber: 1001,
+        invoiceStartNumber: 1,
         showLogoOnInvoice: true,
         showTermsOnInvoice: true,
         invoiceTermsText: '',

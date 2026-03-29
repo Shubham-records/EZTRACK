@@ -22,7 +22,7 @@ class GymSettingsBase(BaseModel):
     # Billing
     invoicePrefix: Optional[str] = "EZT-"
     receiptPrefix: Optional[str] = "RCP-"
-    invoiceStartNumber: Optional[int] = 1001
+    invoiceStartNumber: Optional[int] = 1
     showLogoOnInvoice: Optional[bool] = True
     showTermsOnInvoice: Optional[bool] = True
     invoiceTermsText: Optional[str] = None

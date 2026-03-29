@@ -37,7 +37,7 @@ export default function ImportMembersModal({ isOpen, onClose, onImportSuccess, d
                 "LastPaymentAmount", "RenewalReceiptNumber", "Aadhaar", "Remark", "extraDays"
             ];
             sampleRow = [
-                "John Doe", "1001", "Male", "25", "5.8", "70",
+                "John Doe", "1", "Male", "25", "5.8", "70",
                 "2024-01-01", "", "Admission", "123 Main St", "9876543210", "9876543210",
                 "Monthly", "Strength", "2024-02-01", "2024-01-01", "2024-02-01",
                 "1500", "", "123456789012", "New member", "0"
