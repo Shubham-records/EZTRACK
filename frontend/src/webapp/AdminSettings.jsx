@@ -353,7 +353,7 @@ export default function AdminSettings() {
                 const res = await fetch('/api/settings/pricing/member-matrix/bulk', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify(data)
+                    body: JSON.stringify({ matrix: data })
                 });
                 if (res.ok) {
                     setInitialPricingMatrix(pricingMatrix);
@@ -376,7 +376,7 @@ export default function AdminSettings() {
                 const res = await fetch('/api/settings/pricing/pt-matrix/bulk', {
                     method: 'POST',
                     headers: getAuthHeaders(),
-                    body: JSON.stringify(data)
+                    body: JSON.stringify({ matrix: data })
                 });
                 if (res.ok) {
                     setInitialPtPricingMatrix(ptPricingMatrix);
