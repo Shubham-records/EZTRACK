@@ -77,19 +77,19 @@ export default function WebsiteMain() {
             </button>
           )}
         </div>
-
-        {/* Mobile Menu Content (lazy loaded) */}
-        {isMobile && !isDeviceLoading && isMenuOpen && (
-          <Suspense fallback={null}>
-            <MobileMenu 
-              isOpen={isMenuOpen} 
-              onClose={() => setIsMenuOpen(false)} 
-              isLoggedIn={isLoggedIn} 
-              type="main"
-            />
-          </Suspense>
-        )}
       </header>
+
+      {/* Mobile Menu Content (lazy loaded) */}
+      {isMobile && !isDeviceLoading && isMenuOpen && (
+        <Suspense fallback={null}>
+          <MobileMenu 
+            isOpen={isMenuOpen} 
+            onClose={() => setIsMenuOpen(false)} 
+            isLoggedIn={isLoggedIn} 
+            type="main"
+          />
+        </Suspense>
+      )}
 
       <main className="pt-32 pb-24 overflow-hidden">
         {/* Hero Section */}
