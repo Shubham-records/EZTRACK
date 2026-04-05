@@ -1,13 +1,14 @@
 import React, { useState, useMemo, useEffect, useRef, useContext } from 'react'
 import { useReactTable, getCoreRowModel, getFilteredRowModel, getSortedRowModel, flexRender, createColumnHelper, } from '@tanstack/react-table';
 import { rankItem } from '@tanstack/match-sorter-utils'
-import { ChevronDown, ChevronUp, Edit2, Save, X, Trash2, Search, CheckSquare, Square, MinusSquare, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { ChevronDown, ChevronUp, Edit2, Save, X, Trash2, Search, CheckSquare, Square, MinusSquare, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, LayoutGrid, List } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 
 import ImportMembersModal from './components/ImportMembersModal';
 import AddMemberModal from './components/AddMemberModal';
 import AddProteinModal from './components/AddProteinModal';
 import ConfirmModal from './components/ConfirmModal';
+import useIsMobile from './utils/useIsMobile';
 
 function IndeterminateCheckbox({
   indeterminate,
@@ -34,6 +35,10 @@ function IndeterminateCheckbox({
 
 export default function TableComponent({ gymmemberdata, allColumns, onUpdateData, dataType, onNavigate, initialFilter = '', highlightId = '' }) {
   const { showToast } = useToast();
+  const { isMobile, isLoading } = useIsMobile();
+  const [viewMode, setViewMode] = useState(null) // null means auto, explicit 'table' or 'card'
+
+  const effectiveViewMode = viewMode || (isMobile ? 'card' : 'table');
 
   const [data, setData] = useState(gymmemberdata?.data || gymmemberdata || [])
   const [globalFilter, setGlobalFilter] = useState(initialFilter)
@@ -59,7 +64,12 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
   const [editingId, setEditingId] = useState(null)
   const [editedMember, setEditedMember] = useState(null)
   const [blinkingId, setBlinkingId] = useState('')
+  const [selectedCardId, setSelectedCardId] = useState(null);
   const blinkRowRef = useRef(null)
+
+  const selectedCard = useMemo(() => {
+    return selectedCardId ? data.find(item => (item._id || item.id) === selectedCardId) : null;
+  }, [selectedCardId, data]);
 
   // Trigger blink when highlightId changes (UUID = exact single row)
   useEffect(() => {
@@ -378,6 +388,40 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     fetchDATA(1, '')
   }
 
+  const CardDetailsModal = () => {
+    if (!selectedCard) return null;
+    return (
+      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => setSelectedCardId(null)}>
+        <div className="bg-white dark:bg-zinc-900 rounded-xl max-w-lg w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
+          <div className="flex justify-between items-center p-4 border-b border-zinc-200 dark:border-zinc-800">
+            <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+              {selectedCard.Name || selectedCard.ProductName || 'Details'}
+            </h3>
+            <button onClick={() => setSelectedCardId(null)} className="text-zinc-500 hover:text-rose-500 transition-colors">
+              <X size={20} />
+            </button>
+          </div>
+          <div className="p-4 overflow-y-auto stitch-scrollbar flex-1 space-y-4">
+             {allColumns.map(col => (
+               <div key={col} className="flex flex-col border-b border-zinc-100 dark:border-zinc-800/50 pb-2 last:border-0 last:pb-0">
+                 <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">{col}</span>
+                 <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{selectedCard[col] || '-'}</span>
+               </div>
+             ))}
+          </div>
+          <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2 bg-zinc-50 dark:bg-zinc-900/50">
+             <button onClick={() => { handleEdit(selectedCard); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
+               <Edit2 size={16} /> Edit
+             </button>
+             <button onClick={() => { handleDelete(selectedCard._id || selectedCard.id); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-500 text-rose-500 hover:bg-rose-500/10 transition-colors">
+               <Trash2 size={16} /> Delete
+             </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="p-6 rounded-lg bg-surface-light dark:bg-surface-dark w-full shadow-soft border border-zinc-200 dark:border-zinc-800">
       {/* Blink keyframe injected inline */}
@@ -391,13 +435,13 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           animation: rowBlink 0.6s ease-in-out 3;
         }
       `}</style>
-      <div className="mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-zinc-50 dark:bg-zinc-900 p-4 rounded-xl border border-zinc-200 dark:border-zinc-800">
-        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+      <div className="mb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-zinc-50 dark:bg-zinc-900 p-4 rounded-xl border border-zinc-200 dark:border-zinc-800">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
           {/* Columns Selector */}
           <div className="relative">
             <button
               onClick={() => setIsColumnSelectorOpen(!isColumnSelectorOpen)}
-              className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 border bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 focus:ring-2 focus:ring-offset-2 focus:ring-primary">
+              className="w-full sm:w-auto flex items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 border bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 focus:ring-2 focus:ring-offset-2 focus:ring-primary">
               <span>Columns</span>
               <ChevronDown size={14} className={`transition-transform duration-200 ${isColumnSelectorOpen ? 'rotate-180' : ''}`} />
             </button>
@@ -429,7 +473,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           </div>
 
           {/* Search Bar */}
-          <div className="relative flex-grow min-w-[200px] max-w-sm group">
+          <div className="relative flex-grow min-w-[200px] w-full group">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
               <Search className="h-4 w-4 text-zinc-400 group-focus-within:text-primary transition-colors" />
             </div>
@@ -443,7 +487,25 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         </div>
 
         {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
+          {/* View Toggle */}
+          <div className="flex bg-zinc-100 dark:bg-zinc-800 p-1 rounded-lg border border-zinc-200 dark:border-zinc-700 mr-2">
+            <button
+              onClick={() => setViewMode('card')}
+              className={`p-1.5 rounded-md transition-all ${effectiveViewMode === 'card' ? 'bg-white dark:bg-zinc-600 shadow-sm text-primary' : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'}`}
+              title="Card View"
+            >
+              <LayoutGrid size={16} />
+            </button>
+            <button
+              onClick={() => setViewMode('table')}
+              className={`p-1.5 rounded-md transition-all ${effectiveViewMode === 'table' ? 'bg-white dark:bg-zinc-600 shadow-sm text-primary' : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'}`}
+              title="Table View"
+            >
+              <List size={16} />
+            </button>
+          </div>
+
           <button
             onClick={fetchDATA}
             disabled={showloading}
@@ -553,126 +615,168 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         isDestructive={true}
       />
 
-      <div className="overflow-x-auto stitch-scrollbar" style={{ height: "75vh" }}>
-        <table className="w-full border-collapse">
-          <thead className="bg-zinc-50 dark:bg-zinc-900 sticky top-0 z-10 shadow-sm">
-            {table.getHeaderGroups().map(headerGroup => (
-              <tr key={headerGroup.id} className="border-b border-zinc-200 dark:border-zinc-800">
-                {headerGroup.headers.map(header => {
-                  return (
-                    <th key={header.id} className="px-4 py-3 text-left">
-                      {header.isPlaceholder ? null : (
-                        <div className="flex items-center">
+      <CardDetailsModal />
+
+      {effectiveViewMode === 'card' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pb-4 overflow-y-auto stitch-scrollbar max-h-[75vh]">
+          {table.getRowModel().rows.map(row => {
+            const rowId = row.original._id || row.original.id;
+            const isHighlighted = blinkingId && rowId === blinkingId;
+            return (
+              <div
+                key={row.id}
+                onClick={() => setSelectedCardId(rowId)}
+                className={`cursor-pointer flex flex-col p-5 rounded-2xl border transition-all duration-200 ${isHighlighted ? 'row-blink' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800/80 shadow-sm hover:shadow-md hover:border-primary/40'}`}
+              >
+                <div className="flex justify-between items-start mb-3">
+                  <span className="font-bold text-lg text-zinc-900 dark:text-zinc-100 truncate pr-3 leading-tight">
+                    {row.original.Name || row.original.ProductName || row.original[allColumns[0]] || 'Unknown'}
+                  </span>
+                  <div className="flex-shrink-0 pt-0.5" onClick={e => e.stopPropagation()}>
+                    <IndeterminateCheckbox
+                      {...{
+                        checked: row.getIsSelected(),
+                        disabled: !row.getCanSelect(),
+                        indeterminate: row.getCanSelect() && row.getIsSelected() ? false : undefined,
+                        onChange: row.getToggleSelectedHandler(),
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="flex-1 space-y-2 mt-1">
+                  {visibleColumns.filter(col => col !== 'Name' && col !== 'ProductName').slice(0, 4).map(col => (
+                    <div key={col} className="flex justify-between items-center text-sm gap-2">
+                      <span className="text-zinc-500 dark:text-zinc-400 font-medium capitalize flex-shrink-0" title={col}>{col}:</span>
+                      <span className="text-zinc-800 dark:text-zinc-200 truncate font-semibold" title={row.original[col]}>{row.original[col] || '-'}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="overflow-x-auto stitch-scrollbar" style={{ height: "75vh" }}>
+          <table className="w-full border-collapse">
+            <thead className="bg-zinc-50 dark:bg-zinc-900 sticky top-0 z-10 shadow-sm">
+              {table.getHeaderGroups().map(headerGroup => (
+                <tr key={headerGroup.id} className="border-b border-zinc-200 dark:border-zinc-800">
+                  {headerGroup.headers.map(header => {
+                    return (
+                      <th key={header.id} className="px-4 py-3 text-left bg-zinc-50 dark:bg-zinc-900">
+                        {header.isPlaceholder ? null : (
+                          <div className="flex items-center">
+                            <button
+                              className="font-bold text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex cursor-pointer hover:text-primary transition-colors"
+                              onClick={header.column.getToggleSortingHandler()}>
+                              {flexRender(header.column.columnDef.header, header.getContext())}
+                              {{
+                                asc: <ChevronUp className="inline ml-1 w-4 h-4" />,
+                                desc: <ChevronDown className="inline ml-1 w-4 h-4" />,
+                              }[header.column.getIsSorted()] ?? null}
+                            </button>
+                          </div>
+                        )}
+                      </th>
+                    );
+                  })}
+                  <th className="px-4 py-3 text-left font-bold text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-900">Actions</th>
+                </tr>
+              ))}
+            </thead>
+            {dataType !== "member" && (
+              <thead className="bg-zinc-100 dark:bg-zinc-800 sticky top-[45px] z-[9] font-semibold text-zinc-700 dark:text-zinc-300">
+                <tr>
+                  <th className="px-4 py-2 text-left"></th>{/* checkbox */}
+                  <th className="px-4 py-2 text-left"></th>{/* Year */}
+                  <th className="px-4 py-2 text-left"></th>{/* Month */}
+                  <th className="px-4 py-2 text-left"></th>{/* Brand */}
+                  <th className="px-4 py-2 text-left"></th>{/* ProductName */}
+                  <th className="px-4 py-2 text-left"></th>{/* Flavour */}
+                  <th className="px-4 py-2 text-left"></th>{/* Weight */}
+                  <th className="px-4 py-2 text-left">
+                    {table.getRowModel().rows.reduce((sum, row) => sum + parseInt(row.original.Quantity || 0), 0)}
+                  </th>
+                  <th className="px-4 py-2 text-left">
+                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.MRPPrice || 0), 0).toFixed(0)}
+                  </th>
+                  <th className="px-4 py-2 text-left">
+                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.LandingPrice || 0), 0).toFixed(0)}
+                  </th>
+                  <th className="px-4 py-2 text-left">
+                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.SellingPrice || 0), 0).toFixed(0)}
+                  </th>
+                  <th className="px-4 py-2 text-left">
+                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.TotalPrice || 0), 0).toFixed(0)}
+                  </th>
+                  <th className="px-4 py-2 text-left">
+                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.ProfitAmount || 0), 0).toFixed(0)}
+                  </th>
+                  <th className="px-4 py-2 text-left"></th>{/* ExpiryDate */}
+                  <th className="px-4 py-2 text-left"></th>{/* Remark */}
+                  <th className="px-4 py-2 text-left"></th>{/* Actions */}
+                </tr>
+              </thead>
+            )}
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+              {table.getRowModel().rows.map(row => {
+                // Match by UUID (_id / id) — guaranteed unique, no false positives on duplicate names
+                const rowId = row.original._id || row.original.id;
+                const isHighlighted = blinkingId && rowId === blinkingId;
+                return (
+                  <tr
+                    key={row.id}
+                    ref={isHighlighted ? blinkRowRef : null}
+                    className={`hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors ${isHighlighted ? 'row-blink' : ''}`}
+                  >
+                    {row.getVisibleCells().map(cell => {
+                      return (
+                        <td key={cell.id} className="px-4 py-3 text-sm text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                          {editingId === row.original._id ? (
+                            <input
+                              type="text"
+                              name={cell.column.id}
+                              value={editedMember?.[cell.column.id] ?? ''}
+                              onChange={handleChange}
+                              className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 w-full focus:ring-1 focus:ring-primary outline-none" />
+                          ) : (
+                            flexRender(cell.column.columnDef.cell, cell.getContext())
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td className="px-4 py-3 relative z-0">
+                      {editingId === row.original._id ? (
+                        <div className="flex space-x-2">
+                          <button onClick={handleSave} className="text-emerald-600 hover:text-emerald-700 p-1 hover:bg-emerald-50 rounded transition-colors">
+                            <Save size={16} />
+                          </button>
+                          <button onClick={handleCancel} className="text-rose-500 hover:text-rose-600 p-1 hover:bg-rose-50 rounded transition-colors">
+                            <X size={16} />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex space-x-2">
                           <button
-                            className="font-bold text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex cursor-pointer hover:text-primary transition-colors"
-                            onClick={header.column.getToggleSortingHandler()}>
-                            {flexRender(header.column.columnDef.header, header.getContext())}
-                            {{
-                              asc: <ChevronUp className="inline ml-1 w-4 h-4" />,
-                              desc: <ChevronDown className="inline ml-1 w-4 h-4" />,
-                            }[header.column.getIsSorted()] ?? null}
+                            onClick={() => handleEdit(row.original)}
+                            className="text-zinc-400 hover:text-primary p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors">
+                            <Edit2 size={16} />
+                          </button>
+                          <button
+                            onClick={() => handleDelete(row.original._id)}
+                            className="text-zinc-400 hover:text-rose-500 p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors">
+                            <Trash2 size={16} />
                           </button>
                         </div>
                       )}
-                    </th>
-                  );
-                })}
-                <th className="px-4 py-3 text-left font-bold text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Actions</th>
-              </tr>
-            ))}
-          </thead>
-          {dataType !== "member" && (
-            <thead className="bg-zinc-100 dark:bg-zinc-800 sticky top-[45px] z-9 font-semibold text-zinc-700 dark:text-zinc-300">
-              <tr>
-                <th className="px-4 py-2 text-left"></th>{/* checkbox */}
-                <th className="px-4 py-2 text-left"></th>{/* Year */}
-                <th className="px-4 py-2 text-left"></th>{/* Month */}
-                <th className="px-4 py-2 text-left"></th>{/* Brand */}
-                <th className="px-4 py-2 text-left"></th>{/* ProductName */}
-                <th className="px-4 py-2 text-left"></th>{/* Flavour */}
-                <th className="px-4 py-2 text-left"></th>{/* Weight */}
-                <th className="px-4 py-2 text-left">
-                  {table.getRowModel().rows.reduce((sum, row) => sum + parseInt(row.original.Quantity || 0), 0)}
-                </th>
-                <th className="px-4 py-2 text-left">
-                  {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.MRPPrice || 0), 0).toFixed(0)}
-                </th>
-                <th className="px-4 py-2 text-left">
-                  {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.LandingPrice || 0), 0).toFixed(0)}
-                </th>
-                <th className="px-4 py-2 text-left">
-                  {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.SellingPrice || 0), 0).toFixed(0)}
-                </th>
-                <th className="px-4 py-2 text-left">
-                  {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.TotalPrice || 0), 0).toFixed(0)}
-                </th>
-                <th className="px-4 py-2 text-left">
-                  {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.ProfitAmount || 0), 0).toFixed(0)}
-                </th>
-                <th className="px-4 py-2 text-left"></th>{/* ExpiryDate */}
-                <th className="px-4 py-2 text-left"></th>{/* Remark */}
-                <th className="px-4 py-2 text-left"></th>{/* Actions */}
-              </tr>
-            </thead>
-          )}
-          <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-            {table.getRowModel().rows.map(row => {
-              // Match by UUID (_id / id) — guaranteed unique, no false positives on duplicate names
-              const rowId = row.original._id || row.original.id;
-              const isHighlighted = blinkingId && rowId === blinkingId;
-              return (
-                <tr
-                  key={row.id}
-                  ref={isHighlighted ? blinkRowRef : null}
-                  className={`hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors ${isHighlighted ? 'row-blink' : ''}`}
-                >
-                  {row.getVisibleCells().map(cell => {
-                    return (
-                      <td key={cell.id} className="px-4 py-3 text-sm text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
-                        {editingId === row.original._id ? (
-                          <input
-                            type="text"
-                            name={cell.column.id}
-                            value={editedMember?.[cell.column.id] ?? ''}
-                            onChange={handleChange}
-                            className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 w-full focus:ring-1 focus:ring-primary outline-none" />
-                        ) : (
-                          flexRender(cell.column.columnDef.cell, cell.getContext())
-                        )}
-                      </td>
-                    );
-                  })}
-                  <td className="px-4 py-3">
-                    {editingId === row.original._id ? (
-                      <div className="flex space-x-2">
-                        <button onClick={handleSave} className="text-emerald-600 hover:text-emerald-700 p-1 hover:bg-emerald-50 rounded transition-colors">
-                          <Save size={16} />
-                        </button>
-                        <button onClick={handleCancel} className="text-rose-500 hover:text-rose-600 p-1 hover:bg-rose-50 rounded transition-colors">
-                          <X size={16} />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex space-x-2">
-                        <button
-                          onClick={() => handleEdit(row.original)}
-                          className="text-zinc-400 hover:text-primary p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors">
-                          <Edit2 size={16} />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(row.original._id)}
-                          className="text-zinc-400 hover:text-rose-500 p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors">
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {/* Pagination Controls — Server-Side */}
       <div className="flex items-center justify-between px-4 py-3 border-t border-zinc-200 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-900/50">
