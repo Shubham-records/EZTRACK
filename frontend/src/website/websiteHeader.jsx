@@ -1,8 +1,14 @@
 "use client";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, lazy, Suspense } from "react";
 import Link from "next/link";
+import { Menu, X } from "lucide-react";
+import useIsMobile from "../webapp/utils/useIsMobile";
+
+const MobileMenu = lazy(() => import("./MobileMenu"));
 
 export default function WebsiteHeader() {
+  const { isMobile, isLoading: isDeviceLoading } = useIsMobile();
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [mounted, setMounted] = useState(false);
 
@@ -12,6 +18,14 @@ export default function WebsiteHeader() {
     const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
     setIsLoggedIn(!!(token && dbName));
   }, []);
+
+  useEffect(() => {
+    if (isMenuOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+  }, [isMenuOpen]);
 
   if (!mounted) return (
     <header className="sticky top-0 z-50 h-[72px] bg-surface-light/80 dark:bg-surface-dark/80 backdrop-blur border-b border-zinc-200 dark:border-zinc-800" />
@@ -26,19 +40,45 @@ export default function WebsiteHeader() {
           </span>
           EZTRACK
         </div>
-        <nav className="hidden md:flex items-center space-x-8">
-          <Link href="/" className="text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:text-primary transition-colors">Home</Link>
-          <Link href="/about" className="text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:text-primary transition-colors">About</Link>
-        </nav>
+        {!isMobile && !isDeviceLoading && (
+          <nav className="flex items-center space-x-8">
+            <Link href="/" className="text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:text-primary transition-colors">Home</Link>
+            <Link href="/about" className="text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:text-primary transition-colors">About</Link>
+          </nav>
+        )}
         <div className="flex items-center gap-4">
-          <Link 
-            href={isLoggedIn ? "/webapp" : "/login"} 
-            className="px-5 py-2.5 bg-primary hover:bg-teal-700 text-white text-sm font-bold rounded-lg shadow-md hover:shadow-lg transition-all transform hover:-translate-y-0.5"
-          >
-            {isLoggedIn ? "DASHBOARD" : "LOGIN"}
-          </Link>
+          {!isMobile && !isDeviceLoading && (
+            <Link 
+              href={isLoggedIn ? "/webapp" : "/login"} 
+              className="px-5 py-2.5 bg-primary hover:bg-teal-700 text-white text-sm font-bold rounded-lg shadow-md hover:shadow-lg transition-all transform hover:-translate-y-0.5"
+            >
+              {isLoggedIn ? "DASHBOARD" : "LOGIN"}
+            </Link>
+          )}
+
+          {isMobile && !isDeviceLoading && (
+            <button 
+              className="p-2 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors" 
+              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              aria-label="Toggle menu"
+            >
+              {isMenuOpen ? <X size={24} /> : <Menu size={24} />}
+            </button>
+          )}
         </div>
       </header>
+
+      {/* Mobile Menu Content (lazy loaded) */}
+      {isMobile && !isDeviceLoading && isMenuOpen && (
+        <Suspense fallback={null}>
+          <MobileMenu 
+            isOpen={isMenuOpen} 
+            onClose={() => setIsMenuOpen(false)} 
+            isLoggedIn={isLoggedIn} 
+            type="header"
+          />
+        </Suspense>
+      )}
     </>
   );
 }

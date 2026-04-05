@@ -1,9 +1,13 @@
 "use client";
-import React from "react";
+import React, { lazy, Suspense, useEffect } from "react";
 import Link from "next/link";
 import { ArrowRight, Menu, X } from "lucide-react";
+import useIsMobile from "../webapp/utils/useIsMobile";
+
+const MobileMenu = lazy(() => import("./MobileMenu"));
 
 export default function WebsiteMain() {
+  const { isMobile, isLoading: isDeviceLoading } = useIsMobile();
   const [isMenuOpen, setIsMenuOpen] = React.useState(false);
   const [isLoggedIn, setIsLoggedIn] = React.useState(false);
   const [mounted, setMounted] = React.useState(false);
@@ -14,6 +18,15 @@ export default function WebsiteMain() {
     const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
     setIsLoggedIn(!!(token && dbName));
   }, []);
+
+  // Lock body scroll when menu is open
+  React.useEffect(() => {
+    if (isMenuOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+  }, [isMenuOpen]);
 
   if (!mounted) return (
     <div className="min-h-screen bg-[#050505] text-white font-sans" />
@@ -33,28 +46,49 @@ export default function WebsiteMain() {
             <span>EZTRACK</span>
           </div>
 
-          <div className="hidden md:flex items-center gap-4">
-            <Link href={isLoggedIn ? "/webapp" : "/login"} className="text-sm font-medium hover:text-white text-zinc-400 transition-colors">
-              {isLoggedIn ? "Dashboard" : "Log In"}
-            </Link>
-            {!isLoggedIn && (
-              <Link href="/Signup" className="px-5 py-2.5 bg-white text-black text-sm font-bold rounded-full hover:bg-zinc-200 transition-colors">
-                Sign Up
+
+          {/* Desktop Menu */}
+          {!isMobile && !isDeviceLoading && (
+            <div className="flex items-center gap-4">
+              <Link href={isLoggedIn ? "/webapp" : "/login"} className="text-sm font-medium hover:text-white text-zinc-400 transition-colors">
+                {isLoggedIn ? "Dashboard" : "Log In"}
               </Link>
-            )}
-            {isLoggedIn && (
-              <Link href="/webapp" className="px-5 py-2.5 bg-teal-500 text-black text-sm font-bold rounded-full hover:bg-teal-400 transition-colors">
-                Go to Webapp
-              </Link>
-            )}
-          </div>
+              {!isLoggedIn && (
+                <Link href="/Signup" className="px-5 py-2.5 bg-white text-black text-sm font-bold rounded-full hover:bg-zinc-200 transition-colors">
+                  Sign Up
+                </Link>
+              )}
+              {isLoggedIn && (
+                <Link href="/webapp" className="px-5 py-2.5 bg-teal-500 text-black text-sm font-bold rounded-full hover:bg-teal-400 transition-colors">
+                  Go to Webapp
+                </Link>
+              )}
+            </div>
+          )}
 
           {/* Mobile Menu Button */}
-          <button className="md:hidden text-zinc-400 hover:text-white" onClick={() => setIsMenuOpen(!isMenuOpen)}>
-            {isMenuOpen ? <X /> : <Menu />}
-          </button>
+          {isMobile && !isDeviceLoading && (
+            <button 
+              className="p-2 text-zinc-400 hover:text-white bg-white/5 rounded-full" 
+              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              aria-label="Toggle menu"
+            >
+              {isMenuOpen ? <X size={24} /> : <Menu size={24} />}
+            </button>
+          )}
         </div>
 
+        {/* Mobile Menu Content (lazy loaded) */}
+        {isMobile && !isDeviceLoading && isMenuOpen && (
+          <Suspense fallback={null}>
+            <MobileMenu 
+              isOpen={isMenuOpen} 
+              onClose={() => setIsMenuOpen(false)} 
+              isLoggedIn={isLoggedIn} 
+              type="main"
+            />
+          </Suspense>
+        )}
       </header>
 
       <main className="pt-32 pb-24 overflow-hidden">
