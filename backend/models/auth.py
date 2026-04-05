@@ -1,5 +1,8 @@
 import uuid
+from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy import (
+
     Column, Integer, String, Float, Boolean, Date, ForeignKey,
     Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
 )
@@ -7,7 +10,7 @@ from sqlalchemy.orm import relationship, validates
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
-from core.database import Base
+from core.database import Base, generate_uuid
 
 MONEY = Numeric(12, 2)
 
