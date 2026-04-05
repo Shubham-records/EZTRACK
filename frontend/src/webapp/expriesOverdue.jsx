@@ -13,8 +13,7 @@ export default function ExpriesOverdue() {
 
                 const res = await fetch('/api/dashboard/alerts', {
                     headers: {
-                        Authorization: `Bearer ${token}`,
-                        'X-Database-Name': dbName
+                                                'X-Database-Name': dbName
                     }
                 });
 

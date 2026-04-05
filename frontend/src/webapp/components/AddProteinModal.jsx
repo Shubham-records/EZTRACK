@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, Save } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, Save, Camera } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 
 const inputClass = "w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-primary outline-none transition-all";
@@ -9,6 +9,9 @@ const labelClass = "text-xs font-semibold text-zinc-500 dark:text-zinc-400 upper
 export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
     const { showToast } = useToast();
     const [loading, setLoading] = useState(false);
+    const [imageFile, setImageFile] = useState(null);
+    const [imagePreview, setImagePreview] = useState(null);
+    const imageInputRef = useRef(null);
 
     const getInitialFormData = () => ({
         Year: new Date().getFullYear(),
@@ -83,8 +86,7 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${jwtToken}`,
-                    'X-Database-Name': dbName
+                                        'X-Database-Name': dbName
                 },
                 body: JSON.stringify(payload)
             });
@@ -94,10 +96,29 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                 throw new Error(errorData?.detail || 'Failed to add supplement');
             }
 
+            const createdProtein = await response.json();
+
+            // Upload image if selected
+            if (imageFile && createdProtein?.id) {
+                const formData = new FormData();
+                formData.append('file', imageFile);
+                try {
+                    await fetch(`/api/proteins/${createdProtein.id}/image`, {
+                        method: 'POST',
+                        headers: { 'X-Database-Name': localStorage.getItem('eztracker_jwt_databaseName_control_token') },
+                        body: formData,
+                    });
+                } catch (imgErr) {
+                    console.error('Image upload failed:', imgErr);
+                }
+            }
+
             showToast('Supplement added successfully', 'success');
             onSuccess();
             onClose();
             setFormData(getInitialFormData());
+            setImageFile(null);
+            setImagePreview(null);
         } catch (error) {
             showToast(error.message, 'error');
         } finally {
@@ -118,6 +139,51 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                 </div>
 
                 <form autoComplete="off" onSubmit={handleSubmit} className="p-6 space-y-6">
+                    {/* Product Photo */}
+                    <div className="flex items-center gap-5">
+                        <div className="relative">
+                            {imagePreview ? (
+                                <img src={imagePreview} alt="Preview" className="w-20 h-20 rounded-xl object-cover border-2 border-primary/30" />
+                            ) : (
+                                <div className="w-20 h-20 rounded-xl bg-gradient-to-br from-primary/10 to-teal-500/10 border-2 border-dashed border-zinc-300 dark:border-zinc-600 flex items-center justify-center">
+                                    <Camera size={24} className="text-zinc-400" />
+                                </div>
+                            )}
+                            <input
+                                ref={imageInputRef}
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp"
+                                className="hidden"
+                                onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) {
+                                        setImageFile(file);
+                                        setImagePreview(URL.createObjectURL(file));
+                                    }
+                                }}
+                            />
+                        </div>
+                        <div>
+                            <button
+                                type="button"
+                                onClick={() => imageInputRef.current?.click()}
+                                className="px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors"
+                            >
+                                {imagePreview ? 'Change Photo' : 'Add Photo'}
+                            </button>
+                            {imagePreview && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setImageFile(null); setImagePreview(null); if (imageInputRef.current) imageInputRef.current.value = ''; }}
+                                    className="ml-2 px-3 py-2 text-sm text-rose-500 hover:text-rose-600 transition-colors"
+                                >
+                                    Remove
+                                </button>
+                            )}
+                            <p className="text-xs text-zinc-400 mt-1">JPG, PNG or WebP. Max 5MB.</p>
+                        </div>
+                    </div>
+
                     {/* Product Info */}
                     <div>
                         <h3 className="text-sm font-semibold text-primary uppercase tracking-wider mb-3 border-b border-zinc-100 dark:border-zinc-800 pb-2">Product Information</h3>

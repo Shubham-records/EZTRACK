@@ -8,7 +8,7 @@ import urllib.parse
 from core.database import get_async_db  # RD-01: removed unused sync get_db
 from core.dependencies import get_current_gym, require_owner_or_manager
 from core.rate_limit import rate_limit
-from models.all_models import Gym, Member, ProteinStock, Invoice
+from models import Gym, Member, ProteinStock, Invoice
 
 router = APIRouter()
 

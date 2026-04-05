@@ -8,14 +8,21 @@ from datetime import datetime, date, timedelta
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, require_owner
-from core.date_utils import parse_date, format_date
+from core.format_utils import parse_date, format_date
 from core.cache import get_gym_settings, get_async_gym_settings, LRUTTLCache
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar
-from models.all_models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
+from models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
 from schemas.member import MemberCreate, MemberResponse, MemberUpdate
 from core.audit_utils import log_audit
 from services.member_service import process_member_creation, process_re_admission, process_renew_member
 from core.rate_limit import rate_limit
+from pydantic import BaseModel, Field, field_validator
+
+
+# AUDIT-FIX (RBAC-04 / P1-5): Typed schemas for bulk operations
+class BulkDeleteRequest(BaseModel):
+    """Typed schema for bulk member deletion — prevents mass assignment of gymId/createdAt."""
+    ids: list[str] = Field(..., min_length=1, max_length=500)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -63,8 +70,24 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     one Fernet decrypt call per member row. At 10K DAU with page_size=50,
     this eliminates 50 crypto operations per list request. Single-member
     detail views pass decrypt=True (default) to get the masked XXXX-XXXX-NNNN value.
+
+    AUDIT-FIX (DATA-02): Uses explicit allowlist instead of __dict__.copy()
+    to prevent leaking SQLAlchemy internals and sensitive fields.
     """
-    m_dict = member.__dict__.copy()
+    # DATA-02: Explicit allowlist — never expose gymId, branchId, or ORM internals
+    ALLOWED_FIELDS = {
+        'id', 'Name', 'MembershipReceiptnumber', 'Gender', 'Mobile', 'Whatsapp',
+        'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate',
+        'PlanType', 'PlanPeriod', 'LastPaymentAmount', 'LastPaymentDate',
+        'Address', 'Age', 'height', 'weight', 'EMAILID',
+        'Aadhaar', 'imageUrl', 'hasImage',
+        'RenewalReceiptNumber', 'agreeTerms', 'Remark',
+        'extraDays', 'editReason', 'lastEditedBy',
+        'isDeleted', 'createdAt', 'updatedAt',
+        'ptPlanType', 'ptPlanPeriod', 'ptAmount',
+        'clientNumber',
+    }
+    m_dict = {k: getattr(member, k, None) for k in ALLOWED_FIELDS}
     m_dict['_id'] = member.id
 
     # Phone are String(15) in v2 — cast to str for safety
@@ -87,12 +110,6 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
 
     # Never return the HMAC hash to clients
     m_dict.pop('AadhaarHash', None)
-
-
-    # v1 leftovers — remove silently if still in __dict__
-    m_dict.pop('AccessStatus',        None)
-    m_dict.pop('imageData',           None)
-    m_dict.pop('_sa_instance_state',  None)
 
     m_dict['hasImage'] = bool(getattr(member, 'hasImage', False))
 
@@ -123,13 +140,10 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
 @router.get("/generate-client-number")
 async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
     """Generate the next available client number.
-    Uses SELECT ... FOR UPDATE to serialize concurrent requests per gym.
+    Uses MAX + 1. The previous FOR UPDATE gym lock was removed (2.6 bottleneck fix)
+    because it caused P95 latency spikes at scale.
     """
     try:
-        # Lock the gym row to serialize concurrent receipt number generation
-        gym_stmt = select(Gym).where(Gym.id == current_gym.id).with_for_update()
-        await db.execute(gym_stmt)
-        
         max_num_stmt = select(func.max(Member.MembershipReceiptnumber)).where(
             Member.gymId == current_gym.id,
         )
@@ -192,7 +206,9 @@ async def get_members(
 
     # Apply filters
     if search:
-        search_term = f"%{search}%"
+        # AUDIT-FIX (INJ-03): Escape ILIKE wildcards to prevent wildcard injection
+        safe_search = search.replace('%', '\\%').replace('_', '\\_')
+        search_term = f"%{safe_search}%"
         filter_clause = or_(
             Member.Name.ilike(search_term),
             Member.Mobile.ilike(search_term),
@@ -241,9 +257,12 @@ async def get_members(
     members = []
     for row in page_rows:
         m = row[0] # The Member object
-        # Attach the joined columns to the object for map_member_response to pick up
-        m.latest_invoice_total = row.latest_invoice_total
-        m.latest_invoice_date = row.latest_invoice_date
+        
+        # Override the old static columns with the live dynamic data from the lateral join
+        # so the frontend list view displays accurate Latest Payment info
+        m.LastPaymentAmount = row.latest_invoice_total if row.latest_invoice_total is not None else getattr(m, 'LastPaymentAmount', None)
+        m.LastPaymentDate = row.latest_invoice_date if row.latest_invoice_date is not None else getattr(m, 'LastPaymentDate', None)
+        
         members.append(m)
     
     total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
@@ -428,7 +447,7 @@ async def bulk_create_members(
 ):
     """SW-06: Bulk create members — returns 202 with jobId, processes in background."""
     import asyncio
-    from core.job_utils import create_job, update_job, complete_job, fail_job
+    from core.background import create_job, update_job, complete_job, fail_job
     from core.database import AsyncSessionLocal
 
     members_list = data.get("members", [])
@@ -544,10 +563,7 @@ async def bulk_create_members(
                                     PlanPeriod=member_data.get("PlanPeriod"),
                                     PlanType=member_data.get("PlanType"),
                                     MembershipExpiryDate=parse_date(member_data.get("MembershipExpiryDate")),
-                                    LastPaymentDate=parse_date(member_data.get("LastPaymentDate")),
                                     NextDuedate=parse_date(member_data.get("NextDuedate")),
-                                    LastPaymentAmount=float(member_data.get("LastPaymentAmount")) if member_data.get("LastPaymentAmount") else None,
-                                    RenewalReceiptNumber=member_data.get("RenewalReceiptNumber"),
                                     Aadhaar=str(member_data.get("Aadhaar")) if member_data.get("Aadhaar") else None,
                                     Remark=member_data.get("Remark"),
                                     Mobile=str(member_data.get("Mobile")) if member_data.get("Mobile") else None,
@@ -578,18 +594,16 @@ async def bulk_create_members(
 
 @router.post("/bulk-delete")
 async def bulk_delete_members(
-    data: dict,
+    data: BulkDeleteRequest,  # AUDIT-FIX (RBAC-04): typed schema, not raw dict
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager)
 ):
-    """Bulk delete members (soft-delete)"""
-    ids = data.get("ids", [])
+    """Bulk delete members (soft-delete). Capped at 500 IDs per request."""
+    ids = data.ids
     if not ids:
         raise HTTPException(status_code=400, detail="No IDs provided")
     
-    # Check if all members belong to current gym
-    # We can delete in one query for efficiency
     try:
         from datetime import datetime, timezone
         

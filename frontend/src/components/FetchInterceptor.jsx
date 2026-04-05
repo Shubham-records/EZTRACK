@@ -18,7 +18,10 @@ export default function FetchInterceptor() {
     const originalFetch = window.fetch;
     const backendUrl = process.env.NEXT_PUBLIC_API_URL;
 
-    window.fetch = async function (resource, config) {
+    window.fetch = async function (resource, config = {}) {
+      // DATA-05 / P1-4: Force cookies on all backend requests
+      config.credentials = 'include';
+      
       if (typeof resource === 'string' && resource.startsWith('/api/')) {
         return originalFetch(backendUrl + resource, config);
       } 

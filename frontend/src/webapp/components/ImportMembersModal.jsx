@@ -85,8 +85,7 @@ export default function ImportMembersModal({ isOpen, onClose, onImportSuccess, d
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        Authorization: `Bearer ${jwtToken}`,
-                        'X-Database-Name': dbName
+                                                'X-Database-Name': dbName
                     },
                     body: JSON.stringify({ members: jsonData })
                 });
@@ -130,8 +129,7 @@ export default function ImportMembersModal({ isOpen, onClose, onImportSuccess, d
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${jwtToken}`,
-                'X-Database-Name': dbName
+                                'X-Database-Name': dbName
             },
             body: JSON.stringify(bodyWithKey)
         });
@@ -167,8 +165,7 @@ export default function ImportMembersModal({ isOpen, onClose, onImportSuccess, d
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${jwtToken}`,
-                'X-Database-Name': dbName
+                                'X-Database-Name': dbName
             },
             body: JSON.stringify({ members })
         });

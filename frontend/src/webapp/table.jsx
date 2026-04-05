@@ -1,7 +1,7 @@
-import React, { useState, useMemo, useEffect, useRef, useContext } from 'react'
+import React, { useState, useMemo, useEffect, useRef, useContext, useCallback } from 'react'
 import { useReactTable, getCoreRowModel, getFilteredRowModel, getSortedRowModel, flexRender, createColumnHelper, } from '@tanstack/react-table';
 import { rankItem } from '@tanstack/match-sorter-utils'
-import { ChevronDown, ChevronUp, Edit2, Save, X, Trash2, Search, CheckSquare, Square, MinusSquare, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, LayoutGrid, List } from 'lucide-react';
+import { ChevronDown, ChevronUp, Edit2, Save, X, Trash2, Search, CheckSquare, Square, MinusSquare, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, LayoutGrid, List, Camera, User } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 
 import ImportMembersModal from './components/ImportMembersModal';
@@ -9,6 +9,41 @@ import AddMemberModal from './components/AddMemberModal';
 import AddProteinModal from './components/AddProteinModal';
 import ConfirmModal from './components/ConfirmModal';
 import useIsMobile from './utils/useIsMobile';
+
+// ── Image cache to avoid re-fetching signed URLs every render ─────────────
+const _imgCache = new Map();
+function getCachedImage(url) {
+  if (!url) return null;
+  return url; // signed URLs already come from the backend; browser cache handles the rest
+}
+
+// ── Reusable avatar component ────────────────────────────────────────────────
+function Avatar({ src, name, size = 40, className = '' }) {
+  const [failed, setFailed] = useState(false);
+  const initials = (name || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={name || 'Image'}
+        onError={() => setFailed(true)}
+        className={`rounded-xl object-cover flex-shrink-0 ${className}`}
+        style={{ width: size, height: size }}
+        loading="lazy"
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`rounded-xl bg-gradient-to-br from-primary/20 to-teal-500/20 flex items-center justify-center flex-shrink-0 ${className}`}
+      style={{ width: size, height: size }}
+    >
+      <span className="text-xs font-bold text-primary select-none" style={{ fontSize: size * 0.32 }}>{initials}</span>
+    </div>
+  );
+}
 
 function IndeterminateCheckbox({
   indeterminate,
@@ -135,8 +170,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
       const response = await fetch(`${baseUrl}?${params}`, {
         headers: {
-          Authorization: `Bearer ${jwtToken}`,
-          'Content-Type': 'application/json',
+                    'Content-Type': 'application/json',
           'X-Database-Name': eztracker_jwt_databaseName_control_token,
           'X-Page': page.toString(),
           'X-Page-Size': (pageSizeOverride || serverPageSize).toString(),
@@ -255,8 +289,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         const response = await fetch(url, {
           method: method,
           headers: {
-            Authorization: `Bearer ${jwtToken}`,
-            'Content-Type': 'application/json',
+                        'Content-Type': 'application/json',
             'X-Database-Name': eztracker_jwt_databaseName_control_token,
           },
           body: JSON.stringify(bodyData),
@@ -325,8 +358,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              Authorization: `Bearer ${jwtToken}`,
-              'X-Database-Name': eztracker_jwt_databaseName_control_token,
+                            'X-Database-Name': eztracker_jwt_databaseName_control_token,
             },
             body: JSON.stringify({ ids: selectedIds })
           });
@@ -362,8 +394,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           const response = await fetch(url, {
             method: 'DELETE',
             headers: {
-              Authorization: `Bearer ${jwtToken}`,
-              'X-Database-Name': eztracker_jwt_databaseName_control_token,
+                            'X-Database-Name': eztracker_jwt_databaseName_control_token,
             },
           })
 
@@ -388,19 +419,78 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     fetchDATA(1, '')
   }
 
+  // Image upload handler for the detail modal
+  const handleImageUpload = useCallback(async (itemId, file) => {
+    if (!file) return;
+    const endpoint = dataType === 'member'
+      ? `/api/members/${itemId}/image`
+      : `/api/proteins/${itemId}/image`;
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const token = localStorage.getItem('eztracker_jwt_access_control_token');
+      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'X-Database-Name': dbName },
+        body: formData,
+      });
+      if (res.ok) {
+        const result = await res.json();
+        showToast('Image uploaded successfully', 'success');
+        // Update the local data to reflect the new image
+        setData(prev => prev.map(item => {
+          if ((item._id || item.id) === itemId) {
+            return { ...item, imageUrl: result.imageUrl, hasImage: true };
+          }
+          return item;
+        }));
+      } else {
+        const err = await res.json().catch(() => null);
+        showToast(err?.detail || 'Failed to upload image', 'error');
+      }
+    } catch (err) {
+      showToast('Image upload failed', 'error');
+    }
+  }, [dataType, showToast]);
+
+  const imageInputRef = useRef(null);
+
   const CardDetailsModal = () => {
     if (!selectedCard) return null;
+    const cardImageUrl = selectedCard.imageUrl;
+    const cardName = selectedCard.Name || selectedCard.ProductName || 'Details';
+    const cardId = selectedCard._id || selectedCard.id;
+
     return (
       <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => setSelectedCardId(null)}>
         <div className="bg-white dark:bg-zinc-900 rounded-xl max-w-lg w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
           <div className="flex justify-between items-center p-4 border-b border-zinc-200 dark:border-zinc-800">
-            <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
-              {selectedCard.Name || selectedCard.ProductName || 'Details'}
-            </h3>
+            <div className="flex items-center gap-3">
+              <Avatar src={cardImageUrl} name={cardName} size={44} />
+              <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                {cardName}
+              </h3>
+            </div>
             <button onClick={() => setSelectedCardId(null)} className="text-zinc-500 hover:text-rose-500 transition-colors">
               <X size={20} />
             </button>
           </div>
+
+          {/* Large image preview */}
+          {cardImageUrl && (
+            <div className="px-4 pt-4">
+              <img
+                src={cardImageUrl}
+                alt={cardName}
+                className="w-full max-h-56 object-contain rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800"
+                loading="lazy"
+              />
+            </div>
+          )}
+
           <div className="p-4 overflow-y-auto stitch-scrollbar flex-1 space-y-4">
              {allColumns.map(col => (
                <div key={col} className="flex flex-col border-b border-zinc-100 dark:border-zinc-800/50 pb-2 last:border-0 last:pb-0">
@@ -410,6 +500,24 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
              ))}
           </div>
           <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2 bg-zinc-50 dark:bg-zinc-900/50">
+             {/* Image upload button */}
+             <input
+               ref={imageInputRef}
+               type="file"
+               accept="image/jpeg,image/png,image/webp"
+               className="hidden"
+               onChange={(e) => {
+                 const file = e.target.files?.[0];
+                 if (file) handleImageUpload(cardId, file);
+                 e.target.value = '';
+               }}
+             />
+             <button
+               onClick={() => imageInputRef.current?.click()}
+               className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-teal-400 text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-900/20 transition-colors"
+             >
+               <Camera size={16} /> {cardImageUrl ? 'Change Photo' : 'Add Photo'}
+             </button>
              <button onClick={() => { handleEdit(selectedCard); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
                <Edit2 size={16} /> Edit
              </button>
@@ -622,6 +730,8 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           {table.getRowModel().rows.map(row => {
             const rowId = row.original._id || row.original.id;
             const isHighlighted = blinkingId && rowId === blinkingId;
+            const cardName = row.original.Name || row.original.ProductName || row.original[allColumns[0]] || 'Unknown';
+            const cardImgUrl = row.original.imageUrl;
             return (
               <div
                 key={row.id}
@@ -629,10 +739,13 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
                 className={`cursor-pointer flex flex-col p-5 rounded-2xl border transition-all duration-200 ${isHighlighted ? 'row-blink' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800/80 shadow-sm hover:shadow-md hover:border-primary/40'}`}
               >
                 <div className="flex justify-between items-start mb-3">
-                  <span className="font-bold text-lg text-zinc-900 dark:text-zinc-100 truncate pr-3 leading-tight">
-                    {row.original.Name || row.original.ProductName || row.original[allColumns[0]] || 'Unknown'}
-                  </span>
-                  <div className="flex-shrink-0 pt-0.5" onClick={e => e.stopPropagation()}>
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Avatar src={cardImgUrl} name={cardName} size={40} />
+                    <span className="font-bold text-lg text-zinc-900 dark:text-zinc-100 truncate leading-tight">
+                      {cardName}
+                    </span>
+                  </div>
+                  <div className="flex-shrink-0 pt-0.5 ml-2" onClick={e => e.stopPropagation()}>
                     <IndeterminateCheckbox
                       {...{
                         checked: row.getIsSelected(),

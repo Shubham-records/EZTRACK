@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
-from core.date_utils import parse_date, format_date
+from core.format_utils import parse_date, format_date
 from core.cache import get_async_gym_settings
-from models.all_models import Gym, ProteinStock, GymSettings, ProteinLot
+from models import Gym, ProteinStock, GymSettings, ProteinLot
 from schemas.protein import ProteinCreate, ProteinUpdate, ProteinInlineUpdate, BulkProteinCreate, ProteinResponse, BulkDeleteRequest, ProteinLotCreate, ProteinLotUpdate
 from sqlalchemy.sql import func
 from core.audit_utils import log_audit, compute_diff
@@ -65,6 +65,7 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5):
     p_dict.pop('imageData', None)  # Don't send binary in list (deferred, but safety net)
     p_dict.pop('imageMimeType', None)
     p_dict['hasImage'] = getattr(p, 'hasImage', False) or False
+    p_dict['imageUrl'] = get_signed_url_or_none(getattr(p, 'imageUrl', None))
     
     # Always recompute TotalPrice and ProfitAmount dynamically
     qty = p.Quantity or 0
@@ -342,7 +343,7 @@ async def bulk_create_proteins(
 ):
     """SW-06: Bulk create proteins — returns 202 with jobId for large imports."""
     import asyncio
-    from core.job_utils import create_job, update_job, complete_job, fail_job
+    from core.background import create_job, update_job, complete_job, fail_job
     from core.database import AsyncSessionLocal
 
     # Small imports (≤100 rows) — process inline

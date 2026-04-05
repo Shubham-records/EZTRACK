@@ -78,8 +78,7 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${jwtToken}`,
-                'X-Database-Name': dbName
+                                'X-Database-Name': dbName
             },
             body: JSON.stringify({ [bodyKey]: records })
         });

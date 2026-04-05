@@ -29,7 +29,7 @@ from sqlalchemy import func, case, text, and_
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym
-from models.all_models import Gym, Member, Invoice, Expense, ProteinStock
+from models import Gym, Member, Invoice, Expense, ProteinStock
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

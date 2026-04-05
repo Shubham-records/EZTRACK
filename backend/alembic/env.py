@@ -9,7 +9,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Import Base and models so Alembic can read the metadata
-from models.all_models import Base
+from models import Base
 from core.config import settings
 
 config = context.config

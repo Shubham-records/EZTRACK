@@ -10,10 +10,10 @@ ASYNC_DATABASE_URL = SQLALCHEMY_DATABASE_URL.replace("postgresql://", "postgresq
 # Only async engine ensures we don't hold synchronous connection pools hostage.
 
 # ARCH-01 / VERCEL: Optimization for serverless.
-# Lower pool size prevents "Cannot assign requested address" (Errno 99) 
-# and avoids hitting Supabase/DB connection limits in distributed environments.
-pool_size = 5 if settings.is_vercel else 50
-max_overflow = 10 if settings.is_vercel else 100
+# P2-4: Reduced connection pool to 10+20 for PgBouncer transaction mode compatibility
+# preventing connection exhaustion upstream in Postgres.
+pool_size = 5 if settings.is_vercel else 10
+max_overflow = 10 if settings.is_vercel else 20
 
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,

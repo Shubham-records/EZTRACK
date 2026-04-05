@@ -2,7 +2,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.sql import func
 from fastapi import HTTPException, status
-from models.all_models import GymSubscription, Member, User, Branch
+from models import GymSubscription, Member, User, Branch
 
 async def get_subscription(db: AsyncSession, gym_id: str):
     stmt = select(GymSubscription).where(GymSubscription.gymId == gym_id)

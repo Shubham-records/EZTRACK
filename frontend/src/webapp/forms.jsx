@@ -8,7 +8,7 @@ import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDet
 
 // Billing helper functions inlined (moved from billingHelpers.js)
 async function fetchJson(url, token, dbName) {
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, 'X-Database-Name': dbName } });
+  const res = await fetch(url, { headers: {  'X-Database-Name': dbName } });
   if (!res.ok) return null;
   return res.json();
 }
@@ -221,7 +221,7 @@ export function NewAdmission() {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
         const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
         const resTerms = await fetch('/api/terms?appliesTo=Admission', {
-          headers: { Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName }
+          headers: {  'X-Database-Name': dbName }
         });
         if (resTerms.ok) setTermsPoints(await resTerms.json());
       } catch (e) { console.error('Failed to load terms', e); }
@@ -231,7 +231,7 @@ export function NewAdmission() {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
         const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
         const resBd = await fetch('/api/branch-details', {
-          headers: { Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName }
+          headers: {  'X-Database-Name': dbName }
         });
         if (resBd.ok) {
           const bdData = await resBd.json();
@@ -270,7 +270,7 @@ export function NewAdmission() {
         if (!jwtToken || !eztracker_jwt_databaseName_control_token) throw new Error('No token found.');
 
         const response = await fetch('/api/members/generate-client-number', {
-          headers: { Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': eztracker_jwt_databaseName_control_token }
+          headers: {  'X-Database-Name': eztracker_jwt_databaseName_control_token }
         });
 
         if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
@@ -331,7 +331,7 @@ export function NewAdmission() {
 
       const dupRes = await fetch('/api/members/search-duplicates', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName },
+        headers: { 'Content-Type': 'application/json',  'X-Database-Name': dbName },
         body: JSON.stringify({
           Name: formData.Name,
           Mobile: formData.Mobile,
@@ -395,7 +395,7 @@ export function NewAdmission() {
 
       const response = await fetch('/api/members', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName },
+        headers: { 'Content-Type': 'application/json',  'X-Database-Name': dbName },
         body: JSON.stringify({ ...formData, Billtype: 'Admission', LastPaymentDate: formData.DateOfJoining })
       });
 
@@ -791,7 +791,7 @@ export function ReAdmission() {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
         const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
         const resTerms = await fetch('/api/terms?appliesTo=Re-Admission', {
-          headers: { Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName }
+          headers: {  'X-Database-Name': dbName }
         });
         if (resTerms.ok) setTermsPoints(await resTerms.json());
       } catch (e) { console.error('Failed to load terms', e); }
@@ -830,7 +830,7 @@ export function ReAdmission() {
       if (!jwtToken || !dbName) throw new Error('No token found.');
 
       const response = await fetch(`/api/members/client/${clientNumber}`, {
-        headers: { Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName }
+        headers: {  'X-Database-Name': dbName }
       });
 
       if (!response.ok) {
@@ -956,7 +956,7 @@ export function ReAdmission() {
 
       const response = await fetch('/api/members/re-admission', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName },
+        headers: { 'Content-Type': 'application/json',  'X-Database-Name': dbName },
         body: JSON.stringify({ ...formData, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin })
       });
 
@@ -1301,7 +1301,7 @@ export function Renewal() {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
         const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
         const resTerms = await fetch('/api/terms?appliesTo=Renewal', {
-          headers: { Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName }
+          headers: {  'X-Database-Name': dbName }
         });
         if (resTerms.ok) setTermsPoints(await resTerms.json());
       } catch (e) {
@@ -1342,7 +1342,7 @@ export function Renewal() {
       if (!jwtToken || !dbName) throw new Error('No token found.');
 
       const response = await fetch(`/api/members/client/${clientNumber}`, {
-        headers: { Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName }
+        headers: {  'X-Database-Name': dbName }
       });
 
       if (!response.ok) {
@@ -1471,7 +1471,7 @@ export function Renewal() {
 
       const response = await fetch('/api/members/renewal', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwtToken}`, 'X-Database-Name': dbName },
+        headers: { 'Content-Type': 'application/json',  'X-Database-Name': dbName },
         body: JSON.stringify(payload)
       });
 
@@ -1767,8 +1767,7 @@ export function ProteinBilling() {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
     const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
     return {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
+            'Content-Type': 'application/json',
       'X-Database-Name': dbName,
     };
   };
@@ -2337,8 +2336,7 @@ export function Expenses() {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
     const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
     return {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
+            'Content-Type': 'application/json',
       'X-Database-Name': dbName,
     };
   };

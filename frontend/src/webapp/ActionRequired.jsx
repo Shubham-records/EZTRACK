@@ -13,8 +13,7 @@ export default function ActionRequired() {
                 const token = localStorage.getItem('eztracker_jwt_access_control_token');
                 const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
                 const headers = {
-                    Authorization: `Bearer ${token}`,
-                    'X-Database-Name': dbName,
+                                        'X-Database-Name': dbName,
                     'Content-Type': 'application/json'
                 };
 

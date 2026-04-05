@@ -29,7 +29,7 @@ export default function InvoiceManagerComponent() {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
         const res = await fetch('/api/invoices', {
-          headers: { Authorization: `Bearer ${token}`, 'X-Database-Name': dbName }
+          headers: {  'X-Database-Name': dbName }
         });
         if (res.ok) {
           const data = await res.json();

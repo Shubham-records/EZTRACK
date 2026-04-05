@@ -22,11 +22,11 @@ import contextvars
 
 logger = logging.getLogger(__name__)
 
-# WA-02: Asynchronous Audit Queue
-# Buffers audit entries in memory and flushes them periodically, completely removing
-# the INSERT penalty from the main business transaction. 
-# PB-05: Bounded to 10,000 to prevent OOM on massive bursts.
-audit_queue: asyncio.Queue = asyncio.Queue(maxsize=10000)
+# WA-02/P2-6: Database-backed Asynchronous Audit Queue
+# Buffers audit entries in a fast PostgreSQL table and flushes them to the 
+# partitioned AuditLog periodically, completely removing the INSERT penalty
+# and partition-routing overhead from the main business transaction. 
+# Replaces the fragile in-memory asyncio.Queue.
 
 # SEC-NEW-08: Context variable to store the originating IP address
 request_ip_var = contextvars.ContextVar("request_ip", default=None)
@@ -58,7 +58,7 @@ def log_audit(
     On Vercel: db.add(entry) immediately.
     On VPS: Push to async queue.
     """
-    from models.all_models import AuditLog
+    from models import AuditLog
 
     # SEC-13: Scrub sensitive fields
     safe_changes = _scrub_sensitive(changes)
@@ -87,58 +87,83 @@ def log_audit(
         except Exception as exc:
             logger.error(f"Failed to add audit log on Vercel: {exc}")
     else:
-        # WA-02: Non-blocking queue insertion for dedicated workers (VPS)
+        # WA-02/P2-6: Non-blocking persistent queue insertion for dedicated workers (VPS)
+        from models import AuditQueue
         try:
-            audit_queue.put_nowait(entry)
-        except asyncio.QueueFull:
-            logger.warning("PB-05: Audit queue full — dropping entry for %s:%s", entity_type, entity_id)
+            queue_entry = AuditQueue(
+                payload={
+                    "gymId": gym_id,
+                    "entityType": entity_type,
+                    "entityId": entity_id,
+                    "action": action,
+                    "changes": safe_changes,
+                    "userName": user_name,
+                    "ipAddress": ip_address,
+                }
+            )
+            # Add to the current active transaction. 
+            # If the transaction rolls back, this rollbacks with it safely.
+            db.add(queue_entry)
         except Exception as exc:
-            logger.error(f"Failed to queue audit log: {exc}")
+            logger.error(f"Failed to persistently queue audit log: {exc}")
 
 
 async def audit_worker():
     """
-    WA-02: Background worker that flushes the audit queue periodically.
-    Runs every 5 seconds or when 100 entries are buffered.
+    WA-02/P2-6: Background worker that processes the persistent audit queue using
+    PostgreSQL FOR UPDATE SKIP LOCKED. Runs safely alongside multiple concurrent workers 
+    without duplicating inserts or dropping logs on shutdown.
     """
     from core.database import async_engine
     from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.future import select
+    from models import AuditQueue
+
     AsyncSessionLocal = sessionmaker(
         autocommit=False, autoflush=False, bind=async_engine, class_=AsyncSession
     )
 
     while True:
-        entries = []
         try:
-            # Wait for at least one entry, then gather up to 100 or timeout in 5s
-            entry = await audit_queue.get()
-            entries.append(entry)
-            
-            # Try to drain up to 99 more entries instantly
-            while len(entries) < 100:
-                try:
-                    # fetch anything else in the queue instantly
-                    entry = audit_queue.get_nowait()
-                    entries.append(entry)
-                except asyncio.QueueEmpty:
-                    break
-                    
-            if entries:
-                async with AsyncSessionLocal() as session:
-                    session.add_all(entries)
-                    await session.commit()
+            async with AsyncSessionLocal() as session:
+                # 1. Fetch up to 100 queue entries FOR UPDATE SKIP LOCKED
+                stmt = select(AuditQueue).with_for_update(skip_locked=True).limit(100)
+                result = await session.execute(stmt)
+                entries = result.scalars().all()
                 
-                # Mark tasks as done
-                for _ in entries:
-                    audit_queue.task_done()
+                if not entries:
+                    # Nothing in queue, sleep slightly to yield CPU
+                    await asyncio.sleep(2)
+                    continue
                     
+                # 2. Insert into main partitioned AuditLog table
+                from models import AuditLog
+                audit_logs = []
+                for entry in entries:
+                    p = entry.payload
+                    audit_logs.append(AuditLog(
+                        gymId=p.get("gymId"),
+                        entityType=p.get("entityType"),
+                        entityId=p.get("entityId"),
+                        action=p.get("action"),
+                        changes=p.get("changes"),
+                        userName=p.get("userName"),
+                        ipAddress=p.get("ipAddress"),
+                        createdAt=entry.createdAt # Preserve origin timestamp
+                    ))
+                session.add_all(audit_logs)
+                
+                # 3. Delete processed queue items
+                for entry in entries:
+                    await session.delete(entry)
+                    
+                await session.commit()
+                
         except asyncio.CancelledError:
             break
         except Exception as exc:
-            logger.error(f"Error flushing audit logs: {exc}")
-        
-        # Prevent tight loops if there's an error
-        await asyncio.sleep(1)
+            logger.error(f"Error flushing audit logs via DB DB-Queue: {exc}")
+            await asyncio.sleep(5)
 
 
 def _scrub_sensitive(changes: dict) -> dict:

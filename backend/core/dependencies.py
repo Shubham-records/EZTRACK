@@ -18,8 +18,7 @@ Usage in routers
         ...
 """
 import logging
-from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi import Depends, HTTPException, status, Request
 from jose import jwt, JWTError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -27,11 +26,24 @@ from sqlalchemy.future import select
 from core.database import get_async_db
 from core.config import settings
 from core.security import JWT_AUDIENCE, JWT_ISSUER, decode_access_token  # SEC-NEW-02
-from models.all_models import Gym, User
+from models import Gym, User
 
 logger = logging.getLogger(__name__)
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/auth/login")
+async def get_token(request: Request) -> str:
+    """DATA-05: Extract JWT strictly from HttpOnly cookie first. Fallback to header."""
+    token = request.cookies.get("access_token")
+    if not token:
+        auth = request.headers.get("Authorization")
+        if auth and auth.startswith("Bearer "):
+            token = auth.split(" ")[1]
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing access token cookie",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return token
 
 ROLE_RANK = {"OWNER": 3, "MANAGER": 2, "STAFF": 1}
 
@@ -39,7 +51,7 @@ ROLE_RANK = {"OWNER": 3, "MANAGER": 2, "STAFF": 1}
 # ─── Primary gym dependency (unchanged — all existing routes use this) ─────────
 
 async def get_current_gym(
-    token: str = Depends(oauth2_scheme),
+    token: str = Depends(get_token),
     db: AsyncSession = Depends(get_async_db),
 ) -> Gym:
     """
@@ -55,7 +67,8 @@ async def get_current_gym(
     try:
         # SEC-NEW-02 & SEC-V-06: Validate audience claim & support key rotation
         payload = decode_access_token(token)
-        gymId: str | None = payload.get("gymId")
+        # DATA-04: Read gymId purely from 'sub' claim (subject)
+        gymId: str | None = payload.get("sub") or payload.get("gymId")
         if gymId is None:
             raise credentials_exception
             
@@ -93,17 +106,18 @@ def _decode_payload(token: str) -> dict:
 # ─── Caller identity: returns (role, username) ────────────────────────────────
 
 async def get_caller_role(
-    token: str = Depends(oauth2_scheme),
+    token: str = Depends(get_token),
     db: AsyncSession = Depends(get_async_db),
 ) -> tuple[str, str]:
     """
-    Return (role, username) of the caller.
+    Return (role, gymId) of the caller.
     - If token contains 'userId' → look up the User and return their role.
     - Otherwise (gym-owner token) → return ('OWNER', gym.username).
     This is the source of truth for RBAC checks.
     """
     payload = _decode_payload(token)
-    gymId: str | None = payload.get("gymId")
+    # DATA-04: Read gymId purely from 'sub' claim
+    gymId: str | None = payload.get("sub") or payload.get("gymId")
     
     # SW-04: Set session variable for PostgreSQL RLS isolation
     from sqlalchemy import text
@@ -111,7 +125,9 @@ async def get_caller_role(
         await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gymId})
 
     userId: str | None = payload.get("userId")  # staff tokens include this
-    username: str = payload.get("username", "")
+    # We no longer read username from JWT (DATA-04). We'll query it if needed or return a placeholder.
+    # Return placeholder username since it's only logged, not used for auth.
+    username: str = "redacted_user"
 
     if userId:
         # SEC-V-08: Also check isActive — deleted staff members' access tokens
@@ -175,4 +191,51 @@ def require_owner_or_manager(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Manager or Owner access required",
+        )
+
+
+# ─── Branch-level access gate (AUDIT-FIX P0-4 / RBAC-03) ─────────────────────
+
+async def require_branch_access(
+    branch_id: str,
+    token: str = Depends(get_token),
+    db: AsyncSession = Depends(get_async_db),
+) -> None:
+    """
+    AUDIT-FIX (P0-4 / RBAC-03): Enforce branch-level access for staff.
+
+    Checks that the calling user has an entry in UserBranchAccess for the
+    given branch_id. OWNERs bypass the check (they have access to all branches).
+
+    Usage in routers:
+        @router.get("/{branch_id}/members")
+        async def get_branch_members(
+            branch_id: str,
+            _branch=Depends(require_branch_access),
+            ...
+        ):
+    """
+    from models import UserBranchAccess
+
+    payload = _decode_payload(token)
+    gym_id = payload.get("gymId")
+    user_id = payload.get("userId")
+
+    # Gym-owner tokens (no userId) have unrestricted branch access
+    if not user_id:
+        return
+
+    # Staff/Manager: must have explicit branch access
+    stmt = select(UserBranchAccess).where(
+        UserBranchAccess.userId == user_id,
+        UserBranchAccess.branchId == branch_id,
+        UserBranchAccess.gymId == gym_id,
+    )
+    res = await db.execute(stmt)
+    access = res.scalars().first()
+
+    if not access:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this branch.",
         )

@@ -44,9 +44,9 @@ export default function WebappSidebar({ clickedBUTTON }) {
 
         const res = await fetch('/api/auth/me', {
           headers: {
-            Authorization: `Bearer ${token}`,
-            'X-Database-Name': dbName
-          }
+                        'X-Database-Name': dbName
+          },
+          credentials: 'include'
         });
         if (res.ok) {
           const user = await res.json();
@@ -65,10 +65,10 @@ export default function WebappSidebar({ clickedBUTTON }) {
 
         const res = await fetch('/api/branch-details?include_logo=true', {
           headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
+                        'Content-Type': 'application/json',
             'X-Database-Name': dbName,
-          }
+          },
+          credentials: 'include'
         });
         if (res.ok) {
           const data = await res.json();
@@ -161,9 +161,9 @@ export default function WebappSidebar({ clickedBUTTON }) {
       const response = await fetch('/api/auth/logout', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${localStorage.getItem('eztracker_jwt_access_control_token')}`,
-          'Content-Type': 'application/json',
+                    'Content-Type': 'application/json',
         },
+        credentials: 'include'
       });
 
       if (response.ok) {

@@ -5,11 +5,10 @@
 
 const getAuthHeaders = () => {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    // AUDIT-FIX (DATA-06): Removed X-Database-Name header — leaked internal gymId.
+    // The backend already extracts gymId from the JWT payload.
     return {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-Database-Name': dbName,
+                'Content-Type': 'application/json',
     };
 };
 
@@ -48,6 +47,7 @@ export const apiFetch = async (url, options = {}) => {
         const response = await fetch(fullUrl, {
             ...options,
             headers,
+            credentials: 'include', // AUDIT-FIX (DATA-05/P1-4): Send cookies for refresh/logout
         });
 
         // Handle 401 Unauthorized - auto logout
@@ -104,6 +104,51 @@ export const api = {
     }),
 
     delete: (url) => apiFetch(url, { method: 'DELETE' }),
+
+    /**
+     * Upload a file via multipart/form-data.
+     * Used for image uploads (members, proteins).
+     * @param {string} url - API endpoint
+     * @param {File} file - The File object to upload
+     * @param {string} fieldName - Form field name (default: 'file')
+     * @returns {Promise<{ok, data, status}>}
+     */
+    uploadFile: async (url, file, fieldName = 'file') => {
+        const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
+        const fullUrl = url.startsWith('/') ? `${baseUrl}${url}` : url;
+
+        const formData = new FormData();
+        formData.append(fieldName, file);
+
+        try {
+            const response = await fetch(fullUrl, {
+                method: 'POST',
+                headers: {
+                    // Don't set Content-Type — browser sets it with boundary for FormData
+                },
+                body: formData,
+                credentials: 'include',
+            });
+
+            if (response.status === 401) {
+                handleUnauthorized();
+                return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+            }
+
+            let data;
+            const contentType = response.headers.get('content-type');
+            if (contentType && contentType.includes('application/json')) {
+                data = await response.json();
+            } else {
+                data = await response.text();
+            }
+
+            return { ok: response.ok, data, status: response.status };
+        } catch (error) {
+            console.error('Upload Error:', error);
+            return { ok: false, data: null, status: 0, error: error.message };
+        }
+    },
 };
 
 export default api;

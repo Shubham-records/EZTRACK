@@ -19,8 +19,7 @@ export default function AuditLogs() {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
         return {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
+                        'Content-Type': 'application/json',
             'X-Database-Name': dbName,
         };
     };

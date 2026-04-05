@@ -21,8 +21,7 @@ export default function StaffComponent() {
 
             const response = await fetch('/api/staff', {
                 headers: {
-                    Authorization: `Bearer ${jwtToken}`,
-                    'X-Database-Name': dbName
+                                        'X-Database-Name': dbName
                 }
             });
             if (response.ok) {
@@ -47,8 +46,7 @@ export default function StaffComponent() {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${jwtToken}`,
-                    'X-Database-Name': dbName
+                                        'X-Database-Name': dbName
                 },
                 body: JSON.stringify(newStaff)
             });

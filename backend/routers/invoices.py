@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
-from models.all_models import Gym, Invoice, Member, PaymentEvent
+from models import Gym, Invoice, Member, PaymentEvent
 from schemas.invoice import InvoiceCreate, InvoiceResponse, PendingCreate
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
@@ -53,19 +53,31 @@ def map_invoice_response(invoice: Invoice):
     i_dict['_id'] = invoice.id
     i_dict.pop('_sa_instance_state', None)
 
-    # ── Invoice type tag ──────────────────────────────────────────────────────
+    # P2-1: Dynamically reconstruct standard JSON array for frontend consumption
+    line_arr = invoice.lineItems if hasattr(invoice, "lineItems") and invoice.lineItems else []
+    
     invoice_type = "Other"
     if invoice.editReason in ("Admission", "Renewal", "Re-Admission", "Protein"):
         invoice_type = invoice.editReason
-    elif invoice.items and len(invoice.items) > 0:
-        desc = invoice.items[0].get("description", "").lower()
+    elif line_arr:
+        desc = line_arr[0].description.lower()
         if "re-admission" in desc:
             invoice_type = "Re-Admission"
         elif "admission" in desc:
             invoice_type = "Admission"
         elif "renewal" in desc:
             invoice_type = "Renewal"
+            
     i_dict["invoiceType"] = invoice_type
+    
+    i_dict["items"] = [
+        {
+            "description": li.description,
+            "quantity": li.quantity,
+            "rate": float(li.rate),
+            "amount": float(li.amount)
+        } for li in line_arr
+    ]
 
     # ── Payment amounts ───────────────────────────────────────────────────────
     # FIX: trust Invoice.paidAmount directly — the authoritative column.
@@ -92,7 +104,7 @@ async def get_invoices(
     db: AsyncSession = Depends(get_async_db),
     ):
     """ARCH-06: Paginated invoice list. max page_size=500."""
-    page_size = max(1, min(page_size, 5000))
+    page_size = max(1, min(page_size, 500))
     offset = (page - 1) * page_size
 
     stmt = select(Invoice).where(
@@ -109,7 +121,8 @@ async def get_invoices(
     total_res = await db.execute(count_stmt)
     total = total_res.scalar() or 0
     
-    stmt = stmt.order_by(Invoice.invoiceDate.desc()).offset(offset).limit(page_size)
+    from sqlalchemy.orm import selectinload
+    stmt = stmt.options(selectinload(Invoice.lineItems)).order_by(Invoice.invoiceDate.desc()).offset(offset).limit(page_size)
     inv_res = await db.execute(stmt)
     invoices = inv_res.scalars().all()
     
@@ -176,7 +189,7 @@ async def create_invoice(
 async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
     """SW-06: Bulk create invoices — returns 202 with jobId for large imports."""
     import asyncio
-    from core.job_utils import create_job, update_job, complete_job, fail_job
+    from core.background import create_job, update_job, complete_job, fail_job
     from core.database import AsyncSessionLocal
 
     invoices_list = [inv.model_dump(by_alias=True) for inv in data.invoices]
@@ -198,10 +211,19 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                         items = invoice_data.get("Items") or invoice_data.get("items")
                         if not items:
                             items = [{"description": "Imported Item", "quantity": 1, "rate": total_amount, "amount": total_amount}]
+                        from models import InvoiceLineItem
+                        line_models = [InvoiceLineItem(
+                            gymId=current_gym.id,
+                            description=it.get("description", "Item"),
+                            quantity=it.get("quantity", 1),
+                            rate=it.get("rate", total_amount),
+                            amount=it.get("amount", total_amount)
+                        ) for it in items]
+                        
                         date_str = invoice_data.get("InvoiceDate") or invoice_data.get("invoiceDate")
                         status_val = (invoice_data.get("Status") or invoice_data.get("status") or "PAID").upper()
                         new_invoice = Invoice(
-                            gymId=current_gym.id, customerName=customer_name, items=items,
+                            gymId=current_gym.id, customerName=customer_name, lineItems=line_models,
                             subTotal=total_amount, tax=0, discount=0, total=total_amount, status=status_val,
                             paymentMode=(invoice_data.get("PaymentMode") or invoice_data.get("paymentMode") or "CASH").upper(),
                             invoiceDate=date_str or datetime.now(),
@@ -253,10 +275,19 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                                 items = invoice_data.get("Items") or invoice_data.get("items")
                                 if not items:
                                     items = [{"description": "Imported Item", "quantity": 1, "rate": total_amount, "amount": total_amount}]
+                                from models import InvoiceLineItem
+                                line_models = [InvoiceLineItem(
+                                    gymId=gym_id,
+                                    description=it.get("description", "Item"),
+                                    quantity=it.get("quantity", 1),
+                                    rate=it.get("rate", total_amount),
+                                    amount=it.get("amount", total_amount)
+                                ) for it in items]
+
                                 date_str = invoice_data.get("InvoiceDate") or invoice_data.get("invoiceDate")
                                 status_val = (invoice_data.get("Status") or invoice_data.get("status") or "PAID").upper()
                                 new_invoice = Invoice(
-                                    gymId=gym_id, customerName=customer_name, items=items,
+                                    gymId=gym_id, customerName=customer_name, lineItems=line_models,
                                     subTotal=total_amount, tax=0, discount=0, total=total_amount, status=status_val,
                                     paymentMode=(invoice_data.get("PaymentMode") or invoice_data.get("paymentMode") or "CASH").upper(),
                                     invoiceDate=date_str or datetime.now(),
@@ -579,35 +610,38 @@ async def get_pending_summary(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db)
 ):
-    """Get pending balance summary from invoices."""
-    stmt = select(Invoice).where(
-        Invoice.gymId == current_gym.id,
-        Invoice.status.in_(['PENDING', 'PARTIAL'])
-    )
-    res = await db.execute(stmt)
-    invoices = res.scalars().all()
+    """Get pending balance summary from invoices.
+    Optimized: Uses a single SQL aggregate instead of downloading all rows.
+    """
+    from sqlalchemy import select, func, literal_column
+    from datetime import datetime
     
-    total_pending = 0
-    by_type = {"member": 0, "external": 0}
-    overdue_count = 0
     today = datetime.now().date()
     
-    for inv in invoices:
-        paid_amt = getattr(inv, "paidAmount", 0)  or 0
-        remaining = (inv.total or 0) - paid_amt
-        total_pending += remaining
-        
-        ent_type = "member" if inv.memberId else "external"
-        by_type[ent_type] += remaining
-        
-        if inv.dueDate and inv.dueDate < today:
-            overdue_count += 1
-            
+    # 2.5 Pending Summary — single SQL aggregate avoiding Python OOM at scale
+    stmt = select(
+        func.count().label("totalCount"),
+        func.coalesce(func.sum(Invoice.total - func.coalesce(Invoice.paidAmount, 0)), 0).label("totalPending"),
+        func.count().filter(Invoice.dueDate < today).label("overdueCount"),
+        func.coalesce(func.sum(Invoice.total - func.coalesce(Invoice.paidAmount, 0)).filter(Invoice.memberId.isnot(None)), 0).label("memberPending"),
+        func.coalesce(func.sum(Invoice.total - func.coalesce(Invoice.paidAmount, 0)).filter(Invoice.memberId.is_(None)), 0).label("externalPending")
+    ).where(
+        Invoice.gymId == current_gym.id,
+        Invoice.status.in_(['PENDING', 'PARTIAL']),
+        Invoice.isDeleted == False
+    )
+    
+    res = await db.execute(stmt)
+    row = res.first()
+    
     return {
-        "totalPending": round(total_pending, 2),
-        "byType": by_type,
-        "totalCount": len(invoices),
-        "overdueCount": overdue_count
+        "totalPending": round(float(getattr(row, "totalPending", 0) or 0), 2),
+        "byType": {
+            "member": round(float(getattr(row, "memberPending", 0) or 0), 2),
+            "external": round(float(getattr(row, "externalPending", 0) or 0), 2)
+        },
+        "totalCount": int(getattr(row, "totalCount", 0) or 0),
+        "overdueCount": int(getattr(row, "overdueCount", 0) or 0)
     }
 
 @pending_router.get("/overdue")

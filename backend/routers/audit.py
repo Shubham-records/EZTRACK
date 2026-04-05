@@ -9,7 +9,7 @@ import os
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner
-from models.all_models import Gym, Member, ProteinStock, Expense, Invoice, AuditLog
+from models import Gym, Member, ProteinStock, Expense, Invoice, AuditLog
 
 from core.audit_utils import log_audit  # imported if needed
 from core.rate_limit import rate_limit

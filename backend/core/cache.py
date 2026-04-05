@@ -133,7 +133,7 @@ def get_gym_settings(gym_id: str, db: Session):
                 return _dict_to_namespace(cached["data"])
 
     # Cache miss — hit the database
-    from models.all_models import GymSettings
+    from models import GymSettings
     settings = db.query(GymSettings).filter(GymSettings.gymId == gym_id).first()
 
     if not settings:
@@ -177,7 +177,7 @@ async def get_async_gym_settings(gym_id: str, db: AsyncSession):
             if age < TTL_SECONDS:
                 return _dict_to_namespace(cached["data"])
 
-    from models.all_models import GymSettings
+    from models import GymSettings
     settings_stmt = select(GymSettings).where(GymSettings.gymId == gym_id)
     settings_res = await db.execute(settings_stmt)
     settings = settings_res.scalars().first()
@@ -224,8 +224,12 @@ async def _broadcast_invalidation(gym_id: str) -> None:
     try:
         # Use a fresh connection to send the notification
         async with async_engine.connect() as conn:
-            # PostgreSQL NOTIFY channel 'gym_settings_changed'
-            await conn.execute(text(f"NOTIFY gym_settings_changed, '{gym_id}'"))
+            # AUDIT-FIX (INJ-01): Parameterized to prevent SQL injection.
+            # PostgreSQL NOTIFY payload must be a literal, so we use pg_notify() function.
+            await conn.execute(
+                text("SELECT pg_notify('gym_settings_changed', :payload)"),
+                {"payload": str(gym_id)}
+            )
             await conn.commit()
         logger.debug("Broadcasted cache invalidation for gym %s", gym_id)
     except Exception as exc:

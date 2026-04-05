@@ -144,17 +144,26 @@ def _reencode_image(data: bytes, mime_type: str) -> tuple[bytes, str]:
 
 # ─── S3 Client (shared across all backends) ───────────────────────────────────
 
+_s3_client_instance = None
+
 def _get_client():
     """
-    Returns a boto3 S3 client configured for the active backend.
+    P2-3: Globally caches the boto3 S3 client.
     Supabase Storage, Cloudflare R2, and AWS S3 all speak S3-compatible API.
+    Caching this eliminates the massive N+1 connection creation latency when
+    generating signed URLs for large tables (like the members list).
     """
+    global _s3_client_instance
+    if _s3_client_instance is not None:
+        return _s3_client_instance
+
     if not STORAGE_ENDPOINT_URL:
         raise RuntimeError(
             "STORAGE_ENDPOINT_URL is not set. "
             "Configure object storage in your .env file."
         )
-    return boto3.client(
+    
+    _s3_client_instance = boto3.client(
         "s3",
         endpoint_url=STORAGE_ENDPOINT_URL,
         aws_access_key_id=STORAGE_ACCESS_KEY,
@@ -162,6 +171,7 @@ def _get_client():
         region_name=STORAGE_REGION,
         config=Config(signature_version="s3v4"),
     )
+    return _s3_client_instance
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────

@@ -109,8 +109,7 @@ export default function AdminSettings() {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
         return {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
+                        'Content-Type': 'application/json',
             'X-Database-Name': dbName,
         };
     };
@@ -235,8 +234,7 @@ export default function AdminSettings() {
                 const logoRes = await fetch('/api/branch-details/logo', {
                     method: 'POST',
                     headers: {
-                        Authorization: `Bearer ${token}`,
-                        'X-Database-Name': dbName,
+                                                'X-Database-Name': dbName,
                     },
                     body: formData
                 });

@@ -28,7 +28,7 @@ from core.dependencies import (
 )
 from core.security import get_password_hash
 from core.rate_limit import rate_limit
-from models.all_models import Gym, User, UserBranchAccess, RefreshToken
+from models import Gym, User, UserBranchAccess, RefreshToken
 from schemas.staff import UserCreate, UserUpdate, UserResponse
 
 logger = logging.getLogger(__name__)

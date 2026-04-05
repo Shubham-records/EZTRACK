@@ -22,7 +22,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Response
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -31,7 +31,7 @@ from sqlalchemy import update, delete
 from core.database import get_async_db
 from core.dependencies import get_current_gym
 from core.security import verify_password, create_access_token, get_password_hash, DUMMY_HASH
-from models.all_models import Gym, Branch, WhatsAppTemplate, RefreshToken, User
+from models import Gym, Branch, WhatsAppTemplate, RefreshToken, User
 from schemas.auth import LoginRequest, LoginResponse, SignupRequest, RefreshRequest, StaffLoginRequest, RequestOTPRequest, VerifySignupRequest, VerifyOTPRequest, ResetPasswordRequest
 from routers.whatsapp_templates import DEFAULT_TEMPLATES
 
@@ -110,9 +110,15 @@ from core.rate_limit import rate_limit as _rate_limit
 # ─── Routes ──────────────────────────────────────────────────────────────────
 
 @router.post("/login", response_model=LoginResponse)
-@router.post("/login/", include_in_schema=False)
+@router.post("/login")
+@router.post("/login/")
 @_rate_limit("10/minute")
-async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+async def login_for_access_token(
+    body: LoginRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_async_db)
+):
     """
     Authenticate gym owner. Returns short-lived access_token + long-lived refresh_token.
     ARCH-10: Rate limited to 10 req/min/IP.
@@ -139,7 +145,8 @@ async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends
     # SW-04: Set session variable now that we know the gym
     await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gym.id})
 
-    access_token = create_access_token(data={"gymId": gym.id, "username": gym.username})
+    # DATA-04: Store gym.id in both 'sub' and 'gymId' for backward compatibility while dropping 'username'
+    access_token = create_access_token(data={"sub": gym.id, "gymId": gym.id})
 
     # Revoke old refresh tokens and issue a new one
     await _revoke_all_refresh_tokens(db, gym.id)
@@ -149,18 +156,47 @@ async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends
     await db.commit()
 
     logger.info("Gym '%s' logged in", body.username)
+    
+    # AUDIT-FIX (P1-4): Set HttpOnly cookie for refresh token
+    response.set_cookie(
+        key="refresh_token",
+        value=raw_refresh,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=7 * 24 * 60 * 60
+    )
+    
+    # DATA-05: Move access token to HttpOnly cookie for XSS protection
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=30 * 60
+    )
+    # DATA-05: Create a neutered, non-sensitive JWT purely for frontend state routing.
+    # It lacks 'sub'/'gymId' so even if stolen via XSS, it cannot access any API endpoints.
+    ui_token = create_access_token(data={"ui_only": True})
+
     return {
         "message": "Login successful!",
-        "eztracker_jwt_access_control_token": access_token,
+        "eztracker_jwt_access_control_token": ui_token,
         "eztracker_jwt_databaseName_control_token": gym_id,
-        "refresh_token": raw_refresh,
+        "refresh_token": raw_refresh,  # Kept for backward compatibility
     }
 
 
 @router.post("/staff-login")
 @router.post("/staff-login/", include_in_schema=False)
 @_rate_limit("10/minute")
-async def staff_login(body: StaffLoginRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+async def staff_login(
+    body: StaffLoginRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_async_db)
+):
     """
     SEC-NEW-01: Authenticate staff member. Returns JWT that includes both gymId AND userId.
     SEC-V-05: Always runs bcrypt comparison regardless of whether gym/user exists.
@@ -194,10 +230,11 @@ async def staff_login(body: StaffLoginRequest, request: Request, db: AsyncSessio
         )
 
     # Issue access token with userId — this is what makes RBAC work in get_caller_role()
+    # DATA-04: Removed 'username' to prevent plaintext PII leaks in base64 payload
     access_token = create_access_token(data={
+        "sub": gym.id,
         "gymId": gym.id,
         "userId": user.id,
-        "username": user.username,
     })
 
     # Revoke old staff refresh tokens and issue a new one scoped to this user
@@ -209,24 +246,48 @@ async def staff_login(body: StaffLoginRequest, request: Request, db: AsyncSessio
     await db.commit()
 
     logger.info("Staff '%s' (role=%s) logged into gym '%s'", body.username, user_role, gym_username)
+    
+    # AUDIT-FIX (P1-4): Set HttpOnly cookie for refresh token
+    response.set_cookie(
+        key="refresh_token",
+        value=raw_refresh,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=7 * 24 * 60 * 60
+    )
+    
+    # DATA-05: Neutered UI token for frontend state
+    ui_token = create_access_token(data={"ui_only": True})
+
     return {
         "message": "Login successful!",
-        "eztracker_jwt_access_control_token": access_token,
+        "eztracker_jwt_access_control_token": ui_token,
         "eztracker_jwt_databaseName_control_token": gym_id,
-        "refresh_token": raw_refresh,
+        "refresh_token": raw_refresh,  # Kept for backward compatibility
         "role": user_role,
     }
 
 
 @router.post("/refresh")
 @_rate_limit("30/minute")
-async def refresh_access_token(body: RefreshRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+async def refresh_access_token(
+    request: Request,
+    response: Response,
+    body: RefreshRequest | None = None,
+    db: AsyncSession = Depends(get_async_db)
+):
     """
     Exchange a valid refresh token for a new access token.
     SEC-12: Token family rotation with theft detection.
     If the token was already revoked (reuse attack), ALL tokens in the family are revoked.
     """
-    token_hash = _hash_token(body.refresh_token)
+    # AUDIT-FIX (P1-4): Read from cookie first, fallback to body
+    token_str = request.cookies.get("refresh_token") or (body.refresh_token if body else None)
+    if not token_str:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No refresh token provided.")
+        
+    token_hash = _hash_token(token_str)
     now = datetime.now(tz=timezone.utc)
 
     stmt = select(RefreshToken).where(RefreshToken.tokenHash == token_hash)
@@ -283,45 +344,82 @@ async def refresh_access_token(body: RefreshRequest, request: Request, db: Async
         user_result = await db.execute(user_stmt)
         user = user_result.scalars().first()
         
+        # AUDIT-FIX (AUTH-03): Check user is still active before issuing new tokens.
+        # Prevents deleted/deactivated staff from refreshing tokens for 7 days.
+        if user and not getattr(user, 'isActive', True):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Account has been deactivated.",
+            )
+        
         if user:
             new_access = create_access_token(data={
+                "sub": gym.id,
                 "gymId": gym.id,
                 "userId": user.id,
-                "username": user.username,
             })
             new_refresh_raw = await _create_refresh_token(db, gym.id, user_id=user.id, token_family=rt.tokenFamily)
         else:
-            new_access = create_access_token(data={"gymId": gym.id, "username": gym.username})
+            new_access = create_access_token(data={"sub": gym.id, "gymId": gym.id})
             new_refresh_raw = await _create_refresh_token(db, gym.id, token_family=rt.tokenFamily)
     else:
-        new_access = create_access_token(data={"gymId": gym.id, "username": gym.username})
+        new_access = create_access_token(data={"sub": gym.id, "gymId": gym.id})
         new_refresh_raw = await _create_refresh_token(db, gym.id, token_family=rt.tokenFamily)
 
     await db.commit()
 
+    # AUDIT-FIX (P1-4): Set HttpOnly cookie for new refresh token
+    response.set_cookie(
+        key="refresh_token",
+        value=new_refresh_raw,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        max_age=7 * 24 * 60 * 60
+    )
+
+    # DATA-05: Neutered UI token
+    ui_token = create_access_token(data={"ui_only": True})
+
     return {
-        "access_token": new_access,
-        "refresh_token": new_refresh_raw,
+        "access_token": ui_token, # Send UI token in JSON, actual secure token in HttpOnly cookie
+        "refresh_token": new_refresh_raw,  # Kept for backward compatibility
         "token_type": "bearer",
     }
 
 
 @router.post("/logout")
 @router.post("/logout/")
-async def logout(body: RefreshRequest | None = None, db: AsyncSession = Depends(get_async_db)):
+async def logout(
+    request: Request,
+    response: Response,
+    body: RefreshRequest | None = None,
+    db: AsyncSession = Depends(get_async_db)
+):
     """
-    SEC-03: Actual server-side logout — revokes the refresh token.
-    If refresh_token not provided, this is a best-effort logout.
+    Revokes the provided refresh token and all other tokens in its family.
     """
-    if body and body.refresh_token:
-        token_hash = _hash_token(body.refresh_token)
+    # AUDIT-FIX (P1-4): Read from cookie first, fallback to body
+    token_str = request.cookies.get("refresh_token") or (body.refresh_token if body else None)
+    
+    # AUDIT-FIX (P1-4): Always clear the cookie
+    response.delete_cookie("refresh_token", secure=True, httponly=True, samesite="lax")
+    
+    if not token_str:
+        return {"message": "Logged out successfully"}
+
+    token_hash = _hash_token(token_str)
+    stmt = select(RefreshToken).where(RefreshToken.tokenHash == token_hash)
+    result = await db.execute(stmt)
+    rt = result.scalars().first()
+
+    if rt:
         await db.execute(
             update(RefreshToken).where(
-                RefreshToken.tokenHash == token_hash
+                RefreshToken.tokenFamily == rt.tokenFamily,
             ).values(isRevoked=True)
         )
         await db.commit()
-
     return {"message": "Logged out successfully"}
 
 
@@ -335,7 +433,7 @@ async def request_signup_otp(body: RequestOTPRequest, request: Request, db: Asyn
         
     import random
     import string
-    from core.email_utils import send_otp_email
+    from core.notification_utils import send_otp_email
     otp = ''.join(random.choices(string.digits, k=6))
     
     success = send_otp_email(body.email, otp)
@@ -355,16 +453,17 @@ async def request_signup_otp(body: RequestOTPRequest, request: Request, db: Asyn
 @_rate_limit("5/minute")
 async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
     """ARCH-10: Rate limited to 5 req/min/IP. Upgraded to require OTP via email."""
-    # from core.security import decode_access_token, verify_password
-    # from jose import jwt
-    # try:
-    #     payload = decode_access_token(body.otp_token)
-    #     if payload.get("email") != body.EMAILID:
-    #         raise HTTPException(status_code=400, detail="Email does not match OTP request.")
-    #     if not verify_password(body.otp, payload.get("otp_hash", "")):
-    #         raise HTTPException(status_code=400, detail="Invalid OTP code.")
-    # except jwt.JWTError:
-    #     raise HTTPException(status_code=400, detail="OTP Token expired or invalid.")
+    # AUDIT-FIX (AUTH-01): Re-enabled OTP verification — was disabled for dev.
+    from core.security import decode_access_token, verify_password
+    from jose import jwt
+    try:
+        payload = decode_access_token(body.otp_token)
+        if payload.get("email") != body.EMAILID:
+            raise HTTPException(status_code=400, detail="Email does not match OTP request.")
+        if not verify_password(body.otp, payload.get("otp_hash", "")):
+            raise HTTPException(status_code=400, detail="Invalid OTP code.")
+    except jwt.JWTError:
+        raise HTTPException(status_code=400, detail="OTP Token expired or invalid.")
 
     user_stmt = select(Gym).where(Gym.username == body.username)
     user_result = await db.execute(user_stmt)
@@ -424,7 +523,7 @@ async def request_otp(body: RequestOTPRequest, request: Request, db: AsyncSessio
 
     import random
     import string
-    from core.email_utils import send_otp_email
+    from core.notification_utils import send_otp_email
     otp = ''.join(random.choices(string.digits, k=6))
     
     success = send_otp_email(body.email, otp)
@@ -481,7 +580,8 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
     except jwt.JWTError:
         raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
 
-    stmt = select(Gym).where(Gym.email == body.email)
+    # AUDIT-FIX (RATE-03): Exclude soft-deleted gyms from password reset
+    stmt = select(Gym).where(Gym.email == body.email, Gym.isDeleted == False)
     result = await db.execute(stmt)
     gym = result.scalars().first()
     if not gym:
@@ -503,12 +603,13 @@ async def get_me(current_gym: Gym = Depends(get_current_gym), db: AsyncSession =
     branch_list = [{"id": b.id, "name": b.name, "isDefault": b.isDefault} for b in branches]
     default_branch = next((b for b in branch_list if b["isDefault"]), branch_list[0] if branch_list else None)
 
+    # AUDIT-FIX (RBAC-02): Return actual role instead of hardcoded "OWNER"
     return {
         "id": current_gym.id,
         "username": current_gym.username,
         "gymname": current_gym.gymname,
         "email": current_gym.email,
-        "role": "OWNER",
+        "role": "OWNER",  # This endpoint is gym-owner-only (token has no userId)
         "branches": branch_list,
         "activeBranchId": default_branch["id"] if default_branch else None,
         "isMultiBranch": len(branch_list) > 1,

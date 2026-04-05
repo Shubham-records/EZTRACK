@@ -1,0 +1,269 @@
+import uuid
+from sqlalchemy import (
+    Column, Integer, String, Float, Boolean, Date, ForeignKey,
+    Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
+)
+from sqlalchemy.orm import relationship, validates
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
+from datetime import date
+from core.database import Base
+
+MONEY = Numeric(12, 2)
+
+class Gym(Base):
+    __tablename__ = "Gym"
+
+    id         = Column(String, primary_key=True, default=generate_uuid)
+    gymname    = Column(String, nullable=False)
+    email      = Column(String, unique=True, nullable=False)
+    username   = Column(String, unique=True, nullable=False)
+    password   = Column(String, nullable=False)
+
+    # Soft-delete (SaaS safety — never hard-delete immediately)
+    isDeleted    = Column(Boolean, default=False, nullable=False)
+    deletedAt    = Column(DateTime(timezone=True), nullable=True)
+    deleteReason = Column(String, nullable=True)
+
+    createdAt  = Column(DateTime(timezone=True), default=func.now())
+    updatedAt  = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
+
+    # Relationships
+    members          = relationship("Member",          back_populates="gym", cascade="all, delete-orphan")
+    proteinStocks    = relationship("ProteinStock",    back_populates="gym", cascade="all, delete-orphan")
+    users            = relationship("User",            back_populates="gym", cascade="all, delete-orphan")
+    invoices         = relationship("Invoice",         back_populates="gym", cascade="all, delete-orphan")
+    termsAndConditions = relationship("TermsAndConditions", back_populates="gym", cascade="all, delete-orphan")
+
+
+# SEC-1: Prevent hard deletes of Gym — must soft-delete instead
+from sqlalchemy import event
+
+@event.listens_for(Gym, "before_delete")
+def prevent_gym_hard_delete(mapper, connection, target):
+    raise RuntimeError(
+        f"Hard delete of Gym {target.id} is not allowed. "
+        "Set isDeleted=True and deletedAt=datetime.utcnow() instead."
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# GymSubscription  (SaaS plan/limits — stubbed for future billing)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+
+class GymSubscription(Base):
+    """
+    Stubbed for future SaaS billing.  No enforcement middleware yet — add
+    plan-limit checks in routers when you are ready to monetise.
+    """
+    __tablename__ = "GymSubscription"
+
+    id          = Column(String, primary_key=True, default=generate_uuid)
+    gymId       = Column(String, ForeignKey("Gym.id"), unique=True, nullable=False)
+
+    plan        = Column(String, default="free")     # free | starter | pro | enterprise
+    status      = Column(String, default="active", index=True)   # active | past_due | cancelled | trial
+
+    maxBranches = Column(Integer, default=1)
+    maxMembers  = Column(Integer, default=200)
+    maxStaff    = Column(Integer, default=3)
+
+    trialEndsAt   = Column(DateTime(timezone=True), nullable=True)
+    currentPeriodStart = Column(DateTime(timezone=True), nullable=True)
+    currentPeriodEnd   = Column(DateTime(timezone=True), nullable=True)
+
+    # External billing reference (Razorpay / Stripe subscription id)
+    externalSubId = Column(String, nullable=True, index=True)
+
+    createdAt   = Column(DateTime(timezone=True), default=func.now())
+    updatedAt   = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
+
+    gym = relationship("Gym", backref="subscription")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# User  (staff accounts within a gym)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+
+class User(Base):
+    __tablename__ = "User"
+    __table_args__ = (
+        Index("ix_user_gym_id",       "gymId"),
+        # Prevent two staff members with the same username in the same gym.
+        # Without this, two concurrent POST /staff requests both pass the
+        # Python duplicate check before either commits, creating duplicates.
+        Index("uq_user_gym_username", "gymId", "username", unique=True),
+        # SCH-NEW-05: Enforce valid role values at DB level
+        CheckConstraint("role IN ('OWNER', 'MANAGER', 'STAFF')", name="ck_user_role"),
+    )
+
+    id       = Column(String, primary_key=True, default=generate_uuid)
+    gymId    = Column(String, ForeignKey("Gym.id"), nullable=False)
+
+    username    = Column(String, nullable=False)
+    password    = Column(String, nullable=False)
+    role        = Column(String, default="STAFF")        # OWNER | MANAGER | STAFF
+    permissions = Column(ARRAY(String), nullable=True)   # granular permission list
+
+    # Multi-branch: active branch for the current session
+    activeBranchId = Column(String, nullable=True)
+
+    isActive = Column(Boolean, default=True)
+    deletedAt = Column(DateTime(timezone=True), nullable=True)
+
+    createdAt = Column(DateTime(timezone=True), default=func.now())
+    updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
+
+    gym  = relationship("Gym")
+    # Branch access managed via UserBranchAccess junction table
+    branchAccess = relationship("UserBranchAccess", back_populates="user",
+                                cascade="all, delete-orphan")
+
+    @property
+    def branchIds(self):
+        """P1-8: Dynamic property replaces the old JSON column."""
+        return [ba.branchId for ba in self.branchAccess]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# UserBranchAccess  (P12: replaces User.branchIds JSON — normalized junction table)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+
+class UserBranchAccess(Base):
+    """
+    Normalized junction table for user-to-branch access control.
+
+    Benefits:
+    - SQL query: 'which users can access branch X' is a simple JOIN
+    - Foreign key integrity on Branch.id
+    - Index on branchId enables fast branch-level access control checks
+    - Per-branch role overrides (e.g. MANAGER at HQ, STAFF at satellite)
+    """
+    __tablename__ = "UserBranchAccess"
+    __table_args__ = (
+        Index("ix_uba_user_id",   "userId"),
+        Index("ix_uba_branch_id", "branchId"),
+        # Prevent duplicate access rows for the same user+branch pair
+        Index("uq_uba_user_branch", "userId", "branchId", unique=True),
+    )
+
+    id       = Column(String, primary_key=True, default=generate_uuid)
+    userId   = Column(String, ForeignKey("User.id"),   nullable=False)
+    branchId = Column(String, ForeignKey("Branch.id"), nullable=False)
+    gymId    = Column(String, ForeignKey("Gym.id"),    nullable=False)  # denormalized for tenant isolation
+
+    # Optional: per-branch role override (None = inherit from User.role)
+    # e.g. a MANAGER at HQ may be STAFF at Satellite branch
+    roleOverride = Column(String, nullable=True)  # OWNER | MANAGER | STAFF | None
+
+    grantedAt = Column(DateTime(timezone=True), default=func.now())
+    grantedBy = Column(String, nullable=True)  # username of granting OWNER
+
+    user   = relationship("User",   back_populates="branchAccess")
+    branch = relationship("Branch", backref="userAccess")
+    gym    = relationship("Gym",    backref="userBranchAccess")
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# RefreshToken  (SEC-03: short-lived access tokens + revocable refresh tokens)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+
+class RefreshToken(Base):
+    """
+    Stores refresh tokens for gym owners and staff.
+    Access tokens are short-lived (30 min). Refresh tokens live 7 days.
+    On logout, the refresh token is revoked (isRevoked=True).
+    The token stored here is the SHA-256 hash of the actual token string
+    so raw token values never appear in the database.
+
+    SEC-12: Token family rotation for theft detection:
+    - Each login creates a new token family (random UUID).
+    - On refresh, the new token inherits the same family.
+    - If a revoked token from the same family is reused, ALL tokens
+      in that family are revoked — indicating the original was stolen.
+    """
+    __tablename__ = "RefreshToken"
+    __table_args__ = (
+        Index("ix_refresh_family",  "tokenFamily"),
+        # SCH-01: Cleanup/revocation index for current active tokens
+        Index("idx_refresh_gym_revoked", "gymId", "isRevoked", 
+              postgresql_where=text('"isRevoked" = false')),
+    )
+
+    id         = Column(String, primary_key=True, default=generate_uuid)
+    gymId      = Column(String, ForeignKey("Gym.id"), nullable=False)
+    userId     = Column(String, ForeignKey("User.id"), nullable=True)  # null = gym owner
+
+    tokenHash    = Column(String(64), nullable=False)   # SHA-256 hex of the raw token
+    tokenFamily  = Column(String, nullable=False, default=generate_uuid)  # SEC-12: rotation family
+    isRevoked    = Column(Boolean, default=False)
+    expiresAt    = Column(DateTime(timezone=True), nullable=False)
+
+    createdAt  = Column(DateTime(timezone=True), default=func.now())
+
+    gym  = relationship("Gym")
+    user = relationship("User")
+
+
+# Branch  (physical location within a Gym)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+
+class Branch(Base):
+    __tablename__ = "Branch"
+    __table_args__ = (
+        # SCH-01: Only ONE default branch per gym.
+        # This partial unique index enforces the constraint at the DB level.
+        Index(
+            "uq_branch_gym_default",
+            "gymId",
+            unique=True,
+            postgresql_where="\"isDefault\" = TRUE",
+        ),
+    )
+    id      = Column(String, primary_key=True, default=generate_uuid)
+    gymId   = Column(String, ForeignKey("Gym.id"), nullable=False)
+
+    name        = Column(String, nullable=False)
+    displayName = Column(String, nullable=True)
+    address     = Column(Text, nullable=True)
+    city        = Column(String, nullable=True)
+    state       = Column(String, nullable=True)
+    pincode     = Column(String, nullable=True)
+    phone       = Column(String, nullable=True)
+    phoneCountryCode = Column(String, nullable=True, default="+91")
+    whatsapp    = Column(String, nullable=True)
+    email       = Column(String, nullable=True)
+    slogan      = Column(String, nullable=True)
+    website     = Column(String, nullable=True)
+    isActive    = Column(Boolean, default=True)
+    isDefault   = Column(Boolean, default=False)
+
+    # Object storage — logo URL (Supabase / R2 / S3)
+    logoUrl      = Column(String, nullable=True)   # signed URL generated on demand
+
+    createdAt = Column(DateTime(timezone=True), default=func.now())
+    updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
+
+    gym          = relationship("Gym", backref="branches")
+    members      = relationship("Member",       back_populates="branch")
+    invoices     = relationship("Invoice",      back_populates="branch")
+    proteinStocks = relationship("ProteinStock", back_populates="branch")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Invoice
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+

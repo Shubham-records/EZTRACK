@@ -5,7 +5,7 @@ Tracks bulk operations that are offloaded to asyncio.create_task().
 Jobs are stored in a per-process TTL dict and expire after 1 hour.
 
 Usage in routers:
-    from core.job_utils import create_job, update_job, fail_job, complete_job
+    from core.background import create_job, update_job, fail_job, complete_job
 
     job = create_job(gym_id, "bulk_create_members", total=len(items))
     # return 202 immediately

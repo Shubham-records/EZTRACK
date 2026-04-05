@@ -6,9 +6,9 @@ Frontend polls GET /api/jobs/{job_id} to track bulk import progress.
 
 import logging
 from fastapi import APIRouter, Depends, HTTPException
-from models.all_models import Gym
+from models import Gym
 from core.dependencies import get_current_gym
-from core.job_utils import get_job, job_to_dict
+from core.background import get_job, job_to_dict
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

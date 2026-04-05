@@ -5,9 +5,8 @@ from typing import List
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
-from models.all_models import Gym, GymSettings, PricingConfig
+from models import Gym, GymSettings, MemberPricing, ProteinPricing, PTPricing
 from schemas.settings import GymSettingsCreate, GymSettingsUpdate, GymSettingsResponse, BulkPricingMatrixRequest, BulkProteinPricingRequest, BulkPTPricingRequest
-from schemas.pricing import PricingConfigCreate, PricingConfigUpdate, PricingConfigResponse
 from core.cache import invalidate_gym_settings
 from core.rate_limit import rate_limit
 
@@ -18,7 +17,11 @@ router = APIRouter()
 
 @router.get("", response_model=GymSettingsResponse)
 @router.get("/", response_model=GymSettingsResponse)
-async def get_settings(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def get_settings(
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),  # AUDIT-FIX (RBAC-05): STAFF should not see financial configs
+):
     """Get gym settings. Creates default if not exists."""
     stmt = select(GymSettings).where(GymSettings.gymId == current_gym.id)
     res = await db.execute(stmt)
@@ -66,89 +69,7 @@ async def update_settings(
     return settings
 
 
-# ============ PRICING CONFIG ============
 
-@router.get("/pricing", response_model=List[PricingConfigResponse])
-async def get_pricing_configs(
-    config_type: str = None,  # "member" or "protein"
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
-):
-    """Get all pricing configurations."""
-    stmt = select(PricingConfig).where(PricingConfig.gymId == current_gym.id)
-    
-    if config_type:
-        stmt = stmt.where(PricingConfig.configType == config_type)
-    
-    stmt = stmt.where(PricingConfig.isActive == True)
-    res = await db.execute(stmt)
-    return res.scalars().all()
-
-
-@router.post("/pricing", response_model=PricingConfigResponse, status_code=status.HTTP_201_CREATED)
-async def create_pricing_config(
-    data: PricingConfigCreate,
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
-):
-    """Create a new pricing configuration."""
-    config = PricingConfig(gymId=current_gym.id, **data.model_dump())
-    db.add(config)
-    await db.commit()
-    await db.refresh(config)
-    return config
-
-
-@router.put("/pricing/{config_id}", response_model=PricingConfigResponse)
-async def update_pricing_config(
-    config_id: str,
-    data: PricingConfigUpdate,
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
-):
-    """Update a pricing configuration."""
-    stmt = select(PricingConfig).where(
-        PricingConfig.id == config_id,
-        PricingConfig.gymId == current_gym.id
-    )
-    res = await db.execute(stmt)
-    config = res.scalars().first()
-    
-    if not config:
-        raise HTTPException(status_code=404, detail="Pricing config not found")
-    
-    update_data = data.model_dump(exclude_unset=True)
-    for key, value in update_data.items():
-        setattr(config, key, value)
-    
-    await db.commit()
-    await db.refresh(config)
-    return config
-
-
-@router.delete("/pricing/{config_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_pricing_config(
-    config_id: str,
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
-):
-    """Soft delete a pricing configuration."""
-    stmt = select(PricingConfig).where(
-        PricingConfig.id == config_id,
-        PricingConfig.gymId == current_gym.id
-    )
-    res = await db.execute(stmt)
-    config = res.scalars().first()
-    
-    if not config:
-        raise HTTPException(status_code=404, detail="Pricing config not found")
-    
-    config.isActive = False
-    await db.commit()
-    return None
 
 
 # ============ MEMBER PRICING MATRIX ============
@@ -159,10 +80,9 @@ async def get_member_pricing_matrix(
     db: AsyncSession = Depends(get_async_db)
 ):
     """Get member pricing as a matrix (plan × period)."""
-    stmt = select(PricingConfig).where(
-        PricingConfig.gymId == current_gym.id,
-        PricingConfig.configType == "member",
-        PricingConfig.isActive == True
+    stmt = select(MemberPricing).where(
+        MemberPricing.gymId == current_gym.id,
+        MemberPricing.isActive == True
     )
     res = await db.execute(stmt)
     configs = res.scalars().all()
@@ -194,20 +114,18 @@ async def update_member_pricing_bulk(
     """
     for plan_type, periods in data.matrix.items():
         for period_type, price in periods.items():
-            stmt = select(PricingConfig).where(
-                PricingConfig.gymId == current_gym.id,
-                PricingConfig.configType == "member",
-                PricingConfig.planType == plan_type,
-                PricingConfig.periodType == period_type
+            stmt = select(MemberPricing).where(
+                MemberPricing.gymId == current_gym.id,
+                MemberPricing.planType == plan_type,
+                MemberPricing.periodType == period_type
             )
             res = await db.execute(stmt)
             existing = res.scalars().first()
             if existing:
                 existing.basePrice = float(price)
             else:
-                db.add(PricingConfig(
+                db.add(MemberPricing(
                     gymId=current_gym.id,
-                    configType="member",
                     planType=plan_type,
                     periodType=period_type,
                     basePrice=float(price)
@@ -224,11 +142,10 @@ async def delete_member_plan(
     _rbac=Depends(require_owner_or_manager)
 ):
     """Soft delete all pricing configs for a specific plan type."""
-    stmt = select(PricingConfig).where(
-        PricingConfig.gymId == current_gym.id,
-        PricingConfig.configType == "member",
-        PricingConfig.planType == plan_type,
-        PricingConfig.isActive == True
+    stmt = select(MemberPricing).where(
+        MemberPricing.gymId == current_gym.id,
+        MemberPricing.planType == plan_type,
+        MemberPricing.isActive == True
     )
     res = await db.execute(stmt)
     configs = res.scalars().all()
@@ -251,10 +168,9 @@ async def get_protein_pricing_defaults(
     db: AsyncSession = Depends(get_async_db)
 ):
     """Get protein pricing defaults by brand."""
-    stmt = select(PricingConfig).where(
-        PricingConfig.gymId == current_gym.id,
-        PricingConfig.configType == "protein",
-        PricingConfig.isActive == True
+    stmt = select(ProteinPricing).where(
+        ProteinPricing.gymId == current_gym.id,
+        ProteinPricing.isActive == True
     )
     res = await db.execute(stmt)
     configs = res.scalars().all()
@@ -284,10 +200,9 @@ async def update_protein_pricing_bulk(
     { "matrix": { "<BrandName>": { "marginType": ..., "marginValue": ..., "offerDiscount": ... } } }.
     """
     for brand_name, config_data in data.matrix.items():
-        stmt = select(PricingConfig).where(
-            PricingConfig.gymId == current_gym.id,
-            PricingConfig.configType == "protein",
-            PricingConfig.brandName == brand_name
+        stmt = select(ProteinPricing).where(
+            ProteinPricing.gymId == current_gym.id,
+            ProteinPricing.brandName == brand_name
         )
         res = await db.execute(stmt)
         existing = res.scalars().first()
@@ -296,9 +211,8 @@ async def update_protein_pricing_bulk(
             existing.marginValue   = config_data.get("marginValue", existing.marginValue)
             existing.offerDiscount = config_data.get("offerDiscount", existing.offerDiscount)
         else:
-            db.add(PricingConfig(
+            db.add(ProteinPricing(
                 gymId=current_gym.id,
-                configType="protein",
                 brandName=brand_name,
                 basePrice=0,
                 marginType=config_data.get("marginType"),
@@ -317,10 +231,9 @@ async def get_pt_pricing_matrix(
     db: AsyncSession = Depends(get_async_db)
 ):
     """Get personal training pricing as a matrix (plan × period)."""
-    stmt = select(PricingConfig).where(
-        PricingConfig.gymId == current_gym.id,
-        PricingConfig.configType == "pt",
-        PricingConfig.isActive == True
+    stmt = select(PTPricing).where(
+        PTPricing.gymId == current_gym.id,
+        PTPricing.isActive == True
     )
     res = await db.execute(stmt)
     configs = res.scalars().all()
@@ -352,20 +265,18 @@ async def update_pt_pricing_bulk(
     """
     for plan_type, periods in data.matrix.items():
         for period_type, price in periods.items():
-            stmt = select(PricingConfig).where(
-                PricingConfig.gymId == current_gym.id,
-                PricingConfig.configType == "pt",
-                PricingConfig.planType == plan_type,
-                PricingConfig.periodType == period_type
+            stmt = select(PTPricing).where(
+                PTPricing.gymId == current_gym.id,
+                PTPricing.planType == plan_type,
+                PTPricing.periodType == period_type
             )
             res = await db.execute(stmt)
             existing = res.scalars().first()
             if existing:
                 existing.basePrice = float(price)
             else:
-                new_config = PricingConfig(
+                new_config = PTPricing(
                     gymId=current_gym.id,
-                    configType="pt",
                     planType=plan_type,
                     periodType=period_type,
                     basePrice=float(price)
@@ -384,11 +295,10 @@ async def delete_pt_plan(
     _rbac=Depends(require_owner_or_manager)
 ):
     """Soft delete all PT pricing configs for a specific plan type."""
-    stmt = select(PricingConfig).where(
-        PricingConfig.gymId == current_gym.id,
-        PricingConfig.configType == "pt",
-        PricingConfig.planType == plan_type,
-        PricingConfig.isActive == True
+    stmt = select(PTPricing).where(
+        PTPricing.gymId == current_gym.id,
+        PTPricing.planType == plan_type,
+        PTPricing.isActive == True
     )
     res = await db.execute(stmt)
     configs = res.scalars().all()

@@ -9,6 +9,7 @@ import { useToast } from "@/context/ToastContext";
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL,
+  withCredentials: true, // AUDIT-FIX (P1-4): Accept HttpOnly cookie for refresh token
 });
 
 export function Signupform() {

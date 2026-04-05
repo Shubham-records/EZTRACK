@@ -2,7 +2,7 @@ from datetime import datetime, date
 from typing import Optional, List, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from models.all_models import Invoice, PaymentEvent, Member
+from models import Invoice, PaymentEvent, Member
 
 async def create_membership_invoice(
     db: AsyncSession,
@@ -74,12 +74,23 @@ async def create_membership_invoice(
     if balance > 0:
         payment_status = 'PARTIAL' if paid_amount > 0 else 'PENDING'
 
+    from models import InvoiceLineItem
+    line_models = [
+        InvoiceLineItem(
+            gymId=gym_id,
+            description=item["description"],
+            quantity=item["quantity"],
+            rate=item["rate"],
+            amount=item["amount"]
+        ) for item in items
+    ]
+
     new_invoice = Invoice(
         gymId=gym_id,
         memberId=member_id,
         customerName=member_name,
         invoiceDate=datetime.now(),
-        items=items,
+        lineItems=line_models,
         subTotal=total_amount,
         total=total_amount,
         status=payment_status,
@@ -127,6 +138,9 @@ async def process_invoice_creation(
     Core business logic for creating a generic invoice.
     Can be called by API routes or background jobs (e.g. auto-renewal).
     Raises ValueError for invalid business constraints.
+    
+    AUDIT-FIX (P0-2 / CLIENT-01): Server-side total recomputation.
+    The backend NEVER trusts client-sent total/subTotal. It recomputes from items.
     """
     # SCH-NORM-01: Cross-tenant guard
     if member_id:
@@ -142,28 +156,62 @@ async def process_invoice_creation(
         if member.gymId != gym_id:
             raise ValueError("Member does not belong to this gym")
 
-    # Calculate totals
-    sub_total = sum(float(item.get("amount", 0)) for item in items)
-    total = sub_total + float(tax) - float(discount)
+    # AUDIT-FIX (P0-2 / CLIENT-01): Server-side total recomputation.
+    # Never trust client-sent total/subTotal — recompute from line items.
+    if not items or len(items) == 0:
+        raise ValueError("Invoice must have at least one line item")
+
+    validated_items = []
+    sub_total = 0.0
+    for item in items:
+        qty = max(int(item.get("quantity", 1) or 1), 1)
+        rate = float(item.get("rate", 0) or 0)
+        computed_amount = round(qty * rate, 2)
+        validated_items.append({
+            "description": str(item.get("description", "Item")),
+            "quantity": qty,
+            "rate": rate,
+            "amount": computed_amount,  # Server-recomputed, not client-sent
+        })
+        sub_total += computed_amount
+
+    sub_total = round(sub_total, 2)
+    tax = max(round(float(tax), 2), 0.0)
+    discount = max(round(float(discount), 2), 0.0)
+    total = round(sub_total + tax - discount, 2)
+    total = max(total, 0.0)  # Prevent negative totals
     
     paid = float(paid_amount_input) if paid_amount_input is not None else total
     if status == "PENDING":
         paid = 0.0
     elif status == "PAID":
         paid = total
+    # Cap paid at total to prevent overpayment
+    paid = min(paid, total)
         
     actual_invoice_date = invoice_date or datetime.now()
     actual_edit_reason = edit_reason or (invoice_type if invoice_type else 'New Invoice')
+
+    from models import InvoiceLineItem
+    line_models = [
+        InvoiceLineItem(
+            gymId=gym_id,
+            description=item["description"],
+            quantity=item["quantity"],
+            rate=item["rate"],
+            amount=item["amount"]
+        ) for item in validated_items
+    ]
 
     new_invoice = Invoice(
         gymId=gym_id,
         memberId=member_id,
         customerName=customer_name,
-        items=items,
-        subTotal=sub_total,
+        lineItems=line_models,  # Use relational objects instead of JSON
+        subTotal=sub_total,     # Server-computed
         tax=tax,
         discount=discount,
-        total=total,
+        total=total,            # Server-computed
         status=status,
         paymentMode=payment_mode,
         invoiceDate=actual_invoice_date,

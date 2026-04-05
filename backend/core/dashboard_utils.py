@@ -11,7 +11,7 @@ functions so all callers share identical business rules.
 
 Usage
 -----
-from core.alert_utils import (
+from core.dashboard_utils import (
     make_expiry_alert,
     make_low_stock_alert,
     make_overdue_balance_alert,

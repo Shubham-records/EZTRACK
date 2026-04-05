@@ -62,7 +62,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                 const token = localStorage.getItem('eztracker_jwt_access_control_token');
                 const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
                 const res = await fetch(`/api/members/${invoice.memberId}`, {
-                    headers: { Authorization: `Bearer ${token}`, 'X-Database-Name': dbName }
+                    headers: {  'X-Database-Name': dbName }
                 });
                 if (res.ok) setMember(await res.json());
             } catch { }
@@ -115,7 +115,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
             const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
             const res = await fetch(`/api/invoices/${invoice.id}/pay`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-Database-Name': dbName },
+                headers: { 'Content-Type': 'application/json',  'X-Database-Name': dbName },
                 body: JSON.stringify({ amount: Number(payAmount), paymentMode: payMode })
             });
             if (res.ok) {
@@ -163,15 +163,29 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                         <div className="flex-1">
                             <button
                                 onClick={() => { onNavigateToMember && onNavigateToMember(invoice, invType); onClose(); }}
-                                className="group flex items-center gap-2 text-left"
+                                className="group flex items-center gap-3 text-left"
                                 title="Go to member record"
                             >
-                                <span className="text-xl font-bold text-zinc-900 dark:text-white group-hover:text-primary transition-colors">
-                                    {invoice.customerName || member?.Name || '—'}
-                                </span>
+                                {/* Member/Product avatar */}
+                                {member?.imageUrl ? (
+                                    <img
+                                        src={member.imageUrl}
+                                        alt={invoice.customerName || member?.Name || ''}
+                                        className="w-12 h-12 rounded-xl object-cover flex-shrink-0 border border-zinc-200 dark:border-zinc-700"
+                                    />
+                                ) : (
+                                    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary/20 to-teal-500/20 flex items-center justify-center flex-shrink-0">
+                                        <User size={20} className="text-primary" />
+                                    </div>
+                                )}
+                                <div>
+                                    <span className="text-xl font-bold text-zinc-900 dark:text-white group-hover:text-primary transition-colors">
+                                        {invoice.customerName || member?.Name || '—'}
+                                    </span>
+                                    <p className="text-xs text-zinc-400 mt-0.5">Click name to view in Members / Supplements table</p>
+                                </div>
                                 <ExternalLink size={14} className="text-zinc-400 group-hover:text-primary transition-colors mt-0.5" />
                             </button>
-                            <p className="text-xs text-zinc-400 mt-0.5">Click name to view in Members / Supplements table</p>
                         </div>
                         <span className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold flex-shrink-0 ${sc.bg} ${sc.text}`}>
                             {sc.icon} {sc.label}
@@ -456,7 +470,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
     const getAuthHeaders = useCallback(() => {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-        return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Database-Name': dbName };
+        return {  'Content-Type': 'application/json', 'X-Database-Name': dbName };
     }, []);
 
     useEffect(() => { 
@@ -468,7 +482,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
         try {
             const token = localStorage.getItem('eztracker_jwt_access_control_token');
             const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-            const headers = { Authorization: `Bearer ${token}`, 'X-Database-Name': dbName };
+            const headers = {  'X-Database-Name': dbName };
 
             const [branchRes, settingsRes, termsRes, logoRes] = await Promise.all([
                 fetch('/api/branch-details', { headers }),
@@ -777,7 +791,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                     onRefresh={async () => {
                         const token = localStorage.getItem('eztracker_jwt_access_control_token');
                         const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-                        const res = await fetch(`/api/invoices/${selectedInvoice.id}`, { headers: { Authorization: `Bearer ${token}`, 'X-Database-Name': dbName } });
+                        const res = await fetch(`/api/invoices/${selectedInvoice.id}`, { headers: {  'X-Database-Name': dbName } });
                         if (res.ok) setSelectedInvoice(await res.json());
                         fetchInvoices();
                     }}

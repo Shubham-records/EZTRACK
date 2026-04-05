@@ -20,9 +20,9 @@ from sqlalchemy.future import select
 from typing import Optional
 
 from core.database import get_async_db  # RD-01: removed unused sync get_db
-from core.dependencies import get_current_gym, require_owner_or_manager
+from core.dependencies import get_current_gym, require_owner_or_manager, require_branch_access
 from core.storage import upload_image, get_signed_url, delete_image, StorageFolder
-from models.all_models import Gym, Branch
+from models import Gym, Branch
 from schemas.branch_details import BranchDetailsUpdate
 
 router = APIRouter()
@@ -157,6 +157,7 @@ async def get_branch_details(
     include_logo: bool = False,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _branch_access=Depends(require_branch_access),
 ):
     """Get details for a specific branch. Pass ?include_logo=true for a signed URL."""
     stmt = select(Branch).where(
@@ -199,7 +200,8 @@ async def update_branch_details(
     data: BranchDetailsUpdate,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)  # SEC-VULN-10
+    _rbac=Depends(require_owner_or_manager),  # SEC-VULN-10
+    _branch_access=Depends(require_branch_access),
 ):
     """Update a specific branch's details."""
     stmt = select(Branch).where(
@@ -262,7 +264,8 @@ async def upload_branch_logo(
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)  # SEC-VULN-11
+    _rbac=Depends(require_owner_or_manager),  # SEC-VULN-11
+    _branch_access=Depends(require_branch_access),
 ):
     """Upload logo for a specific branch."""
     stmt = select(Branch).where(
@@ -339,6 +342,7 @@ async def get_branch_logo_url(
     branch_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _branch_access=Depends(require_branch_access),
 ):
     """Get a fresh signed URL for a specific branch logo."""
     stmt = select(Branch).where(
