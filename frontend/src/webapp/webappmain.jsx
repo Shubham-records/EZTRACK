@@ -1,6 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { Menu } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
-import WebappSidebar from "./webappSidebar";
+import useIsMobile from "./utils/useIsMobile";
+
+const WebappSidebar = lazy(() => import("./webappSidebar"));
+const MobileSidebar = lazy(() => import("./MobileSidebar"));
 import WebappFooter from "./webappFooter";
 import Dashboard from "./dashboard";
 import Billing from "./Billing";
@@ -19,7 +23,9 @@ import Expenses from './Expenses';
 import SearchResultsPage from './SearchResults';
 
 export default function WebappMain() {
+  const { isMobile, isLoading: isDeviceLoading } = useIsMobile();
   const [selectedPage, setSelectedPage] = useState("Dashboard");
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [highlightId, setHighlightId] = useState('');
   const [highlightInvoiceId, setHighlightInvoiceId] = useState('');
   const [gymmemberdata, Setgymmemberdata] = useState([]);
@@ -323,15 +329,44 @@ export default function WebappMain() {
 
   return (
     <div className="flex h-screen overflow-hidden font-body antialiased bg-background-light dark:bg-background-dark text-zinc-800 dark:text-zinc-200 transition-colors duration-200 selection:bg-primary selection:text-white">
-      <WebappSidebar clickedBUTTON={handlenavbarClick} />
+      {/* Desktop Sidebar — only loaded on desktop */}
+      {!isMobile && !isDeviceLoading && (
+        <Suspense fallback={<div className="w-64 flex-shrink-0 bg-surface-light dark:bg-surface-dark" />}>
+          <WebappSidebar clickedBUTTON={handlenavbarClick} />
+        </Suspense>
+      )}
+
+      {/* Mobile Sidebar — only loaded on mobile */}
+      {isMobile && !isDeviceLoading && (
+        <Suspense fallback={null}>
+          <MobileSidebar
+            isOpen={isMobileSidebarOpen}
+            onClose={() => setIsMobileSidebarOpen(false)}
+            clickedBUTTON={handlenavbarClick}
+          />
+        </Suspense>
+      )}
 
       <main className="flex-1 flex flex-col relative overflow-hidden">
         {/* Header from theme */}
-        <header className="h-16 flex items-center justify-between px-8 bg-surface-light/80 dark:bg-surface-dark/80 backdrop-blur border-b border-zinc-200 dark:border-zinc-800 sticky top-0 z-10">
-          <div className="flex items-center text-sm text-zinc-500 dark:text-zinc-400">
-            <span className="hover:text-primary cursor-pointer transition-colors" onClick={() => setSelectedPage('Dashboard')}>Home</span>
-            <span className="material-symbols-outlined text-[10px] mx-2">chevron_right</span>
-            <span className="font-semibold text-zinc-900 dark:text-white">{selectedPage}</span>
+        <header className="h-16 flex items-center justify-between px-4 md:px-8 bg-surface-light/80 dark:bg-surface-dark/80 backdrop-blur border-b border-zinc-200 dark:border-zinc-800 sticky top-0 z-10">
+          <div className="flex items-center gap-3">
+            {/* Hamburger – mobile only */}
+            {isMobile && (
+              <button
+                className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                onClick={() => setIsMobileSidebarOpen(true)}
+                aria-label="Open menu"
+              >
+                <Menu size={22} />
+              </button>
+            )}
+            {/* Breadcrumb – hidden on mobile to save space */}
+            <div className="hidden md:flex items-center text-sm text-zinc-500 dark:text-zinc-400">
+              <span className="hover:text-primary cursor-pointer transition-colors" onClick={() => setSelectedPage('Dashboard')}>Home</span>
+              <span className="material-symbols-outlined text-[10px] mx-2">chevron_right</span>
+              <span className="font-semibold text-zinc-900 dark:text-white">{selectedPage}</span>
+            </div>
           </div>
           <div className="flex items-center space-x-6">
             <div className="relative w-96 group hidden md:block">
