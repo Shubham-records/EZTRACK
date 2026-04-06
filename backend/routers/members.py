@@ -24,6 +24,34 @@ class BulkDeleteRequest(BaseModel):
     """Typed schema for bulk member deletion — prevents mass assignment of gymId/createdAt."""
     ids: list[str] = Field(..., min_length=1, max_length=500)
 
+
+class MemberBulkUpdateItem(BaseModel):
+    """SEC-VULN-02: Allowlisted fields for bulk member updates.
+    Security-critical fields (gymId, AadhaarHash, isDeleted, status_computed, branchId)
+    are intentionally excluded to prevent mass assignment attacks.
+    """
+    id: str
+    Name: str | None = None
+    Gender: str | None = None
+    Age: int | None = None
+    height: float | None = None
+    weight: int | None = None
+    Mobile: str | None = None
+    Whatsapp: str | None = None
+    Address: str | None = None
+    EMAILID: str | None = None
+    PlanType: str | None = None
+    PlanPeriod: str | None = None
+    Remark: str | None = None
+    extraDays: int | None = None
+    Aadhaar: str | None = None
+    agreeTerms: bool | None = None
+
+
+class BulkUpdateRequest(BaseModel):
+    """SEC-VULN-02: Typed container preventing raw dict mass assignment."""
+    members: list[MemberBulkUpdateItem] = Field(..., min_length=1, max_length=500)
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -627,51 +655,38 @@ async def bulk_delete_members(
 
 @router.post("/bulk-update")
 async def bulk_update_members(
-    data: dict,
+    data: BulkUpdateRequest,  # SEC-VULN-02: typed schema prevents mass assignment
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),
 ):
-    """Bulk update members from import merge. Requires MANAGER+."""
-    members_list = data.get("members", [])
+    """Bulk update members from import merge. Requires MANAGER+.
+    SEC-VULN-02: Uses BulkUpdateRequest typed schema — only allowlisted fields
+    can be set. gymId, AadhaarHash, isDeleted, status_computed, branchId are blocked.
+    """
     updated_count = 0
-    
-    for member_data in members_list:
-        member_id = member_data.get("id")
+
+    for member_update in data.members:
+        member_id = member_update.id
         if not member_id:
             continue
-            
+
         stmt = select(Member).where(Member.id == member_id, Member.gymId == current_gym.id)
         res = await db.execute(stmt)
         member = res.scalars().first()
         if not member:
             continue
-        
-        # Update fields
-        for key, value in member_data.items():
-            key = str(key)  # Pyre2: key is `object` from dict — cast to str
-            if key in ['id', '_id', 'gymId', 'createdAt', 'updatedAt']:
-                continue
-            if hasattr(member, key) and value is not None:
-                try:
-                    if key in ['Age', 'weight']:
-                        value = int(str(value)) if value else None
-                    elif key == 'LastPaymentAmount':
-                        value = float(str(value)) if value else None
-                    elif key in ['Mobile', 'Whatsapp', 'Aadhaar']:
-                        value = str(value) if value else None
-                    elif key == 'height':
-                        value = float(str(value)) if value else None
-                    old_val = getattr(member, key, None)
-                    if old_val != value:
-                        setattr(member, key, value)
-                except Exception:
-                    pass
-        
+
+        update_data = member_update.model_dump(exclude_unset=True, exclude={"id"})
+        for key, value in update_data.items():
+            if value is not None and hasattr(member, key):
+                old_val = getattr(member, key, None)
+                if old_val != value:
+                    setattr(member, key, value)
+
         member.lastEditedBy = current_gym.username
         member.editReason = 'Bulk Update/Merge'
         updated_count += 1
-    
 
     await db.commit()
     return {"message": f"Updated {updated_count} members", "count": updated_count}

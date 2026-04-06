@@ -59,21 +59,26 @@ def recalculate_computed_fields(protein):
 
 
 def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5):
-    p_dict = p.__dict__.copy()
+    """SEC-VULN-12: Uses explicit allowlist instead of __dict__.copy()
+    to prevent leaking new model columns to API responses."""
+    ALLOWED_FIELDS = {
+        'id', 'Brand', 'ProductName', 'Flavour', 'Weight',
+        'Quantity', 'MRPPrice', 'LandingPrice', 'SellingPrice',
+        'MarginPrice', 'OfferPrice', 'ProfitAmount', 'StockThreshold',
+        'Remark', 'createdAt', 'updatedAt',
+    }
+    p_dict = {k: getattr(p, k, None) for k in ALLOWED_FIELDS}
     p_dict['_id'] = p.id
-    p_dict.pop('_sa_instance_state', None)
-    p_dict.pop('imageData', None)  # Don't send binary in list (deferred, but safety net)
-    p_dict.pop('imageMimeType', None)
     p_dict['hasImage'] = getattr(p, 'hasImage', False) or False
     p_dict['imageUrl'] = get_signed_url_or_none(getattr(p, 'imageUrl', None))
-    
+
     # Always recompute TotalPrice and ProfitAmount dynamically
     qty = p.Quantity or 0
     landing = p.LandingPrice or 0
     selling = float(p.SellingPrice) if p.SellingPrice else 0
     p_dict['TotalPrice'] = round(qty * landing, 2)
     p_dict['ProfitAmount'] = round(selling - landing, 2)
-    
+
     # Calculate low stock indicator
     threshold = p.StockThreshold or low_stock_threshold
     p_dict['isLowStock'] = qty < threshold
@@ -83,18 +88,17 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5):
     try:
         p_dict['lots'] = []
         for lot in getattr(p, 'lots', []) or []:
-            lot_obj = {
+            p_dict['lots'].append({
                 'id': lot.id,
                 'lotNumber': lot.lotNumber,
                 'quantity': lot.quantity,
                 'purchasePrice': lot.purchasePrice,
                 'sellingPrice': lot.sellingPrice,
                 'expiryDate': format_date(lot.expiryDate),
-            }
-            p_dict['lots'].append(lot_obj)
+            })
     except Exception:
         p_dict['lots'] = []
-    
+
     # Return the validated Pydantic model dump to prevent field leakage
     return ProteinResponse.model_validate(p_dict).model_dump(by_alias=True)
 
@@ -124,7 +128,9 @@ async def get_proteins(
         query = query.where(ProteinStock.Brand == brand)
     
     if search:
-        search_term = f"%{search}%"
+        # SEC-VULN-08: Escape ILIKE wildcards to prevent wildcard injection
+        safe_search = search.replace('%', '\\%').replace('_', '\\_')
+        search_term = f"%{safe_search}%"
         from sqlalchemy import or_
         query = query.where(
             or_(

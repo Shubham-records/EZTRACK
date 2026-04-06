@@ -9,8 +9,12 @@ SMTP_PORT = 465
 
 def send_otp_email(to_email: str, otp: str):
     if not settings.SMTP_USERNAME or not settings.SMTP_PASSWORD:
-        print("SMTP credentials not configured. Skipping email send.")
-        print(f"DEBUG OTP for {to_email}: {otp}")
+        import logging
+        logging.getLogger(__name__).warning(
+            "SMTP credentials not configured — OTP email to %s was NOT sent. "
+            "Set SMTP_USERNAME and SMTP_PASSWORD environment variables.",
+            to_email,
+        )
         return True
 
     msg = MIMEMultipart()

@@ -265,7 +265,7 @@ async def invalidate_expense_cache(gym_id: str) -> None:
     from sqlalchemy import text
     try:
         async with async_engine.connect() as conn:
-            await conn.execute(text(f"NOTIFY expenses_changed, '{gym_id}'"))
+            await conn.execute(text("SELECT pg_notify('expenses_changed', :payload)"), {"payload": gym_id})
             await conn.commit()
     except Exception as exc:
         logger.error("Failed to broadcast expense cache invalidation for gym %s: %s", gym_id, exc)

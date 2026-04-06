@@ -151,30 +151,29 @@ async def analytics_members(
     )
     new_prev_count = new_prev.scalar() or 0
 
-    # ── 3. Monthly growth (last 6 months) ──────────────────────────────────
+    # ── 3. Monthly growth (last 6 months) — FAIL-03: Single GROUP BY ─────
+    six_months_ago = (today.replace(day=1) - timedelta(days=5 * 28)).replace(day=1)
+    monthly_growth_res = await db.execute(
+        select(
+            func.date_trunc('month', Member.createdAt).label("month"),
+            func.count(Member.id).label("cnt"),
+        )
+        .where(
+            Member.gymId == gym_id,
+            Member.isDeleted == False,
+            func.date(Member.createdAt) >= six_months_ago,
+        )
+        .group_by(text("month"))
+        .order_by(text("month"))
+    )
+    monthly_map = {r.month.strftime("%b"): r.cnt for r in monthly_growth_res.all()}
+
     monthly_growth = []
     for i in range(5, -1, -1):
         d = today.replace(day=1) - timedelta(days=i * 28)
         m_start = d.replace(day=1)
-        # last day of that month
-        if m_start.month == 12:
-            m_end = m_start.replace(year=m_start.year + 1, month=1, day=1) - timedelta(days=1)
-        else:
-            m_end = m_start.replace(month=m_start.month + 1, day=1) - timedelta(days=1)
-
-        cnt_res = await db.execute(
-            select(func.count(Member.id))
-            .where(
-                Member.gymId == gym_id,
-                Member.isDeleted == False,
-                func.date(Member.createdAt) >= m_start,
-                func.date(Member.createdAt) <= m_end,
-            )
-        )
-        monthly_growth.append({
-            "month": m_start.strftime("%b"),
-            "members": cnt_res.scalar() or 0,
-        })
+        label = m_start.strftime("%b")
+        monthly_growth.append({"month": label, "members": monthly_map.get(label, 0)})
 
     # ── 4. Expiry alerts ────────────────────────────────────────────────────
     exp_7 = await db.execute(
@@ -303,23 +302,28 @@ async def analytics_revenue(
         .group_by(Invoice.paymentMode)
     )
 
-    # ── Monthly trend (last 6 months) ────────────────────────────────────────
+    # ── Monthly trend (last 6 months) — FAIL-03: Single GROUP BY ──────────
+    six_months_ago = (today.replace(day=1) - timedelta(days=5 * 28)).replace(day=1)
+    monthly_rev_res = await db.execute(
+        select(
+            func.date_trunc('month', Invoice.invoiceDate).label("month"),
+            func.coalesce(func.sum(Invoice.total), 0).label("revenue"),
+        )
+        .where(
+            Invoice.gymId == gym_id, Invoice.isDeleted == False,
+            func.date(Invoice.invoiceDate) >= six_months_ago,
+        )
+        .group_by(text("month"))
+        .order_by(text("month"))
+    )
+    monthly_rev_map = {r.month.strftime("%b"): float(r.revenue) for r in monthly_rev_res.all()}
+
     monthly = []
     for i in range(5, -1, -1):
         d = today.replace(day=1) - timedelta(days=i * 28)
         m_start = d.replace(day=1)
-        if m_start.month == 12:
-            m_end = m_start.replace(year=m_start.year + 1, month=1, day=1) - timedelta(days=1)
-        else:
-            m_end = m_start.replace(month=m_start.month + 1, day=1) - timedelta(days=1)
-
-        res = await db.execute(
-            select(func.coalesce(func.sum(Invoice.total), 0))
-            .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-                   func.date(Invoice.invoiceDate) >= m_start,
-                   func.date(Invoice.invoiceDate) <= m_end)
-        )
-        monthly.append({"month": m_start.strftime("%b"), "revenue": float(res.scalar() or 0)})
+        label = m_start.strftime("%b")
+        monthly.append({"month": label, "revenue": monthly_rev_map.get(label, 0)})
 
     return {
         "total": round(total_revenue, 2),
@@ -392,31 +396,40 @@ async def analytics_expenses(
         .group_by(Expense.category)
     )
 
-    # ── Monthly trend ────────────────────────────────────────────────────────
+    # ── Monthly trend — FAIL-03: Single GROUP BY for both expenses + revenue ──
+    six_months_ago = (today.replace(day=1) - timedelta(days=5 * 28)).replace(day=1)
+
+    monthly_exp_res = await db.execute(
+        select(
+            func.date_trunc('month', Expense.date).label("month"),
+            func.coalesce(func.sum(Expense.amount), 0).label("expenses"),
+        )
+        .where(Expense.gymId == gym_id, Expense.isDeleted == False,
+               Expense.date >= six_months_ago)
+        .group_by(text("month"))
+    )
+    monthly_exp_map = {r.month.strftime("%b"): float(r.expenses) for r in monthly_exp_res.all()}
+
+    monthly_rev_res = await db.execute(
+        select(
+            func.date_trunc('month', Invoice.invoiceDate).label("month"),
+            func.coalesce(func.sum(Invoice.total), 0).label("revenue"),
+        )
+        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
+               func.date(Invoice.invoiceDate) >= six_months_ago)
+        .group_by(text("month"))
+    )
+    monthly_rev_map = {r.month.strftime("%b"): float(r.revenue) for r in monthly_rev_res.all()}
+
     monthly = []
     for i in range(5, -1, -1):
         d = today.replace(day=1) - timedelta(days=i * 28)
         m_start = d.replace(day=1)
-        if m_start.month == 12:
-            m_end = m_start.replace(year=m_start.year + 1, month=1, day=1) - timedelta(days=1)
-        else:
-            m_end = m_start.replace(month=m_start.month + 1, day=1) - timedelta(days=1)
-
-        exp_res = await db.execute(
-            select(func.coalesce(func.sum(Expense.amount), 0))
-            .where(Expense.gymId == gym_id, Expense.isDeleted == False,
-                   Expense.date >= m_start, Expense.date <= m_end)
-        )
-        rev_res = await db.execute(
-            select(func.coalesce(func.sum(Invoice.total), 0))
-            .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-                   func.date(Invoice.invoiceDate) >= m_start,
-                   func.date(Invoice.invoiceDate) <= m_end)
-        )
-        m_exp = float(exp_res.scalar() or 0)
-        m_rev = float(rev_res.scalar() or 0)
+        label = m_start.strftime("%b")
+        m_exp = monthly_exp_map.get(label, 0)
+        m_rev = monthly_rev_map.get(label, 0)
         monthly.append({
-            "month": m_start.strftime("%b"),
+            "month": label,
             "expenses": m_exp,
             "revenue": m_rev,
             "profit": round(m_rev - m_exp, 2),
@@ -697,34 +710,44 @@ async def analytics_revenue_growth(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
 ):
-    """Last 6 months revenue vs expenses vs profit — for dashboard area chart."""
+    """Last 6 months revenue vs expenses vs profit — for dashboard area chart.
+    FAIL-03: Replaced 12 sequential DB queries with 2 GROUP BY queries.
+    """
     gym_id = current_gym.id
     today  = date.today()
+    six_months_ago = (today.replace(day=1) - timedelta(days=5 * 28)).replace(day=1)
+
+    rev_monthly = await db.execute(
+        select(
+            func.date_trunc('month', Invoice.invoiceDate).label("month"),
+            func.coalesce(func.sum(Invoice.total), 0).label("revenue"),
+        )
+        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
+               func.date(Invoice.invoiceDate) >= six_months_ago)
+        .group_by(text("month"))
+    )
+    rev_map = {r.month.strftime("%b"): float(r.revenue) for r in rev_monthly.all()}
+
+    exp_monthly = await db.execute(
+        select(
+            func.date_trunc('month', Expense.date).label("month"),
+            func.coalesce(func.sum(Expense.amount), 0).label("expenses"),
+        )
+        .where(Expense.gymId == gym_id, Expense.isDeleted == False,
+               Expense.date >= six_months_ago)
+        .group_by(text("month"))
+    )
+    exp_map = {r.month.strftime("%b"): float(r.expenses) for r in exp_monthly.all()}
 
     result = []
     for i in range(5, -1, -1):
         d = today.replace(day=1) - timedelta(days=i * 28)
         m_start = d.replace(day=1)
-        if m_start.month == 12:
-            m_end = m_start.replace(year=m_start.year + 1, month=1, day=1) - timedelta(days=1)
-        else:
-            m_end = m_start.replace(month=m_start.month + 1, day=1) - timedelta(days=1)
-
-        rev_res = await db.execute(
-            select(func.coalesce(func.sum(Invoice.total), 0))
-            .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-                   func.date(Invoice.invoiceDate) >= m_start,
-                   func.date(Invoice.invoiceDate) <= m_end)
-        )
-        exp_res = await db.execute(
-            select(func.coalesce(func.sum(Expense.amount), 0))
-            .where(Expense.gymId == gym_id, Expense.isDeleted == False,
-                   Expense.date >= m_start, Expense.date <= m_end)
-        )
-        rev = float(rev_res.scalar() or 0)
-        exp = float(exp_res.scalar() or 0)
+        label = m_start.strftime("%b")
+        rev = rev_map.get(label, 0)
+        exp = exp_map.get(label, 0)
         result.append({
-            "name": m_start.strftime("%b"),
+            "name": label,
             "revenue": round(rev, 2),
             "expenses": round(exp, 2),
             "profit": round(rev - exp, 2),
