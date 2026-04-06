@@ -1,3 +1,4 @@
+import os
 """
 routers/auth.py
 ===============
@@ -31,6 +32,7 @@ from sqlalchemy import update, delete
 from core.database import get_async_db
 from core.dependencies import get_current_gym
 from core.security import verify_password, create_access_token, get_password_hash, DUMMY_HASH
+from core.config import settings
 from models import Gym, Branch, WhatsAppTemplate, RefreshToken, User
 from schemas.auth import LoginRequest, LoginResponse, SignupRequest, RefreshRequest, StaffLoginRequest, RequestOTPRequest, VerifySignupRequest, VerifyOTPRequest, ResetPasswordRequest
 from routers.whatsapp_templates import DEFAULT_TEMPLATES
@@ -162,7 +164,7 @@ async def login_for_access_token(
         key="refresh_token",
         value=raw_refresh,
         httponly=True,
-        secure=True,
+        secure=settings.SECURE_COOKIES,
         samesite="lax",
         max_age=7 * 24 * 60 * 60
     )
@@ -172,7 +174,7 @@ async def login_for_access_token(
         key="access_token",
         value=access_token,
         httponly=True,
-        secure=True,
+        secure=settings.SECURE_COOKIES,
         samesite="lax",
         max_age=30 * 60
     )
@@ -252,7 +254,7 @@ async def staff_login(
         key="refresh_token",
         value=raw_refresh,
         httponly=True,
-        secure=True,
+        secure=settings.SECURE_COOKIES,
         samesite="lax",
         max_age=7 * 24 * 60 * 60
     )
@@ -373,7 +375,7 @@ async def refresh_access_token(
         key="refresh_token",
         value=new_refresh_raw,
         httponly=True,
-        secure=True,
+        secure=settings.SECURE_COOKIES,
         samesite="lax",
         max_age=7 * 24 * 60 * 60
     )
@@ -403,7 +405,7 @@ async def logout(
     token_str = request.cookies.get("refresh_token") or (body.refresh_token if body else None)
     
     # AUDIT-FIX (P1-4): Always clear the cookie
-    response.delete_cookie("refresh_token", secure=True, httponly=True, samesite="lax")
+    response.delete_cookie("refresh_token", secure=settings.SECURE_COOKIES, httponly=True, samesite="lax")
     
     if not token_str:
         return {"message": "Logged out successfully"}

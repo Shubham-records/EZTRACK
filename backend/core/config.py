@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     PREVIOUS_KEY_EXPIRES_AT: str | None = None
     ENCRYPTION_KEY: str
     ALGORITHM: str = "HS256"
+    SECURE_COOKIES: bool = True
     # SEC-03: Reduced from 720 (12 hours) → 30 minutes.
     # Short-lived tokens limit exposure of stolen tokens.
     # TODO Sprint 2: implement refresh tokens (SEC-03) so frontend can silently renew.
