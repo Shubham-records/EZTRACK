@@ -32,6 +32,7 @@ from sqlalchemy import update, delete
 from core.database import get_async_db
 from core.dependencies import get_current_gym
 from core.security import verify_password, create_access_token, get_password_hash, DUMMY_HASH
+from core.csrf import generate_csrf_token
 from core.config import settings
 from models import Gym, Branch, WhatsAppTemplate, RefreshToken, User
 from schemas.auth import LoginRequest, LoginResponse, SignupRequest, RefreshRequest, StaffLoginRequest, RequestOTPRequest, VerifySignupRequest, VerifyOTPRequest, ResetPasswordRequest
@@ -99,11 +100,22 @@ async def _maybe_cleanup_tokens(db: AsyncSession) -> None:
         return
     cutoff = datetime.now(tz=timezone.utc) - timedelta(days=1)
     
-    stmt = delete(RefreshToken).where(RefreshToken.expiresAt < cutoff)
-    result = await db.execute(stmt)
+    # Refresh tokens cleanup (1 day grace period for refresh tokens)
+    stmt_rt = delete(RefreshToken).where(RefreshToken.expiresAt < cutoff)
+    res_rt = await db.execute(stmt_rt)
     
-    if result.rowcount:
-        logger.info("Cleaned up %d expired refresh tokens", result.rowcount)
+    if res_rt.rowcount:
+        logger.info("Cleaned up %d expired refresh tokens", res_rt.rowcount)
+        
+    # SEC-VULN-04: OTP records cleanup to prevent unbounded OTPStore growth
+    # Aggressively delete any OTP that is past its expiry (which is now just 2 minutes)
+    from models.auth import OTPStore
+    now_utc = datetime.now(tz=timezone.utc)
+    stmt_otp = delete(OTPStore).where(OTPStore.expiresAt < now_utc)
+    res_otp = await db.execute(stmt_otp)
+    
+    if res_otp.rowcount:
+        logger.info("Cleaned up %d expired OTP records", res_otp.rowcount)
 
 
 from core.rate_limit import rate_limit as _rate_limit
@@ -178,6 +190,18 @@ async def login_for_access_token(
         samesite="lax",
         max_age=30 * 60
     )
+    
+    # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
+    csrf_token = generate_csrf_token()
+    response.set_cookie(
+        key="csrf_token",
+        value=csrf_token,
+        httponly=False,  # JavaScript must be able to read this to set the header
+        secure=settings.SECURE_COOKIES,
+        samesite="lax",
+        max_age=30 * 60
+    )
+    
     # DATA-05: Create a neutered, non-sensitive JWT purely for frontend state routing.
     # It lacks 'sub'/'gymId' so even if stolen via XSS, it cannot access any API endpoints.
     ui_token = create_access_token(data={"ui_only": True})
@@ -257,6 +281,17 @@ async def staff_login(
         secure=settings.SECURE_COOKIES,
         samesite="lax",
         max_age=7 * 24 * 60 * 60
+    )
+    
+    # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
+    csrf_token = generate_csrf_token()
+    response.set_cookie(
+        key="csrf_token",
+        value=csrf_token,
+        httponly=False,
+        secure=settings.SECURE_COOKIES,
+        samesite="lax",
+        max_age=30 * 60
     )
     
     # DATA-05: Neutered UI token for frontend state
@@ -380,6 +415,17 @@ async def refresh_access_token(
         max_age=7 * 24 * 60 * 60
     )
 
+    # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
+    csrf_token = generate_csrf_token()
+    response.set_cookie(
+        key="csrf_token",
+        value=csrf_token,
+        httponly=False,
+        secure=settings.SECURE_COOKIES,
+        samesite="lax",
+        max_age=30 * 60
+    )
+
     # DATA-05: Neutered UI token
     ui_token = create_access_token(data={"ui_only": True})
 
@@ -406,6 +452,8 @@ async def logout(
     
     # AUDIT-FIX (P1-4): Always clear the cookie
     response.delete_cookie("refresh_token", secure=settings.SECURE_COOKIES, httponly=True, samesite="lax")
+    response.delete_cookie("access_token", secure=settings.SECURE_COOKIES, httponly=True, samesite="lax")
+    response.delete_cookie("csrf_token", secure=settings.SECURE_COOKIES, httponly=False, samesite="lax")
     
     if not token_str:
         return {"message": "Logged out successfully"}
@@ -430,8 +478,16 @@ async def logout(
 async def request_signup_otp(body: RequestOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
     email_stmt = select(Gym).where(Gym.email == body.email)
     email_result = await db.execute(email_stmt)
+    
+    from core.security import create_access_token, get_password_hash, DUMMY_HASH
+    from datetime import timedelta
+    
+    # SEC-VULN-05 / P1-4: Prevent email enumeration
     if email_result.scalars().first():
-        raise HTTPException(status_code=400, detail="Email already registered!")
+        logger.info("Signup OTP requested for existing email (enumeration attempt): %s", body.email)
+        # Return a DUMMY token. The frontend workflow continues, but verify_otp will fail.
+        dummy_token = create_access_token(data={"email": body.email, "otp_hash": DUMMY_HASH}, expires_delta=timedelta(minutes=10))
+        return {"message": "OTP sent to email.", "otp_token": dummy_token}
         
     import random
     import string
@@ -440,14 +496,25 @@ async def request_signup_otp(body: RequestOTPRequest, request: Request, db: Asyn
     
     success = send_otp_email(body.email, otp)
     if not success:
-        raise HTTPException(status_code=500, detail="Failed to send OTP email. Contact support.")
+        logger.error("Failed to send OTP email to %s", body.email)
+        # Also return success here to prevent enumeration of 'invalid' or bouncing emails
+        dummy_token = create_access_token(data={"email": body.email, "otp_hash": DUMMY_HASH}, expires_delta=timedelta(minutes=2))
+        return {"message": "OTP sent to email.", "otp_token": dummy_token}
         
-    from core.security import create_access_token, get_password_hash
-    from datetime import timedelta
     otp_hash = get_password_hash(otp)
-    otp_token = create_access_token(data={"email": body.email, "otp_hash": otp_hash}, expires_delta=timedelta(minutes=10))
     
-    return {"message": "OTP sent to email.", "otp_token": otp_token}
+    # SEC-VULN-04: Store OTP server-side to prevent offline brute-force.
+    from models.auth import OTPStore
+    new_otp = OTPStore(
+        email=body.email,
+        otpHash=otp_hash,
+        expiresAt=datetime.now(timezone.utc) + timedelta(minutes=2)
+    )
+    db.add(new_otp)
+    await db.commit()
+    
+    # Send the OTPStore.id instead of a JWT containing the hash
+    return {"message": "OTP sent to email.", "otp_token": new_otp.id}
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
@@ -456,16 +523,35 @@ async def request_signup_otp(body: RequestOTPRequest, request: Request, db: Asyn
 async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
     """ARCH-10: Rate limited to 5 req/min/IP. Upgraded to require OTP via email."""
     # AUDIT-FIX (AUTH-01): Re-enabled OTP verification — was disabled for dev.
-    from core.security import decode_access_token, verify_password
-    from jose import jwt
-    try:
-        payload = decode_access_token(body.otp_token)
-        if payload.get("email") != body.EMAILID:
-            raise HTTPException(status_code=400, detail="Email does not match OTP request.")
-        if not verify_password(body.otp, payload.get("otp_hash", "")):
-            raise HTTPException(status_code=400, detail="Invalid OTP code.")
-    except jwt.JWTError:
+    from core.security import verify_password
+    from models.auth import OTPStore
+    
+    # SEC-VULN-04: Verify OTP against server-side store
+    otp_stmt = select(OTPStore).where(OTPStore.id == body.otp_token)
+    otp_result = await db.execute(otp_stmt)
+    otp_record = otp_result.scalars().first()
+    
+    if not otp_record or otp_record.email != body.EMAILID:
+        # Fallback to dummy token logic for enumeration protection if needed,
+        # but realistically this just means it failed.
         raise HTTPException(status_code=400, detail="OTP Token expired or invalid.")
+        
+    # Check expiry but ensure timezone awareness
+    now_utc = datetime.now(timezone.utc)
+    if otp_record.expiresAt < now_utc:
+        raise HTTPException(status_code=400, detail="OTP Token expired.")
+        
+    if otp_record.attempts >= 3:
+        raise HTTPException(status_code=400, detail="Too many failed attempts. Request a new OTP.")
+
+    if not verify_password(body.otp, otp_record.otpHash):
+        otp_record.attempts += 1
+        await db.commit()
+        raise HTTPException(status_code=400, detail="Invalid OTP code.")
+        
+    # Valid OTP, clean up
+    await db.delete(otp_record)
+    await db.commit()
 
     user_stmt = select(Gym).where(Gym.username == body.username)
     user_result = await db.execute(user_stmt)
@@ -532,12 +618,22 @@ async def request_otp(body: RequestOTPRequest, request: Request, db: AsyncSessio
     if not success:
         raise HTTPException(status_code=500, detail="Failed to send OTP.")
 
-    from core.security import create_access_token, get_password_hash
+    from core.security import get_password_hash
     from datetime import timedelta
-    otp_hash = get_password_hash(otp)
-    otp_token = create_access_token(data={"email": body.email, "otp_hash": otp_hash}, expires_delta=timedelta(minutes=10))
+    from models.auth import OTPStore
     
-    return {"message": "If that email exists, an OTP has been sent.", "otp_token": otp_token}
+    otp_hash = get_password_hash(otp)
+    
+    # SEC-VULN-04: Server-side OTP storage
+    new_otp = OTPStore(
+        email=body.email,
+        otpHash=otp_hash,
+        expiresAt=datetime.now(timezone.utc) + timedelta(minutes=2)
+    )
+    db.add(new_otp)
+    await db.commit()
+    
+    return {"message": "If that email exists, an OTP has been sent.", "otp_token": new_otp.id}
 
 
 @router.post("/verify_otp")
@@ -547,23 +643,37 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
     # I will assume the frontend sends it as a field or header.
     # Actually, VerifyOTPRequest doesn't have otp_token yet. Let me read it from body if available, or just throw error.
     # I updated the VerifyOTPRequest schema to include `otp_token`.
-    from core.security import decode_access_token, verify_password, create_access_token
-    from jose import jwt
+    from core.security import verify_password, create_access_token
     from datetime import timedelta
+    from models.auth import OTPStore
     
     # Read otp_token from body (need to add to schema in frontend first)
     token = getattr(body, "otp_token", None)
     if not token:
         raise HTTPException(status_code=400, detail="Missing OTP token")
         
-    try:
-        payload = decode_access_token(token)
-        if payload.get("email") != body.email:
-            raise HTTPException(status_code=400, detail="Email mismatch.")
-        if not verify_password(body.otp, payload.get("otp_hash", "")):
-            raise HTTPException(status_code=400, detail="Invalid OTP code.")
-    except jwt.JWTError:
-        raise HTTPException(status_code=400, detail="OTP expired or invalid.")
+    otp_stmt = select(OTPStore).where(OTPStore.id == token)
+    otp_result = await db.execute(otp_stmt)
+    otp_record = otp_result.scalars().first()
+    
+    if not otp_record or otp_record.email != body.email:
+        raise HTTPException(status_code=400, detail="OTP Token expired or invalid.")
+        
+    now_utc = datetime.now(timezone.utc)
+    if otp_record.expiresAt < now_utc:
+        raise HTTPException(status_code=400, detail="OTP Token expired.")
+        
+    if otp_record.attempts >= 3:
+        raise HTTPException(status_code=400, detail="Too many failed attempts. Request a new OTP.")
+
+    if not verify_password(body.otp, otp_record.otpHash):
+        otp_record.attempts += 1
+        await db.commit()
+        raise HTTPException(status_code=400, detail="Invalid OTP code.")
+        
+    # Valid OTP
+    await db.delete(otp_record)
+    await db.commit()
 
     # Generate a reset token valid for 5 minutes
     reset_token = create_access_token(data={"email": body.email, "reset_password": True}, expires_delta=timedelta(minutes=5))

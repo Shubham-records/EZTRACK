@@ -34,7 +34,6 @@ export function Signupform() {
 
   async function handleRequestSignupOtp(event) {
     event.preventDefault();
-    /*
     setIsLoading(true);
     try {
       const response = await api.post("/api/auth/request_signup_otp", {
@@ -43,10 +42,16 @@ export function Signupform() {
       showToast(response.data.message, 'success');
       setOtpToken(response.data.otp_token);
       setShowOtpInput(true);
-    } catch (err) { ... }
-    */
-    // SKIP OTP: Directly Register
-    handleVerifySignup(event);
+    } catch (err) {
+      console.error(err);
+      if (err.response && err.response.data) {
+        showToast(err.response.data.detail || "Failed to send OTP.", 'error');
+      } else {
+        showToast("Failed to send OTP.", 'error');
+      }
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   async function handleVerifySignup(event) {

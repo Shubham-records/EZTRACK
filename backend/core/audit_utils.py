@@ -237,18 +237,21 @@ async def ensure_audit_partitions():
     try:
         async with async_engine.connect() as conn:
             for date in targets:
-                year = date.year
-                month = date.month
+                # SEC-VULN-09: PostgreSQL DDL does not support parameterized bounds or identifiers.
+                # To prevent maintenance hazards or future injection vectors, we rigorously
+                # cast all inputs to int before formatting the raw string.
+                safe_year = int(date.year)
+                safe_month = int(date.month)
                 
-                start_date = f"{year}-{month:02d}-01"
-                if month == 12:
-                    end_date = f"{year + 1}-01-01"
-                else:
-                    end_date = f"{year}-{month + 1:02d}-01"
+                start_date = f"{safe_year}-{safe_month:02d}-01"
                 
-                partition_name = f"AuditLog_{year}_{month:02d}"
+                end_year = safe_year + 1 if safe_month == 12 else safe_year
+                end_month = 1 if safe_month == 12 else safe_month + 1
+                end_date = f"{end_year}-{end_month:02d}-01"
                 
-                # PostgreSQL 10+ syntax for creating a partition
+                # Table names in Postgres are case-sensitive if quoted
+                partition_name = f"AuditLog_{safe_year}_{safe_month:02d}"
+                
                 sql = f"""
                     CREATE TABLE IF NOT EXISTS "{partition_name}" 
                     PARTITION OF "AuditLog"

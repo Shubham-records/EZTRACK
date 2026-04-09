@@ -204,6 +204,7 @@ class Expense(Base):
 
     lastEditedBy = Column(String, nullable=True)
     editReason   = Column(String, nullable=True)
+    isAdjustment = Column(Boolean, default=False)  # SCH-WEAK-05: Separates structural from audit edits
 
     # SEC-NEW-04: Soft-delete for expenses
     isDeleted = Column(Boolean, default=False, index=True)

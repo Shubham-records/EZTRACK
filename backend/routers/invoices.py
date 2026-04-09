@@ -102,6 +102,7 @@ async def get_invoices(
     member_id: Optional[str] = None,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),  # SEC-VULN-03: Protect financial data
     ):
     """ARCH-06: Paginated invoice list. max page_size=500."""
     page_size = max(1, min(page_size, 500))
@@ -363,7 +364,12 @@ async def bulk_delete_invoices(
 
 
 @router.get("/{invoice_id}")
-async def get_invoice(invoice_id: str, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def get_invoice(
+    invoice_id: str, 
+    current_gym: Gym = Depends(get_current_gym), 
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
+):
     stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
     res = await db.execute(stmt)
     invoice = res.scalars().first()
@@ -438,7 +444,8 @@ async def delete_invoice(
 async def get_payment_history(
     invoice_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
     ):
     stmt = select(Invoice).where(
         Invoice.id == invoice_id,
@@ -542,7 +549,8 @@ async def get_pending_balances(
     status_filter: Optional[str] = None,
     entity_type: Optional[str] = None,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get all pending balances from invoices."""
     stmt = select(Invoice).options(joinedload(Invoice.member)).where(Invoice.gymId == current_gym.id)
@@ -608,7 +616,8 @@ async def create_pending_balance(
 @pending_router.get("/summary")
 async def get_pending_summary(
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get pending balance summary from invoices.
     Optimized: Uses a single SQL aggregate instead of downloading all rows.
@@ -647,7 +656,8 @@ async def get_pending_summary(
 @pending_router.get("/overdue")
 async def get_overdue_balances(
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get overdue pending balances from invoices."""
     today = datetime.now().date()
@@ -666,7 +676,8 @@ async def get_overdue_balances(
 async def get_pending_balance(
     pending_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get single pending balance from invoice."""
     stmt = select(Invoice).options(joinedload(Invoice.member)).where(

@@ -13,21 +13,26 @@ try:
     def get_gym_id_from_token(request: Request) -> str:
         """
         Extract gymId for rate limit keying. Falls back to IP.
-        SEC-V-02: Track by both gymId and IP to prevent distributed attacks.
+        # SEC-VULN-11: Read from cookie first (since we moved to HttpOnly cookies)
         """
-        auth_header = request.headers.get("Authorization", "")
         ip_addr = get_remote_address(request)
-        
-        if auth_header.startswith("Bearer "):
-            token = auth_header.replace("Bearer ", "")
-            if token:
-                try:
-                    payload = decode_access_token(token)
-                    gymId = payload.get("gymId")
-                    if gymId:
-                        return f"{gymId}:{ip_addr}"
-                except Exception:
-                    pass
+        token = request.cookies.get("access_token")
+        if not token:
+            auth_header = request.headers.get("Authorization", "")
+            if auth_header.startswith("Bearer "):
+                token = auth_header.replace("Bearer ", "")
+                
+        if token:
+            try:
+                payload = decode_access_token(token)
+                # DATA-04: support 'sub' or 'gymId'
+                gymId = payload.get("sub") or payload.get("gymId")
+                if gymId:
+                    # SEC-VULN-11: Key purely on gymId for authenticated endpoints to prevent
+                    # distributed IP attack bypassing the per-gym threshold.
+                    return f"gym:{gymId}"
+            except Exception:
+                pass
                     
         return ip_addr
 

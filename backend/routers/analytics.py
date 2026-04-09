@@ -28,7 +28,7 @@ from sqlalchemy.future import select
 from sqlalchemy import func, case, text, and_
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym
+from core.dependencies import get_current_gym, require_owner_or_manager
 from models import Gym, Member, Invoice, Expense, ProteinStock
 
 logger = logging.getLogger(__name__)
@@ -67,6 +67,7 @@ async def analytics_members(
     date_to:   Optional[str] = None,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
 ):
     """
     Member analytics: counts by status, gender, age group, plan type,
@@ -228,6 +229,7 @@ async def analytics_revenue(
     date_to:   Optional[str] = None,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
 ):
     """Revenue analytics: totals, by type, by payment mode, monthly trend."""
     gym_id = current_gym.id
@@ -352,6 +354,7 @@ async def analytics_expenses(
     date_to:   Optional[str] = None,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
 ):
     """Expenses analytics: totals by category, monthly trend, profit margin."""
     gym_id = current_gym.id
@@ -456,6 +459,7 @@ async def analytics_expenses(
 async def analytics_pending(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
 ):
     """Pending analytics: total outstanding, aging buckets, top defaulters."""
     gym_id = current_gym.id
@@ -563,6 +567,7 @@ async def analytics_protein(
     brand: Optional[str] = None,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
 ):
     """Protein analytics: stock overview, low stock, brand breakdown."""
     gym_id = current_gym.id
@@ -646,6 +651,7 @@ async def analytics_sankey(
     date_to:   Optional[str] = None,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
 ):
     """
     Pre-compute Sankey chart data for dashboard.
@@ -709,6 +715,7 @@ async def analytics_sankey(
 async def analytics_revenue_growth(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
 ):
     """Last 6 months revenue vs expenses vs profit — for dashboard area chart.
     FAIL-03: Replaced 12 sequential DB queries with 2 GROUP BY queries.
@@ -762,6 +769,7 @@ async def analytics_revenue_growth(
 async def analytics_expenses_summary(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
 ):
     """
     Summary cards for the Expenses CRUD page:

@@ -31,12 +31,13 @@ class Gym(Base):
     createdAt  = Column(DateTime(timezone=True), default=func.now())
     updatedAt  = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
-    # Relationships
-    members          = relationship("Member",          back_populates="gym", cascade="all, delete-orphan")
-    proteinStocks    = relationship("ProteinStock",    back_populates="gym", cascade="all, delete-orphan")
-    users            = relationship("User",            back_populates="gym", cascade="all, delete-orphan")
-    invoices         = relationship("Invoice",         back_populates="gym", cascade="all, delete-orphan")
-    termsAndConditions = relationship("TermsAndConditions", back_populates="gym", cascade="all, delete-orphan")
+    # Relationships (WA-01: Removed cascade="all, delete-orphan" to prevent memory bloat on soft-delete)
+    # WA-02: Added lazy="noload" to prevent accidental N+1 queries when touching a Gym object
+    members          = relationship("Member",          back_populates="gym", lazy="noload")
+    proteinStocks    = relationship("ProteinStock",    back_populates="gym", lazy="noload")
+    users            = relationship("User",            back_populates="gym", lazy="noload")
+    invoices         = relationship("Invoice",         back_populates="gym", lazy="noload")
+    termsAndConditions = relationship("TermsAndConditions", back_populates="gym", lazy="noload")
 
 
 # SEC-1: Prevent hard deletes of Gym — must soft-delete instead
@@ -215,6 +216,25 @@ class RefreshToken(Base):
 
     gym  = relationship("Gym")
     user = relationship("User")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# OTPStore  (SEC-VULN-04: Store OTP server-side to prevent brute forcing)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class OTPStore(Base):
+    """
+    Stores OTP hashes server-side to prevent offline cracking.
+    Enables tracking of failed attempts to lock out brute-force attacks.
+    """
+    __tablename__ = "OTPStore"
+
+    id         = Column(String, primary_key=True, default=generate_uuid)
+    email      = Column(String, index=True, nullable=False)
+    otpHash    = Column(String, nullable=False)
+    attempts   = Column(Integer, default=0, nullable=False)
+    expiresAt  = Column(DateTime(timezone=True), nullable=False)
+    createdAt  = Column(DateTime(timezone=True), default=func.now())
 
 
 # Branch  (physical location within a Gym)

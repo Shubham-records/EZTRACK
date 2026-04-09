@@ -112,7 +112,8 @@ async def get_proteins(
     brand: Optional[str] = None,
     low_stock_only: Optional[bool] = False,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get proteins with server-side pagination."""
     # Get gym settings for default threshold
@@ -175,7 +176,8 @@ async def get_proteins(
 @router.get("/brands")
 async def get_protein_brands(
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get list of unique brands."""
     stmt = select(ProteinStock.Brand).where(
@@ -190,7 +192,8 @@ async def get_protein_brands(
 @router.get("/low-stock")
 async def get_low_stock_proteins(
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get proteins below stock threshold."""
     settings = await get_async_gym_settings(current_gym.id, db)

@@ -217,6 +217,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(SecurityHeadersMiddleware)
 
+# ─── CSRF Protection (SEC-VULN-10) ────────────────────────────────────────────
+from core.csrf import CSRFMiddleware
+app.add_middleware(CSRFMiddleware)
+
 # ─── HSTS Middleware (SEC-NEW-10) ─────────────────────────────────────────────
 
 class HSTSMiddleware(BaseHTTPMiddleware):

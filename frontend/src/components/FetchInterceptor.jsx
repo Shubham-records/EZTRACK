@@ -21,6 +21,24 @@ export default function FetchInterceptor() {
     window.fetch = async function (resource, config = {}) {
       // DATA-05 / P1-4: Force cookies on all backend requests
       config.credentials = 'include';
+
+      // SEC-VULN-10: Automatically inject X-CSRF-Token for state-changing requests
+      const method = (config.method || 'GET').toUpperCase();
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+        const getCookie = (name) => {
+          const value = `; ${typeof document !== 'undefined' ? document.cookie : ''}`;
+          const parts = value.split(`; ${name}=`);
+          if (parts.length === 2) return parts.pop().split(';').shift();
+          return null;
+        };
+        const csrfToken = getCookie('csrf_token');
+        if (csrfToken) {
+          config.headers = {
+            ...config.headers,
+            'X-CSRF-Token': csrfToken
+          };
+        }
+      }
       
       if (typeof resource === 'string' && resource.startsWith('/api/')) {
         return originalFetch(backendUrl + resource, config);

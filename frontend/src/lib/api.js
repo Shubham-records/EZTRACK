@@ -43,6 +43,21 @@ export const apiFetch = async (url, options = {}) => {
         ...options.headers,
     };
 
+    // SEC-VULN-10: Send X-CSRF-Token for state-changing requests
+    const method = (options.method || 'GET').toUpperCase();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+        const getCookie = (name) => {
+            const value = `; ${typeof document !== 'undefined' ? document.cookie : ''}`;
+            const parts = value.split(`; ${name}=`);
+            if (parts.length === 2) return parts.pop().split(';').shift();
+            return null;
+        };
+        const csrfToken = getCookie('csrf_token');
+        if (csrfToken) {
+            headers['X-CSRF-Token'] = csrfToken;
+        }
+    }
+
     try {
         const response = await fetch(fullUrl, {
             ...options,
@@ -120,12 +135,25 @@ export const api = {
         const formData = new FormData();
         formData.append(fieldName, file);
 
+        // SEC-VULN-10: Send X-CSRF-Token for form data upload
+        const getCookie = (name) => {
+            const value = `; ${typeof document !== 'undefined' ? document.cookie : ''}`;
+            const parts = value.split(`; ${name}=`);
+            if (parts.length === 2) return parts.pop().split(';').shift();
+            return null;
+        };
+        const csrfToken = getCookie('csrf_token');
+        const headers = {
+            // Don't set Content-Type — browser sets it with boundary for FormData
+        };
+        if (csrfToken) {
+            headers['X-CSRF-Token'] = csrfToken;
+        }
+
         try {
             const response = await fetch(fullUrl, {
                 method: 'POST',
-                headers: {
-                    // Don't set Content-Type — browser sets it with boundary for FormData
-                },
+                headers,
                 body: formData,
                 credentials: 'include',
             });
