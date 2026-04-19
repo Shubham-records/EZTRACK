@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
 from models import Gym, Invoice, Member, PaymentEvent
-from schemas.invoice import InvoiceCreate, InvoiceResponse, PendingCreate
+from schemas.invoice import InvoiceCreate, InvoiceResponse, PendingCreate, InvoiceItem
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
 from services.invoice_service import process_invoice_creation, process_invoice_payment
@@ -19,7 +19,7 @@ from services.invoice_service import process_invoice_creation, process_invoice_p
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# SEC-04: Strongly-typed update schema — prevents mass assignment of total/gymId
+# SEC-04/SEC-07: Strongly-typed update schema — prevents mass assignment of total/gymId
 class InvoiceUpdateRequest(BaseModel):
     id: Optional[str] = None
     status: Optional[str] = None
@@ -27,7 +27,7 @@ class InvoiceUpdateRequest(BaseModel):
     dueDate: Optional[date] = None
     customerName: Optional[str] = None
     editReason: Optional[str] = None
-    items: Optional[list] = None
+    items: Optional[List["InvoiceItem"]] = Field(None, max_length=50)  # SEC-07: typed + bounded
     # NOTE: total, subTotal, tax, discount, paidAmount, gymId are NOT accepted here.
     # Financial recalculation must happen through create_invoice or pay_invoice.
 
@@ -38,8 +38,8 @@ class BulkInvoiceCreate(BaseModel):
     @field_validator("invoices")
     @classmethod
     def cap_size(cls, v):
-        if len(v) > 1000:
-            raise ValueError("Max 1000 invoices per bulk request")
+        if len(v) > 100:
+            raise ValueError("Max 100 invoices per bulk request")  # SEC-14: reduced from 1000
         return v
 
 class PaymentRequest(BaseModel):
@@ -48,10 +48,17 @@ class PaymentRequest(BaseModel):
     notes: Optional[str] = Field(None, max_length=500)
 
 
+_INVOICE_ALLOWED_FIELDS = {
+    'id', 'memberId', 'customerName', 'invoiceDate', 'dueDate',
+    'subTotal', 'tax', 'discount', 'total', 'status', 'paymentMode',
+    'termsAndConditions', 'createdAt', 'updatedAt', 'lastEditedBy',
+    'editReason', 'paidAmount',
+}
+
 def map_invoice_response(invoice: Invoice):
-    i_dict = invoice.__dict__.copy()
+    # SEC-06: Explicit allowlist — never expose gymId, branchId, or future ORM columns
+    i_dict = {field: getattr(invoice, field, None) for field in _INVOICE_ALLOWED_FIELDS}
     i_dict['_id'] = invoice.id
-    i_dict.pop('_sa_instance_state', None)
 
     # P2-1: Dynamically reconstruct standard JSON array for frontend consumption
     line_arr = invoice.lineItems if hasattr(invoice, "lineItems") and invoice.lineItems else []

@@ -9,6 +9,20 @@ from schemas.terms import TermsCreate, TermsUpdate, TermsResponse
 
 router = APIRouter()
 
+_SAFE_TAGS = ["b", "i", "u", "p", "br", "ul", "li", "a", "strong", "em"]
+_SAFE_ATTRS = {"a": ["href", "title"]}
+
+def _sanitize_html(text: str) -> str:
+    """SEC-16: Strip unsafe HTML tags on write to prevent stored XSS."""
+    if not text:
+        return text
+    try:
+        import bleach
+        return bleach.clean(text, tags=_SAFE_TAGS, attributes=_SAFE_ATTRS, strip=True)
+    except ImportError:
+        import re
+        return re.sub(r"<[^>]+>", "", text)
+
 @router.get("", response_model=List[TermsResponse])
 @router.get("/", response_model=List[TermsResponse])
 async def get_terms(
@@ -42,7 +56,7 @@ async def create_term(
 ):
     new_term = TermsAndConditions(
         gymId=current_gym.id,
-        text=data.text,
+        text=_sanitize_html(data.text),  # SEC-16
         sortOrder=data.sortOrder,
         isActive=data.isActive
     )
@@ -77,7 +91,7 @@ async def update_term(
     new_applies_to = update_data.pop("appliesTo", None)
 
     for key, value in update_data.items():
-        setattr(term, key, value)
+        setattr(term, key, _sanitize_html(value) if key == "text" else value)  # SEC-16
 
     if new_applies_to is not None:
         # Replace junction rows; cascade delete_orphan handles the old ones

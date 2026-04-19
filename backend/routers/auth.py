@@ -617,7 +617,7 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
     # I will assume the frontend sends it as a field or header.
     # Actually, VerifyOTPRequest doesn't have otp_token yet. Let me read it from body if available, or just throw error.
     # I updated the VerifyOTPRequest schema to include `otp_token`.
-    from core.security import verify_password, create_access_token
+    from core.security import verify_password
     from datetime import timedelta
     from models.auth import OTPStore
     
@@ -645,32 +645,55 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
         await db.commit()
         raise HTTPException(status_code=400, detail="Invalid OTP code.")
         
-    # Valid OTP
+    # Valid OTP — delete the used OTP record
     await db.delete(otp_record)
-    await db.commit()
 
-    # Generate a reset token valid for 5 minutes
-    reset_token = create_access_token(data={"email": body.email, "reset_password": True}, expires_delta=timedelta(minutes=5))
-    return {"message": "OTP verified successfully.", "reset_token": reset_token}
+    # SEC-09: Issue a single-use reset token via OTPStore (not JWT) — 2-min window
+    reset_record = OTPStore(
+        email=body.email,
+        otpHash="__RESET_TOKEN__",  # sentinel: not a real OTP hash
+        expiresAt=datetime.now(timezone.utc) + timedelta(minutes=2),
+    )
+    db.add(reset_record)
+    await db.commit()
+    await db.refresh(reset_record)
+
+    return {"message": "OTP verified successfully.", "reset_token": str(reset_record.id)}
 
 
 @router.post("/reset_password")
 @_rate_limit("5/minute")
 async def reset_password(body: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
-    from core.security import decode_access_token, get_password_hash
-    from jose import jwt
+    from core.security import get_password_hash
+    from models.auth import OTPStore
+
+    # SEC-09: Validate single-use OTPStore reset token (not a JWT)
     try:
-        payload = decode_access_token(body.reset_token)
-        if payload.get("email") != body.email or not payload.get("reset_password"):
-            raise HTTPException(status_code=400, detail="Invalid reset token.")
-    except jwt.JWTError:
+        token_id = uuid.UUID(body.reset_token)
+    except (ValueError, AttributeError):
         raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
+
+    reset_stmt = select(OTPStore).where(OTPStore.id == token_id)
+    reset_result = await db.execute(reset_stmt)
+    reset_record = reset_result.scalars().first()
+
+    if not reset_record or reset_record.otpHash != "__RESET_TOKEN__" or reset_record.email != body.email:
+        raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
+
+    if reset_record.expiresAt < datetime.now(timezone.utc):
+        await db.delete(reset_record)
+        await db.commit()
+        raise HTTPException(status_code=400, detail="Reset token expired.")
+
+    # Consume the reset token (single-use)
+    await db.delete(reset_record)
 
     # AUDIT-FIX (RATE-03): Exclude soft-deleted gyms from password reset
     stmt = select(Gym).where(Gym.email == body.email, Gym.isDeleted == False)
     result = await db.execute(stmt)
     gym = result.scalars().first()
     if not gym:
+        await db.commit()
         raise HTTPException(status_code=400, detail="User not found.")
 
     await _revoke_all_refresh_tokens(db, gym.id)

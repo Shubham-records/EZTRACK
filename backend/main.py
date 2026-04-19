@@ -76,6 +76,14 @@ async def lifespan(app: FastAPI):
     from core.cache import gym_settings_cache_listener
     from core.config import settings as app_settings
     
+    # SEC-03: Refuse to start production without rate limiting
+    from core.rate_limit import limiter as _limiter
+    if _limiter is None and env_name == "production":
+        raise RuntimeError(
+            "SEC-03: slowapi not installed — refusing to start without rate limiting in production. "
+            "Run: pip install slowapi"
+        )
+
     if not app_settings.is_vercel:
         audit_task = asyncio.create_task(audit_worker())
         cache_listener_task = asyncio.create_task(gym_settings_cache_listener())
@@ -319,6 +327,13 @@ app.add_middleware(ContentSizeLimitMiddleware)
 # Without this, any client can spoof X-Forwarded-For to corrupt audit logs.
 _trusted_proxies_raw = os.getenv("TRUSTED_PROXY_IPS", "")
 TRUSTED_PROXY_IPS = {ip.strip() for ip in _trusted_proxies_raw.split(",") if ip.strip()}
+
+# SEC-10: Warn if proxy IPs are unconfigured in non-local environments
+if not TRUSTED_PROXY_IPS and os.getenv("VERCEL_ENV", "development").lower() != "development":
+    logger.warning(
+        "SEC-10: TRUSTED_PROXY_IPS is not configured. Audit logs will record proxy IPs "
+        "instead of real client IPs. Set TRUSTED_PROXY_IPS in your environment."
+    )
 
 class RequestIPMiddleware(BaseHTTPMiddleware):
     """

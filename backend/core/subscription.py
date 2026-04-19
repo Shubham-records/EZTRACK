@@ -9,28 +9,39 @@ async def get_subscription(db: AsyncSession, gym_id: str):
     result = await db.execute(stmt)
     return result.scalars().first()
 
+FREE_TIER_LIMITS = {"members": 200, "staff": 3, "branches": 1}
+
 async def check_plan_limit(db: AsyncSession, gym_id: str, resource: str):
-    """Check if gym has reached plan limit for a resource type."""
+    """
+    SEC-05: Check if gym has reached plan limit for a resource type.
+    When no GymSubscription row exists, free-tier limits apply (prevents unlimited bypass).
+    """
     sub = await get_subscription(db, gym_id)
-    if not sub:
-        return  # No subscription = unlimited (free tier default/legacy)
-    
-    limits = {
-        "members": (sub.maxMembers, Member, Member.isDeleted == False),
-        "staff": (sub.maxStaff, User, User.isActive == True),
-        "branches": (sub.maxBranches, Branch, Branch.isActive == True),
-    }
-    
-    if resource not in limits:
+
+    if resource not in {"members", "staff", "branches"}:
         return
-    
-    max_count, model, filter_clause = limits[resource]
-    if max_count:
-        count = await db.scalar(
-            select(func.count(model.id)).where(model.gymId == gym_id, filter_clause)
+
+    model_map = {
+        "members":  (Member, Member.isDeleted == False),
+        "staff":    (User,   User.isActive == True),
+        "branches": (Branch, Branch.isActive == True),
+    }
+
+    if sub:
+        max_count_map = {"members": sub.maxMembers, "staff": sub.maxStaff, "branches": sub.maxBranches}
+        max_count = max_count_map.get(resource)
+    else:
+        max_count = FREE_TIER_LIMITS.get(resource)
+
+    if not max_count:
+        return  # zero or None = unlimited for this resource on this plan
+
+    model, filter_clause = model_map[resource]
+    count = await db.scalar(
+        select(func.count(model.id)).where(model.gymId == gym_id, filter_clause)
+    )
+    if count >= max_count:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"{resource.capitalize()} limit reached ({max_count}) for your current plan.",
         )
-        if count >= max_count:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, 
-                detail=f"{resource.capitalize()} limit reached ({max_count}) for your current plan."
-            )

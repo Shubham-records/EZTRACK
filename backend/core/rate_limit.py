@@ -11,16 +11,9 @@ try:
     from slowapi.util import get_remote_address
     
     def get_gym_id_from_token(request: Request) -> str:
-        """
-        Extract gymId for rate limit keying. Falls back to IP.
-        # SEC-VULN-11: Read from cookie first (since we moved to HttpOnly cookies)
-        """
+        """SEC-01/SEC-VULN-11: Rate-limit key from cookie-only JWT. Falls back to IP."""
         ip_addr = get_remote_address(request)
         token = request.cookies.get("access_token")
-        if not token:
-            auth_header = request.headers.get("Authorization", "")
-            if auth_header.startswith("Bearer "):
-                token = auth_header.replace("Bearer ", "")
                 
         if token:
             try:

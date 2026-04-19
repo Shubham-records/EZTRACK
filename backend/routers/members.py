@@ -7,7 +7,7 @@ from typing import List, Optional
 from datetime import datetime, date, timedelta
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner_or_manager, require_owner
+from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter
 from core.format_utils import parse_date, format_date
 from core.cache import get_gym_settings, get_async_gym_settings, LRUTTLCache
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar
@@ -90,7 +90,7 @@ def calculate_member_status(member: Member, admission_expiry_days: int = 365) ->
 
     return status_data
 
-def map_member_response(member: Member, admission_expiry_days: int = 365, decrypt: bool = True):
+def map_member_response(member: Member, admission_expiry_days: int = 365, decrypt: bool = True, resolve_image: bool = True):
     """
     Map a Member ORM object to a response dict.
 
@@ -150,8 +150,10 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     # Keep MembershipStatus as an alias of computed_status for backward-compat with frontend
     m_dict['MembershipStatus'] = status_info['computed_status']
 
-    from core.storage import get_signed_url_or_none
-    m_dict['imageUrl'] = get_signed_url_or_none(getattr(member, 'imageUrl', None))
+    if resolve_image:
+        from core.storage import get_signed_url_or_none
+        m_dict['imageUrl'] = get_signed_url_or_none(getattr(member, 'imageUrl', None))
+    # else: caller resolves imageUrl asynchronously (SCALE-8)
 
     # WA-02 Phase 1: Derive latest payment info from joined data if available
     # Overrides the potentially stale denormalized columns in the Member object.
@@ -166,7 +168,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     return m_dict
 
 @router.get("/generate-client-number")
-async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db), _rbac=Depends(require_owner_or_manager)):
     """Generate the next available client number.
     Uses MAX + 1. The previous FOR UPDATE gym lock was removed (2.6 bottleneck fix)
     because it caused P95 latency spikes at scale.
@@ -198,7 +200,8 @@ async def get_members(
     status_filter: str = "",
     cursor: Optional[str] = None, # PB-04: Keyset pagination cursor (createdAt ISO string)
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    branch_filter: list | None = Depends(get_branch_filter),
 ):
     # ARCH-06: Enforce max page_size=500, no page_size=0 bypass
     page_size = max(1, min(page_size, 500))
@@ -206,12 +209,20 @@ async def get_members(
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
 
+    # SEC-02: STAFF with no branch assignments have no data access
+    if branch_filter is not None and len(branch_filter) == 0:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No branch access assigned. Contact your manager.")
+
     # Base query for data (PB-04: optimized keyset order)
     stmt = select(Member).where(
         Member.gymId == current_gym.id,
         Member.isDeleted == False
     )
-    
+
+    # SEC-02: Filter by allowed branches for STAFF (None = all branches for OWNER/MANAGER)
+    if branch_filter is not None:
+        stmt = stmt.where(or_(Member.branchId.in_(branch_filter), Member.branchId.is_(None)))
+
     # WA-02 Phase 1: Lateral Join to fetch latest invoice info per member efficiently
     latest_inv_sub = select(
         Invoice.total.label("total"),
@@ -225,12 +236,15 @@ async def get_members(
         latest_inv_sub.c.total.label("latest_invoice_total"),
         latest_inv_sub.c.invoiceDate.label("latest_invoice_date")
     )
-    
+
     # Base query for count
     count_stmt = select(func.count(Member.id)).where(
         Member.gymId == current_gym.id,
         Member.isDeleted == False
     )
+    # SEC-02: Apply same branch filter to count
+    if branch_filter is not None:
+        count_stmt = count_stmt.where(or_(Member.branchId.in_(branch_filter), Member.branchId.is_(None)))
 
     # Apply filters
     if search:
@@ -296,8 +310,17 @@ async def get_members(
     total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
     next_cursor = members[-1].createdAt.isoformat() if members and members[-1].createdAt else None
 
+    # SCALE-8: Build dicts first (sync, no image URL), then resolve image URLs concurrently (async)
+    import asyncio
+    from core.storage import async_get_signed_url_or_none
+    member_dicts = [map_member_response(m, admission_expiry_days, decrypt=False, resolve_image=False) for m in members]
+    image_keys = [getattr(m, 'imageUrl', None) for m in members]
+    resolved_urls = await asyncio.gather(*[async_get_signed_url_or_none(k) for k in image_keys])
+    for m_dict, url in zip(member_dicts, resolved_urls):
+        m_dict['imageUrl'] = url
+
     return {
-        "data":       [map_member_response(m, admission_expiry_days, decrypt=False) for m in members],  # PB-01: no Fernet decrypt in list
+        "data":       member_dicts,
         "total":      total,
         "page":       page,
         "pageSize":   page_size,
@@ -308,7 +331,7 @@ async def get_members(
 
 
 @router.get("/export", dependencies=[Depends(require_owner)])
-@rate_limit("5/minute")
+@rate_limit("3/hour")  # SEC-15: 3 exports per hour max
 async def export_members(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
@@ -317,13 +340,18 @@ async def export_members(
     """Gated export endpoint for gym owners. Limited to 1000 records."""
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
-    
+
     stmt = select(Member).where(
         Member.gymId == current_gym.id
     ).order_by(Member.createdAt.desc()).limit(1000)
     res = await db.execute(stmt)
     members = res.scalars().all()
-    
+
+    # SEC-15: Audit log every PII export (who, when, how many records)
+    log_audit(db, current_gym.id, "Member", "bulk", "EXPORT",
+              {"record_count": len(members)}, current_gym.username)
+    await db.commit()
+
     return {
         "data":       [map_member_response(m, admission_expiry_days, decrypt=False) for m in members],  # PB-01: no Fernet decrypt in export list
         "total":      len(members),

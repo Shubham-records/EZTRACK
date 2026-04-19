@@ -3,11 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File,
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import update, func
+from sqlalchemy import update, func, or_
 from typing import List, Optional
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner_or_manager
+from core.dependencies import get_current_gym, require_owner_or_manager, get_branch_filter
 from core.format_utils import parse_date, format_date
 from core.storage import upload_image, get_signed_url, delete_image, StorageFolder
 from models import Gym, Expense
@@ -42,14 +42,23 @@ async def get_expenses(
     cursor: Optional[str] = None,    # BN-2: keyset cursor = last expense date ISO string
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    branch_filter: list | None = Depends(get_branch_filter),
 ):
-    """ARCH-06: Paginated expenses. max page_size=500. Supports cursor pagination."""
-    page_size = max(1, min(page_size, 5000))
+    """ARCH-06: Paginated expenses. max page_size=200. Supports cursor pagination."""
+    page_size = max(1, min(page_size, 200))  # SCALE-13: cap at 200
+
+    # SEC-02: STAFF with no branch assignments have no data access
+    if branch_filter is not None and len(branch_filter) == 0:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No branch access assigned. Contact your manager.")
 
     stmt = select(Expense).where(
         Expense.gymId == current_gym.id,
         Expense.isDeleted == False
     )
+
+    # SEC-02: Filter by allowed branches for STAFF
+    if branch_filter is not None:
+        stmt = stmt.where(or_(Expense.branchId.in_(branch_filter), Expense.branchId.is_(None)))
 
     if category:
         stmt = stmt.where(Expense.category == category)

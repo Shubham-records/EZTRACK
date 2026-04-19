@@ -31,12 +31,8 @@ from models import Gym, User
 logger = logging.getLogger(__name__)
 
 async def get_token(request: Request) -> str:
-    """DATA-05: Extract JWT strictly from HttpOnly cookie first. Fallback to header."""
+    """SEC-01: Extract JWT strictly from HttpOnly cookie — no header fallback."""
     token = request.cookies.get("access_token")
-    if not token:
-        auth = request.headers.get("Authorization")
-        if auth and auth.startswith("Bearer "):
-            token = auth.split(" ")[1]
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -51,12 +47,13 @@ ROLE_RANK = {"OWNER": 3, "MANAGER": 2, "STAFF": 1}
 # ─── Primary gym dependency (unchanged — all existing routes use this) ─────────
 
 async def get_current_gym(
+    request: Request,
     token: str = Depends(get_token),
     db: AsyncSession = Depends(get_async_db),
 ) -> Gym:
     """
     Decode the JWT, validate the gymId, and return the Gym entity.
-    Used by every authenticated route.
+    SEC-02: Auto-validates branchId query param for STAFF — 403 if accessing an unauthorized branch.
     """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -65,25 +62,36 @@ async def get_current_gym(
     )
     from sqlalchemy import text
     try:
-        # SEC-NEW-02 & SEC-V-06: Validate audience claim & support key rotation
         payload = decode_access_token(token)
-        # DATA-04: Read gymId purely from 'sub' claim (subject)
         gymId: str | None = payload.get("sub") or payload.get("gymId")
         if gymId is None:
             raise credentials_exception
-            
-        # SW-04: Set session variable for PostgreSQL RLS isolation
         await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gymId})
-        
     except JWTError:
         raise credentials_exception
 
     stmt = select(Gym).where(Gym.id == gymId, Gym.isDeleted == False)
     res = await db.execute(stmt)
     gym = res.scalars().first()
-    
     if gym is None:
         raise credentials_exception
+
+    # SEC-02: Enforce branch-level access when branchId is explicitly requested
+    branch_id_param = request.query_params.get("branchId") or request.query_params.get("branch_id")
+    if branch_id_param and payload.get("userId"):
+        from models import UserBranchAccess
+        stmt_access = select(UserBranchAccess).where(
+            UserBranchAccess.userId == payload["userId"],
+            UserBranchAccess.branchId == branch_id_param,
+            UserBranchAccess.gymId == gymId,
+        )
+        res_access = await db.execute(stmt_access)
+        if not res_access.scalars().first():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have access to this branch.",
+            )
+
     return gym
 
 
@@ -239,3 +247,45 @@ async def require_branch_access(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this branch.",
         )
+
+
+# ─── Branch filter for data queries (SEC-02) ─────────────────────────────────
+
+async def get_branch_filter(
+    token: str = Depends(get_token),
+    db: AsyncSession = Depends(get_async_db),
+) -> list | None:
+    """
+    SEC-02: Returns allowed branch UUIDs for STAFF callers; None for MANAGER/OWNER (unrestricted).
+    Used in list endpoints to restrict STAFF to their assigned branches.
+    Empty list → STAFF has no branch assignment → 403.
+    """
+    from models import UserBranchAccess
+
+    payload = _decode_payload(token)
+    user_id = payload.get("userId")
+    gym_id = payload.get("sub") or payload.get("gymId")
+
+    if not user_id:
+        return None  # gym-owner token — all branches
+
+    stmt_user = select(User).where(
+        User.id == user_id,
+        User.gymId == gym_id,
+        User.isActive == True,
+    )
+    res = await db.execute(stmt_user)
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+
+    if ROLE_RANK.get(user.role, 0) >= ROLE_RANK["MANAGER"]:
+        return None  # MANAGER/OWNER — all branches
+
+    # STAFF: return their assigned branch IDs
+    stmt_branches = select(UserBranchAccess.branchId).where(
+        UserBranchAccess.userId == user_id,
+        UserBranchAccess.gymId == gym_id,
+    )
+    res_branches = await db.execute(stmt_branches)
+    return [row[0] for row in res_branches.fetchall()]

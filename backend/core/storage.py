@@ -292,17 +292,54 @@ def delete_image(storage_key: str) -> None:
 
 
 def get_signed_url_or_none(storage_key: Optional[str]) -> Optional[str]:
-    """
-    Convenience wrapper — returns None if storage_key is empty/None.
-    Use this in list/detail response mappers where the image is optional.
-
-    Example:
-        response["imageUrl"] = get_signed_url_or_none(member.imageUrl)
-    """
+    """Convenience wrapper — returns None if storage_key is empty/None."""
     if not storage_key:
         return None
     try:
         return get_signed_url(storage_key)
+    except HTTPException:
+        return None
+
+
+async def async_get_signed_url(storage_key: str, expiry_seconds: int = STORAGE_SIGNED_URL_EXPIRY) -> str:
+    """
+    SCALE-8: Async version — wraps blocking boto3 HMAC signing in a thread executor.
+    Use this from async route handlers to avoid blocking the event loop.
+    Cache-hits short-circuit without hitting the executor.
+    """
+    cached = _url_cache.get(storage_key)
+    if cached:
+        return cached["url"]
+
+    import asyncio
+    loop = asyncio.get_event_loop()
+
+    def _generate():
+        client = _get_client()
+        url = client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": STORAGE_BUCKET, "Key": storage_key},
+            ExpiresIn=expiry_seconds,
+        )
+        _url_cache.set(storage_key, {"url": url})
+        return url
+
+    try:
+        return await loop.run_in_executor(None, _generate)
+    except ClientError as e:
+        error_code = e.response.get("Error", {}).get("Code", "")
+        if error_code == "NoSuchKey":
+            raise HTTPException(status_code=404, detail="Image not found in storage.")
+        logger.error("Async signed URL generation failed: %s", e)
+        raise HTTPException(status_code=500, detail="Could not generate image URL.")
+
+
+async def async_get_signed_url_or_none(storage_key: Optional[str]) -> Optional[str]:
+    """Async convenience wrapper for list endpoints. Returns None if key is absent."""
+    if not storage_key:
+        return None
+    try:
+        return await async_get_signed_url(storage_key)
     except HTTPException:
         return None
 

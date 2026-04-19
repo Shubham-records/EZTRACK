@@ -34,7 +34,8 @@ from fastapi.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
 
-# Paths that are exempt from CSRF validation (unauthenticated endpoints)
+# Paths that are exempt from CSRF validation (unauthenticated endpoints only).
+# SEC-08: /api/auth/refresh is NOT exempt — CSRF token is available post-login.
 CSRF_EXEMPT_PATHS = frozenset({
     "/api/auth/login",
     "/api/auth/login/",
@@ -46,7 +47,6 @@ CSRF_EXEMPT_PATHS = frozenset({
     "/api/auth/request_otp",
     "/api/auth/verify_otp",
     "/api/auth/reset_password",
-    "/api/auth/refresh",
     "/",
     "/health",
 })
@@ -72,9 +72,8 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         if request.method in SAFE_METHODS:
             return await call_next(request)
 
-        # Skip exempt paths (login, signup, etc.)
-        path = request.url.path.rstrip("/")
-        # Also check with trailing slash since some paths are registered both ways
+        # SEC-08: Normalize to lowercase to prevent bypass on case-insensitive hosts
+        path = request.url.path.rstrip("/").lower()
         if path in CSRF_EXEMPT_PATHS or f"{path}/" in CSRF_EXEMPT_PATHS:
             return await call_next(request)
 
