@@ -88,32 +88,20 @@ async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str
         
     await db.execute(stmt)
 
-_login_counter = 0
-_CLEANUP_EVERY_N_LOGINS = 50
-
-
-async def _maybe_cleanup_tokens(db: AsyncSession) -> None:
-    """Run token cleanup every N logins to prevent unbounded table growth."""
-    global _login_counter
-    _login_counter += 1
-    if _login_counter % _CLEANUP_EVERY_N_LOGINS != 0:
-        return
+async def cleanup_expired_tokens(db: AsyncSession) -> None:
+    """Delete expired refresh tokens and OTP records.
+    Should be called from a scheduled job (pg_cron or external cron), NOT from login handlers.
+    In-process counters are not safe across multiple uvicorn workers (VULN-14).
+    """
     cutoff = datetime.now(tz=timezone.utc) - timedelta(days=1)
-    
-    # Refresh tokens cleanup (1 day grace period for refresh tokens)
     stmt_rt = delete(RefreshToken).where(RefreshToken.expiresAt < cutoff)
     res_rt = await db.execute(stmt_rt)
-    
     if res_rt.rowcount:
         logger.info("Cleaned up %d expired refresh tokens", res_rt.rowcount)
-        
-    # SEC-VULN-04: OTP records cleanup to prevent unbounded OTPStore growth
-    # Aggressively delete any OTP that is past its expiry (which is now just 2 minutes)
+
     from models.auth import OTPStore
-    now_utc = datetime.now(tz=timezone.utc)
-    stmt_otp = delete(OTPStore).where(OTPStore.expiresAt < now_utc)
+    stmt_otp = delete(OTPStore).where(OTPStore.expiresAt < datetime.now(tz=timezone.utc))
     res_otp = await db.execute(stmt_otp)
-    
     if res_otp.rowcount:
         logger.info("Cleaned up %d expired OTP records", res_otp.rowcount)
 
@@ -157,14 +145,13 @@ async def login_for_access_token(
 
     from sqlalchemy import text
     # SW-04: Set session variable now that we know the gym
-    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gym.id})
+    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": str(gym.id)})
 
     # DATA-04: Store gym.id in both 'sub' and 'gymId' for backward compatibility while dropping 'username'
-    access_token = create_access_token(data={"sub": gym.id, "gymId": gym.id})
+    access_token = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id)})
 
     # Revoke old refresh tokens and issue a new one
     await _revoke_all_refresh_tokens(db, gym.id)
-    await _maybe_cleanup_tokens(db)
     raw_refresh = await _create_refresh_token(db, gym.id)
     gym_id = gym.id
     await db.commit()
@@ -210,7 +197,6 @@ async def login_for_access_token(
         "message": "Login successful!",
         "eztracker_jwt_access_control_token": ui_token,
         "eztracker_jwt_databaseName_control_token": gym_id,
-        "refresh_token": raw_refresh,  # Kept for backward compatibility
     }
 
 
@@ -233,7 +219,7 @@ async def staff_login(
 
     if gym:
         from sqlalchemy import text
-        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gym.id})
+        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": str(gym.id)})
 
     user = None
     if gym:
@@ -258,9 +244,9 @@ async def staff_login(
     # Issue access token with userId — this is what makes RBAC work in get_caller_role()
     # DATA-04: Removed 'username' to prevent plaintext PII leaks in base64 payload
     access_token = create_access_token(data={
-        "sub": gym.id,
-        "gymId": gym.id,
-        "userId": user.id,
+        "sub": str(gym.id),
+        "gymId": str(gym.id),
+        "userId": str(user.id),
     })
 
     # Revoke old staff refresh tokens and issue a new one scoped to this user
@@ -301,7 +287,6 @@ async def staff_login(
         "message": "Login successful!",
         "eztracker_jwt_access_control_token": ui_token,
         "eztracker_jwt_databaseName_control_token": gym_id,
-        "refresh_token": raw_refresh,  # Kept for backward compatibility
         "role": user_role,
     }
 
@@ -370,7 +355,7 @@ async def refresh_access_token(
         raise HTTPException(status_code=401, detail="Gym not found.")
 
     from sqlalchemy import text
-    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gym.id})
+    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": str(gym.id)})
 
     # Rotate: revoke old token, issue new pair in the SAME family
     rt.isRevoked = True
@@ -391,16 +376,16 @@ async def refresh_access_token(
         
         if user:
             new_access = create_access_token(data={
-                "sub": gym.id,
-                "gymId": gym.id,
-                "userId": user.id,
+                "sub": str(gym.id),
+                "gymId": str(gym.id),
+                "userId": str(user.id),
             })
             new_refresh_raw = await _create_refresh_token(db, gym.id, user_id=user.id, token_family=rt.tokenFamily)
         else:
-            new_access = create_access_token(data={"sub": gym.id, "gymId": gym.id})
+            new_access = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id)})
             new_refresh_raw = await _create_refresh_token(db, gym.id, token_family=rt.tokenFamily)
     else:
-        new_access = create_access_token(data={"sub": gym.id, "gymId": gym.id})
+        new_access = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id)})
         new_refresh_raw = await _create_refresh_token(db, gym.id, token_family=rt.tokenFamily)
 
     await db.commit()
@@ -430,8 +415,7 @@ async def refresh_access_token(
     ui_token = create_access_token(data={"ui_only": True})
 
     return {
-        "access_token": ui_token, # Send UI token in JSON, actual secure token in HttpOnly cookie
-        "refresh_token": new_refresh_raw,  # Kept for backward compatibility
+        "access_token": ui_token,
         "token_type": "bearer",
     }
 
@@ -489,11 +473,9 @@ async def request_signup_otp(body: RequestOTPRequest, request: Request, db: Asyn
         dummy_token = create_access_token(data={"email": body.email, "otp_hash": DUMMY_HASH}, expires_delta=timedelta(minutes=10))
         return {"message": "OTP sent to email.", "otp_token": dummy_token}
         
-    import random
-    import string
     from core.notification_utils import send_otp_email
-    otp = ''.join(random.choices(string.digits, k=6))
-    
+    otp = str(secrets.randbelow(1000000)).zfill(6)
+
     success = send_otp_email(body.email, otp)
     if not success:
         logger.error("Failed to send OTP email to %s", body.email)
@@ -553,18 +535,13 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     await db.delete(otp_record)
     await db.commit()
 
-    user_stmt = select(Gym).where(Gym.username == body.username)
-    user_result = await db.execute(user_stmt)
-    if user_result.scalars().first():
-        raise HTTPException(status_code=400, detail="Username already registered!")
-
+    # SW-2: only email is globally unique — username is a local display name
     email_stmt = select(Gym).where(Gym.email == body.EMAILID)
     email_result = await db.execute(email_stmt)
     if email_result.scalars().first():
-        raise HTTPException(status_code=400, detail="Email already registered!")
+        raise HTTPException(status_code=400, detail="Could not complete registration. Please verify your details.")
 
     new_gym = Gym(
-        id=str(uuid.uuid4()),
         gymname=body.GYMNAME,
         email=body.EMAILID,
         username=body.username,
@@ -574,10 +551,9 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     await db.flush()
 
     from sqlalchemy import text
-    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": new_gym.id})
+    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": str(new_gym.id)})
 
     default_branch = Branch(
-        id=str(uuid.uuid4()),
         gymId=new_gym.id,
         name=body.GYMNAME,
         displayName=body.GYMNAME,
@@ -609,11 +585,9 @@ async def request_otp(body: RequestOTPRequest, request: Request, db: AsyncSessio
         # Generic message to prevent email enumeration
         return {"message": "If that email exists, an OTP has been sent."}
 
-    import random
-    import string
     from core.notification_utils import send_otp_email
-    otp = ''.join(random.choices(string.digits, k=6))
-    
+    otp = str(secrets.randbelow(1000000)).zfill(6)
+
     success = send_otp_email(body.email, otp)
     if not success:
         raise HTTPException(status_code=500, detail="Failed to send OTP.")
@@ -699,9 +673,10 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
     if not gym:
         raise HTTPException(status_code=400, detail="User not found.")
 
+    await _revoke_all_refresh_tokens(db, gym.id)
     gym.password = get_password_hash(body.password)
     await db.commit()
-    
+
     return {"message": "Password reset successfully!"}
 
 @router.get("/me")

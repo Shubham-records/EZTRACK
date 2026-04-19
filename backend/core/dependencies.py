@@ -218,7 +218,7 @@ async def require_branch_access(
     from models import UserBranchAccess
 
     payload = _decode_payload(token)
-    gym_id = payload.get("gymId")
+    gym_id = payload.get("sub") or payload.get("gymId")
     user_id = payload.get("userId")
 
     # Gym-owner tokens (no userId) have unrestricted branch access

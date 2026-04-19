@@ -2,6 +2,7 @@ from datetime import datetime, date
 from typing import Optional, List, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy import func
 from models import Invoice, PaymentEvent, Member
 
 async def create_membership_invoice(
@@ -252,13 +253,16 @@ async def process_invoice_payment(
     Core business logic for recording a payment against an invoice.
     Raises ValueError for invalid business constraints.
     """
+    # WA-2: SELECT FOR UPDATE prevents concurrent payment race condition.
+    # Two staff recording payments simultaneously both queue here; the second
+    # one sees the PaymentEvent already inserted by the first.
     stmt = select(Invoice).where(
         Invoice.id == invoice_id,
         Invoice.gymId == gym_id
-    )
+    ).with_for_update()
     res = await db.execute(stmt)
     invoice = res.scalars().first()
-    
+
     if not invoice:
         raise ValueError("Invoice not found")
 
@@ -269,7 +273,7 @@ async def process_invoice_payment(
     if invoice.gymId != gym_id:
         raise ValueError("Invoice does not belong to this gym")
 
-    # Insert a PaymentEvent row (append-only)
+    # Insert the PaymentEvent row (append-only)
     payment_event = PaymentEvent(
         invoiceId   = invoice.id,
         gymId       = gym_id,
@@ -279,8 +283,14 @@ async def process_invoice_payment(
         recordedBy  = gym_username,
     )
     db.add(payment_event)
+    await db.flush()  # persist payment_event so the SUM below includes it
 
-    new_paid = float(invoice.paidAmount or 0) + float(amount)
+    # WA-2: Recompute paidAmount from PaymentEvent SUM — never add to stored value.
+    sum_stmt = select(func.coalesce(func.sum(PaymentEvent.amount), 0)).where(
+        PaymentEvent.invoiceId == invoice.id
+    )
+    sum_res = await db.execute(sum_stmt)
+    new_paid = float(sum_res.scalar())
     total    = float(invoice.total or 0)
 
     if new_paid >= total:

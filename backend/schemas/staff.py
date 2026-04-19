@@ -8,7 +8,6 @@ class UserBase(BaseModel):
     username: str
     role: Optional[Literal["OWNER", "MANAGER", "STAFF"]] = "STAFF"
     permissions: Optional[List[str]] = []
-    activeBranchId: Optional[str] = None
     branchIds: Optional[List[str]] = []
     isActive: Optional[bool] = True
 
@@ -33,7 +32,6 @@ class UserUpdate(BaseModel):
     """
     role: Optional[Literal["OWNER", "MANAGER", "STAFF"]] = None
     permissions: Optional[List[str]] = None
-    activeBranchId: Optional[str] = None
     branchIds: Optional[List[str]] = None
     password: Optional[str] = None  # will be hashed before storage
 

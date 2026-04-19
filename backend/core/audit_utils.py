@@ -126,8 +126,8 @@ async def audit_worker():
     while True:
         try:
             async with AsyncSessionLocal() as session:
-                # 1. Fetch up to 100 queue entries FOR UPDATE SKIP LOCKED
-                stmt = select(AuditQueue).with_for_update(skip_locked=True).limit(100)
+                # 1. Fetch up to 500 queue entries FOR UPDATE SKIP LOCKED (BN-5)
+                stmt = select(AuditQueue).with_for_update(skip_locked=True).limit(500)
                 result = await session.execute(stmt)
                 entries = result.scalars().all()
                 

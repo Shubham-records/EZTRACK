@@ -173,11 +173,19 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
 import time as _time
 
 _dashboard_cache: dict[str, tuple[float, dict]] = {}  # {gym_id: (expires_at, data)}
-_DASHBOARD_CACHE_TTL = 60  # seconds
+_DASHBOARD_CACHE_TTL = 120  # BN-1: 2-minute TTL — stats change at most every few minutes in practice
 
 def _invalidate_dashboard_cache(gym_id: str) -> None:
-    """Call after member/invoice/expense mutations to force fresh stats."""
-    _dashboard_cache.pop(gym_id, None)
+    """Drop cached stats for a gym after a member/invoice/expense mutation."""
+    _dashboard_cache.pop(str(gym_id), None)
+
+
+async def invalidate_dashboard_stats(gym_id, db=None) -> None:
+    """Public alias — called by invoices, members, expenses routers after mutations."""
+    _invalidate_dashboard_cache(gym_id)
+    # BN-8: also clear analytics cache so stale aggregations don't persist
+    from routers.analytics import invalidate_analytics_cache
+    invalidate_analytics_cache(str(gym_id))
 
 
 # ─── One-shot stats (polled every 60s by frontend) ────────────────────────────
@@ -424,6 +432,7 @@ async def get_dashboard_stock_alerts(
 async def reconcile_payments(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
+    _rbac=Depends(require_owner_or_manager),
     db: AsyncSession = Depends(get_async_db),
 ):
     """

@@ -31,6 +31,7 @@ Usage
         await invalidate_gym_settings(current_gym.id)                # after PUT /settings
 """
 
+import asyncio
 import logging
 from datetime import datetime
 from threading import Lock
@@ -90,10 +91,28 @@ class LRUTTLCache:
         return len(self.cache)
 
 _settings_cache = LRUTTLCache()
-_lock = Lock()               # thread-safe writes for settings
+_lock = Lock()                   # threading.Lock for sync get_gym_settings / cache_stats / invalidate_all
+_async_settings_lock: asyncio.Lock | None = None   # asyncio.Lock for async hot path (BN-3)
+_inflight: dict[str, asyncio.Event] = {}           # singleflight guard (BN-4)
 
 _expense_cache = LRUTTLCache(maxsize=1000, ttl=300)
-_expense_lock = Lock()         # thread-safe writes for expenses
+_expense_lock = Lock()             # threading.Lock for sync paths
+_async_expense_lock: asyncio.Lock | None = None    # asyncio.Lock for async expense writes (BN-3)
+
+
+def _get_async_settings_lock() -> asyncio.Lock:
+    """Lazy init so asyncio.Lock is always created inside a running event loop."""
+    global _async_settings_lock
+    if _async_settings_lock is None:
+        _async_settings_lock = asyncio.Lock()
+    return _async_settings_lock
+
+
+def _get_async_expense_lock() -> asyncio.Lock:
+    global _async_expense_lock
+    if _async_expense_lock is None:
+        _async_expense_lock = asyncio.Lock()
+    return _async_expense_lock
 
 def get_expense_summary_cache():
     return _expense_cache
@@ -169,44 +188,69 @@ def get_gym_settings(gym_id: str, db: Session):
 async def get_async_gym_settings(gym_id: str, db: AsyncSession):
     """
     Async equivalent of get_gym_settings.
+
+    BN-3: Uses asyncio.Lock (not threading.Lock) to avoid blocking the event loop.
+    BN-4: Singleflight — at most one DB query per gym_id per cache window. Any
+          concurrent coroutine that arrives during an in-flight fetch awaits the
+          result instead of issuing a duplicate DB query.
     """
-    with _lock:
+    # Fast path: no lock needed — Python GIL protects individual dict reads
+    cached = _settings_cache.get(gym_id)
+    if cached:
+        return _dict_to_namespace(cached["data"])
+
+    # Singleflight: asyncio is single-threaded so check + insert is atomic
+    # (no await between the check and the assignment → no interleaving)
+    if gym_id in _inflight:
+        await _inflight[gym_id].wait()
         cached = _settings_cache.get(gym_id)
         if cached:
-            age = (datetime.now() - cached["ts"]).total_seconds()
-            if age < TTL_SECONDS:
-                return _dict_to_namespace(cached["data"])
+            return _dict_to_namespace(cached["data"])
+        return None  # leader's DB fetch failed
 
-    from models import GymSettings
-    settings_stmt = select(GymSettings).where(GymSettings.gymId == gym_id)
-    settings_res = await db.execute(settings_stmt)
-    settings = settings_res.scalars().first()
+    _inflight[gym_id] = asyncio.Event()
+    try:
+        from models import GymSettings, Gym
+        settings_stmt = select(GymSettings).where(GymSettings.gymId == gym_id)
+        settings_res = await db.execute(settings_stmt)
+        settings = settings_res.scalars().first()
 
-    if not settings:
-        settings = GymSettings(gymId=gym_id)
-        db.add(settings)
-        try:
-            await db.commit()
-            # await db.refresh(settings)  # not strictly needed here since we only read columns we set
-        except Exception:
-            await db.rollback()
-            retry_stmt = select(GymSettings).where(GymSettings.gymId == gym_id)
-            retry_res = await db.execute(retry_stmt)
-            settings = retry_res.scalars().first()
-            if not settings:
-                from schemas.settings import GymSettingsBase
-                try:
-                    defaults = GymSettingsBase().model_dump()
-                except Exception:
-                    defaults = GymSettingsBase().dict()
-                settings = GymSettings(gymId=gym_id, **defaults)
+        if not settings:
+            # Only auto-create for gymIds that belong to an actual non-deleted gym.
+            # Prevents ghost-tenant rows from stale/invalid tokens (VULN-12).
+            gym_check = await db.execute(
+                select(Gym.id).where(Gym.id == gym_id, Gym.isDeleted == False)
+            )
+            if not gym_check.scalar():
+                return None
 
-    data_snapshot = _orm_to_dict(settings)
-    with _lock:
-        _settings_cache.set(gym_id, {"data": data_snapshot, "ts": datetime.now()})
+            settings = GymSettings(gymId=gym_id)
+            db.add(settings)
+            try:
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                retry_stmt = select(GymSettings).where(GymSettings.gymId == gym_id)
+                retry_res = await db.execute(retry_stmt)
+                settings = retry_res.scalars().first()
+                if not settings:
+                    from schemas.settings import GymSettingsBase
+                    try:
+                        defaults = GymSettingsBase().model_dump()
+                    except Exception:
+                        defaults = GymSettingsBase().dict()
+                    settings = GymSettings(gymId=gym_id, **defaults)
 
-    logger.debug("GymSettings cache miss for gym %s — refreshed from Async DB", gym_id)
-    return _dict_to_namespace(data_snapshot)
+        data_snapshot = _orm_to_dict(settings)
+        # Use asyncio.Lock for the cache write to prevent concurrent async mutations (BN-3)
+        async with _get_async_settings_lock():
+            _settings_cache.set(gym_id, {"data": data_snapshot, "ts": datetime.now()})
+
+        logger.debug("GymSettings cache miss for gym %s — refreshed from Async DB", gym_id)
+        return _dict_to_namespace(data_snapshot)
+    finally:
+        # Signal all waiters regardless of success or failure
+        _inflight.pop(gym_id, asyncio.Event()).set()
 
 
 def _invalidate_local(gym_id: str) -> None:
@@ -217,32 +261,36 @@ def _invalidate_local(gym_id: str) -> None:
         logger.debug("GymSettings cache invalidated locally for gym %s", gym_id)
 
 
-async def _broadcast_invalidation(gym_id: str) -> None:
-    """Send a NOTIFY signal to PostgreSQL to invalidate this gym's cache on all workers."""
-    from core.database import async_engine
+async def _broadcast_invalidation(gym_id: str, db: AsyncSession | None = None) -> None:
+    """Send a NOTIFY signal to PostgreSQL to invalidate this gym's cache on all workers.
+
+    WA-3: If the caller's db session is provided, reuse it to avoid opening a
+    second connection from the pool purely for pg_notify.
+    """
     from sqlalchemy import text
+    notify_sql = text("SELECT pg_notify('gym_settings_changed', :payload)")
     try:
-        # Use a fresh connection to send the notification
-        async with async_engine.connect() as conn:
-            # AUDIT-FIX (INJ-01): Parameterized to prevent SQL injection.
-            # PostgreSQL NOTIFY payload must be a literal, so we use pg_notify() function.
-            await conn.execute(
-                text("SELECT pg_notify('gym_settings_changed', :payload)"),
-                {"payload": str(gym_id)}
-            )
-            await conn.commit()
+        if db is not None:
+            # Fires on the same connection/transaction — no extra pool slot needed
+            await db.execute(notify_sql, {"payload": str(gym_id)})
+        else:
+            from core.database import async_engine
+            async with async_engine.connect() as conn:
+                await conn.execute(notify_sql, {"payload": str(gym_id)})
+                await conn.commit()
         logger.debug("Broadcasted cache invalidation for gym %s", gym_id)
     except Exception as exc:
         logger.error("Failed to broadcast cache invalidation for gym %s: %s", gym_id, exc)
 
 
-async def invalidate_gym_settings(gym_id: str) -> None:
+async def invalidate_gym_settings(gym_id: str, db: AsyncSession | None = None) -> None:
     """
     Remove the cached GymSettings for a gym and notify all other worker processes.
     Call this immediately after a successful PUT /settings.
+    Pass db to reuse the request's connection instead of opening a new one (WA-3).
     """
     _invalidate_local(gym_id)
-    await _broadcast_invalidation(gym_id)
+    await _broadcast_invalidation(gym_id, db=db)
 
 
 def _invalidate_expense_cache_local(gym_id: str) -> None:
@@ -255,18 +303,23 @@ def _invalidate_expense_cache_local(gym_id: str) -> None:
     logger.debug("Expense cache invalidated locally for gym %s", gym_id)
 
 
-async def invalidate_expense_cache(gym_id: str) -> None:
+async def invalidate_expense_cache(gym_id: str, db: AsyncSession | None = None) -> None:
     """
     Clear expense summaries for a gym and broadcast to all workers.
     Call this after any Expense CREATE, UPDATE, or DELETE.
+    Pass db to reuse the request's connection instead of opening a new one (WA-3).
     """
     _invalidate_expense_cache_local(gym_id)
-    from core.database import async_engine
     from sqlalchemy import text
+    notify_sql = text("SELECT pg_notify('expenses_changed', :payload)")
     try:
-        async with async_engine.connect() as conn:
-            await conn.execute(text("SELECT pg_notify('expenses_changed', :payload)"), {"payload": gym_id})
-            await conn.commit()
+        if db is not None:
+            await db.execute(notify_sql, {"payload": gym_id})
+        else:
+            from core.database import async_engine
+            async with async_engine.connect() as conn:
+                await conn.execute(notify_sql, {"payload": gym_id})
+                await conn.commit()
     except Exception as exc:
         logger.error("Failed to broadcast expense cache invalidation for gym %s: %s", gym_id, exc)
 

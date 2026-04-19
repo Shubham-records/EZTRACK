@@ -100,13 +100,13 @@ async def get_invoices(
     page_size: int = 30,
     status_filter: Optional[str] = None,   # PENDING | PARTIAL | PAID
     member_id: Optional[str] = None,
+    cursor: Optional[str] = None,          # BN-2: keyset cursor = last invoiceDate ISO string
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),  # SEC-VULN-03: Protect financial data
     ):
-    """ARCH-06: Paginated invoice list. max page_size=500."""
+    """ARCH-06: Paginated invoice list. max page_size=500. Supports cursor pagination."""
     page_size = max(1, min(page_size, 500))
-    offset = (page - 1) * page_size
 
     stmt = select(Invoice).where(
         Invoice.gymId == current_gym.id,
@@ -121,13 +121,32 @@ async def get_invoices(
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total_res = await db.execute(count_stmt)
     total = total_res.scalar() or 0
-    
+
+    # BN-2: keyset pagination — O(1) at any depth when cursor provided
+    if cursor:
+        try:
+            from datetime import datetime as _dt
+            cursor_dt = _dt.fromisoformat(cursor)
+            stmt = stmt.where(Invoice.invoiceDate < cursor_dt)
+            offset = 0
+        except (ValueError, TypeError):
+            offset = (page - 1) * page_size
+    else:
+        offset = (page - 1) * page_size
+
     from sqlalchemy.orm import selectinload
-    stmt = stmt.options(selectinload(Invoice.lineItems)).order_by(Invoice.invoiceDate.desc()).offset(offset).limit(page_size)
+    stmt = (stmt.options(selectinload(Invoice.lineItems))
+               .order_by(Invoice.invoiceDate.desc())
+               .offset(offset)
+               .limit(page_size + 1))
     inv_res = await db.execute(stmt)
-    invoices = inv_res.scalars().all()
-    
+    rows = inv_res.scalars().all()
+
+    has_more = len(rows) > page_size
+    invoices = rows[:page_size]
+
     total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
+    next_cursor = invoices[-1].invoiceDate.isoformat() if invoices and has_more and invoices[-1].invoiceDate else None
 
     return {
         "data": [map_invoice_response(i) for i in invoices],
@@ -135,6 +154,7 @@ async def get_invoices(
         "page": page,
         "pageSize": page_size,
         "totalPages": total_pages,
+        "nextCursor": next_cursor,
     }
 
 
@@ -351,10 +371,14 @@ async def bulk_delete_invoices(
         ).values(isDeleted=True, deletedAt=datetime.now(timezone.utc))
 
         result = await db.execute(stmt)
-        
+
+        # WA-1: single summarized audit entry instead of N individual ones
+        from core.audit_utils import log_audit
+        log_audit(db, current_gym.id, "Invoice", "bulk", "DELETE",
+                  {"count": result.rowcount, "requestedIds": len(ids)},
+                  current_gym.username)
         from routers.dashboard import invalidate_dashboard_stats
-        await invalidate_dashboard_stats(current_gym.id, db)
-        
+        await invalidate_dashboard_stats(current_gym.id)
         await db.commit()
         return {"message": f"Deleted {result.rowcount} invoices", "count": result.rowcount}
     except Exception as e:

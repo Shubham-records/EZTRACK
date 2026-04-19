@@ -48,6 +48,23 @@ from core.database import Base, async_engine
 logger = logging.getLogger(__name__)
 
 
+async def _periodic_token_cleanup():
+    """BN-6: Nightly cleanup of expired RefreshTokens and OTPs.
+    Runs every 24 h. Replaces the per-process _login_counter approach that
+    failed across multiple workers. Prefer pg_cron for zero-app-code overhead.
+    """
+    from core.database import AsyncSessionLocal
+    from routers.auth import cleanup_expired_tokens
+    while True:
+        await asyncio.sleep(86400)  # 24 hours
+        try:
+            async with AsyncSessionLocal() as db:
+                await cleanup_expired_tokens(db)
+                await db.commit()
+        except Exception as exc:
+            logger.error("Periodic token cleanup failed: %s", exc)
+
+
 # ─── Lifespan ─────────────────────────────────────────────────────────────────
 
 @asynccontextmanager
@@ -62,13 +79,21 @@ async def lifespan(app: FastAPI):
     if not app_settings.is_vercel:
         audit_task = asyncio.create_task(audit_worker())
         cache_listener_task = asyncio.create_task(gym_settings_cache_listener())
+        token_cleanup_task = asyncio.create_task(_periodic_token_cleanup())
     else:
         logger.info("Vercel environment detected: skipping baseline background workers.")
         audit_task = None
         cache_listener_task = None
+        token_cleanup_task = None
     
     # SW-02: Ensure AuditLog partitions exist for current/next month
-    await ensure_audit_partitions()
+    try:
+        await ensure_audit_partitions()
+    except Exception as e:
+        raise RuntimeError(
+            f"CRITICAL: Failed to ensure AuditLog partitions: {e}. "
+            "Cannot start without a valid audit trail."
+        ) from e
     
     if env_name != "production":
         async with async_engine.begin() as conn:
@@ -103,6 +128,8 @@ async def lifespan(app: FastAPI):
         audit_task.cancel()
     if cache_listener_task:
         cache_listener_task.cancel()
+    if token_cleanup_task:
+        token_cleanup_task.cancel()
 
 
 # ─── App ─────────────────────────────────────────────────────────────────────
@@ -249,9 +276,9 @@ MAX_REQUEST_BODY_SIZE = 10 * 1024 * 1024  # 10 MB
 
 class ContentSizeLimitMiddleware(BaseHTTPMiddleware):
     """
-    P0-7 / SEC-V-04: Reject any request whose Content-Length header exceeds
-    MAX_REQUEST_BODY_SIZE (10 MB). SSE GET streams are excluded (no body).
-    Zero-payload requests are excluded (Content-Length: 0 or absent).
+    P0-7 / SEC-V-04: Reject any request body exceeding MAX_REQUEST_BODY_SIZE (10 MB).
+    Handles both Content-Length and chunked Transfer-Encoding by streaming byte-count.
+    SSE GET streams are excluded (no request body).
     """
     async def dispatch(self, request: Request, call_next):
         content_length = request.headers.get("content-length")
@@ -261,11 +288,26 @@ class ContentSizeLimitMiddleware(BaseHTTPMiddleware):
             except ValueError:
                 size = 0
             if size > MAX_REQUEST_BODY_SIZE:
-                from fastapi.responses import JSONResponse
                 return JSONResponse(
                     status_code=413,
-                    content={"detail": f"Request body too large. Maximum allowed size is 10 MB."},
+                    content={"detail": "Request body too large. Maximum allowed size is 10 MB."},
                 )
+
+        # For chunked transfers (no Content-Length), count bytes as they arrive
+        if request.method in ("POST", "PUT", "PATCH"):
+            total = 0
+            chunks = []
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > MAX_REQUEST_BODY_SIZE:
+                    return JSONResponse(
+                        status_code=413,
+                        content={"detail": "Request body too large. Maximum allowed size is 10 MB."},
+                    )
+                chunks.append(chunk)
+            # Reconstruct body so downstream handlers can read it
+            request._body = b"".join(chunks)
+
         return await call_next(request)
 
 app.add_middleware(ContentSizeLimitMiddleware)
@@ -349,7 +391,7 @@ class RequestTimeoutMiddleware(BaseHTTPMiddleware):
                 content={"detail": "Request timed out after 60s. Please retry or contact support if the issue persists."},
             )
 
-# app.add_middleware(RequestTimeoutMiddleware)
+app.add_middleware(RequestTimeoutMiddleware)
 
 
 # ─── Global 500 Handler (CORS-safe) ─────────────────────────────────────────

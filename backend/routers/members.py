@@ -642,9 +642,13 @@ async def bulk_delete_members(
         ).values(isDeleted=True, deletedAt=datetime.now(timezone.utc))
         
         result = await db.execute(stmt)
-        
 
-        
+        # WA-1: single summarized audit entry instead of N individual ones
+        log_audit(db, current_gym.id, "Member", "bulk", "DELETE",
+                  {"count": result.rowcount, "requestedIds": len(ids)},
+                  current_gym.username)
+        from routers.dashboard import invalidate_dashboard_stats
+        await invalidate_dashboard_stats(current_gym.id)
         await db.commit()
         return {"message": f"Deleted {result.rowcount} members", "count": result.rowcount}
     except Exception as e:
@@ -803,7 +807,8 @@ async def create_member(
     log_audit(db, current_gym.id, "Member", new_member.id, "CREATE",
               {"Name": data.Name, "PlanType": data.PlanType, "PlanPeriod": data.PlanPeriod},
               current_gym.username)
-    
+    from routers.dashboard import invalidate_dashboard_stats
+    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     
     response_data = map_member_response(new_member)

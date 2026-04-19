@@ -1,24 +1,24 @@
 import uuid
+from uuid import uuid4
 from sqlalchemy import func
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy import (
 
     Column, Integer, String, Float, Boolean, Date, ForeignKey,
     Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
 )
 from sqlalchemy.orm import relationship, validates
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
-from core.database import Base, generate_uuid
+from core.database import Base
 
 MONEY = Numeric(12, 2)
 
 class GymSettings(Base):
     __tablename__ = "GymSettings"
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id"), nullable=False, unique=True)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False, unique=True)
 
     # General
     currency           = Column(String, default="INR")
@@ -79,8 +79,8 @@ class MemberPricing(Base):
         Index("uq_member_pricing", "gymId", "planType", "periodType", unique=True),
     )
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id", ondelete="CASCADE"), nullable=False)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id", ondelete="CASCADE"), nullable=False)
 
     planType    = Column(String, nullable=False)     # Strength, Cardio, etc.
     periodType  = Column(String, nullable=False)     # Monthly, Quarterly, etc.
@@ -106,8 +106,8 @@ class PTPricing(Base):
         Index("uq_pt_pricing", "gymId", "planType", "periodType", unique=True),
     )
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id", ondelete="CASCADE"), nullable=False)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id", ondelete="CASCADE"), nullable=False)
 
     planType    = Column(String, nullable=False)     # PT Plan A
     periodType  = Column(String, nullable=False)     # 1 Month, 3 Months
@@ -133,8 +133,8 @@ class ProteinPricing(Base):
         Index("uq_protein_pricing", "gymId", "brandName", unique=True),
     )
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id", ondelete="CASCADE"), nullable=False)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id", ondelete="CASCADE"), nullable=False)
 
     brandName   = Column(String, nullable=False)
 
@@ -183,18 +183,40 @@ class TermsAndConditions(Base):
         Index("ix_terms_gym_id", "gymId"),
     )
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id"), nullable=False)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     text      = Column(Text, nullable=False)
-    appliesTo = Column(ARRAY(String), nullable=False)   # ["Admission", "Renewal", ...]
     sortOrder = Column(Integer, default=0)
     isActive  = Column(Boolean, default=True)
 
     createdAt = Column(DateTime(timezone=True), default=func.now())
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
-    gym = relationship("Gym", back_populates="termsAndConditions")
+    gym           = relationship("Gym")
+    # SW-4: junction table replaces ARRAY(String) — enables composite-index lookups
+    termsAppliesTo = relationship("TermsAppliesTo", back_populates="term",
+                                  cascade="all, delete-orphan", lazy="selectin")
+
+    @property
+    def appliesTo(self) -> list:
+        return [row.applyTarget for row in self.termsAppliesTo]
+
+
+class TermsAppliesTo(Base):
+    """SW-4: Junction table for TermsAndConditions.appliesTo targets."""
+    __tablename__ = "TermsAppliesTo"
+    __table_args__ = (
+        Index("ix_terms_applies_term_target", "termId", "applyTarget"),
+    )
+
+    id          = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    termId      = Column(UUID(as_uuid=True),
+                         ForeignKey("TermsAndConditions.id", ondelete="CASCADE"),
+                         nullable=False)
+    applyTarget = Column(String(50), nullable=False)
+
+    term = relationship("TermsAndConditions", back_populates="termsAppliesTo")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -212,8 +234,8 @@ class WhatsAppTemplate(Base):
         Index("uq_whatsapp_gym_type", "gymId", "templateType", unique=True),
     )
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id"), nullable=False)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     templateType    = Column(String, nullable=False)   # Admission | Re-Admission | Renewal | Protein
     messageTemplate = Column(Text, nullable=False)
@@ -226,6 +248,5 @@ class WhatsAppTemplate(Base):
 
 
 # ─── Archive Schema ─────────────────────────────────────────────────────────────
-
 
 

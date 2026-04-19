@@ -1,4 +1,5 @@
 import uuid
+from uuid import uuid4
 from sqlalchemy import func
 from sqlalchemy import (
 
@@ -6,10 +7,10 @@ from sqlalchemy import (
     Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
 )
 from sqlalchemy.orm import relationship, validates
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
-from core.database import Base, generate_uuid
+from core.database import Base
 
 MONEY = Numeric(12, 2)
 
@@ -37,10 +38,10 @@ class Invoice(Base):
               postgresql_where=text('"isDeleted" = false')),
     )
 
-    id     = Column(String, primary_key=True, default=generate_uuid)
-    gymId  = Column(String, ForeignKey("Gym.id"), nullable=False)
+    id     = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId  = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
-    memberId     = Column(String, ForeignKey("Member.id"), nullable=True)
+    memberId     = Column(UUID(as_uuid=True), ForeignKey("Member.id"), nullable=True)
     customerName = Column(String, nullable=True)
 
     invoiceDate = Column(DateTime(timezone=True), default=func.now())
@@ -67,7 +68,7 @@ class Invoice(Base):
     editReason        = Column(String, nullable=True)   # category tag — NOT financial data
     termsAndConditions = Column(JSON, nullable=True)    # snapshot of T&C at invoice time
 
-    branchId = Column(String, ForeignKey("Branch.id"), nullable=True)
+    branchId = Column(UUID(as_uuid=True), ForeignKey("Branch.id"), nullable=True)
 
     # SCH-08: Soft-delete — never hard-delete invoices (financial audit trail)
     isDeleted = Column(Boolean, default=False, index=True)
@@ -76,9 +77,9 @@ class Invoice(Base):
     createdAt = Column(DateTime(timezone=True), default=func.now())
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
-    gym     = relationship("Gym",    back_populates="invoices")
-    member  = relationship("Member", back_populates="invoices")
-    branch  = relationship("Branch", back_populates="invoices")
+    gym     = relationship("Gym")
+    member  = relationship("Member")
+    branch  = relationship("Branch")
 
     # paymentLogs JSON column removed.
     # Payment history now lives in PaymentEvent table (append-only, queryable).
@@ -105,12 +106,14 @@ class InvoiceLineItem(Base):
         CheckConstraint("amount >= 0", name="ck_inv_line_amt_positive"),
     )
 
-    id        = Column(String, primary_key=True, default=generate_uuid)
-    gymId     = Column(String, ForeignKey("Gym.id"), nullable=False)
-    invoiceId = Column(String, ForeignKey("Invoice.id", ondelete="CASCADE"), nullable=False, index=True)
+    id        = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId     = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
+    invoiceId = Column(UUID(as_uuid=True), ForeignKey("Invoice.id", ondelete="CASCADE"), nullable=False, index=True)
 
     # Optional references to inventory items
-    proteinStockId = Column(String, ForeignKey("ProteinStock.id"), nullable=True)
+    proteinStockId = Column(UUID(as_uuid=True), ForeignKey("ProteinStock.id"), nullable=True)
+    # SW-8: lot-level FK enables FIFO costing and expiry-aware selling
+    proteinLotId   = Column(UUID(as_uuid=True), ForeignKey("ProteinLot.id"),  nullable=True)
 
     description = Column(String, nullable=False)
     quantity    = Column(Integer, default=1, nullable=False)
@@ -118,10 +121,11 @@ class InvoiceLineItem(Base):
     amount      = Column(MONEY, default=0, nullable=False)
 
     createdAt   = Column(DateTime(timezone=True), default=func.now())
-    
-    gym     = relationship("Gym")
-    invoice = relationship("Invoice", back_populates="lineItems")
+
+    gym         = relationship("Gym")
+    invoice     = relationship("Invoice", back_populates="lineItems")
     proteinStock = relationship("ProteinStock")
+    proteinLot   = relationship("ProteinLot")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -149,9 +153,9 @@ class PaymentEvent(Base):
         CheckConstraint("amount >= 0", name="ck_payment_event_amount_positive"),
     )
 
-    id        = Column(String, primary_key=True, default=generate_uuid)
-    invoiceId = Column(String, ForeignKey("Invoice.id"), nullable=False)
-    gymId     = Column(String, ForeignKey("Gym.id"),     nullable=False)
+    id        = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    invoiceId = Column(UUID(as_uuid=True), ForeignKey("Invoice.id"), nullable=False)
+    gymId     = Column(UUID(as_uuid=True), ForeignKey("Gym.id"),     nullable=False)
 
     amount      = Column(MONEY, nullable=False)          # ARCH-03: was Float
     paymentMode = Column(String(20), nullable=False)   # CASH | UPI | CARD | BANK
@@ -178,13 +182,15 @@ class Expense(Base):
         Index("ix_expense_gym_category", "gymId", "category"),
         # SCH-REC-04 (P2-6): Financial integrity constraints
         CheckConstraint("amount >= 0", name="ck_expense_amount_positive"),
+        # SW-6: entryType replaces isAdjustment boolean — enforces valid discriminator values
+        CheckConstraint("\"entryType\" IN ('EXPENSE','ADJUSTMENT','REFUND')", name="ck_expense_entry_type"),
         # SCH-01: Optimized summary aggregation (includes category)
         Index("idx_expense_gym_date_cat_v2", "gymId", "date", "category",
               postgresql_where=text('"isDeleted" = false')),
     )
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id"), nullable=False)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     category    = Column(String, nullable=False)
     description = Column(Text, nullable=True)
@@ -200,11 +206,12 @@ class Expense(Base):
     hasReceipt      = Column(Boolean, default=False)
 
     # Multi-branch support
-    branchId = Column(String, ForeignKey("Branch.id"), nullable=True)
+    branchId = Column(UUID(as_uuid=True), ForeignKey("Branch.id"), nullable=True)
 
     lastEditedBy = Column(String, nullable=True)
     editReason   = Column(String, nullable=True)
-    isAdjustment = Column(Boolean, default=False)  # SCH-WEAK-05: Separates structural from audit edits
+    # SW-6: replaces isAdjustment boolean — EXPENSE | ADJUSTMENT | REFUND
+    entryType    = Column(String, default="EXPENSE", nullable=False)
 
     # SEC-NEW-04: Soft-delete for expenses
     isDeleted = Column(Boolean, default=False, index=True)

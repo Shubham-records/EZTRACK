@@ -19,6 +19,7 @@ Filter convention:
 """
 
 import logging
+import time as _time
 from datetime import datetime, date, timedelta
 from typing import Optional
 
@@ -33,6 +34,19 @@ from models import Gym, Member, Invoice, Expense, ProteinStock
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# BN-8: Per-endpoint LRU cache — keyed by "{gym_id}:{endpoint}:{date_from}:{date_to}"
+# Shared invalidation with dashboard so mutations clear both caches.
+from core.cache import LRUTTLCache
+_analytics_cache: LRUTTLCache = LRUTTLCache(maxsize=500, ttl=120)
+
+
+def invalidate_analytics_cache(gym_id: str) -> None:
+    """Drop all cached analytics results for a gym. Called after any mutation."""
+    prefix = f"{gym_id}:"
+    keys_to_del = [k for k in _analytics_cache.cache.keys() if k.startswith(prefix)]
+    for k in keys_to_del:
+        _analytics_cache.pop(k, None)
 
 
 # ─── Date helpers ─────────────────────────────────────────────────────────────
@@ -75,6 +89,13 @@ async def analytics_members(
     """
     gym_id = current_gym.id
     d_from, d_to = _date_range(date_from, date_to)
+
+    # BN-8: cache per (gym, date_range) — invalidated on mutations via invalidate_analytics_cache
+    _cache_key = f"{gym_id}:members:{d_from}:{d_to}"
+    _cached = _analytics_cache.get(_cache_key)
+    if _cached:
+        return _cached["data"]
+
     today = date.today()
 
     # ── 1. Status / gender / age / plan breakdowns ─────────────────────────
@@ -202,7 +223,7 @@ async def analytics_members(
     )
     retention_rate = round((active_count / total_members) * 100, 1) if total_members > 0 else 0
 
-    return {
+    result = {
         "total": total_members,
         "active": active_count,
         "inactive": status_map.get("Inactive", 0),
@@ -219,6 +240,8 @@ async def analytics_members(
         "planData": [{"name": r.plan or "Unknown", "value": r.cnt} for r in plan_rows],
         "monthlyGrowth": monthly_growth,
     }
+    _analytics_cache.set(_cache_key, {"data": result})
+    return result
 
 
 # ─── /revenue ─────────────────────────────────────────────────────────────────
@@ -234,6 +257,11 @@ async def analytics_revenue(
     """Revenue analytics: totals, by type, by payment mode, monthly trend."""
     gym_id = current_gym.id
     d_from, d_to = _date_range(date_from, date_to)
+
+    _cache_key = f"{gym_id}:revenue:{d_from}:{d_to}"
+    _cached = _analytics_cache.get(_cache_key)
+    if _cached:
+        return _cached["data"]
 
     # ── Totals ──────────────────────────────────────────────────────────────
     totals = await db.execute(
@@ -327,7 +355,7 @@ async def analytics_revenue(
         label = m_start.strftime("%b")
         monthly.append({"month": label, "revenue": monthly_rev_map.get(label, 0)})
 
-    return {
+    result = {
         "total": round(total_revenue, 2),
         "thisMonth": round(this_month, 2),
         "lastMonth": round(last_month, 2),
@@ -344,6 +372,8 @@ async def analytics_revenue(
         ],
         "monthlyRevenue": monthly,
     }
+    _analytics_cache.set(_cache_key, {"data": result})
+    return result
 
 
 # ─── /expenses (analytics tab) ────────────────────────────────────────────────
@@ -359,6 +389,12 @@ async def analytics_expenses(
     """Expenses analytics: totals by category, monthly trend, profit margin."""
     gym_id = current_gym.id
     d_from, d_to = _date_range(date_from, date_to)
+
+    _cache_key = f"{gym_id}:expenses:{d_from}:{d_to}"
+    _cached = _analytics_cache.get(_cache_key)
+    if _cached:
+        return _cached["data"]
+
     today  = date.today()
 
     # ── Total expenses in range ──────────────────────────────────────────────
@@ -440,7 +476,7 @@ async def analytics_expenses(
 
     profit_margin = round(((total_rev - total_exp) / total_rev) * 100, 1) if total_rev > 0 else 0
 
-    return {
+    result = {
         "total": round(total_exp, 2),
         "thisMonth": round(this_month, 2),
         "netProfit": round(total_rev - total_exp, 2),
@@ -451,6 +487,8 @@ async def analytics_expenses(
         ],
         "monthlyExpenses": monthly,
     }
+    _analytics_cache.set(_cache_key, {"data": result})
+    return result
 
 
 # ─── /pending ─────────────────────────────────────────────────────────────────

@@ -193,13 +193,13 @@ async def generate_bulk_whatsapp_links(
         today = datetime.now().date()
         end_date = today + timedelta(days=7)
 
-        # SW-08: Use stored column for index-backed filtering
+        # SW-08: Use stored column for index-backed filtering. Cap at 100 to prevent large payloads.
         stmt = select(Member).where(
             Member.gymId == current_gym.id,
             Member.status_computed == "Active",
             Member.NextDuedate >= today,
             Member.NextDuedate <= end_date,
-        )
+        ).limit(100)
         res = await db.execute(stmt)
         members = res.scalars().all()
 
@@ -235,7 +235,7 @@ async def generate_bulk_whatsapp_links(
             Invoice.status.in_(["PENDING", "PARTIAL"]),
             Invoice.dueDate < datetime.now().date(),  # P9: date comparison avoids IST offset
             Invoice.isDeleted == False,
-        )
+        ).limit(100)
         res = await db.execute(stmt)
         pending = res.scalars().all()
 

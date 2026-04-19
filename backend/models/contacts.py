@@ -1,4 +1,5 @@
 import uuid
+from uuid import uuid4
 from sqlalchemy import func
 from sqlalchemy import (
 
@@ -6,10 +7,10 @@ from sqlalchemy import (
     Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
 )
 from sqlalchemy.orm import relationship, validates
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
-from core.database import Base, generate_uuid
+from core.database import Base
 
 MONEY = Numeric(12, 2)
 
@@ -20,8 +21,8 @@ class ExternalContact(Base):
         Index("ix_contact_gym_type", "gymId", "isActive"),
     )
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id"), nullable=False)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     name        = Column(String, nullable=False)
     phone       = Column(String, nullable=True)

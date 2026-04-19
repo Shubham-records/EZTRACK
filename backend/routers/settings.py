@@ -65,7 +65,7 @@ async def update_settings(
 
     await db.commit()
     await db.refresh(settings)
-    await invalidate_gym_settings(gym_id)
+    await invalidate_gym_settings(gym_id, db=db)
     return settings
 
 

@@ -1,26 +1,26 @@
 import uuid
+from uuid import uuid4
 from sqlalchemy import func
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy import (
 
     Column, Integer, String, Float, Boolean, Date, ForeignKey,
     Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
 )
 from sqlalchemy.orm import relationship, validates
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
-from core.database import Base, generate_uuid
+from core.database import Base
 
 MONEY = Numeric(12, 2)
 
 class Gym(Base):
     __tablename__ = "Gym"
 
-    id         = Column(String, primary_key=True, default=generate_uuid)
+    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     gymname    = Column(String, nullable=False)
     email      = Column(String, unique=True, nullable=False)
-    username   = Column(String, unique=True, nullable=False)
+    username   = Column(String, nullable=False)  # SW-2: global unique removed — email is the tenant identifier
     password   = Column(String, nullable=False)
 
     # Soft-delete (SaaS safety — never hard-delete immediately)
@@ -31,13 +31,11 @@ class Gym(Base):
     createdAt  = Column(DateTime(timezone=True), default=func.now())
     updatedAt  = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
-    # Relationships (WA-01: Removed cascade="all, delete-orphan" to prevent memory bloat on soft-delete)
-    # WA-02: Added lazy="noload" to prevent accidental N+1 queries when touching a Gym object
-    members          = relationship("Member",          back_populates="gym", lazy="noload")
-    proteinStocks    = relationship("ProteinStock",    back_populates="gym", lazy="noload")
-    users            = relationship("User",            back_populates="gym", lazy="noload")
-    invoices         = relationship("Invoice",         back_populates="gym", lazy="noload")
-    termsAndConditions = relationship("TermsAndConditions", back_populates="gym", lazy="noload")
+    # RR-1: Removed never-traversed lazy="noload" back-references for Member, ProteinStock,
+    # Invoice, TermsAndConditions — they added ORM mapper overhead with zero query benefit.
+    # RR-2: Explicit back_populates for subscription (replaces implicit backref).
+    users        = relationship("User",            back_populates="gym", lazy="noload")
+    subscription = relationship("GymSubscription", back_populates="gym", uselist=False, lazy="noload")
 
 
 # SEC-1: Prevent hard deletes of Gym — must soft-delete instead
@@ -64,8 +62,8 @@ class GymSubscription(Base):
     """
     __tablename__ = "GymSubscription"
 
-    id          = Column(String, primary_key=True, default=generate_uuid)
-    gymId       = Column(String, ForeignKey("Gym.id"), unique=True, nullable=False)
+    id          = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId       = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), unique=True, nullable=False)
 
     plan        = Column(String, default="free")     # free | starter | pro | enterprise
     status      = Column(String, default="active", index=True)   # active | past_due | cancelled | trial
@@ -84,7 +82,7 @@ class GymSubscription(Base):
     createdAt   = Column(DateTime(timezone=True), default=func.now())
     updatedAt   = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
-    gym = relationship("Gym", backref="subscription")
+    gym = relationship("Gym", back_populates="subscription")  # RR-2: explicit, no hidden backref
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -105,17 +103,15 @@ class User(Base):
         CheckConstraint("role IN ('OWNER', 'MANAGER', 'STAFF')", name="ck_user_role"),
     )
 
-    id       = Column(String, primary_key=True, default=generate_uuid)
-    gymId    = Column(String, ForeignKey("Gym.id"), nullable=False)
+    id       = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId    = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     username    = Column(String, nullable=False)
     password    = Column(String, nullable=False)
     role        = Column(String, default="STAFF")        # OWNER | MANAGER | STAFF
     permissions = Column(ARRAY(String), nullable=True)   # granular permission list
 
-    # Multi-branch: active branch for the current session
-    activeBranchId = Column(String, nullable=True)
-
+    # SW-9: activeBranchId removed — never reliably used for authz; carry in JWT or request param instead
     isActive = Column(Boolean, default=True)
     deletedAt = Column(DateTime(timezone=True), nullable=True)
 
@@ -157,10 +153,14 @@ class UserBranchAccess(Base):
         Index("uq_uba_user_branch", "userId", "branchId", unique=True),
     )
 
-    id       = Column(String, primary_key=True, default=generate_uuid)
-    userId   = Column(String, ForeignKey("User.id"),   nullable=False)
-    branchId = Column(String, ForeignKey("Branch.id"), nullable=False)
-    gymId    = Column(String, ForeignKey("Gym.id"),    nullable=False)  # denormalized for tenant isolation
+    id       = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    userId   = Column(UUID(as_uuid=True), ForeignKey("User.id"),   nullable=False)
+    branchId = Column(UUID(as_uuid=True), ForeignKey("Branch.id"), nullable=False)
+    # SW-5: gymId is derivable via userId→User.gymId but retained here to support
+    # future PostgreSQL RLS row-policies that filter directly on this table's gymId column.
+    # Until RLS policies are added, this column adds one FK + one index per row.
+    # If RLS is never implemented, remove this column and derive gymId through the User JOIN.
+    gymId    = Column(UUID(as_uuid=True), ForeignKey("Gym.id"),    nullable=False)
 
     # Optional: per-branch role override (None = inherit from User.role)
     # e.g. a MANAGER at HQ may be STAFF at Satellite branch
@@ -171,7 +171,7 @@ class UserBranchAccess(Base):
 
     user   = relationship("User",   back_populates="branchAccess")
     branch = relationship("Branch", backref="userAccess")
-    gym    = relationship("Gym",    backref="userBranchAccess")
+    gym    = relationship("Gym")    # RR-3: removed backref="userBranchAccess" — query directly via gymId FK
 
 
 
@@ -203,12 +203,12 @@ class RefreshToken(Base):
               postgresql_where=text('"isRevoked" = false')),
     )
 
-    id         = Column(String, primary_key=True, default=generate_uuid)
-    gymId      = Column(String, ForeignKey("Gym.id"), nullable=False)
-    userId     = Column(String, ForeignKey("User.id"), nullable=True)  # null = gym owner
+    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId      = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
+    userId     = Column(UUID(as_uuid=True), ForeignKey("User.id"), nullable=True)  # null = gym owner
 
     tokenHash    = Column(String(64), nullable=False)   # SHA-256 hex of the raw token
-    tokenFamily  = Column(String, nullable=False, default=generate_uuid)  # SEC-12: rotation family
+    tokenFamily  = Column(String, nullable=False, default=lambda: str(uuid4()))  # SEC-12: rotation family UUID
     isRevoked    = Column(Boolean, default=False)
     expiresAt    = Column(DateTime(timezone=True), nullable=False)
 
@@ -229,7 +229,7 @@ class OTPStore(Base):
     """
     __tablename__ = "OTPStore"
 
-    id         = Column(String, primary_key=True, default=generate_uuid)
+    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     email      = Column(String, index=True, nullable=False)
     otpHash    = Column(String, nullable=False)
     attempts   = Column(Integer, default=0, nullable=False)
@@ -245,6 +245,7 @@ class OTPStore(Base):
 class Branch(Base):
     __tablename__ = "Branch"
     __table_args__ = (
+        Index("ix_branch_gym_id", "gymId"),        # SW-3: general equality queries on gymId
         # SCH-01: Only ONE default branch per gym.
         # This partial unique index enforces the constraint at the DB level.
         Index(
@@ -254,8 +255,8 @@ class Branch(Base):
             postgresql_where="\"isDefault\" = TRUE",
         ),
     )
-    id      = Column(String, primary_key=True, default=generate_uuid)
-    gymId   = Column(String, ForeignKey("Gym.id"), nullable=False)
+    id      = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId   = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     name        = Column(String, nullable=False)
     displayName = Column(String, nullable=True)
@@ -272,6 +273,11 @@ class Branch(Base):
     isActive    = Column(Boolean, default=True)
     isDefault   = Column(Boolean, default=False)
 
+    # Soft-delete fields — match the pattern of every other entity (VULN-15)
+    isDeleted   = Column(Boolean, default=False, index=True)
+    deletedAt   = Column(DateTime(timezone=True), nullable=True)
+    deletedBy   = Column(String, nullable=True)   # username of actor
+
     # Object storage — logo URL (Supabase / R2 / S3)
     logoUrl      = Column(String, nullable=True)   # signed URL generated on demand
 
@@ -287,6 +293,5 @@ class Branch(Base):
 # ─────────────────────────────────────────────────────────────────────────────
 # Invoice
 # ─────────────────────────────────────────────────────────────────────────────
-
 
 

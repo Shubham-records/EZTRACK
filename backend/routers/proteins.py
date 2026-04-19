@@ -23,6 +23,23 @@ from core.rate_limit import rate_limit
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+
+async def _resync_protein_quantity(db: AsyncSession, protein_id) -> None:
+    """WA-4: Lock the ProteinStock row and recompute Quantity from ProteinLot SUM.
+    Replaces the DB trigger — eliminates hot-row contention from concurrent lot inserts."""
+    locked = await db.execute(
+        select(ProteinStock).where(ProteinStock.id == protein_id).with_for_update()
+    )
+    protein = locked.scalars().first()
+    if protein is None:
+        return
+    sum_res = await db.execute(
+        select(func.coalesce(func.sum(ProteinLot.quantity), 0)).where(
+            ProteinLot.proteinId == protein_id
+        )
+    )
+    protein.Quantity = int(sum_res.scalar())
+
 class StockAdjustment(BaseModel):
     adjustment: int = Field(..., ge=-10000, le=10000)
     reason: Optional[str] = Field(None, max_length=500)
@@ -753,14 +770,14 @@ async def adjust_protein_stock(
         expiryDate=protein.ExpiryDate
     )
     db.add(lot)
-    
-    # Audit log
+    await db.flush()
+    await _resync_protein_quantity(db, protein.id)
+
     log_audit(db, current_gym.id, "ProteinStock", protein_id, "ADJUST_STOCK",
               {"adjustment": adjustment, "new_qty": new_qty, "reason": reason},
               current_gym.username)
-              
+
     await db.commit()
-    # SCH-03: Refresh the protein stock to get the trigger-updated Quantity
     await db.refresh(protein)
 
     return {
@@ -837,9 +854,10 @@ async def create_protein_lot(
         lot.lotNumber = data.batchNumber
 
     db.add(lot)
+    await db.flush()
+    await _resync_protein_quantity(db, protein_id)
     await db.commit()
     await db.refresh(lot)
-    await db.refresh(protein)
 
     return {
         'id': lot.id,
@@ -884,10 +902,9 @@ async def update_protein_lot(
     if 'batchNumber' in update_data:
         lot.lotNumber = update_data['batchNumber']
 
+    if 'quantity' in update_data:
+        await _resync_protein_quantity(db, lot.proteinId)
     await db.commit()
-    await db.refresh(lot)
-    # if protein:
-    await db.refresh(protein)
     await db.refresh(lot)
 
     return {
@@ -919,7 +936,9 @@ async def delete_protein_lot(
     p_res = await db.execute(p_stmt)
     protein = p_res.scalars().first()
     
+    protein_id = lot.proteinId
     await db.execute(delete(ProteinLot).where(ProteinLot.id == lot.id))
+    await _resync_protein_quantity(db, protein_id)
     await db.commit()
-    
+
     return None

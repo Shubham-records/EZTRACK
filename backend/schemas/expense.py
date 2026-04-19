@@ -1,6 +1,6 @@
 from pydantic import Field, field_validator
 from schemas.base import AppBaseModel as BaseModel
-from typing import Optional, List
+from typing import Optional, List, Literal
 from datetime import datetime
 
 
@@ -13,7 +13,7 @@ class ExpenseBase(BaseModel):
     reference: Optional[str] = None
     notes: Optional[str] = None
     branchId: Optional[str] = None
-    isAdjustment: Optional[bool] = False
+    entryType: Optional[Literal["EXPENSE", "ADJUSTMENT", "REFUND"]] = "EXPENSE"  # SW-6
 
     @field_validator('paymentMode', mode='before')
     @classmethod

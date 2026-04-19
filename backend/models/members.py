@@ -1,4 +1,5 @@
 import uuid
+from uuid import uuid4
 from sqlalchemy import func
 from sqlalchemy import (
 
@@ -6,10 +7,10 @@ from sqlalchemy import (
     Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
 )
 from sqlalchemy.orm import relationship, validates
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
-from core.database import Base, generate_uuid
+from core.database import Base
 
 MONEY = Numeric(12, 2)
 
@@ -67,8 +68,8 @@ class Member(Base):
               postgresql_where=text('"isDeleted" = false')),
     )
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id"), nullable=False)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     Name                    = Column(String, nullable=False)
     MembershipReceiptnumber = Column(Integer, nullable=True)
@@ -114,7 +115,7 @@ class Member(Base):
     hasImage      = Column(Boolean, default=False)  # fast flag for list endpoints
 
     # Multi-branch support
-    branchId = Column(String, ForeignKey("Branch.id"), nullable=True)
+    branchId = Column(UUID(as_uuid=True), ForeignKey("Branch.id"), nullable=True)
 
     lastEditedBy = Column(String, nullable=True)
     editReason   = Column(String, nullable=True)
@@ -131,9 +132,9 @@ class Member(Base):
     # Nightly refresh via: SELECT refresh_member_status_computed();
     status_computed = Column(String(10), default="Inactive", index=False)  # indexed via ix_member_gym_status_computed
 
-    gym     = relationship("Gym",    back_populates="members")
+    gym     = relationship("Gym")
     invoices = relationship("Invoice", back_populates="member")
-    branch  = relationship("Branch", back_populates="members")
+    branch  = relationship("Branch")
 
     # ── Computed membership status ────────────────────────────────────────────
     # SW-08: The stored `status_computed` column is the primary source of truth.

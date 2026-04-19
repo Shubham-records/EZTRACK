@@ -2,6 +2,6 @@ from .auth import Gym, GymSubscription, User, UserBranchAccess, RefreshToken, Br
 from .billing import Invoice, InvoiceLineItem, PaymentEvent, Expense
 from .members import Member
 from .inventory import ProteinStock, ProteinLot
-from .settings import GymSettings, MemberPricing, PTPricing, ProteinPricing, TermsAndConditions, WhatsAppTemplate
+from .settings import GymSettings, MemberPricing, PTPricing, ProteinPricing, TermsAndConditions, TermsAppliesTo, WhatsAppTemplate
 from .contacts import ExternalContact
 from .audit import AuditQueue, AuditLog, SoftDeleteArchive

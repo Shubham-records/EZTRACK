@@ -86,7 +86,6 @@ async def create_staff(
         password=hashed_password,
         role=data.role,
         permissions=data.permissions,
-        activeBranchId=data.activeBranchId,
     )
 
     db.add(new_user)
@@ -159,8 +158,6 @@ async def update_staff(
 
     if data.permissions is not None:
         user.permissions = data.permissions
-    if data.activeBranchId is not None:
-        user.activeBranchId = data.activeBranchId
     if data.branchIds is not None:
         # P2-9: Smart branch update diff-based
         ba_stmt = select(UserBranchAccess).where(UserBranchAccess.userId == user.id)

@@ -72,6 +72,12 @@ STORAGE_BUCKET       = os.getenv("STORAGE_BUCKET", "eztrack")
 STORAGE_REGION       = os.getenv("STORAGE_REGION", "ap-south-1")
 STORAGE_SIGNED_URL_EXPIRY = int(os.getenv("STORAGE_SIGNED_URL_EXPIRY", "3600"))  # seconds
 
+# BN-7: Cache signed URLs for half their validity window — avoids an outbound HTTPS call
+# on every image-serving request. Keyed by storage_key.
+# TTL = expiry / 2 so URLs are always refreshed well before they expire.
+from core.cache import LRUTTLCache
+_url_cache: LRUTTLCache = LRUTTLCache(maxsize=2000, ttl=STORAGE_SIGNED_URL_EXPIRY // 2)
+
 # Allowed image MIME types
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB hard cap
@@ -241,26 +247,22 @@ def upload_image(
 
 
 def get_signed_url(storage_key: str, expiry_seconds: int = STORAGE_SIGNED_URL_EXPIRY) -> str:
+    """Generate a short-lived pre-signed URL for a private object.
+
+    BN-7: Result is cached in _url_cache (TTL = expiry / 2) so repeated calls
+    within a request burst do not hit the storage API multiple times.
     """
-    Generate a short-lived pre-signed URL for a private object.
+    cached = _url_cache.get(storage_key)
+    if cached:
+        return cached["url"]
 
-    Args:
-        storage_key:    The key returned by upload_image (e.g. 'members/abc-123').
-        expiry_seconds: URL validity window. Default from env (1 hour).
-
-    Returns:
-        Pre-signed HTTPS URL valid for expiry_seconds.
-
-    Raises:
-        HTTPException 404 — object does not exist in bucket.
-        HTTPException 500 — URL generation failed.
-    """
     try:
         url = _get_client().generate_presigned_url(
             "get_object",
             Params={"Bucket": STORAGE_BUCKET, "Key": storage_key},
             ExpiresIn=expiry_seconds,
         )
+        _url_cache.set(storage_key, {"url": url})
         return url
     except ClientError as e:
         error_code = e.response.get("Error", {}).get("Code", "")
@@ -280,6 +282,7 @@ def delete_image(storage_key: str) -> None:
     """
     if not storage_key:
         return
+    _url_cache.pop(storage_key, None)  # BN-7: evict stale signed URL on delete
     try:
         _get_client().delete_object(Bucket=STORAGE_BUCKET, Key=storage_key)
         logger.info("Deleted %s from %s", storage_key, STORAGE_BUCKET)

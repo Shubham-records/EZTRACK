@@ -1,4 +1,5 @@
 import uuid
+from uuid import uuid4
 from sqlalchemy import func
 from sqlalchemy import (
 
@@ -6,10 +7,10 @@ from sqlalchemy import (
     Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
 )
 from sqlalchemy.orm import relationship, validates
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
-from core.database import Base, generate_uuid
+from core.database import Base
 
 MONEY = Numeric(12, 2)
 
@@ -19,8 +20,8 @@ class ProteinStock(Base):
         Index("ix_protein_gym_id", "gymId"),
     )
 
-    id    = Column(String, primary_key=True, default=generate_uuid)
-    gymId = Column(String, ForeignKey("Gym.id"), nullable=False)
+    id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     # SCH-NEW-01: Year and Month string columns REMOVED.
     # Previously: Year = Column(String), Month = Column(String, e.g. "March")
@@ -48,7 +49,7 @@ class ProteinStock(Base):
     hasImage      = Column(Boolean, default=False)
 
     # Multi-branch support
-    branchId = Column(String, ForeignKey("Branch.id"), nullable=True)
+    branchId = Column(UUID(as_uuid=True), ForeignKey("Branch.id"), nullable=True)
 
     isDeleted = Column(Boolean, default=False, index=True)
     deletedAt = Column(DateTime(timezone=True), nullable=True)
@@ -56,8 +57,8 @@ class ProteinStock(Base):
     createdAt = Column(DateTime(timezone=True), default=func.now())
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
-    gym    = relationship("Gym",    back_populates="proteinStocks")
-    branch = relationship("Branch", back_populates="proteinStocks")
+    gym    = relationship("Gym")
+    branch = relationship("Branch")
     lots   = relationship("ProteinLot", back_populates="protein",
                           cascade="all, delete-orphan")
 
@@ -77,9 +78,9 @@ class ProteinLot(Base):
         CheckConstraint("\"purchasePrice\" >= 0 OR \"purchasePrice\" IS NULL", name="ck_proteinlot_price_positive"),
     )
 
-    id        = Column(String, primary_key=True, default=generate_uuid)
-    gymId     = Column(String, ForeignKey("Gym.id"),          nullable=False)
-    proteinId = Column(String, ForeignKey("ProteinStock.id"), nullable=False)
+    id        = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId     = Column(UUID(as_uuid=True), ForeignKey("Gym.id"),          nullable=False)
+    proteinId = Column(UUID(as_uuid=True), ForeignKey("ProteinStock.id"), nullable=False)
 
     lotNumber     = Column(String, nullable=True)
     quantity      = Column(Integer, default=0)

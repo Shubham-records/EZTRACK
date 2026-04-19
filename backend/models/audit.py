@@ -1,4 +1,5 @@
 import uuid
+from uuid import uuid4
 from sqlalchemy import func
 from sqlalchemy import (
 
@@ -6,10 +7,10 @@ from sqlalchemy import (
     Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
 )
 from sqlalchemy.orm import relationship, validates
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
-from core.database import Base, generate_uuid
+from core.database import Base
 
 MONEY = Numeric(12, 2)
 
@@ -39,11 +40,13 @@ class AuditLog(Base):
         {"postgresql_partition_by": 'RANGE ("createdAt")'}
     )
 
-    # Postgres requires the partition key (createdAt) to be part of the PK
-    id     = Column(String, primary_key=True, default=generate_uuid)
+    # SW-10: Composite PK (id, createdAt) is required by PostgreSQL range partitioning.
+    # NEVER add a single-column FK to AuditLog.id from another table —
+    # any referencing table must include both columns in the FK.
+    id        = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     createdAt = Column(DateTime(timezone=True), primary_key=True, default=func.now())
     
-    gymId  = Column(String, ForeignKey("Gym.id"), nullable=False)
+    gymId  = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     entityType = Column(String, nullable=False)   # Member | ProteinStock | Invoice | Expense
     entityId   = Column(String, nullable=False)
@@ -73,7 +76,7 @@ class SoftDeleteArchive(Base):
     """
     __tablename__ = "SoftDeleteArchives"
 
-    id = Column(String, primary_key=True, default=generate_uuid)
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     gymId = Column(String, index=True)
     originalTable = Column(String, index=True, nullable=False)
     originalId = Column(String, index=True, nullable=False)

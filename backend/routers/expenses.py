@@ -15,6 +15,7 @@ from schemas.expense import ExpenseCreate, ExpenseUpdate, ExpenseResponse, BulkE
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
 from core.cache import get_expense_summary_cache, invalidate_expense_cache
+from routers.dashboard import invalidate_dashboard_stats
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -38,12 +39,12 @@ async def get_expenses(
     end_date: Optional[str] = None,
     page: int = 1,
     page_size: int = 30,
+    cursor: Optional[str] = None,    # BN-2: keyset cursor = last expense date ISO string
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
 ):
-    """ARCH-06: Paginated expenses. max page_size=500."""
+    """ARCH-06: Paginated expenses. max page_size=500. Supports cursor pagination."""
     page_size = max(1, min(page_size, 5000))
-    offset = (page - 1) * page_size
 
     stmt = select(Expense).where(
         Expense.gymId == current_gym.id,
@@ -62,12 +63,29 @@ async def get_expenses(
     count_res = await db.execute(count_stmt)
     total = count_res.scalar()
 
-    # Get paginated data
-    stmt = stmt.order_by(Expense.date.desc()).offset(offset).limit(page_size)
+    # BN-2: keyset pagination — O(1) at any depth when cursor provided
+    if cursor:
+        try:
+            cursor_date = parse_date(cursor)
+            if cursor_date:
+                stmt = stmt.where(Expense.date < cursor_date)
+                offset = 0
+            else:
+                offset = (page - 1) * page_size
+        except (ValueError, TypeError):
+            offset = (page - 1) * page_size
+    else:
+        offset = (page - 1) * page_size
+
+    stmt = stmt.order_by(Expense.date.desc()).offset(offset).limit(page_size + 1)
     res = await db.execute(stmt)
-    expenses = res.scalars().all()
-    
+    rows = res.scalars().all()
+
+    has_more = len(rows) > page_size
+    expenses = rows[:page_size]
+
     total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
+    next_cursor = expenses[-1].date.isoformat() if expenses and has_more and expenses[-1].date else None
 
     return {
         "data": [map_expense_response(e) for e in expenses],
@@ -75,6 +93,7 @@ async def get_expenses(
         "page": page,
         "pageSize": page_size,
         "totalPages": total_pages,
+        "nextCursor": next_cursor,
     }
 
 
@@ -97,7 +116,8 @@ async def create_expense(
     log_audit(db, current_gym.id, "Expense", expense.id, "CREATE",
               {"category": expense.category, "amount": expense.amount},
               current_gym.username)
-    await invalidate_expense_cache(current_gym.id)
+    await invalidate_expense_cache(current_gym.id, db=db)
+    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     await db.refresh(expense)
     return map_expense_response(expense)
@@ -144,7 +164,8 @@ async def bulk_create_expenses(
             failed_count += len(batch)
             continue
 
-    await invalidate_expense_cache(current_gym.id)
+    await invalidate_expense_cache(current_gym.id, db=db)
+    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     return {"message": f"Created {created_count} expenses, {failed_count} failed", "count": created_count, "failed": failed_count}
 
@@ -173,7 +194,8 @@ async def bulk_delete_expenses(
         log_audit(db, current_gym.id, "Expense", "bulk", "DELETE",
                   {"ids_count": result.rowcount, "requested_ids": len(ids)},
                   current_gym.username)
-        await invalidate_expense_cache(current_gym.id)
+        await invalidate_expense_cache(current_gym.id, db=db)
+        await invalidate_dashboard_stats(current_gym.id)
         await db.commit()
         return {"message": f"Deleted {result.rowcount} expenses", "count": result.rowcount}
     except Exception as e:
@@ -210,7 +232,8 @@ async def update_expense(
     
     log_audit(db, current_gym.id, "Expense", expense.id, "UPDATE",
               update_data, current_gym.username)
-    await invalidate_expense_cache(current_gym.id)
+    await invalidate_expense_cache(current_gym.id, db=db)
+    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     await db.refresh(expense)
     return map_expense_response(expense)
@@ -241,7 +264,8 @@ async def delete_expense(
     from datetime import datetime, timezone
     expense.isDeleted = True
     expense.deletedAt = datetime.now(timezone.utc)
-    await invalidate_expense_cache(current_gym.id)
+    await invalidate_expense_cache(current_gym.id, db=db)
+    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     return None
 
@@ -282,7 +306,8 @@ async def upload_receipt(
 
     expense.receiptUrl      = storage_key
     expense.hasReceipt      = True
-    await invalidate_expense_cache(current_gym.id)
+    await invalidate_expense_cache(current_gym.id, db=db)
+    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
 
     return {

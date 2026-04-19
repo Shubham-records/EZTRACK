@@ -4,7 +4,7 @@ from sqlalchemy.future import select
 from typing import List, Optional
 from core.database import get_async_db  # RD-01: removed unused sync get_db
 from core.dependencies import get_current_gym, require_owner_or_manager
-from models import Gym, TermsAndConditions
+from models import Gym, TermsAndConditions, TermsAppliesTo
 from schemas.terms import TermsCreate, TermsUpdate, TermsResponse
 
 router = APIRouter()
@@ -21,7 +21,10 @@ async def get_terms(
         TermsAndConditions.isActive == True
     )
     if appliesTo:
-        stmt = stmt.where(TermsAndConditions.appliesTo.any(appliesTo))
+        # SW-4: JOIN on junction table instead of ARRAY ANY scan
+        stmt = stmt.join(TermsAppliesTo,
+                         TermsAppliesTo.termId == TermsAndConditions.id
+                         ).where(TermsAppliesTo.applyTarget == appliesTo)
 
     stmt = stmt.order_by(TermsAndConditions.sortOrder.asc(), TermsAndConditions.createdAt.asc())
     res = await db.execute(stmt)
@@ -40,11 +43,13 @@ async def create_term(
     new_term = TermsAndConditions(
         gymId=current_gym.id,
         text=data.text,
-        appliesTo=data.appliesTo,
         sortOrder=data.sortOrder,
         isActive=data.isActive
     )
     db.add(new_term)
+    await db.flush()  # populate new_term.id before inserting junction rows
+    for target in data.appliesTo:
+        db.add(TermsAppliesTo(termId=new_term.id, applyTarget=target))
     await db.commit()
     await db.refresh(new_term)
     return new_term
@@ -64,14 +69,22 @@ async def update_term(
     )
     res = await db.execute(stmt)
     term = res.scalars().first()
-    
+
     if not term:
         raise HTTPException(status_code=404, detail="Term not found")
-        
+
     update_data = data.model_dump(exclude_unset=True)
+    new_applies_to = update_data.pop("appliesTo", None)
+
     for key, value in update_data.items():
         setattr(term, key, value)
-        
+
+    if new_applies_to is not None:
+        # Replace junction rows; cascade delete_orphan handles the old ones
+        term.termsAppliesTo = [
+            TermsAppliesTo(termId=term.id, applyTarget=t) for t in new_applies_to
+        ]
+
     await db.commit()
     await db.refresh(term)
     return term

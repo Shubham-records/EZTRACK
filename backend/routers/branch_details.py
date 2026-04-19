@@ -217,9 +217,23 @@ async def update_branch_details(
     update_data = data.model_dump(exclude_unset=True)
     if "gymName" in update_data:
         update_data["displayName"] = update_data.pop("gymName")
+
+    deactivating = update_data.get("isActive") is False and branch.isActive
+
     for key, value in update_data.items():
         if hasattr(branch, key):
             setattr(branch, key, value)
+
+    if deactivating:
+        from datetime import datetime, timezone
+        branch.isDeleted = True
+        branch.deletedAt = datetime.now(timezone.utc)
+        branch.deletedBy = current_gym.username
+        from core.audit_utils import log_audit
+        log_audit(db, current_gym.id, "Branch", branch.id, "DELETE",
+                  {"action": "deactivation", "branchName": branch.name},
+                  current_gym.username)
+
     await db.commit()
     await db.refresh(branch)
     return _to_response(branch)
