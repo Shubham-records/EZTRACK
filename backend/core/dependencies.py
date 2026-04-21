@@ -76,12 +76,14 @@ async def get_current_gym(
     if gym is None:
         raise credentials_exception
 
-    # SEC-02: Enforce branch-level access when branchId is explicitly requested
+    user_id = payload.get("userId")
+
+    # SEC-HIGH-05: Enforce branch access for STAFF on explicit branchId/branch_id params.
     branch_id_param = request.query_params.get("branchId") or request.query_params.get("branch_id")
-    if branch_id_param and payload.get("userId"):
+    if branch_id_param and user_id:
         from models import UserBranchAccess
         stmt_access = select(UserBranchAccess).where(
-            UserBranchAccess.userId == payload["userId"],
+            UserBranchAccess.userId == user_id,
             UserBranchAccess.branchId == branch_id_param,
             UserBranchAccess.gymId == gymId,
         )
@@ -91,6 +93,31 @@ async def get_current_gym(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have access to this branch.",
             )
+
+    # SEC-HIGH-05: When STAFF queries by member_id, verify that member belongs to
+    # one of their assigned branches — prevents cross-branch data leakage via memberId.
+    member_id_param = request.query_params.get("member_id") or request.query_params.get("memberId")
+    if member_id_param and user_id:
+        from models import Member, UserBranchAccess
+        stmt_member = select(Member.branchId).where(
+            Member.id == member_id_param,
+            Member.gymId == gymId,
+            Member.isDeleted == False,
+        )
+        member_res = await db.execute(stmt_member)
+        member_branch = member_res.scalar()
+        if member_branch is not None:
+            stmt_allowed = select(UserBranchAccess).where(
+                UserBranchAccess.userId == user_id,
+                UserBranchAccess.branchId == member_branch,
+                UserBranchAccess.gymId == gymId,
+            )
+            allowed_res = await db.execute(stmt_allowed)
+            if not allowed_res.scalars().first():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You do not have access to this member's branch.",
+                )
 
     return gym
 

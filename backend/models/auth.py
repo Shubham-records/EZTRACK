@@ -57,8 +57,11 @@ def prevent_gym_hard_delete(mapper, connection, target):
 
 class GymSubscription(Base):
     """
-    Stubbed for future SaaS billing.  No enforcement middleware yet — add
-    plan-limit checks in routers when you are ready to monetise.
+    SaaS plan limits.  Enforced via core/subscription.py::check_plan_limit().
+
+    Enforced resources: members (maxMembers), staff (maxStaff), branches (maxBranches).
+    NOT enforced: invoices, ProteinStock — these are transactions/inventory, not seats.
+    See check_plan_limit docstring for rationale (SCH-07).
     """
     __tablename__ = "GymSubscription"
 
@@ -199,8 +202,10 @@ class RefreshToken(Base):
     __table_args__ = (
         Index("ix_refresh_family",  "tokenFamily"),
         # SCH-01: Cleanup/revocation index for current active tokens
-        Index("idx_refresh_gym_revoked", "gymId", "isRevoked", 
+        Index("idx_refresh_gym_revoked", "gymId", "isRevoked",
               postgresql_where=text('"isRevoked" = false')),
+        # SCH-05: cleanup queries filter on expiresAt < now() — needs index to avoid full table scan
+        Index("idx_refresh_expires", "expiresAt"),
     )
 
     id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -228,12 +233,16 @@ class OTPStore(Base):
     Enables tracking of failed attempts to lock out brute-force attacks.
     """
     __tablename__ = "OTPStore"
+    __table_args__ = (
+        CheckConstraint("\"tokenType\" IN ('otp', 'reset')", name="ck_otpstore_token_type"),
+    )
 
     id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     email      = Column(String, index=True, nullable=False)
-    otpHash    = Column(String, nullable=False)
+    otpHash    = Column(String, nullable=True)  # NULL for reset tokens (tokenType='reset')
+    tokenType  = Column(String(10), nullable=False, default="otp")  # SEC-HIGH-01: 'otp' or 'reset'
     attempts   = Column(Integer, default=0, nullable=False)
-    expiresAt  = Column(DateTime(timezone=True), nullable=False)
+    expiresAt  = Column(DateTime(timezone=True), nullable=False, index=True)  # SCH-02: index for cleanup queries
     createdAt  = Column(DateTime(timezone=True), default=func.now())
 
 

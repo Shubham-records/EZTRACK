@@ -4,7 +4,7 @@ import { rankItem } from '@tanstack/match-sorter-utils'
 import { ChevronDown, ChevronUp, Edit2, Save, X, Trash2, Search, CheckSquare, Square, MinusSquare, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, LayoutGrid, List, Camera, User } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 
-import ImportMembersModal from './components/ImportMembersModal';
+import ImportDataModal from './components/ImportDataModal';
 import AddMemberModal from './components/AddMemberModal';
 import AddProteinModal from './components/AddProteinModal';
 import ConfirmModal from './components/ConfirmModal';
@@ -695,10 +695,10 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         </div>
       )}
 
-      <ImportMembersModal
+      <ImportDataModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
-        onImportSuccess={fetchDATA}
+        onSuccess={fetchDATA}
         dataType={dataType}
       />
 

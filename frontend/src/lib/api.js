@@ -3,7 +3,7 @@
  * Use this instead of raw fetch() for all authenticated API calls
  */
 
-const getAuthHeaders = () => {
+export const getAuthHeaders = () => {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
     // AUDIT-FIX (DATA-06): Removed X-Database-Name header — leaked internal gymId.
     // The backend already extracts gymId from the JWT payload.

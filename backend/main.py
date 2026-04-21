@@ -41,7 +41,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from routers import (
     auth, members, staff, proteins, invoices, dashboard,
     settings, expenses, contacts, automation, audit,
-    terms, branch_details, whatsapp_templates, jobs, analytics,
+    terms, branch_details, whatsapp_templates, analytics,
 )
 from core.database import Base, async_engine
 
@@ -65,6 +65,36 @@ async def _periodic_token_cleanup():
             logger.error("Periodic token cleanup failed: %s", exc)
 
 
+async def _audit_watchdog(audit_task_ref: list):
+    """MED-01: Dead-man switch for the audit worker.
+    Checks every 60s whether the worker task is still alive. If it has exited
+    and the AuditQueue table has unprocessed rows, restarts the worker and logs
+    a WARNING so the ops team is alerted.
+    """
+    from core.database import AsyncSessionLocal
+    from core.audit_utils import audit_worker
+    while True:
+        await asyncio.sleep(60)
+        task = audit_task_ref[0]
+        if task is None or task.done():
+            try:
+                from models import AuditQueue
+                from sqlalchemy.future import select as sa_select
+                async with AsyncSessionLocal() as db:
+                    result = await db.execute(sa_select(AuditQueue).limit(1))
+                    pending = result.scalars().first()
+                if pending:
+                    logger.warning(
+                        "MED-01: audit_worker exited with unprocessed AuditQueue rows — restarting."
+                    )
+                    new_task = asyncio.create_task(audit_worker())
+                    audit_task_ref[0] = new_task
+                else:
+                    logger.info("audit_worker exited cleanly (queue empty); watchdog idle.")
+            except Exception as exc:
+                logger.error("audit_watchdog check failed: %s", exc)
+
+
 # ─── Lifespan ─────────────────────────────────────────────────────────────────
 
 @asynccontextmanager
@@ -86,13 +116,18 @@ async def lifespan(app: FastAPI):
 
     if not app_settings.is_vercel:
         audit_task = asyncio.create_task(audit_worker())
+        # MED-01: mutable ref so the watchdog can swap in a restarted task
+        _audit_task_ref = [audit_task]
         cache_listener_task = asyncio.create_task(gym_settings_cache_listener())
         token_cleanup_task = asyncio.create_task(_periodic_token_cleanup())
+        watchdog_task = asyncio.create_task(_audit_watchdog(_audit_task_ref))
     else:
         logger.info("Vercel environment detected: skipping baseline background workers.")
         audit_task = None
+        _audit_task_ref = [None]
         cache_listener_task = None
         token_cleanup_task = None
+        watchdog_task = None
     
     # SW-02: Ensure AuditLog partitions exist for current/next month
     try:
@@ -110,17 +145,6 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Production mode: skipping Base.metadata.create_all. Using Alembic.")
 
-    # Install performance indexes (safe on every startup — IF NOT EXISTS)
-    # Skip on Vercel: opening a second DB connection during cold start triggers
-    # OSError [Errno 99] due to serverless port restrictions. Indexes are
-    # already present from the initial migration; no need to re-check every call.
-    if not app_settings.is_vercel:
-        try:
-            from db_setup import install_indexes
-            await install_indexes()
-        except Exception as exc:
-            logger.warning("Could not install performance indexes: %s", exc)
-
     # SEC-08: Ensure seed data is NEVER enabled in production
     allow_seed = os.getenv("ALLOW_SEED_DATA", "false").lower() == "true"
     if allow_seed:
@@ -132,8 +156,10 @@ async def lifespan(app: FastAPI):
 
     yield
     # Cleanup background tasks
-    if audit_task:
-        audit_task.cancel()
+    if _audit_task_ref[0]:
+        _audit_task_ref[0].cancel()
+    if watchdog_task:
+        watchdog_task.cancel()
     if cache_listener_task:
         cache_listener_task.cancel()
     if token_cleanup_task:
@@ -177,26 +203,28 @@ class PaginationHeaderMiddleware(BaseHTTPMiddleware):
     Translates X-Page and X-Page-Size headers into query parameters.
     This allows the frontend to keep URLs clean while the backend's
     existing Query-param dependencies remain functional.
+
+    MED-02: Uses parse_qsl (preserves order, handles multi-value params correctly)
+    instead of parse_qs to avoid the [] → scalar normalization issue.
     """
     async def dispatch(self, request: Request, call_next):
-        from urllib.parse import urlencode, parse_qs
-        
+        from urllib.parse import urlencode, parse_qsl
+
         x_page = request.headers.get("X-Page")
         x_page_size = request.headers.get("X-Page-Size")
-        
+
         if x_page or x_page_size:
-            # Parse existing query string
-            query_params = parse_qs(request.scope.get('query_string', b'').decode())
-            
-            # Update with header values if not already present in query (Query takes precedence)
-            if x_page and 'page' not in query_params:
-                query_params['page'] = [x_page]
-            if x_page_size and 'page_size' not in query_params:
-                query_params['page_size'] = [x_page_size]
-            
-            # Re-encode and update scope
-            request.scope['query_string'] = urlencode(query_params, doseq=True).encode()
-            
+            raw_qs = request.scope.get("query_string", b"").decode()
+            pairs = parse_qsl(raw_qs, keep_blank_values=True)
+            existing_keys = {k for k, _ in pairs}
+
+            if x_page and "page" not in existing_keys:
+                pairs.append(("page", x_page))
+            if x_page_size and "page_size" not in existing_keys:
+                pairs.append(("page_size", x_page_size))
+
+            request.scope["query_string"] = urlencode(pairs).encode()
+
         return await call_next(request)
 
 app.add_middleware(PaginationHeaderMiddleware)
@@ -228,8 +256,12 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    # X-CSRF-Token: double-submit CSRF protection
+    # X-Page / X-Page-Size: pagination header middleware (main.py:184)
+    # X-Request-ID: request tracing middleware
+    # X-Database-Name: legacy header sent by older frontend components (backend ignores it — safe to allow)
+    allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID", "X-Page", "X-Page-Size", "X-Database-Name"],
 )
 
 # ─── GZip Compression (P0-6 / PB-08) ─────────────────────────────────────────
@@ -337,22 +369,31 @@ if not TRUSTED_PROXY_IPS and os.getenv("VERCEL_ENV", "development").lower() != "
 
 class RequestIPMiddleware(BaseHTTPMiddleware):
     """
-    SEC-NEW-08: Capture originating IP address for audit logs.
-    Only reads proxy headers (X-Forwarded-For, X-Real-IP) when the direct
-    connection comes from a trusted proxy IP.
+    SEC-NEW-08 / SEC-MED-03: Capture originating IP address for audit logs.
+    On Vercel, uses x-vercel-forwarded-for (set by the Vercel edge and not
+    spoofable by clients) as the authoritative client IP, falling back to
+    x-forwarded-for/x-real-ip only when the direct connection is a trusted proxy.
     """
     async def dispatch(self, request: Request, call_next):
         from core.audit_utils import request_ip_var
         direct_ip = request.client.host if request.client else None
 
-        client_host = direct_ip
-        if direct_ip in TRUSTED_PROXY_IPS:
+        # SEC-MED-03: On Vercel, x-vercel-forwarded-for is injected by the edge
+        # network and cannot be spoofed by clients — use it unconditionally.
+        vercel_ip = request.headers.get("x-vercel-forwarded-for")
+        if vercel_ip:
+            client_host = vercel_ip.split(",")[0].strip()
+        elif direct_ip in TRUSTED_PROXY_IPS:
             forwarded_for = request.headers.get("x-forwarded-for")
             real_ip = request.headers.get("x-real-ip")
             if forwarded_for:
                 client_host = forwarded_for.split(",")[0].strip()
             elif real_ip:
                 client_host = real_ip
+            else:
+                client_host = direct_ip
+        else:
+            client_host = direct_ip
 
         token = request_ip_var.set(client_host)
         try:
@@ -451,7 +492,7 @@ app.include_router(audit.router,              prefix="/api/audit",              
 app.include_router(terms.router,              prefix="/api/terms",               tags=["Terms"])
 app.include_router(branch_details.router,     prefix="/api/branch-details",      tags=["Branch Details"])
 app.include_router(whatsapp_templates.router, prefix="/api/whatsapp-templates",  tags=["WhatsApp Templates"])
-app.include_router(jobs.router,               prefix="/api/jobs",               tags=["Jobs"])
+app.include_router(dashboard.jobs_router,     prefix="/api/jobs",                tags=["Jobs"])
 app.include_router(analytics.router,          prefix="/api/analytics",           tags=["Analytics"])
 
 

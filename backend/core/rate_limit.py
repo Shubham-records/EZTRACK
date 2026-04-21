@@ -33,6 +33,10 @@ try:
     
 except ImportError:
     limiter = None
+    logger.warning(
+        "SEC-HIGH-03: slowapi is not installed — ALL rate limits are DISABLED. "
+        "Run: pip install slowapi"
+    )
 
 def rate_limit(limit_str: str):
     """
@@ -40,6 +44,8 @@ def rate_limit(limit_str: str):
     """
     if limiter:
         return limiter.limit(limit_str)
-    def _noop(fn): 
+    # SEC-HIGH-03: limiter missing — log every decoration so it's visible in startup logs
+    logger.warning("SEC-HIGH-03: rate_limit(%r) is a no-op — slowapi not installed.", limit_str)
+    def _noop(fn):
         return fn
     return _noop

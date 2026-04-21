@@ -18,7 +18,11 @@ class Member(Base):
     __tablename__ = "Member"
     __table_args__ = (
         Index("ix_member_gym_id",      "gymId"),
-        Index("ix_member_gym_receipt", "gymId", "MembershipReceiptnumber"),
+        # SCH-01: Unique to prevent duplicate receipt numbers per gym (enforces CRIT-02 at DB level)
+        Index("ix_member_gym_receipt", "gymId", "MembershipReceiptnumber", unique=True),
+        # SCH-04: Composite index for status-based dashboard/list queries
+        Index("idx_member_gym_status_computed", "gymId", "status_computed",
+              postgresql_where=text('"isDeleted" = false')),
         Index("ix_member_gym_expiry",  "gymId", "MembershipExpiryDate"),
         Index("ix_member_gym_nextdue", "gymId", "NextDuedate"),
         # PERF-2: GIN trigram indexes for ILIKE search (requires: CREATE EXTENSION pg_trgm)

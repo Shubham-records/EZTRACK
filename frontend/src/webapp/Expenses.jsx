@@ -1,5 +1,6 @@
 "use client";
 import React, { useState, useEffect } from 'react';
+import { getAuthHeaders } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import {
     Receipt, Plus, Search, Filter, Calendar, Trash2, Edit, X, FileSpreadsheet,
@@ -37,15 +38,6 @@ export default function Expenses({ initialFilter = '' }) {
         paymentMode: 'cash',
         notes: ''
     });
-
-    const getAuthHeaders = () => {
-        const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-        return {
-                        'Content-Type': 'application/json',
-            'X-Database-Name': dbName,
-        };
-    };
 
     useEffect(() => {
         fetchExpenses();

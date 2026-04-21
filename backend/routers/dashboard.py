@@ -13,8 +13,8 @@ Architecture note:
   Reason: the frontend polls /stats once on mount and every 60s via setInterval.
   Aggregate stats change infrequently — a 60s poll is simpler, more reliable,
   and removes two sources of production failure (missing table + zombie connections).
-  When Redis is added (>500 gyms), cache can be introduced at the application layer,
-  not as a DB table.
+  When p99 dashboard latency exceeds ~200ms under real load, introduce an application-layer
+  cache (LRUTTLCache keyed on gym_id, TTL=60s) — no Redis required for the first scaling tier.
 """
 
 import logging
@@ -32,12 +32,63 @@ from models import (
     Gym, Member, Invoice, ProteinStock, ProteinLot, Expense, GymSettings
 )
 from core.rate_limit import rate_limit
-from core.dashboard_utils import (
-    make_expiry_alert, make_low_stock_alert, make_overdue_balance_alert, sort_alerts
-)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+# ─── Alert helpers (inlined from core/dashboard_utils.py) ────────────────────
+# Files audit: dashboard_utils had 4 helpers used only here — no separate module needed.
+
+_SEVERITY_HIGH   = "high"
+_SEVERITY_MEDIUM = "medium"
+_EXPIRY_HIGH_DAYS = 3
+
+def _expiry_severity_and_message(days_diff: int) -> tuple:
+    if days_diff < 0:
+        return _SEVERITY_HIGH, f"Expired {abs(days_diff)} days ago"
+    elif days_diff == 0:
+        return _SEVERITY_HIGH, "Expires today"
+    sev = _SEVERITY_HIGH if days_diff <= _EXPIRY_HIGH_DAYS else _SEVERITY_MEDIUM
+    return sev, f"Expires in {days_diff} days"
+
+def make_expiry_alert(member_id: str, member_name: str, days_diff: int) -> dict:
+    sev, msg = _expiry_severity_and_message(days_diff)
+    return {"type": "expiry", "severity": sev, "title": f"{member_name}: {msg}",
+            "entityId": member_id, "entityType": "member_expiry"}
+
+def make_low_stock_alert(protein_id: str, product_name, brand, quantity: int) -> dict:
+    name = product_name or brand or "Unknown"
+    return {"type": "low_stock", "severity": _SEVERITY_MEDIUM,
+            "title": f"{name} is low ({quantity} remaining)",
+            "entityId": protein_id, "entityType": "protein"}
+
+def make_overdue_balance_alert(invoice_id: str, customer_name, balance: float) -> dict:
+    name = customer_name or "Customer"
+    return {"type": "overdue_balance", "severity": _SEVERITY_HIGH,
+            "title": f"Overdue ₹{balance:.0f} ({name})",
+            "entityId": invoice_id, "entityType": "pending_balance"}
+
+def sort_alerts(alerts: list) -> list:
+    alerts.sort(key=lambda x: 0 if x.get("severity") == _SEVERITY_HIGH else 1)
+    return alerts
+
+
+# ─── Job status endpoint (inlined from routers/jobs.py) ──────────────────────
+# Files audit: single endpoint doesn't warrant its own router file.
+
+from core.background import get_job, job_to_dict
+
+jobs_router = APIRouter()
+
+@jobs_router.get("/{job_id}")
+async def get_job_status(job_id: str, current_gym: Gym = Depends(get_current_gym)):
+    """SW-06: Poll background job status. Scoped to calling gym — no cross-tenant leakage."""
+    job = get_job(job_id, current_gym.id)
+    if not job:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Job not found or expired")
+    return job_to_dict(job)
 
 
 # ─── Stats computation ────────────────────────────────────────────────────────
@@ -56,9 +107,10 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
     now         = datetime.now()
     today       = now.date()
 
-    today_start = datetime.combine(today, datetime.min.time())
-    week_start  = datetime.combine(today - timedelta(days=today.weekday()), datetime.min.time())
-    month_start = datetime.combine(today.replace(day=1), datetime.min.time())
+    # SCH-06: invoiceDate is now Date — compare with date objects directly
+    today_start = today
+    week_start  = today - timedelta(days=today.weekday())
+    month_start = today.replace(day=1)
     week_end    = today + timedelta(days=7)
 
     settings       = await get_async_gym_settings(gym_id, db)

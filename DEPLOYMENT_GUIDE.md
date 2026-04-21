@@ -1,24 +1,135 @@
-# Full Deployment Guide: Supabase + Vercel + Cloudflare Pages
+# EZTRACK Deployment Guide
 
-This document outlines the exact roadmap and solutions we implemented to permanently deploy the EZTRACK backend and frontend.
+Full reference for database setup, backend (Vercel), frontend (Cloudflare Pages), production config, and maintenance.
 
-## 1. Database Initialization (Supabase)
-We encountered "Relation does not exist" and `DatatypeMismatch` schema bugs when trying to execute our latest `alembic` migrations.
-- **The Fix**: We wrote a custom `reset_db.py` to completely drop the `public` schema and restart with a clean slate. We then ran a custom `init_db.py` which enabled the strict Postgres `pg_trgm` extension and generated all the foundational tables.
-- **Transaction Block Bug**: Alembic crashed during `005_member_status_column.py` due to `CREATE INDEX CONCURRENTLY`. Since Alembic wraps migrations in transactions and Postgres prohibits `CONCURRENTLY` inside transactions, we removed the `CONCURRENTLY` keyword and migrations completed seamlessly exactly to `007`.
+---
+
+## 1. Database Setup (Supabase)
+
+### Fresh reset (after DB drop or first deploy)
+
+```bash
+cd backend
+python scripts/reset_db.py --yes
+venv\Scripts\alembic upgrade head
+```
+
+`reset_db.py` drops and recreates the `public` schema (AUTOCOMMIT mode, so DDL is safe). `alembic upgrade head` applies all 10 migrations in order:
+
+```
+000_create_tables          ← pg_trgm extension + all base tables
+001_unique_constraints     ← gym/user unique indexes
+002_member_status_indexes  ← partial indexes for Active/Expired status
+003_partition_auditlog     ← AuditLog partitioned by month (2026-03 → 2027-12)
+004_rls_policies           ← Row Level Security on all data tables
+005_member_status_column   ← status_computed column + trigger
+006_optimized_dashboard_indexes
+007_composite_hot_indexes
+008_branch_soft_delete     ← isDeleted/deletedAt/deletedBy on Branch
+009_trgm_brin_indexes      ← GIN indexes for member name/mobile search
+```
+
+### Apply migrations on an existing DB
+
+```bash
+cd backend
+venv\Scripts\alembic upgrade head
+```
+
+### Known gotchas fixed in migrations
+
+- `CREATE INDEX CONCURRENTLY` is banned inside Alembic migrations — Postgres rejects it inside a transaction block. All migrations use plain `CREATE INDEX`.
+- UUID vs VARCHAR: AuditLog FK columns were corrected to `UUID` to match `Gym.id`.
+- `PaymentEvent` has no `gymId` — its RLS policy joins through `invoiceId → Invoice.gymId`.
+- `PricingConfig` no longer exists — replaced by `MemberPricing`, `PTPricing`, `ProteinPricing`.
+
+---
 
 ## 2. Backend Deployment (Vercel)
-Originally, we attempted to deploy the Python backend directly to Cloudflare Workers using the new Python support. This failed entirely.
-- **The Block**: Cloudflare's Python worker engine uses `Pyodide` (WebAssembly). WebAssembly blocks all C-extensions, meaning Python libraries like `bcrypt`, `psycopg2`, and `asyncpg` (which SQLAlchemy relies on to contact Supabase) will crash or fail to upload if mixed with 35MB of Windows Virtual Environments.
-- **The Solution**: We instantly switched the backend to **Vercel** which supports native Python Serverless Functions exactly like a generic VPS!
-- **Setup**: We created a simple `vercel.json` file pointing to `main.py`. The `.env` file from the local backend was permanently copied directly into Vercel's Environment Variables dashboard.
 
-## 3. Frontend Bot Verification Loop (The "Captcha" Screen)
-After the backend went live, integrating the Next.js Frontend threw us straight into the Cloudflare Bot "Security Verification" infinite Captcha loop.
-- **The Cause**: Next.js automatically hides the backend API keys by routing requests using `next.config.mjs` `rewrites()`. Because Cloudflare's Edge Centers were firing HTTP traffic to Vercel's Edge Centers in the background, Vercel/Cloudflare's firewall instantly flagged it as a malicious Server-to-Server bot attack.
-- **The Fix**: We deleted `rewrites()` and created a `FetchInterceptor.jsx` injected straight into the core layout! By forcing the user's *own physical web browser* to securely direct the `fetch()` API calls to the Vercel app natively, we proved human authenticity and completely bypassed the Firewall WAF challenge.
+### Why not Cloudflare Workers
 
-## 4. Cloudflare Pages Deployment (Next.js)
-The frontend framework was explicitly meant for Cloudflare Pages, but trying to upload it via `npx @cloudflare/next-on-pages` using a standard Windows Terminal kept crashing (`spawn bash ENOENT`) because the Cloudflare tool requires Linux to assemble it.
-- **The Solution (Static HTML Export)**: Since we safely eliminated the need for `rewrites()`, it allowed us to modify `next.config.mjs` to include `output: 'export'`. 
-- By changing to a Static Export preset, Cloudflare was able to instantly pull the Github Commit, build the native Next.js site directly on its own Linux cluster using `npm run build`, extract the `out/` folder beautifully, and successfully host `eztrack.pages.dev` to the public internet!
+Cloudflare's Python worker engine uses Pyodide (WebAssembly), which blocks all C-extensions. Libraries like `bcrypt`, `psycopg2`, and `asyncpg` crash or fail to upload. Do not attempt it.
+
+### Vercel setup
+
+1. Push `backend/` to GitHub.
+2. Create a new Vercel project pointing to the repo root.
+3. Vercel picks up `vercel.json` which routes everything to `main.py`.
+4. Copy all keys from `backend/.env` into Vercel's **Environment Variables** dashboard.
+
+### Environment variables (required)
+
+| Variable | Notes |
+|----------|-------|
+| `DATABASE_URL` | Supabase pooler URL (`postgresql://...`) — backend auto-converts to `asyncpg://` |
+| `JWT_SECRET_KEY` | Strong 256-bit random string |
+| `ENCRYPTION_KEY` | Exactly 64 hex characters (32 bytes) — used for Aadhaar Fernet encryption |
+| `ALGORITHM` | `HS256` |
+| `ALLOWED_ORIGINS` | Comma-separated — never use `*` in production |
+| `STORAGE_BACKEND` | `supabase` \| `r2` \| `s3` |
+| `STORAGE_ENDPOINT_URL` | From Supabase Dashboard → Storage → S3 Connection |
+| `STORAGE_ACCESS_KEY` | S3-compatible access key |
+| `STORAGE_SECRET_KEY` | S3-compatible secret |
+| `STORAGE_BUCKET` | `eztrack` |
+| `STORAGE_REGION` | `ap-northeast-1` (Supabase) |
+| `SMTP_USERNAME` | For OTP emails |
+| `SMTP_PASSWORD` | App password (not account password) |
+
+### Self-hosted (non-Vercel)
+
+```bash
+uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4 --limit-concurrency 200 --timeout-keep-alive 5
+```
+
+Never use `--reload` in production. Use 1 worker per vCPU. With 4 workers and a pool of 10+20 connections each, run **PgBouncer in transaction mode** in front of Postgres to cap upstream connections.
+
+---
+
+## 3. Frontend Deployment (Cloudflare Pages)
+
+### Why not Next.js rewrites()
+
+Next.js `rewrites()` in `next.config.mjs` routes API calls from Cloudflare's edge to Vercel's edge — server-to-server traffic that Cloudflare/Vercel WAF flags as a bot attack, causing an infinite captcha loop.
+
+**The fix:** `rewrites()` was deleted and a `FetchInterceptor.jsx` was injected into the core layout. This forces the user's own browser to call the Vercel API directly, proving human authenticity and bypassing the WAF challenge.
+
+### Why static export (not `npx @cloudflare/next-on-pages`)
+
+`@cloudflare/next-on-pages` requires Linux to assemble. Running it on Windows Terminal crashes with `spawn bash ENOENT`.
+
+**The fix:** `next.config.mjs` uses `output: 'export'`. Cloudflare Pages pulls the GitHub commit, builds on its own Linux cluster (`npm run build`), serves the `out/` folder — no manual assembly needed.
+
+### Cloudflare Pages setup
+
+1. Connect the GitHub repo to Cloudflare Pages.
+2. Build command: `npm run build`
+3. Output directory: `out`
+4. Set any required frontend env vars in the Cloudflare Pages dashboard.
+
+---
+
+## 4. Background Jobs (Cron)
+
+### AuditLog partition maintenance
+
+Migration 003 pre-creates monthly partitions through December 2027. Before that runs out, add a new migration with partitions for 2028+. Alternatively, set up a pg_cron job on Supabase to create partitions automatically 30 days in advance.
+
+### Soft delete archiver (WA-03)
+
+Soft-deleted rows older than 90 days are moved to `SoftDeleteArchives` to prevent index bloat on hot tables. Run weekly:
+
+```bash
+# Linux cron (Sunday 3 AM)
+0 3 * * 0 cd /path/to/eztrack/backend && /path/to/venv/bin/python scripts/archive_soft_deletes.py
+```
+
+### Member status refresh
+
+`status_computed` on `Member` is trigger-maintained on INSERT/UPDATE. For rows that cross the Active→Expired boundary at midnight without a write, run nightly:
+
+```sql
+SELECT refresh_member_status_computed();
+```
+
+Schedule via Supabase's pg_cron extension or an external cron.

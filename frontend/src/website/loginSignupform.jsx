@@ -225,8 +225,8 @@ export function Loginform() {
       showToast(response.data.message, 'success');
 
       if (response.status === 200) {
-        const { eztracker_jwt_access_control_token, eztracker_jwt_databaseName_control_token } = response.data;
-        localStorage.setItem('eztracker_jwt_access_control_token', eztracker_jwt_access_control_token);
+        const { session_indicator, eztracker_jwt_databaseName_control_token } = response.data;
+        localStorage.setItem('eztracker_jwt_access_control_token', session_indicator);
         localStorage.setItem('eztracker_jwt_databaseName_control_token', eztracker_jwt_databaseName_control_token);
 
         router.push("/webapp");

@@ -2,6 +2,7 @@ from typing import Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 
 from models import Member, GymSubscription
@@ -78,7 +79,24 @@ async def process_member_creation(
     )
     
     db.add(new_member)
-    await db.flush()  # Provide ID for invoice
+    # CRIT-02: Retry on unique constraint conflict for MembershipReceiptnumber.
+    # Two concurrent requests may get the same MAX+1 — the UNIQUE constraint
+    # catches it; we re-query MAX and assign the next available number.
+    for attempt in range(3):
+        try:
+            await db.flush()  # Provide ID for invoice
+            break
+        except IntegrityError as exc:
+            if "MembershipReceiptnumber" not in str(exc.orig) and "uq_member_gym_receipt" not in str(exc.orig):
+                raise
+            if attempt == 2:
+                raise ValueError("Could not assign a unique client number after 3 attempts. Please retry.") from exc
+            await db.rollback()
+            max_res = await db.execute(
+                select(func.max(Member.MembershipReceiptnumber)).where(Member.gymId == gym_id)
+            )
+            new_member.MembershipReceiptnumber = (max_res.scalar() or 0) + 1
+            db.add(new_member)
 
     # 4. Create invoice if payment info provided
     if data.LastPaymentAmount and getattr(data, 'LastPaymentAmount', 0) > 0:

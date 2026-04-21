@@ -1,81 +1,70 @@
 # How to Run EZTRACK
 
-This guide explains how to run the EZTRACK backend and frontend development servers.
-
 ## Prerequisites
 
-- Python 3.12+ with virtualenv
+- Python 3.12+ with venv (already set up at `backend/venv`)
 - Node.js 18+ with npm
-- PostgreSQL database running
+- Supabase project with credentials in `backend/.env`
+
+---
+
+## First-time DB setup
+
+Only needed after a DB drop/recreate or fresh clone:
+
+```bash
+cd backend
+python scripts/reset_db.py --yes
+venv\Scripts\alembic upgrade head
+```
+
+See [how-to-migrate.md](how-to-migrate.md) for details.
+
+---
 
 ## Backend
 
 ```bash
 cd backend
-
-# Activate virtual environment
-source venv/bin/activate
-
-# Install dependencies (if needed)
-pip install -r requirements.txt
-
-# Run the server
+venv\Scripts\activate
 python main.py
 ```
 
-The backend will run at: **http://localhost:8001**
+Runs at: **http://localhost:8001**
 
-### Environment Variables
+Required `.env` keys (in `backend/.env`):
 
-Create a `.env` file in `backend/` with:
 ```
-DATABASE_URL=postgresql://user:password@localhost:5432/dbname
-JWT_SECRET_KEY=your-secret-key
+DATABASE_URL=postgresql://...
+JWT_SECRET_KEY=...
+ENCRYPTION_KEY=...   # must be exactly 64 hex chars
 ```
+
+---
 
 ## Frontend
 
 ```bash
 cd frontend
-
-# Install dependencies (if needed)
-npm install
-
-# Run development server
+npm install       # first time only
 npm run dev
 ```
 
-The frontend will run at: **http://localhost:3000**
+Runs at: **http://localhost:3000**
+
+---
 
 ## Running Both Together
 
-Open two terminal windows:
-
-**Terminal 1 (Backend):**
+**Terminal 1 — Backend:**
 ```bash
-cd /home/shub/Desktop/EZTRACK/backend
-source venv/bin/activate
+cd backend
+venv\Scripts\activate
 python main.py
 ```
 
-**Terminal 2 (Frontend):**
-```bash
-cd /home/shub/Desktop/EZTRACK/frontend
-npm run dev
-```
-
-## Production Build
-
-For frontend production build:
+**Terminal 2 — Frontend:**
 ```bash
 cd frontend
-npm run build
-npm start
+npm run dev
 ```
-
-## Default Login Credentials
-
-| Field | Value |
-|-------|-------|
-| Username | `gym` |
-| Password | `gym` |

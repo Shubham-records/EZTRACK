@@ -1,0 +1,539 @@
+"use client";
+import React, { useState, useEffect } from 'react';
+import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
+import { useToast } from "@/context/ToastContext";
+import { generateInvoicePDF } from './utils/generateInvoicePDF';
+import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
+import {
+  validateContactFields, loadPricingAndSettings,
+  computeBasePrice, computePtAmount, computeExtraAmount, computeTotal,
+  inputStyle, labelStyle, selectStyle,
+} from './utils/formHelpers';
+
+function DuplicateModal({ isOpen, onClose, onContinue, duplicates }) {
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+      <div className="bg-white dark:bg-zinc-900 rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800">
+        <div className="p-6 border-b border-zinc-100 dark:border-zinc-800">
+          <h2 className="text-xl font-bold text-zinc-900 dark:text-white flex items-center gap-2">
+            <span className="text-amber-500">⚠️</span> Potential Duplicate Members
+          </h2>
+          <p className="text-sm text-zinc-500 mt-1">
+            We found existing members with similar details. Please review before proceeding.
+          </p>
+        </div>
+
+        <div className="p-6 max-h-[60vh] overflow-y-auto space-y-4">
+          {duplicates.map((member) => (
+            <div key={member.id} className="p-4 bg-zinc-50 dark:bg-zinc-800/50 rounded-lg border border-zinc-100 dark:border-zinc-800">
+              <div className="flex justify-between items-start mb-2">
+                <div>
+                  <h3 className="font-bold text-zinc-900 dark:text-white">{member.Name}</h3>
+                  <p className="text-xs text-zinc-500">ID: {member.MembershipReceiptnumber}</p>
+                </div>
+                <span className={`px-2 py-1 rounded text-xs font-bold ${member.computed_status === 'Active' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                  {member.computed_status}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+                <p>📞 {member.Mobile}</p>
+                <p>💬 {member.Whatsapp}</p>
+                {member.Aadhaar && <p>🆔 {member.Aadhaar}</p>}
+                <p>📅 Joined: {member.DateOfJoining}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="p-6 border-t border-zinc-100 dark:border-zinc-800 flex justify-end gap-3 bg-zinc-50 dark:bg-zinc-900/50">
+          <button
+            onClick={onClose}
+            className="px-4 py-2 text-zinc-700 dark:text-zinc-300 font-medium hover:bg-zinc-200 dark:hover:bg-zinc-800 rounded-lg transition-colors"
+          >
+            Cancel & Review
+          </button>
+          <button
+            onClick={onContinue}
+            className="px-4 py-2 bg-primary hover:bg-teal-700 text-white font-bold rounded-lg shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5"
+          >
+            Continue Anyway
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function NewAdmission() {
+  const { showToast } = useToast();
+  const [clientNumber, setClientNumber] = useState(null);
+  const [formData, setFormData] = useState({
+    Name: '',
+    MembershipReceiptnumber: null,
+    Gender: '',
+    Age: null,
+    height: null,
+    weight: null,
+    DateOfJoining: format(new Date(), 'yyyy-MM-dd'),
+    DateOfReJoin: '',
+    Billtype: '',
+    Address: '',
+    Whatsapp: null,
+    PlanPeriod: '',
+    PlanType: '',
+    computed_status: '',
+    MembershipExpiryDate: '',
+    LastPaymentDate: '',
+    NextDuedate: '',
+    LastPaymentAmount: null,
+    RenewalReceiptNumber: null,
+    Aadhaar: null,
+    Remark: '',
+    Mobile: null,
+    extraDays: '0',
+    agreeTerms: true,
+    admissionPrice: 0,
+    extraAmount: 0,
+    paymentMode: 'CASH',
+    paidAmount: null,
+    ptPlanType: '',
+    ptAmount: 0,
+  });
+
+  const [showDuplicateModal, setShowDuplicateModal] = useState(false);
+  const [duplicates, setDuplicates] = useState([]);
+  const [plans, setPlans] = useState([]);
+  const [pricingMatrix, setPricingMatrix] = useState({});
+  const [applyAdmissionFee, setApplyAdmissionFee] = useState(true);
+  const [ptPricingMatrix, setPtPricingMatrix] = useState({});
+  const [ptPlans, setPtPlans] = useState([]);
+  const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
+  const [gymSettings, setGymSettings] = useState(null);
+  const [termsPoints, setTermsPoints] = useState([]);
+  const [countryCode, setCountryCode] = useState('+91');
+
+  useEffect(() => {
+    const init = async () => {
+      const { pricingMatrix: pm, plans: pList, ptPricingMatrix: ptpm, ptPlans: ptList, settings } = await loadPricingAndSettings();
+      if (pm) setPricingMatrix(pm);
+      if (pList) setPlans(pList);
+      if (ptpm) setPtPricingMatrix(ptpm);
+      if (ptList) setPtPlans(ptList);
+      if (settings) {
+        setGymSettings(settings);
+        if (settings.admissionFee) setFormData(prev => ({ ...prev, admissionPrice: settings.admissionFee }));
+        if (settings.enablePersonalTraining) setEnablePersonalTraining(true);
+      }
+
+      try {
+        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const resTerms = await fetch('/api/terms?appliesTo=Admission', { headers: { 'X-Database-Name': dbName } });
+        if (resTerms.ok) setTermsPoints(await resTerms.json());
+      } catch (e) { console.error('Failed to load terms', e); }
+
+      try {
+        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const resBd = await fetch('/api/branch-details', { headers: { 'X-Database-Name': dbName } });
+        if (resBd.ok) {
+          const bdData = await resBd.json();
+          if (bdData.phoneCountryCode) setCountryCode(bdData.phoneCountryCode);
+        }
+      } catch (e) { console.error('Failed to load branch details', e); }
+    };
+    init();
+  }, []);
+
+  useEffect(() => {
+    const { total } = computeTotal(formData, pricingMatrix, ptPricingMatrix, { applyAdmissionFee });
+    setFormData(prev => ({ ...prev, LastPaymentAmount: total, paidAmount: total }));
+  }, [formData.PlanType, formData.PlanPeriod, formData.admissionPrice, formData.extraAmount, applyAdmissionFee, formData.ptPlanType, formData.ptAmount, pricingMatrix, ptPricingMatrix]);
+
+  useEffect(() => {
+    const pt = computePtAmount(formData, ptPricingMatrix);
+    setFormData(prev => ({ ...prev, ptAmount: pt }));
+  }, [formData.ptPlanType, formData.PlanPeriod, ptPricingMatrix]);
+
+  useEffect(() => {
+    const base = computeBasePrice(formData, pricingMatrix);
+    const calculatedExtra = computeExtraAmount(base, formData.PlanPeriod, formData.extraDays);
+    setFormData(prev => ({ ...prev, extraAmount: calculatedExtra }));
+  }, [formData.extraDays, formData.PlanType, formData.PlanPeriod, pricingMatrix]);
+
+  useEffect(() => {
+    const fetchClientNumber = async () => {
+      try {
+        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        if (!dbName) throw new Error('No token found.');
+        const response = await fetch('/api/members/generate-client-number', { headers: { 'X-Database-Name': dbName } });
+        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+        const data = await response.json();
+        setClientNumber(data.clientNumber);
+        setFormData(prev => ({ ...prev, MembershipReceiptnumber: data.clientNumber }));
+      } catch (error) {
+        showToast(error.message, 'error');
+      }
+    };
+    fetchClientNumber();
+  }, []);
+
+  useEffect(() => {
+    if (formData.PlanPeriod && formData.DateOfJoining) updateExpiryDate();
+  }, [formData.PlanPeriod, formData.DateOfJoining, formData.extraDays]);
+
+  const handleInputChange = (e) => {
+    const { name, value, type } = e.target;
+    let newValue = type === 'checkbox' ? e.target.checked : value;
+    const intFields = ['MembershipReceiptnumber', 'Age', 'weight', 'Mobile', 'Whatsapp', 'Aadhaar', 'LastPaymentAmount', 'RenewalReceiptNumber', 'extraDays'];
+    const floatFields = ['height', 'admissionPrice', 'extraAmount', 'paidAmount'];
+    if (intFields.includes(name)) newValue = value === '' ? null : parseInt(value, 10);
+    else if (floatFields.includes(name)) newValue = value === '' ? null : parseFloat(value);
+    setFormData(prev => ({ ...prev, [name]: newValue }));
+  };
+
+  const updateExpiryDate = () => {
+    const joinDate = parse(formData.DateOfJoining, 'yyyy-MM-dd', new Date());
+    let expiryDate = joinDate;
+    switch (formData.PlanPeriod) {
+      case 'Monthly': expiryDate = subDays(addMonths(joinDate, 1), 1); break;
+      case 'Quaterly': expiryDate = subDays(addMonths(joinDate, 3), 1); break;
+      case 'HalfYearly': expiryDate = subDays(addMonths(joinDate, 6), 1); break;
+      case 'Yearly': expiryDate = subDays(addYears(joinDate, 1), 1); break;
+    }
+    if (formData.extraDays) expiryDate = addDays(expiryDate, parseInt(formData.extraDays));
+    setFormData(prev => ({
+      ...prev,
+      MembershipExpiryDate: format(expiryDate, 'yyyy-MM-dd'),
+      NextDuedate: format(addDays(expiryDate, 1), 'yyyy-MM-dd'),
+    }));
+  };
+
+  const buildAdmissionInvoiceData = (responseData) => ({
+    ...formData,
+    ...responseData,
+    customerName: formData.Name,
+    customerWhatsapp: formData.Whatsapp,
+    customerPhone: formData.Mobile,
+    customerAddress: formData.Address,
+    Aadhaar: formData.Aadhaar,
+    clientNumber: formData.MembershipReceiptnumber,
+    invoiceDate: formData.DateOfJoining,
+    total: formData.LastPaymentAmount,
+    paidAmount: formData.paidAmount,
+    billType: 'Admission',
+    planType: formData.PlanType,
+    planPeriod: formData.PlanPeriod,
+    dateOfJoining: formData.DateOfJoining,
+    expiryDate: formData.MembershipExpiryDate,
+    nextDueDate: formData.NextDuedate,
+    paymentMode: formData.paymentMode || 'CASH',
+    status: (formData.LastPaymentAmount || 0) - (formData.paidAmount || 0) > 0 ? 'PARTIAL' : 'PAID',
+  });
+
+  const submitAdmission = async () => {
+    try {
+      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      if (!dbName) throw new Error('No token found.');
+      const requiredFields = ['Name', 'MembershipReceiptnumber', 'Gender', 'Age', 'DateOfJoining', 'PlanPeriod', 'PlanType'];
+      for (let field of requiredFields) {
+        if (!formData[field]) throw new Error(`${field} is required.`);
+      }
+      validateContactFields(formData);
+
+      const response = await fetch('/api/members', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Database-Name': dbName },
+        body: JSON.stringify({ ...formData, Billtype: 'Admission', LastPaymentDate: formData.DateOfJoining }),
+      });
+
+      const responseData = await response.json();
+      if (!response.ok) throw new Error(responseData.error || `HTTP error! status: ${response.status}`);
+
+      try {
+        const branchDetails = await fetchBranchDetailsForInvoice();
+        const invoicePayload = buildAdmissionInvoiceData(responseData);
+        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
+        const pdfBlob = doc.output('blob');
+        const url = URL.createObjectURL(pdfBlob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Invoice_${formData.Name}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 100);
+      } catch (pdfErr) { console.error('PDF generation failed', pdfErr); }
+
+      showToast('Admission saved successfully!', 'success');
+      if (responseData.id) sessionStorage.setItem('highlightInvoiceId', responseData.id);
+      setTimeout(() => { window.location.href = '/webapp?page=Invoices'; }, 1500);
+      return responseData;
+    } catch (error) {
+      showToast(error.message, 'error');
+      return null;
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      if (!dbName) throw new Error('No token found.');
+      const dupRes = await fetch('/api/members/search-duplicates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Database-Name': dbName },
+        body: JSON.stringify({ Name: formData.Name, Mobile: formData.Mobile, Whatsapp: formData.Whatsapp, Aadhaar: formData.Aadhaar }),
+      });
+      if (dupRes.ok) {
+        const potentialDuplicates = await dupRes.json();
+        if (potentialDuplicates.length > 0) {
+          setDuplicates(potentialDuplicates);
+          setShowDuplicateModal(true);
+          return;
+        }
+      }
+    } catch (error) { console.error('Duplicate check failed', error); }
+    await submitAdmission();
+  };
+
+  const handleSaveAndShare = async (e) => {
+    e.preventDefault();
+    const invoiceData = await submitAdmission();
+    if (invoiceData) {
+      try {
+        const branchDetails = await fetchBranchDetailsForInvoice();
+        const invoicePayload = buildAdmissionInvoiceData(invoiceData);
+        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
+        const pdfBlob = doc.output('blob');
+        const template = await fetchWhatsAppTemplate('Admission');
+        const renderedMsg = renderTemplate(template, {
+          ...invoicePayload,
+          gymName: branchDetails.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || '',
+        });
+        await shareViaWhatsApp(formData.Whatsapp || formData.Mobile, pdfBlob, invoicePayload, renderedMsg);
+      } catch (err) {
+        console.error(err);
+        showToast('Failed to generate PDF for sharing', 'error');
+      }
+    }
+  };
+
+  return (
+    <div className="bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+      <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
+        <div className="flex justify-between items-center border-b border-zinc-100 dark:border-zinc-800 pb-4 mb-6">
+          <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">New Admission</h1>
+          <div className="bg-zinc-100 dark:bg-zinc-800 px-4 py-2 rounded-lg">
+            <span className="text-xs font-bold text-zinc-500 uppercase mr-2">Client No</span>
+            <span className="text-xl font-bold text-primary">{clientNumber}</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="col-span-1 md:col-span-2">
+            <label className={labelStyle}>Full Name <span className="text-rose-500">*</span></label>
+            <input type="text" name="Name" value={formData.Name} onChange={handleInputChange} placeholder="John Doe" className={inputStyle} required pattern="[A-Za-z\s]{2,}" title="Name must contain at least 2 letters (letters and spaces only)" />
+          </div>
+
+          <div>
+            <label className={labelStyle}>Gender</label>
+            <select name="Gender" value={formData.Gender} onChange={handleInputChange} className={selectStyle} required>
+              <option value="" disabled hidden>Select Gender</option>
+              <option value="M">Male</option>
+              <option value="F">Female</option>
+              <option value="O">Other</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <label className={labelStyle}>Age <span className="text-rose-500">*</span></label>
+              <input type="number" name="Age" value={formData.Age || ''} onChange={handleInputChange} className={inputStyle} required min="1" max="120" />
+            </div>
+            <div>
+              <label className={labelStyle}>Height (ft)</label>
+              <input type="number" name="height" value={formData.height || ''} onChange={handleInputChange} className={inputStyle} required />
+            </div>
+            <div>
+              <label className={labelStyle}>Weight (kg)</label>
+              <input type="number" name="weight" value={formData.weight || ''} onChange={handleInputChange} className={inputStyle} required />
+            </div>
+          </div>
+
+          <div className="col-span-1 md:col-span-2">
+            <label className={labelStyle}>Address</label>
+            <textarea name="Address" value={formData.Address} onChange={handleInputChange} placeholder="Enter address..." className={inputStyle} rows="2" required></textarea>
+          </div>
+
+          <div>
+            <label className={labelStyle}>Aadhaar Number</label>
+            <input type="text" name="Aadhaar" value={formData.Aadhaar || ''} onChange={handleInputChange} className={inputStyle} pattern="[0-9]{12}" title="Aadhaar must be exactly 12 digits" maxLength="12" />
+          </div>
+          <div>
+            <label className={labelStyle}>Mobile No <span className="text-rose-500">*</span></label>
+            <div className="flex">
+              <span className="inline-flex items-center px-3 bg-zinc-100 dark:bg-zinc-700 border border-r-0 border-zinc-200 dark:border-zinc-700 rounded-l-lg text-sm text-zinc-500 dark:text-zinc-300">{countryCode}</span>
+              <input type="tel" name="Mobile" value={formData.Mobile || ''} onChange={handleInputChange} className={inputStyle + ' rounded-l-none'} required pattern="[0-9]{10}" title="Mobile must be exactly 10 digits" maxLength="10" />
+            </div>
+          </div>
+          <div>
+            <label className={labelStyle}>WhatsApp No <span className="text-rose-500">*</span></label>
+            <div className="flex">
+              <span className="inline-flex items-center px-3 bg-zinc-100 dark:bg-zinc-700 border border-r-0 border-zinc-200 dark:border-zinc-700 rounded-l-lg text-sm text-zinc-500 dark:text-zinc-300">{countryCode}</span>
+              <input type="tel" name="Whatsapp" value={formData.Whatsapp || ''} onChange={handleInputChange} className={inputStyle + ' rounded-l-none'} required pattern="[0-9]{10}" title="WhatsApp must be exactly 10 digits" maxLength="10" />
+            </div>
+          </div>
+          <div>
+            <label className={labelStyle}>Remark</label>
+            <input type="text" name="Remark" value={formData.Remark} onChange={handleInputChange} className={inputStyle} />
+          </div>
+
+          <div>
+            <label className={labelStyle}>Gym Plan</label>
+            <select name="PlanType" value={formData.PlanType} onChange={handleInputChange} className={selectStyle} required>
+              <option value="" disabled hidden>Select Plan</option>
+              {plans.map(plan => <option key={plan} value={plan}>{plan}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={labelStyle}>Duration</label>
+            <select name="PlanPeriod" value={formData.PlanPeriod} onChange={handleInputChange} className={selectStyle} required>
+              <option value="" disabled hidden>Select Duration</option>
+              {formData.PlanType && pricingMatrix[formData.PlanType]
+                ? Object.keys(pricingMatrix[formData.PlanType]).map(p => <option key={p} value={p}>{p}</option>)
+                : <option value="" disabled>Select a Plan first</option>}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-3 gap-4 col-span-1 md:col-span-2">
+            <div>
+              <label className={labelStyle}>Join Date</label>
+              <input type="date" name="DateOfJoining" value={formData.DateOfJoining} onChange={handleInputChange} className={inputStyle} required />
+            </div>
+            <div>
+              <label className={labelStyle}>Expiry Date</label>
+              <input type="date" name="MembershipExpiryDate" value={formData.MembershipExpiryDate} readOnly className={`${inputStyle} bg-zinc-50 dark:bg-zinc-900 cursor-not-allowed`} />
+            </div>
+            <div>
+              <label className={labelStyle}>Extra Days</label>
+              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} />
+            </div>
+          </div>
+
+          {enablePersonalTraining && ptPlans.length > 0 && (
+            <div className="col-span-1 md:col-span-2 grid grid-cols-2 md:grid-cols-3 gap-4 items-end">
+              <div>
+                <label className={labelStyle}>Personal Training</label>
+                <select value={formData.ptPlanType || ''} onChange={(e) => setFormData(prev => ({ ...prev, ptPlanType: e.target.value }))} className={selectStyle}>
+                  <option value="">None</option>
+                  {ptPlans.map(p => <option key={p} value={p}>{p}</option>)}
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="md:col-span-3 mt-4 bg-zinc-50 dark:bg-zinc-900 rounded-lg p-4 border border-zinc-200 dark:border-zinc-700">
+            <h3 className="text-sm font-bold text-zinc-900 dark:text-white uppercase tracking-wider mb-4 border-b border-zinc-200 dark:border-zinc-700 pb-2">Bill Summary</h3>
+            <div className="space-y-3 text-sm">
+              <div className="flex justify-between items-center">
+                <span className="text-zinc-600 dark:text-zinc-400">Base Plan Price ({formData.PlanType} - {formData.PlanPeriod})</span>
+                <span className="font-medium">₹{(formData.LastPaymentAmount - (parseFloat(formData.admissionPrice) || 0) - (parseFloat(formData.extraAmount) || 0)).toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between items-center group">
+                <span className="text-zinc-600 dark:text-zinc-400">Admission Fee</span>
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 mr-2">
+                    <input type="checkbox" checked={applyAdmissionFee} onChange={(e) => setApplyAdmissionFee(e.target.checked)} className="w-4 h-4 text-primary rounded focus:ring-primary" />
+                    <span className="text-xs text-zinc-500">Apply</span>
+                  </div>
+                  <span className="text-zinc-400 text-xs mr-2">Editable</span>
+                  <input type="number" name="admissionPrice" value={formData.admissionPrice} onChange={handleInputChange} className={`w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none ${!applyAdmissionFee && 'opacity-50'}`} min="0" disabled={!applyAdmissionFee} />
+                </div>
+              </div>
+              <div className="flex justify-between items-center group">
+                <span className="text-zinc-600 dark:text-zinc-400">Extra Charges</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-zinc-400 text-xs mr-2">Editable</span>
+                  <input type="number" name="extraAmount" value={formData.extraAmount} onChange={handleInputChange} className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none" min="0" />
+                </div>
+              </div>
+              {formData.ptPlanType && formData.ptAmount > 0 && (
+                <div className="flex justify-between items-center">
+                  <span className="text-zinc-600 dark:text-zinc-400">🏋️ Personal Training ({formData.ptPlanType})</span>
+                  <span className="font-medium">₹{parseFloat(formData.ptAmount).toLocaleString()}</span>
+                </div>
+              )}
+              <div className="pt-3 border-t border-zinc-200 dark:border-zinc-700 space-y-3">
+                <div className="flex justify-between items-center">
+                  <span className="font-bold text-zinc-900 dark:text-white">Total Payable</span>
+                  <span className="font-bold text-xl text-primary">₹{(parseFloat(formData.LastPaymentAmount) || 0).toLocaleString()}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Paid Amount</label>
+                    <input type="number" name="paidAmount" value={formData.paidAmount === null ? '' : formData.paidAmount} onChange={handleInputChange} className={inputStyle} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>
+                    <select name="paymentMode" value={formData.paymentMode} onChange={handleInputChange} className={selectStyle}>
+                      <option value="CASH">Cash</option>
+                      <option value="UPI">UPI</option>
+                      <option value="CARD">Card</option>
+                      <option value="BANK">Bank Transfer</option>
+                    </select>
+                  </div>
+                </div>
+                {(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)) > 0 && (
+                  <div className="text-right text-rose-500 font-bold text-sm">
+                    Pending Balance: ₹{(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)).toLocaleString()}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {termsPoints.length > 0 && (
+          <div className="bg-zinc-50 dark:bg-zinc-800/80 p-5 rounded-xl border border-zinc-200 dark:border-zinc-700 mt-6">
+            <h3 className="text-sm font-bold text-zinc-900 dark:text-white mb-3">Terms & Conditions</h3>
+            <div className="space-y-2 mb-4">
+              {termsPoints.map((term) => (
+                <div key={term.id} className="flex gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+                  <span className="whitespace-pre-wrap">{term.text}</span>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-700">
+              <input type="checkbox" id="agreeTerms" name="agreeTerms" checked={formData.agreeTerms} onChange={handleInputChange} className="w-5 h-5 text-primary rounded focus:ring-primary" required />
+              <label htmlFor="agreeTerms" className="text-sm font-medium text-zinc-900 dark:text-white">I agree to the terms and conditions outlined above.</label>
+            </div>
+          </div>
+        )}
+
+        {termsPoints.length === 0 && (
+          <div className="flex items-center gap-2 pt-4">
+            <input type="checkbox" id="agreeTerms" name="agreeTerms" checked={formData.agreeTerms} onChange={handleInputChange} className="w-5 h-5 text-primary rounded focus:ring-primary" required />
+            <label htmlFor="agreeTerms" className="text-sm text-zinc-600 dark:text-zinc-400">I agree to the terms and conditions.</label>
+          </div>
+        )}
+
+        <div className="flex gap-3 mt-4">
+          <button type="submit" onClick={async (e) => { e.preventDefault(); const inv = await submitAdmission(); if (inv) { showToast('Admission saved successfully!', 'success'); if (inv.id) sessionStorage.setItem('highlightInvoiceId', inv.id); setTimeout(() => { window.location.href = '/webapp?page=Invoices'; }, 500); } }} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5">
+            Save Admission
+          </button>
+          <button type="button" onClick={handleSaveAndShare} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2">
+            <span className="text-lg">💬</span> Save & Share via WhatsApp
+          </button>
+        </div>
+      </form>
+
+      <DuplicateModal
+        isOpen={showDuplicateModal}
+        onClose={() => setShowDuplicateModal(false)}
+        onContinue={() => { setShowDuplicateModal(false); submitAdmission(); }}
+        duplicates={duplicates}
+      />
+    </div>
+  );
+}

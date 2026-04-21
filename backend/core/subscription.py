@@ -15,6 +15,13 @@ async def check_plan_limit(db: AsyncSession, gym_id: str, resource: str):
     """
     SEC-05: Check if gym has reached plan limit for a resource type.
     When no GymSubscription row exists, free-tier limits apply (prevents unlimited bypass).
+
+    SCH-07 (scope decision): Limits apply ONLY to: members, staff, branches.
+    Invoices and ProteinStock entries are intentionally unlimited — they represent
+    transactions and inventory, not seat/seat-like resources. Invoices may be created
+    for walk-in customers (customerName, no memberId) independently of member count.
+    If invoice or stock limits are ever needed, add maxInvoices/maxProducts fields to
+    GymSubscription and extend this function + FREE_TIER_LIMITS accordingly.
     """
     sub = await get_subscription(db, gym_id)
 

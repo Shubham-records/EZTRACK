@@ -108,12 +108,7 @@ class ProteinResponse(ProteinBase):
         populate_by_name = True
 
 
-class BulkDeleteRequest(BaseModel):
-    """SW-06: Typed schema for bulk-delete endpoints.
-    Validates that ids is a list of strings, capped at 500 items.
-    Replaces raw dict on bulk_delete_proteins.
-    """
-    ids: List[str] = Field(..., min_length=1, max_length=500)
+from schemas.bulk import BulkDeleteRequest  # noqa: F401 — re-exported for routers
 
 
 class ProteinLotCreate(BaseModel):

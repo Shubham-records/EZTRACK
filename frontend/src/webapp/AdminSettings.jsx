@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
+import { getAuthHeaders } from '@/lib/api';
 import { Save, Settings, DollarSign, Bell, Package, FileText, Plus, Trash2, Dumbbell, Pencil, Check, Building2, MessageSquare, Upload, Image as ImageIcon } from 'lucide-react';
 import AddPlanModal from './components/AddPlanModal';
 import ConfirmModal from './components/ConfirmModal';
@@ -104,15 +105,6 @@ export default function AdminSettings() {
         fetchGymDetails();
         fetchWaTemplates();
     }, []);
-
-    const getAuthHeaders = () => {
-        const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-        return {
-                        'Content-Type': 'application/json',
-            'X-Database-Name': dbName,
-        };
-    };
 
     const fetchSettings = async () => {
         try {

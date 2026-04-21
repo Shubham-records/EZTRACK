@@ -44,7 +44,8 @@ class Invoice(Base):
     memberId     = Column(UUID(as_uuid=True), ForeignKey("Member.id"), nullable=True)
     customerName = Column(String, nullable=True)
 
-    invoiceDate = Column(DateTime(timezone=True), default=func.now())
+    # SCH-06: Date (not DateTime) — business date; use createdAt for the audit timestamp
+    invoiceDate = Column(Date, default=func.current_date())
     dueDate     = Column(Date, nullable=True, index=True)
 
     # Line items extracted to InvoiceLineItem table (P2-1)
@@ -101,13 +102,13 @@ class InvoiceLineItem(Base):
     """
     __tablename__ = "InvoiceLineItem"
     __table_args__ = (
-        Index("ix_invoice_line_gym_invoice", "gymId", "invoiceId"),
+        # SCH-03: gymId removed — derive gym context via invoiceId → Invoice.gymId
+        Index("ix_invoice_line_invoice", "invoiceId"),
         CheckConstraint("quantity > 0", name="ck_inv_line_qty_positive"),
         CheckConstraint("amount >= 0", name="ck_inv_line_amt_positive"),
     )
 
     id        = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    gymId     = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
     invoiceId = Column(UUID(as_uuid=True), ForeignKey("Invoice.id", ondelete="CASCADE"), nullable=False, index=True)
 
     # Optional references to inventory items
@@ -122,7 +123,6 @@ class InvoiceLineItem(Base):
 
     createdAt   = Column(DateTime(timezone=True), default=func.now())
 
-    gym         = relationship("Gym")
     invoice     = relationship("Invoice", back_populates="lineItems")
     proteinStock = relationship("ProteinStock")
     proteinLot   = relationship("ProteinLot")
@@ -142,20 +142,17 @@ class PaymentEvent(Base):
     """
     __tablename__ = "PaymentEvent"
     __table_args__ = (
+        # SCH-03: gymId removed — derive gym context via invoiceId → Invoice.gymId
         Index("ix_payment_invoice", "invoiceId"),
-        Index("ix_payment_gym",     "gymId"),
-        # SCH-NEW-05: Enforce valid paymentMode at DB level
         CheckConstraint(
             "\"paymentMode\" IN ('CASH', 'UPI', 'CARD', 'BANK')",
             name="ck_payment_event_mode"
         ),
-        # SCH-REC-04 (P2-6): Financial integrity constraints
         CheckConstraint("amount >= 0", name="ck_payment_event_amount_positive"),
     )
 
     id        = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     invoiceId = Column(UUID(as_uuid=True), ForeignKey("Invoice.id"), nullable=False)
-    gymId     = Column(UUID(as_uuid=True), ForeignKey("Gym.id"),     nullable=False)
 
     amount      = Column(MONEY, nullable=False)          # ARCH-03: was Float
     paymentMode = Column(String(20), nullable=False)   # CASH | UPI | CARD | BANK
@@ -165,7 +162,6 @@ class PaymentEvent(Base):
     createdAt = Column(DateTime(timezone=True), default=func.now())
 
     invoice = relationship("Invoice", back_populates="paymentEvents")
-    gym     = relationship("Gym",     backref="paymentEvents")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

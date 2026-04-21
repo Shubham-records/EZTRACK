@@ -1,6 +1,10 @@
 import React, { useState } from "react";
-import { NewAdmission, ReAdmission, Renewal, ProteinBilling, Expenses } from "./forms"
-import { UserPlus, UserCheck, RefreshCw, Calendar, ShoppingBag, DollarSign } from 'lucide-react';
+import NewAdmission from './NewAdmission';
+import ReAdmission from './ReAdmission';
+import Renewal from './Renewal';
+import ProteinBilling from './ProteinBilling';
+import ExpenseBilling from './ExpenseBilling';
+import { UserPlus, UserCheck, RefreshCw, ShoppingBag, DollarSign } from 'lucide-react';
 
 export default function Billing() {
   const [selectedPage, setSelectedPage] = useState("NewAdmission");
@@ -48,7 +52,7 @@ export default function Billing() {
           {selectedPage === "ReAdmission" && <ReAdmission />}
           {selectedPage === "Renewal" && <Renewal />}
           {selectedPage === "Protein" && <ProteinBilling />}
-          {selectedPage === "Expenses" && <Expenses />}
+          {selectedPage === "Expenses" && <ExpenseBilling />}
         </div>
       </div>
     </section>

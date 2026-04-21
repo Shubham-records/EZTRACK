@@ -54,7 +54,7 @@ def upgrade() -> None:
             WHERE tablename = 'Member'
               AND indexname  = 'ix_member_status_active'
           ) THEN
-            CREATE INDEX CONCURRENTLY ix_member_status_active
+            CREATE INDEX ix_member_status_active
               ON "Member" ("gymId", "NextDuedate")
               WHERE "NextDuedate" IS NOT NULL
                 AND "isDeleted" = false;
@@ -75,7 +75,7 @@ def upgrade() -> None:
             WHERE tablename = 'Member'
               AND indexname  = 'ix_member_status_expired'
           ) THEN
-            CREATE INDEX CONCURRENTLY ix_member_status_expired
+            CREATE INDEX ix_member_status_expired
               ON "Member" ("gymId", "NextDuedate")
               WHERE "NextDuedate" IS NOT NULL
                 AND "isDeleted" = false;
@@ -86,5 +86,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP INDEX CONCURRENTLY IF EXISTS ix_member_status_active;")
-    op.execute("DROP INDEX CONCURRENTLY IF EXISTS ix_member_status_expired;")
+    op.execute("DROP INDEX IF EXISTS ix_member_status_active;")
+    op.execute("DROP INDEX IF EXISTS ix_member_status_expired;")

@@ -3,7 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import update, delete
+from sqlalchemy import update, delete, func
+from sqlalchemy.orm import selectinload
 from typing import List, Optional
 from datetime import datetime, date
 from pydantic import BaseModel, Field, field_validator
@@ -115,33 +116,36 @@ async def get_invoices(
     """ARCH-06: Paginated invoice list. max page_size=500. Supports cursor pagination."""
     page_size = max(1, min(page_size, 500))
 
-    stmt = select(Invoice).where(
+    # HIGH-04: Build base filters once; reuse for count + data query separately.
+    # Avoids wrapping a selectinload-annotated stmt as a subquery for counting.
+    base_filters = [
         Invoice.gymId == current_gym.id,
-        Invoice.isDeleted == False,   # SCH-08: soft-delete
-    )
+        Invoice.isDeleted == False,
+    ]
     if status_filter:
-        stmt = stmt.where(Invoice.status == status_filter.upper())
+        base_filters.append(Invoice.status == status_filter.upper())
     if member_id:
-        stmt = stmt.where(Invoice.memberId == member_id)
+        base_filters.append(Invoice.memberId == member_id)
 
-    from sqlalchemy import func
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total_res = await db.execute(count_stmt)
-    total = total_res.scalar() or 0
+    # Simple count query — no selectinload, no ordering, no offset
+    count_stmt = select(func.count(Invoice.id)).where(*base_filters)
+    total = (await db.execute(count_stmt)).scalar() or 0
+
+    stmt = select(Invoice).where(*base_filters)
 
     # BN-2: keyset pagination — O(1) at any depth when cursor provided
+    # SCH-06: invoiceDate is now Date — cursor is a YYYY-MM-DD string
     if cursor:
         try:
-            from datetime import datetime as _dt
-            cursor_dt = _dt.fromisoformat(cursor)
-            stmt = stmt.where(Invoice.invoiceDate < cursor_dt)
+            from datetime import date as _date
+            cursor_date = _date.fromisoformat(cursor)
+            stmt = stmt.where(Invoice.invoiceDate < cursor_date)
             offset = 0
         except (ValueError, TypeError):
             offset = (page - 1) * page_size
     else:
         offset = (page - 1) * page_size
 
-    from sqlalchemy.orm import selectinload
     stmt = (stmt.options(selectinload(Invoice.lineItems))
                .order_by(Invoice.invoiceDate.desc())
                .offset(offset)
@@ -241,7 +245,6 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                             items = [{"description": "Imported Item", "quantity": 1, "rate": total_amount, "amount": total_amount}]
                         from models import InvoiceLineItem
                         line_models = [InvoiceLineItem(
-                            gymId=current_gym.id,
                             description=it.get("description", "Item"),
                             quantity=it.get("quantity", 1),
                             rate=it.get("rate", total_amount),
@@ -254,7 +257,7 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                             gymId=current_gym.id, customerName=customer_name, lineItems=line_models,
                             subTotal=total_amount, tax=0, discount=0, total=total_amount, status=status_val,
                             paymentMode=(invoice_data.get("PaymentMode") or invoice_data.get("paymentMode") or "CASH").upper(),
-                            invoiceDate=date_str or datetime.now(),
+                            invoiceDate=date_str or date.today(),
                             dueDate=invoice_data.get("DueDate") or invoice_data.get("dueDate"),
                             paidAmount=total_amount if status_val == "PAID" else 0,
                             lastEditedBy=current_gym.username, editReason='Bulk Import'
@@ -263,7 +266,7 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                         await db.flush()
                         if new_invoice.paidAmount and new_invoice.paidAmount > 0:
                             db.add(PaymentEvent(
-                                invoiceId=new_invoice.id, gymId=current_gym.id,
+                                invoiceId=new_invoice.id,
                                 amount=new_invoice.paidAmount, paymentMode=new_invoice.paymentMode or "CASH",
                                 notes="Bulk import", recordedBy=current_gym.username,
                             ))
@@ -305,7 +308,6 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                                     items = [{"description": "Imported Item", "quantity": 1, "rate": total_amount, "amount": total_amount}]
                                 from models import InvoiceLineItem
                                 line_models = [InvoiceLineItem(
-                                    gymId=gym_id,
                                     description=it.get("description", "Item"),
                                     quantity=it.get("quantity", 1),
                                     rate=it.get("rate", total_amount),
@@ -318,7 +320,7 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                                     gymId=gym_id, customerName=customer_name, lineItems=line_models,
                                     subTotal=total_amount, tax=0, discount=0, total=total_amount, status=status_val,
                                     paymentMode=(invoice_data.get("PaymentMode") or invoice_data.get("paymentMode") or "CASH").upper(),
-                                    invoiceDate=date_str or datetime.now(),
+                                    invoiceDate=date_str or date.today(),
                                     dueDate=invoice_data.get("DueDate") or invoice_data.get("dueDate"),
                                     paidAmount=total_amount if status_val == "PAID" else 0,
                                     lastEditedBy=gym_username, editReason='Bulk Import'
@@ -327,7 +329,7 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                                 await bg_db.flush()
                                 if new_invoice.paidAmount and new_invoice.paidAmount > 0:
                                     bg_db.add(PaymentEvent(
-                                        invoiceId=new_invoice.id, gymId=gym_id,
+                                        invoiceId=new_invoice.id,
                                         amount=new_invoice.paidAmount, paymentMode=new_invoice.paymentMode or "CASH",
                                         notes="Bulk import", recordedBy=gym_username,
                                     ))

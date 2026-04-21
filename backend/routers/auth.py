@@ -23,7 +23,8 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status, Response
+import random
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status, Response
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -93,7 +94,8 @@ async def cleanup_expired_tokens(db: AsyncSession) -> None:
     Should be called from a scheduled job (pg_cron or external cron), NOT from login handlers.
     In-process counters are not safe across multiple uvicorn workers (VULN-14).
     """
-    cutoff = datetime.now(tz=timezone.utc) - timedelta(days=1)
+    # SEC-HIGH-02: delete immediately on expiry, no grace period (index on expiresAt makes this efficient)
+    cutoff = datetime.now(tz=timezone.utc)
     stmt_rt = delete(RefreshToken).where(RefreshToken.expiresAt < cutoff)
     res_rt = await db.execute(stmt_rt)
     if res_rt.rowcount:
@@ -119,7 +121,8 @@ async def login_for_access_token(
     body: LoginRequest,
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_async_db)
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_async_db),
 ):
     """
     Authenticate gym owner. Returns short-lived access_token + long-lived refresh_token.
@@ -189,13 +192,28 @@ async def login_for_access_token(
         max_age=30 * 60
     )
     
-    # DATA-05: Create a neutered, non-sensitive JWT purely for frontend state routing.
-    # It lacks 'sub'/'gymId' so even if stolen via XSS, it cannot access any API endpoints.
-    ui_token = create_access_token(data={"ui_only": True})
+    # SEC-LOW-01: session_indicator is a neutered JWT used ONLY for frontend session
+    # expiry detection (ProtectedRoute checks its `exp` claim). It has no sub/gymId
+    # and cannot call any API endpoint. Named "session_indicator" to prevent future
+    # devs from mistaking it for the real access token (which is in the HttpOnly cookie).
+    session_indicator = create_access_token(data={"ui_only": True})
+
+    # MED-03: On Vercel the periodic cleanup task never runs. Trigger it probabilistically
+    # on 5% of logins so dead tokens are eventually swept without a cron job dependency.
+    if random.random() < 0.05:
+        async def _bg_cleanup():
+            from core.database import AsyncSessionLocal
+            try:
+                async with AsyncSessionLocal() as _db:
+                    await cleanup_expired_tokens(_db)
+                    await _db.commit()
+            except Exception as _exc:
+                logger.warning("Background token cleanup failed: %s", _exc)
+        background_tasks.add_task(_bg_cleanup)
 
     return {
         "message": "Login successful!",
-        "eztracker_jwt_access_control_token": ui_token,
+        "session_indicator": session_indicator,
         "eztracker_jwt_databaseName_control_token": gym_id,
     }
 
@@ -207,7 +225,8 @@ async def staff_login(
     body: StaffLoginRequest,
     request: Request,
     response: Response,
-    db: AsyncSession = Depends(get_async_db)
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_async_db),
 ):
     """
     SEC-NEW-01: Authenticate staff member. Returns JWT that includes both gymId AND userId.
@@ -280,12 +299,24 @@ async def staff_login(
         max_age=30 * 60
     )
     
-    # DATA-05: Neutered UI token for frontend state
-    ui_token = create_access_token(data={"ui_only": True})
+    # SEC-LOW-01: session_indicator is a neutered JWT for frontend session expiry detection only.
+    session_indicator = create_access_token(data={"ui_only": True})
+
+    # MED-03: Probabilistic cleanup on Vercel (no persistent background worker)
+    if random.random() < 0.05:
+        async def _bg_cleanup_staff():
+            from core.database import AsyncSessionLocal
+            try:
+                async with AsyncSessionLocal() as _db:
+                    await cleanup_expired_tokens(_db)
+                    await _db.commit()
+            except Exception as _exc:
+                logger.warning("Background token cleanup failed: %s", _exc)
+        background_tasks.add_task(_bg_cleanup_staff)
 
     return {
         "message": "Login successful!",
-        "eztracker_jwt_access_control_token": ui_token,
+        "session_indicator": session_indicator,
         "eztracker_jwt_databaseName_control_token": gym_id,
         "role": user_role,
     }
@@ -382,8 +413,12 @@ async def refresh_access_token(
             })
             new_refresh_raw = await _create_refresh_token(db, gym.id, user_id=user.id, token_family=rt.tokenFamily)
         else:
-            new_access = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id)})
-            new_refresh_raw = await _create_refresh_token(db, gym.id, token_family=rt.tokenFamily)
+            # SEC-MED-05: user row was physically deleted without revoking the refresh token.
+            # Silently issuing an OWNER-level token here would be a privilege escalation.
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Account not found. Please log in again.",
+            )
     else:
         new_access = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id)})
         new_refresh_raw = await _create_refresh_token(db, gym.id, token_family=rt.tokenFamily)
@@ -484,9 +519,22 @@ async def request_signup_otp(body: RequestOTPRequest, request: Request, db: Asyn
         return {"message": "OTP sent to email.", "otp_token": dummy_token}
         
     otp_hash = get_password_hash(otp)
-    
-    # SEC-VULN-04: Store OTP server-side to prevent offline brute-force.
+
     from models.auth import OTPStore
+    # SEC-MED-02: Per-email OTP flood protection — silent throttle if a valid OTP
+    # was sent within the last 60 seconds (blocks VPN-rotating attackers).
+    cooldown_stmt = select(OTPStore).where(
+        OTPStore.email == body.email,
+        OTPStore.tokenType == "otp",
+        OTPStore.expiresAt > datetime.now(timezone.utc),
+        OTPStore.createdAt > datetime.now(timezone.utc) - timedelta(seconds=60),
+    )
+    if (await db.execute(cooldown_stmt)).scalars().first():
+        return {"message": "OTP sent to email.", "otp_token": "throttled"}
+
+    # SEC-VULN-04: Store OTP server-side to prevent offline brute-force.
+    # HIGH-02: delete any prior OTP for this email so the table doesn't grow unboundedly
+    await db.execute(delete(OTPStore).where(OTPStore.email == body.email, OTPStore.tokenType == "otp"))
     new_otp = OTPStore(
         email=body.email,
         otpHash=otp_hash,
@@ -494,7 +542,7 @@ async def request_signup_otp(body: RequestOTPRequest, request: Request, db: Asyn
     )
     db.add(new_otp)
     await db.commit()
-    
+
     # Send the OTPStore.id instead of a JWT containing the hash
     return {"message": "OTP sent to email.", "otp_token": new_otp.id}
 
@@ -509,10 +557,11 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     from models.auth import OTPStore
     
     # SEC-VULN-04: Verify OTP against server-side store
-    otp_stmt = select(OTPStore).where(OTPStore.id == body.otp_token)
+    # SEC-HIGH-01: tokenType filter prevents reset tokens from being accepted as signup OTPs
+    otp_stmt = select(OTPStore).where(OTPStore.id == body.otp_token, OTPStore.tokenType == "otp")
     otp_result = await db.execute(otp_stmt)
     otp_record = otp_result.scalars().first()
-    
+
     if not otp_record or otp_record.email != body.EMAILID:
         # Fallback to dummy token logic for enumeration protection if needed,
         # but realistically this just means it failed.
@@ -595,10 +644,22 @@ async def request_otp(body: RequestOTPRequest, request: Request, db: AsyncSessio
     from core.security import get_password_hash
     from datetime import timedelta
     from models.auth import OTPStore
-    
+
     otp_hash = get_password_hash(otp)
-    
+
+    # SEC-MED-02: Per-email OTP flood protection
+    cooldown_stmt = select(OTPStore).where(
+        OTPStore.email == body.email,
+        OTPStore.tokenType == "otp",
+        OTPStore.expiresAt > datetime.now(timezone.utc),
+        OTPStore.createdAt > datetime.now(timezone.utc) - timedelta(seconds=60),
+    )
+    if (await db.execute(cooldown_stmt)).scalars().first():
+        return {"message": "If that email exists, an OTP has been sent."}
+
     # SEC-VULN-04: Server-side OTP storage
+    # HIGH-02: delete any prior OTP for this email so the table doesn't grow unboundedly
+    await db.execute(delete(OTPStore).where(OTPStore.email == body.email, OTPStore.tokenType == "otp"))
     new_otp = OTPStore(
         email=body.email,
         otpHash=otp_hash,
@@ -606,7 +667,7 @@ async def request_otp(body: RequestOTPRequest, request: Request, db: AsyncSessio
     )
     db.add(new_otp)
     await db.commit()
-    
+
     return {"message": "If that email exists, an OTP has been sent.", "otp_token": new_otp.id}
 
 
@@ -626,10 +687,10 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
     if not token:
         raise HTTPException(status_code=400, detail="Missing OTP token")
         
-    otp_stmt = select(OTPStore).where(OTPStore.id == token)
+    otp_stmt = select(OTPStore).where(OTPStore.id == token, OTPStore.tokenType == "otp")
     otp_result = await db.execute(otp_stmt)
     otp_record = otp_result.scalars().first()
-    
+
     if not otp_record or otp_record.email != body.email:
         raise HTTPException(status_code=400, detail="OTP Token expired or invalid.")
         
@@ -649,9 +710,11 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
     await db.delete(otp_record)
 
     # SEC-09: Issue a single-use reset token via OTPStore (not JWT) — 2-min window
+    # SEC-HIGH-01: tokenType='reset' replaces the brittle __RESET_TOKEN__ sentinel
     reset_record = OTPStore(
         email=body.email,
-        otpHash="__RESET_TOKEN__",  # sentinel: not a real OTP hash
+        tokenType="reset",
+        otpHash=None,
         expiresAt=datetime.now(timezone.utc) + timedelta(minutes=2),
     )
     db.add(reset_record)
@@ -673,11 +736,11 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
     except (ValueError, AttributeError):
         raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
 
-    reset_stmt = select(OTPStore).where(OTPStore.id == token_id)
+    reset_stmt = select(OTPStore).where(OTPStore.id == token_id, OTPStore.tokenType == "reset")
     reset_result = await db.execute(reset_stmt)
     reset_record = reset_result.scalars().first()
 
-    if not reset_record or reset_record.otpHash != "__RESET_TOKEN__" or reset_record.email != body.email:
+    if not reset_record or reset_record.email != body.email:
         raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
 
     if reset_record.expiresAt < datetime.now(timezone.utc):
@@ -704,23 +767,57 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
 
 @router.get("/me")
 @router.get("/me/")
-async def get_me(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
-    stmt = select(Branch).where(
-        Branch.gymId == current_gym.id, Branch.isActive == True
-    )
-    result = await db.execute(stmt)
-    branches = result.scalars().all()
-    branch_list = [{"id": b.id, "name": b.name, "isDefault": b.isDefault} for b in branches]
+async def get_me(
+    request: Request,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+):
+    from core.dependencies import get_token
+    from core.security import decode_access_token
+    from jose import JWTError
+    from models.auth import UserBranchAccess
+
+    # Determine caller role from JWT: staff tokens carry userId, owner tokens do not.
+    try:
+        token = await get_token(request)
+        payload = decode_access_token(token)
+        user_id = payload.get("userId")
+    except (JWTError, Exception):
+        user_id = None
+
+    is_owner = user_id is None
+
+    # SEC-LOW-02: Gate full branch topology behind OWNER role.
+    # Staff see only their assigned branches — prevents reconnaissance of the
+    # gym's full location footprint via a compromised STAFF session.
+    if is_owner:
+        stmt = select(Branch).where(Branch.gymId == current_gym.id, Branch.isActive == True)
+        result = await db.execute(stmt)
+        branch_list = [{"id": b.id, "name": b.name, "isDefault": b.isDefault}
+                       for b in result.scalars().all()]
+    else:
+        stmt = (
+            select(Branch)
+            .join(UserBranchAccess, UserBranchAccess.branchId == Branch.id)
+            .where(
+                UserBranchAccess.userId == user_id,
+                Branch.gymId == current_gym.id,
+                Branch.isActive == True,
+            )
+        )
+        result = await db.execute(stmt)
+        branch_list = [{"id": b.id, "name": b.name, "isDefault": b.isDefault}
+                       for b in result.scalars().all()]
+
     default_branch = next((b for b in branch_list if b["isDefault"]), branch_list[0] if branch_list else None)
 
-    # AUDIT-FIX (RBAC-02): Return actual role instead of hardcoded "OWNER"
     return {
         "id": current_gym.id,
         "username": current_gym.username,
         "gymname": current_gym.gymname,
         "email": current_gym.email,
-        "role": "OWNER",  # This endpoint is gym-owner-only (token has no userId)
+        "role": "OWNER" if is_owner else "STAFF",
         "branches": branch_list,
         "activeBranchId": default_branch["id"] if default_branch else None,
-        "isMultiBranch": len(branch_list) > 1,
+        "isMultiBranch": len(branch_list) > 1 if is_owner else None,
     }

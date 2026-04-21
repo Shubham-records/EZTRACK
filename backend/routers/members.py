@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,45 +13,12 @@ from core.format_utils import parse_date, format_date
 from core.cache import get_gym_settings, get_async_gym_settings, LRUTTLCache
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar
 from models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
-from schemas.member import MemberCreate, MemberResponse, MemberUpdate
+from schemas.member import MemberCreate, MemberResponse, MemberUpdate, DuplicateSearchRequest
+from schemas.bulk import BulkDeleteRequest, MemberBulkUpdateItem, BulkUpdateRequest
 from core.audit_utils import log_audit
 from services.member_service import process_member_creation, process_re_admission, process_renew_member
 from core.rate_limit import rate_limit
-from pydantic import BaseModel, Field, field_validator
-
-
-# AUDIT-FIX (RBAC-04 / P1-5): Typed schemas for bulk operations
-class BulkDeleteRequest(BaseModel):
-    """Typed schema for bulk member deletion — prevents mass assignment of gymId/createdAt."""
-    ids: list[str] = Field(..., min_length=1, max_length=500)
-
-
-class MemberBulkUpdateItem(BaseModel):
-    """SEC-VULN-02: Allowlisted fields for bulk member updates.
-    Security-critical fields (gymId, AadhaarHash, isDeleted, status_computed, branchId)
-    are intentionally excluded to prevent mass assignment attacks.
-    """
-    id: str
-    Name: str | None = None
-    Gender: str | None = None
-    Age: int | None = None
-    height: float | None = None
-    weight: int | None = None
-    Mobile: str | None = None
-    Whatsapp: str | None = None
-    Address: str | None = None
-    EMAILID: str | None = None
-    PlanType: str | None = None
-    PlanPeriod: str | None = None
-    Remark: str | None = None
-    extraDays: int | None = None
-    Aadhaar: str | None = None
-    agreeTerms: bool | None = None
-
-
-class BulkUpdateRequest(BaseModel):
-    """SEC-VULN-02: Typed container preventing raw dict mass assignment."""
-    members: list[MemberBulkUpdateItem] = Field(..., min_length=1, max_length=500)
+from pydantic import field_validator
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -229,6 +197,7 @@ async def get_members(
         Invoice.invoiceDate.label("invoiceDate"),
         Invoice.memberId.label("memberId")
     ).where(
+        Invoice.gymId == current_gym.id,  # CRIT-01: scope to current gym, prevents cross-tenant full table scan
         Invoice.isDeleted == False
     ).order_by(Invoice.memberId, desc(Invoice.createdAt)).distinct(Invoice.memberId).subquery()
 
@@ -266,8 +235,9 @@ async def get_members(
         count_stmt = count_stmt.where(Member.status_computed == status_filter)
 
     # Cache total count to prevent full table scans on every page (PB-04)
-    # Cache key includes search and status_filter to be accurate
-    cache_key = f"{current_gym.id}:{search}:{status_filter}"
+    # CRIT-03: cache key must include branch_filter so STAFF sees their own count
+    branch_key = ",".join(sorted(str(b) for b in branch_filter)) if branch_filter else "all"
+    cache_key = f"{current_gym.id}:{branch_key}:{search}:{status_filter}"
     cached_count_entry = _member_count_cache.get(cache_key)
     if cached_count_entry:
         total = cached_count_entry["data"]
@@ -331,38 +301,61 @@ async def get_members(
 
 
 @router.get("/export", dependencies=[Depends(require_owner)])
-@rate_limit("3/hour")  # SEC-15: 3 exports per hour max
+@rate_limit("3/hour")  # SEC-15: 3 exports per hour, keyed on gym_id — not per-session
 async def export_members(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    page: int = 1,
+    page_size: int = 200,
 ):
-    """Gated export endpoint for gym owners. Limited to 1000 records."""
+    """
+    SEC-MED-01: Paginated PII export for gym owners only.
+    - Max 200 records per call (was 1,000) — reduces blast radius of a compromised session.
+    - Deleted members are excluded — no PII of soft-deleted records is exported.
+    - Every call is audit-logged with page, page_size, and actual record count.
+    - Rate limit: 3 calls/hour per gym (not per session) via slowapi gym_id key.
+    """
+    page_size = min(max(page_size, 1), 200)  # clamp: 1..200
+    page = max(page, 1)
+    offset = (page - 1) * page_size
+
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
 
-    stmt = select(Member).where(
-        Member.gymId == current_gym.id
-    ).order_by(Member.createdAt.desc()).limit(1000)
+    base_where = (Member.gymId == current_gym.id, Member.isDeleted == False)
+
+    count_res = await db.execute(select(func.count(Member.id)).where(*base_where))
+    total = count_res.scalar() or 0
+
+    stmt = (
+        select(Member)
+        .where(*base_where)
+        .order_by(Member.createdAt.desc())
+        .offset(offset)
+        .limit(page_size)
+    )
     res = await db.execute(stmt)
     members = res.scalars().all()
 
-    # SEC-15: Audit log every PII export (who, when, how many records)
+    # SEC-15: Audit every export page — who, when, which page, how many records
     log_audit(db, current_gym.id, "Member", "bulk", "EXPORT",
-              {"record_count": len(members)}, current_gym.username)
+              {"page": page, "page_size": page_size, "record_count": len(members)},
+              current_gym.username)
     await db.commit()
 
+    total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
     return {
-        "data":       [map_member_response(m, admission_expiry_days, decrypt=False) for m in members],  # PB-01: no Fernet decrypt in export list
-        "total":      len(members),
-        "page":       1,
-        "pageSize":   len(members),
-        "totalPages": 1,
+        "data":       [map_member_response(m, admission_expiry_days, decrypt=False) for m in members],
+        "total":      total,
+        "page":       page,
+        "pageSize":   page_size,
+        "totalPages": total_pages,
     }
 
 
 @router.post("/search-duplicates")
-async def search_duplicates(data: dict, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def search_duplicates(data: DuplicateSearchRequest, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
     """Search for potential duplicates based on Name, Mobile, Whatsapp, or Aadhaar.
 
     SEC-NEW-09: Returns minimal fields only — {id, Name, masked_phone}.
@@ -373,10 +366,10 @@ async def search_duplicates(data: dict, current_gym: Gym = Depends(get_current_g
     ARCH-NEW-05: Aadhaar matching now uses AadhaarHash (HMAC) — the Aadhaar column
     stores Fernet ciphertext which can never match a raw 12-digit number.
     """
-    name = data.get("Name")
-    mobile = data.get("Mobile")
-    whatsapp = data.get("Whatsapp")
-    aadhaar = data.get("Aadhaar")
+    name = data.Name
+    mobile = data.Mobile
+    whatsapp = data.Whatsapp
+    aadhaar = data.Aadhaar
 
     if not any([name, mobile, whatsapp, aadhaar]):
         return []
@@ -757,11 +750,13 @@ async def re_admission(
         raise
 
     await db.refresh(member)
+    # MED-04: Fernet decrypt + boto3 signing are CPU/IO-bound — run in thread pool
+    response_data = await asyncio.to_thread(map_member_response, member)
     return {
         "message": "Re-instate member successfully",
         "id": member.id,
         "invoiceCreated": (data.LastPaymentAmount is not None and data.LastPaymentAmount > 0),
-        **map_member_response(member)
+        **response_data
     }
 
 @router.post("/renewal", status_code=status.HTTP_200_OK)
@@ -798,11 +793,12 @@ async def renew_member(
         raise
 
     await db.refresh(member)
+    response_data = await asyncio.to_thread(map_member_response, member)
     return {
         "message": "Renewal successful",
         "id": member.id,
         "invoiceCreated": (data.LastPaymentAmount is not None and data.LastPaymentAmount > 0),
-        **map_member_response(member)
+        **response_data
     }
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -839,13 +835,12 @@ async def create_member(
     await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     
-    response_data = map_member_response(new_member)
-    # Return custom dict structure as per Next.js
+    response_data = await asyncio.to_thread(map_member_response, new_member)
     return {
         "message": "New admission added successfully",
         "id": new_member.id,
         "invoiceCreated": (data.LastPaymentAmount is not None and data.LastPaymentAmount > 0),
-        **response_data 
+        **response_data
     }
 
 async def _apply_member_update(member: Member, update_data: MemberUpdate, current_gym: Gym, db: AsyncSession):
@@ -916,7 +911,7 @@ async def update_member(
         
     await _apply_member_update(member, data, current_gym, db)
     await db.commit()
-    return map_member_response(member)
+    return await asyncio.to_thread(map_member_response, member)
 
 # PATCH /update — matches Next.js exactly (ID in body)
 @router.patch("/update", response_model=MemberResponse)
@@ -946,7 +941,7 @@ async def update_member_body(
     await _apply_member_update(member, update_model, current_gym, db)
     await db.commit()
     await db.refresh(member)
-    return map_member_response(member)
+    return await asyncio.to_thread(map_member_response, member)
 
 
 @router.post("/{member_id}/image")
@@ -1052,7 +1047,7 @@ async def get_member_by_client_number(client_number: int, current_gym: Gym = Dep
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
-    return map_member_response(member, admission_expiry_days)
+    return await asyncio.to_thread(map_member_response, member, admission_expiry_days)
 
 
 @router.get("/{member_id}", response_model=MemberResponse)
@@ -1071,5 +1066,5 @@ async def get_member_by_id(member_id: str, current_gym: Gym = Depends(get_curren
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
-    return map_member_response(member, admission_expiry_days)
+    return await asyncio.to_thread(map_member_response, member, admission_expiry_days)
 

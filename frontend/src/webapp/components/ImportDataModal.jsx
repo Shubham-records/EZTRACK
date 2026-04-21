@@ -2,182 +2,305 @@ import React, { useState, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { Upload, FileSpreadsheet, X, Download, CheckCircle, Loader2 } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
+import ConflictResolution from './ConflictResolution';
+
+const CONFIGS = {
+  expense: {
+    title: 'Expenses',
+    endpoint: '/api/expenses/bulk-create',
+    bodyKey: 'expenses',
+    templateHeaders: ['Date', 'Description', 'Amount', 'Category', 'PaymentMode', 'Notes'],
+    templateRow: ['2024-02-14', 'Office Supplies', '500', 'Supplies', 'Cash', 'Pens and Paper'],
+    fileName: 'expense_Import_Template.xlsx',
+    hasConflictCheck: false,
+  },
+  invoice: {
+    title: 'Invoices',
+    endpoint: '/api/invoices/bulk-create',
+    bodyKey: 'invoices',
+    templateHeaders: ['InvoiceDate', 'CustomerName', 'Total', 'Status', 'PaymentMode', 'DueDate'],
+    templateRow: ['2024-02-14', 'John Doe', '1500', 'PAID', 'UPI', '2024-02-20'],
+    fileName: 'invoice_Import_Template.xlsx',
+    hasConflictCheck: false,
+  },
+  member: {
+    title: 'Members',
+    endpoint: '/api/members/bulk-create',
+    bodyKey: 'members',
+    templateHeaders: [
+      'Name', 'MembershipReceiptnumber', 'Gender', 'Age', 'height', 'weight',
+      'DateOfJoining', 'DateOfReJoin', 'Billtype', 'Address', 'Mobile', 'Whatsapp',
+      'PlanPeriod', 'PlanType', 'MembershipExpiryDate', 'LastPaymentDate', 'NextDuedate',
+      'LastPaymentAmount', 'RenewalReceiptNumber', 'Aadhaar', 'Remark', 'extraDays',
+    ],
+    templateRow: [
+      'John Doe', '1', 'Male', '25', '5.8', '70',
+      '2024-01-01', '', 'Admission', '123 Main St', '9876543210', '9876543210',
+      'Monthly', 'Strength', '2024-02-01', '2024-01-01', '2024-02-01',
+      '1500', '', '123456789012', 'New member', '0',
+    ],
+    fileName: 'Member_Import_Template.xlsx',
+    hasConflictCheck: true,
+    duplicateEndpoint: '/api/members/check-duplicates',
+    updateEndpoint: '/api/members/bulk-update',
+  },
+  protein: {
+    title: 'Protein Stocks',
+    endpoint: '/api/proteins/bulk-create',
+    bodyKey: 'stocks',
+    templateHeaders: [
+      'Year', 'Month', 'Brand', 'ProductName', 'Flavour', 'Weight',
+      'Quantity', 'MRPPrice', 'LandingPrice', 'SellingPrice', 'ExpiryDate', 'Remark',
+    ],
+    templateRow: [
+      '2024', 'January', 'Optimum Nutrition', 'Gold Standard Whey', 'Double Rich Chocolate', '2lbs',
+      '10', '3500', '3000', '3200', '2025-06-30', 'Stock refill',
+    ],
+    fileName: 'Protein_Import_Template.xlsx',
+    hasConflictCheck: false,
+  },
+};
 
 export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType = 'expense' }) {
-    const { showToast } = useToast();
-    const [file, setFile] = useState(null);
-    const [isUploading, setIsUploading] = useState(false);
-    const [importStats, setImportStats] = useState(null);
-    const fileInputRef = useRef(null);
+  const { showToast } = useToast();
+  const [file, setFile] = useState(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [importStats, setImportStats] = useState(null);
+  const [conflicts, setConflicts] = useState([]);
+  const [cleanRecords, setCleanRecords] = useState([]);
+  const fileInputRef = useRef(null);
 
-    if (!isOpen) return null;
+  const cfg = CONFIGS[dataType] || CONFIGS.expense;
 
-    const handleFileChange = (e) => {
-        const selectedFile = e.target.files[0];
-        if (selectedFile) {
-            setFile(selectedFile);
-            setImportStats(null);
-        }
-    };
+  if (!isOpen) return null;
 
-    const downloadSample = () => {
-        let headers = [];
-        let sampleRow = [];
+  const resetState = () => {
+    setFile(null);
+    setImportStats(null);
+    setConflicts([]);
+    setCleanRecords([]);
+  };
 
-        if (dataType === 'expense') {
-            headers = ["Date", "Description", "Amount", "Category", "PaymentMode", "Notes"];
-            sampleRow = ["2024-02-14", "Office Supplies", "500", "Supplies", "Cash", "Pens and Paper"];
-        } else if (dataType === 'invoice') {
-            headers = ["InvoiceDate", "CustomerName", "Total", "Status", "PaymentMode", "DueDate"];
-            sampleRow = ["2024-02-14", "John Doe", "1500", "PAID", "UPI", "2024-02-20"];
-        }
+  const handleClose = () => {
+    resetState();
+    onClose();
+  };
 
-        const ws = XLSX.utils.aoa_to_sheet([headers, sampleRow]);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, "Template");
-        const fileName = `${dataType}_Import_Template.xlsx`;
-        XLSX.writeFile(wb, fileName);
-    };
+  const handleFileChange = (e) => {
+    const selectedFile = e.target.files[0];
+    if (selectedFile) {
+      setFile(selectedFile);
+      setImportStats(null);
+      setConflicts([]);
+      setCleanRecords([]);
+    }
+  };
 
-    const processFile = async () => {
-        if (!file) return;
-        setIsUploading(true);
+  const downloadTemplate = () => {
+    const ws = XLSX.utils.aoa_to_sheet([cfg.templateHeaders, cfg.templateRow]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Template');
+    XLSX.writeFile(wb, cfg.fileName);
+  };
 
-        try {
-            const data = await file.arrayBuffer();
-            const workbook = XLSX.read(data);
-            const workSheet = workbook.Sheets[workbook.SheetNames[0]];
-            const jsonData = XLSX.utils.sheet_to_json(workSheet);
+  const getDbName = () => localStorage.getItem('eztracker_jwt_databaseName_control_token');
 
-            if (jsonData.length === 0) {
-                showToast("File is empty", 'error');
-                setIsUploading(false);
-                return;
-            }
+  const bulkCreate = async (records) => {
+    if (!records || records.length === 0) return 0;
+    const response = await fetch(cfg.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Database-Name': getDbName() },
+      body: JSON.stringify({ [cfg.bodyKey]: records }),
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(`Failed to import ${cfg.title}: ` + (err.detail || err.message || 'Unknown error'));
+    }
+    const result = await response.json();
+    return result.count !== undefined ? result.count : records.length;
+  };
 
-            await bulkCreate(jsonData);
+  const bulkUpdate = async (members) => {
+    if (!members || members.length === 0) return 0;
+    const response = await fetch(cfg.updateEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Database-Name': getDbName() },
+      body: JSON.stringify({ members }),
+    });
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error('Failed to update members: ' + (err.message || 'Unknown error'));
+    }
+    const result = await response.json();
+    return result.count;
+  };
 
-        } catch (error) {
-            console.error(error);
-            showToast("Error processing file: " + error.message, 'error');
-        } finally {
-            setIsUploading(false);
-        }
-    };
+  const finishImport = (count) => {
+    setImportStats({ success: count });
+    setTimeout(() => {
+      onSuccess();
+      handleClose();
+    }, 2000);
+  };
 
-    const bulkCreate = async (records) => {
-        if (!records || records.length === 0) return;
+  const processFile = async () => {
+    if (!file) return;
+    setIsUploading(true);
+    try {
+      const data = await file.arrayBuffer();
+      const workbook = XLSX.read(data);
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      const jsonData = XLSX.utils.sheet_to_json(sheet);
 
-        const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      if (jsonData.length === 0) {
+        showToast('File is empty', 'error');
+        return;
+      }
 
-        const endpoint = dataType === 'expense' ? '/api/expenses/bulk-create' : '/api/invoices/bulk-create';
-        const bodyKey = dataType === 'expense' ? 'expenses' : 'invoices';
-
-        const response = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                                'X-Database-Name': dbName
-            },
-            body: JSON.stringify({ [bodyKey]: records })
+      if (cfg.hasConflictCheck) {
+        const checkRes = await fetch(cfg.duplicateEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Database-Name': getDbName() },
+          body: JSON.stringify({ members: jsonData }),
         });
+        if (!checkRes.ok) throw new Error('Failed to check duplicates');
+        const { conflicts: found, clean } = await checkRes.json();
 
-        if (response.ok) {
-            const result = await response.json();
-            setImportStats({ total: records.length, success: result.count });
-            setTimeout(() => {
-                onSuccess();
-                onClose();
-                setFile(null);
-                setImportStats(null);
-            }, 2000);
+        if (found && found.length > 0) {
+          setConflicts(found);
+          setCleanRecords(clean);
         } else {
-            const err = await response.json();
-            throw new Error(`Failed to create ${dataType}s: ` + (err.detail || err.message || 'Unknown error'));
+          const count = await bulkCreate(clean);
+          finishImport(count);
         }
-    };
+      } else {
+        const count = await bulkCreate(jsonData);
+        finishImport(count);
+      }
+    } catch (error) {
+      console.error(error);
+      showToast('Error processing file: ' + error.message, 'error');
+    } finally {
+      setIsUploading(false);
+    }
+  };
 
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-            <div className="w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col bg-surface-light dark:bg-surface-dark border border-zinc-200 dark:border-zinc-800">
+  const handleResolution = async ({ toCreate, toUpdate }) => {
+    setIsUploading(true);
+    try {
+      const createList = [...(cleanRecords || []), ...toCreate];
+      const [createdCount, updatedCount] = await Promise.all([
+        createList.length > 0 ? bulkCreate(createList) : Promise.resolve(0),
+        toUpdate.length > 0 ? bulkUpdate(toUpdate) : Promise.resolve(0),
+      ]);
+      setConflicts([]);
+      finishImport(createdCount + updatedCount);
+    } catch (e) {
+      console.error(e);
+      showToast('Error resolving import: ' + e.message, 'error');
+    } finally {
+      setIsUploading(false);
+    }
+  };
 
-                {/* Header */}
-                <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center">
-                    <h2 className="text-xl font-bold flex items-center gap-2 text-zinc-900 dark:text-white">
-                        <FileSpreadsheet className="text-primary" />
-                        Import {dataType === 'expense' ? 'Expenses' : 'Invoices'}
-                    </h2>
-                    <button onClick={onClose} className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800/50 transition text-zinc-500 dark:text-zinc-400">
-                        <X size={20} />
-                    </button>
-                </div>
+  const isWide = dataType === 'member';
 
-                {/* Body */}
-                <div className="p-6">
-                    {!importStats ? (
-                        <div className="space-y-6">
-                            <div
-                                onClick={() => fileInputRef.current?.click()}
-                                className={`border-2 border-dashed rounded-xl p-10 flex flex-col items-center justify-center cursor-pointer transition-all ${file
-                                    ? 'border-primary bg-teal-50 dark:bg-teal-900/10'
-                                    : 'border-zinc-300 dark:border-zinc-700 hover:border-zinc-400 dark:hover:border-zinc-600 hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
-                                    }`}
-                            >
-                                <input
-                                    type="file"
-                                    accept=".xlsx, .csv"
-                                    className="hidden"
-                                    ref={fileInputRef}
-                                    onChange={handleFileChange}
-                                />
-                                {file ? (
-                                    <>
-                                        <FileSpreadsheet size={48} className="text-primary mb-4" />
-                                        <p className="text-lg font-medium text-zinc-900 dark:text-white">{file.name}</p>
-                                        <p className="text-sm text-zinc-500">{(file.size / 1024).toFixed(2)} KB</p>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Upload size={48} className="mb-4 text-zinc-400" />
-                                        <p className="text-lg font-medium text-zinc-900 dark:text-white">Click to upload</p>
-                                        <p className="text-sm text-zinc-500">Excel (.xlsx) or CSV (.csv)</p>
-                                    </>
-                                )}
-                            </div>
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+      <div className={`w-full ${isWide ? 'max-w-2xl' : 'max-w-lg'} rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] bg-surface-light dark:bg-surface-dark border border-zinc-200 dark:border-zinc-800`}>
 
-                            <div className="flex justify-between items-center">
-                                <button
-                                    onClick={downloadSample}
-                                    className="flex items-center gap-2 text-sm font-medium hover:underline text-primary"
-                                >
-                                    <Download size={16} /> Download Template
-                                </button>
-                                {file && (
-                                    <button
-                                        onClick={processFile}
-                                        disabled={isUploading}
-                                        className="px-6 py-2 bg-primary hover:bg-teal-700 text-white rounded-lg font-bold shadow-lg shadow-primary/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                                    >
-                                        {isUploading && <Loader2 className="animate-spin" size={18} />}
-                                        {isUploading ? "Processing..." : "Start Import"}
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="flex flex-col items-center justify-center py-10 text-center animate-in fade-in zoom-in duration-300">
-                            <div className="w-16 h-16 bg-teal-100 dark:bg-teal-900/30 text-primary rounded-full flex items-center justify-center mb-4">
-                                <CheckCircle size={32} />
-                            </div>
-                            <h3 className="text-2xl font-bold mb-2 text-zinc-900 dark:text-white">Import Successful!</h3>
-                            <p className="text-zinc-600 dark:text-zinc-400">
-                                Successfully imported <span className="font-bold text-primary">{importStats.success}</span> records.
-                            </p>
-                        </div>
-                    )}
-                </div>
-            </div>
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex justify-between items-center flex-shrink-0">
+          <h2 className="text-xl font-bold flex items-center gap-2 text-zinc-900 dark:text-white">
+            <FileSpreadsheet className="text-primary" />
+            Import {cfg.title}
+          </h2>
+          <button onClick={handleClose} className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800/50 transition text-zinc-500 dark:text-zinc-400">
+            <X size={20} />
+          </button>
         </div>
-    );
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto">
+
+          {/* Step 1: Upload */}
+          {!importStats && conflicts.length === 0 && (
+            <div className="p-6 space-y-6">
+              <div
+                onClick={() => fileInputRef.current?.click()}
+                className={`border-2 border-dashed rounded-xl p-10 flex flex-col items-center justify-center cursor-pointer transition-all ${
+                  file
+                    ? 'border-primary bg-teal-50 dark:bg-teal-900/10'
+                    : 'border-zinc-300 dark:border-zinc-700 hover:border-zinc-400 dark:hover:border-zinc-600 hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
+                }`}
+              >
+                <input
+                  type="file"
+                  accept=".xlsx, .csv"
+                  className="hidden"
+                  ref={fileInputRef}
+                  onChange={handleFileChange}
+                />
+                {file ? (
+                  <>
+                    <FileSpreadsheet size={48} className="text-primary mb-4" />
+                    <p className="text-lg font-medium text-zinc-900 dark:text-white">{file.name}</p>
+                    <p className="text-sm text-zinc-500">{(file.size / 1024).toFixed(2)} KB</p>
+                  </>
+                ) : (
+                  <>
+                    <Upload size={48} className="mb-4 text-zinc-400" />
+                    <p className="text-lg font-medium text-zinc-900 dark:text-white">Click to upload or drag and drop</p>
+                    <p className="text-sm text-zinc-500">Excel (.xlsx) or CSV (.csv)</p>
+                  </>
+                )}
+              </div>
+
+              <div className="flex justify-between items-center">
+                <button
+                  onClick={downloadTemplate}
+                  className="flex items-center gap-2 text-sm font-medium hover:underline text-primary"
+                >
+                  <Download size={16} /> Download {cfg.title} Template
+                </button>
+                {file && (
+                  <button
+                    onClick={processFile}
+                    disabled={isUploading}
+                    className="px-6 py-2 bg-primary hover:bg-teal-700 text-white rounded-lg font-bold shadow-lg shadow-primary/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  >
+                    {isUploading && <Loader2 className="animate-spin" size={18} />}
+                    {isUploading ? 'Processing...' : 'Start Import'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Step 2: Conflict resolution (members only) */}
+          {conflicts.length > 0 && (
+            <ConflictResolution
+              conflicts={conflicts}
+              onResolve={handleResolution}
+              onCancel={() => { setConflicts([]); setCleanRecords([]); setFile(null); }}
+            />
+          )}
+
+          {/* Step 3: Success */}
+          {importStats && (
+            <div className="p-6 flex flex-col items-center justify-center py-10 text-center">
+              <div className="w-16 h-16 bg-teal-100 dark:bg-teal-900/30 text-primary rounded-full flex items-center justify-center mb-4">
+                <CheckCircle size={32} />
+              </div>
+              <h3 className="text-2xl font-bold mb-2 text-zinc-900 dark:text-white">Import Successful!</h3>
+              <p className="text-zinc-600 dark:text-zinc-400">
+                Successfully imported <span className="font-bold text-primary">{importStats.success}</span> records.
+              </p>
+            </div>
+          )}
+
+        </div>
+      </div>
+    </div>
+  );
 }

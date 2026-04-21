@@ -117,5 +117,5 @@ def downgrade() -> None:
     op.execute('DROP TRIGGER IF EXISTS trg_member_status_computed ON "Member";')
     op.execute("DROP FUNCTION IF EXISTS trg_member_status_computed();")
     op.execute("DROP FUNCTION IF EXISTS refresh_member_status_computed();")
-    op.execute("DROP INDEX CONCURRENTLY IF EXISTS ix_member_gym_status_computed;")
+    op.execute("DROP INDEX IF EXISTS ix_member_gym_status_computed;")
     op.execute('ALTER TABLE "Member" DROP COLUMN IF EXISTS status_computed;')

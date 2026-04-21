@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { getAuthHeaders } from '@/lib/api';
 import { Menu } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import useIsMobile from "./utils/useIsMobile";
@@ -10,7 +11,6 @@ import Dashboard from "./dashboard";
 import Billing from "./Billing";
 import TableComponent from "./table";
 
-import InvoiceManagerComponent from './invoice-manager';
 import BmiCalculator from './bmicalculator';
 import StaffComponent from './staff';
 import AdminSettings from './AdminSettings';
@@ -71,15 +71,6 @@ export default function WebappMain() {
     setPageSearchFilter(''); // Clear filter on nav change
     setHighlightId('');       // Clear any blink highlight on manual nav
   }
-
-  const getAuthHeaders = () => {
-    const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-    return {
-            'Content-Type': 'application/json',
-      'X-Database-Name': dbName,
-    };
-  };
 
   const fetchAllExpenses = async () => {
     let allData = [];

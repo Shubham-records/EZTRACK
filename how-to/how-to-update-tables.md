@@ -1,86 +1,101 @@
-# How to Update/Add Columns to Tables
+# How to Add or Change Table Columns
 
-Quick guide for adding new columns to existing database tables in EZTRACK.
+All schema changes go through **Alembic migrations**. Never edit the DB directly — changes won't survive a reset.
 
-## Method 1: Startup Migration (Recommended)
+---
 
-Edit `backend/main.py` and add to the `migration_sqls` list:
+## Step 1 — Update the ORM model
 
-```python
-def run_startup_migrations():
-    migration_sqls = [
-        # ... existing migrations ...
-        
-        # Add your new column here
-        'ALTER TABLE "TableName" ADD COLUMN IF NOT EXISTS "columnName" TYPE',
-    ]
-```
+Edit the relevant file in `backend/models/`:
 
-### Common Patterns
+| Table | Model file |
+|-------|-----------|
+| Member | `models/members.py` |
+| Invoice, InvoiceLineItem, PaymentEvent, Expense | `models/billing.py` |
+| ProteinStock, ProteinLot | `models/inventory.py` |
+| Gym, User, Branch, GymSubscription, RefreshToken | `models/auth.py` |
+| GymSettings, MemberPricing, PTPricing, ProteinPricing, TermsAndConditions, WhatsAppTemplate | `models/settings.py` |
+| ExternalContact | `models/contacts.py` |
+| AuditLog, AuditQueue, SoftDeleteArchives | `models/audit.py` |
 
-**String column:**
-```python
-'ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "nickname" VARCHAR(100)',
-```
-
-**Integer with default:**
-```python
-'ALTER TABLE "ProteinStock" ADD COLUMN IF NOT EXISTS "minStock" INTEGER DEFAULT 0',
-```
-
-**Float column:**
-```python
-'ALTER TABLE "Invoice" ADD COLUMN IF NOT EXISTS "discount" FLOAT DEFAULT 0',
-```
-
-**Boolean:**
-```python
-'ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "isVIP" BOOLEAN DEFAULT FALSE',
-```
-
-**Text (long strings):**
-```python
-'ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "notes" TEXT',
-```
-
-**Image/Binary data:**
-```python
-'ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "imageData" BYTEA',
-'ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "imageMimeType" VARCHAR(50)',
-```
-
-## Method 2: Direct pgAdmin SQL
-
-1. Open pgAdmin → Select your database
-2. Open Query Tool (Tools → Query Tool)
-3. Run:
-
-```sql
-ALTER TABLE "TableName" ADD COLUMN IF NOT EXISTS "columnName" TYPE DEFAULT value;
-```
-
-## After Adding Column
-
-1. **Update the SQLAlchemy model** in `backend/models/all_models.py`:
+Example — adding a `nickname` column to Member:
 
 ```python
-class Member(Base):
-    # ... existing columns ...
-    nickname = Column(String(100))  # Add new column
+# models/members.py
+nickname = Column(String(100), nullable=True)
 ```
 
-2. **Update schemas** if needed in `backend/schemas/` for API validation
+## Step 2 — Create a migration
 
-3. **Restart backend** to pick up changes
+```bash
+cd backend
+venv\Scripts\alembic revision -m "add_member_nickname"
+```
 
-## Table Reference
+Edit the generated file in `backend/alembic/versions/`:
 
-| Table | Location |
-|-------|----------|
-| Member | `"Member"` |
-| ProteinStock | `"ProteinStock"` |
-| Invoice | `"Invoice"` |
-| Expense | `"Expense"` |
-| PendingBalance | `"PendingBalance"` |
-| Gym | `"Gym"` |
-| GymSettings | `"GymSettings"` |
+```python
+def upgrade() -> None:
+    op.execute("""
+        ALTER TABLE "Member"
+        ADD COLUMN IF NOT EXISTS "nickname" VARCHAR(100);
+    """)
+
+def downgrade() -> None:
+    op.execute('ALTER TABLE "Member" DROP COLUMN IF EXISTS "nickname";')
+```
+
+## Step 3 — Apply it
+
+```bash
+venv\Scripts\alembic upgrade head
+```
+
+## Step 4 — Update schemas if needed
+
+If the column should be exposed via the API, update the relevant file in `backend/schemas/`.
+
+---
+
+## Common Column Patterns
+
+```python
+# String
+op.execute('ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "nickname" VARCHAR(100)')
+
+# Integer with default
+op.execute('ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "visitCount" INTEGER DEFAULT 0')
+
+# Decimal/money
+op.execute('ALTER TABLE "Invoice" ADD COLUMN IF NOT EXISTS "tipAmount" NUMERIC(12,2) DEFAULT 0')
+
+# Boolean
+op.execute('ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "isVIP" BOOLEAN DEFAULT FALSE NOT NULL')
+
+# Nullable timestamp
+op.execute('ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "lastVisitAt" TIMESTAMPTZ NULL')
+
+# Text (long)
+op.execute('ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "notes" TEXT')
+```
+
+---
+
+## Adding an index
+
+```python
+def upgrade() -> None:
+    op.execute("""
+        DO $$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_indexes
+            WHERE tablename = 'Member' AND indexname = 'ix_member_nickname'
+          ) THEN
+            CREATE INDEX ix_member_nickname ON "Member" (nickname);
+          END IF;
+        END $$;
+    """)
+```
+
+> Never use `CREATE INDEX CONCURRENTLY` inside a migration — it fails inside Alembic's transaction.

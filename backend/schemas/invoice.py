@@ -14,7 +14,8 @@ class InvoiceItem(BaseModel):
 class InvoiceBase(BaseModel):
     memberId: Optional[str] = None
     customerName: Optional[str] = None
-    invoiceDate: Optional[datetime] = None
+    # SCH-06: invoiceDate is a Date — use date.today() as default, not datetime.now()
+    invoiceDate: Optional[date] = None
     dueDate: Optional[date] = None
     items: List[InvoiceItem] = []
     subTotal: float = 0

@@ -1,5 +1,6 @@
 "use client";
 import React, { useState, useEffect, useCallback } from 'react';
+import { getAuthHeaders } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import {
     FileText, Search, Trash2, FileSpreadsheet, X,
@@ -467,13 +468,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
     const [termsPoints, setTermsPoints] = useState([]);
     const itemsPerPage = 30;
 
-    const getAuthHeaders = useCallback(() => {
-        const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-        return {  'Content-Type': 'application/json', 'X-Database-Name': dbName };
-    }, []);
-
-    useEffect(() => { 
+    useEffect(() => {
         fetchInvoices(); 
         fetchDetailsForPDF();
     }, []);

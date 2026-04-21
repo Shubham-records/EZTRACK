@@ -1,79 +1,120 @@
-# How to Migrate Database Tables
+# How to Migrate the Database
 
-This guide covers database migrations in EZTRACK.
+EZTRACK uses **Alembic** for all schema changes. Migrations live in `backend/alembic/versions/`.
 
-## Automatic Startup Migrations
+---
 
-EZTRACK runs migrations automatically on startup via `main.py`. These are located in the `run_startup_migrations()` function.
+## Fresh DB Reset (drop + recreate)
 
-### Adding New Columns to Existing Tables
+Use this after a Supabase DB drop, or to start completely clean.
 
-1. Open `backend/main.py`
-2. Find the `migration_sqls` list in `run_startup_migrations()`
-3. Add your new column SQL:
+```bash
+cd backend
+
+# 1. Wipe the public schema
+python scripts/reset_db.py          # prompts for confirmation
+python scripts/reset_db.py --yes    # skip prompt (CI / scripts)
+
+# 2. Apply all migrations from scratch
+venv\Scripts\alembic upgrade head
+```
+
+That's it — all tables, indexes, RLS policies, triggers, and AuditLog partitions are created.
+
+---
+
+## Apply Pending Migrations (existing DB)
+
+```bash
+cd backend
+venv\Scripts\alembic upgrade head
+```
+
+---
+
+## Create a New Migration
+
+When you add/change a model, create an Alembic migration:
+
+```bash
+cd backend
+venv\Scripts\alembic revision -m "describe_what_changed"
+```
+
+This creates a new file in `backend/alembic/versions/`. Edit the `upgrade()` and `downgrade()` functions.
+
+### Rules for writing migrations
+
+- Always use `IF NOT EXISTS` / `IF EXISTS` in raw SQL to keep migrations idempotent.
+- Never use `CREATE INDEX CONCURRENTLY` inside a migration — Alembic runs inside a transaction and Postgres rejects it.
+- For new columns that already exist in the ORM model (added before the migration), use `ADD COLUMN IF NOT EXISTS`.
+
+### Example: adding a column
 
 ```python
-migration_sqls = [
-    # Existing migrations...
-    
-    # Your new migration - use IF NOT EXISTS to prevent errors
-    'ALTER TABLE "TableName" ADD COLUMN IF NOT EXISTS "columnName" VARCHAR(255)',
-]
+def upgrade() -> None:
+    op.execute("""
+        ALTER TABLE "Member"
+        ADD COLUMN IF NOT EXISTS "nickname" VARCHAR(100);
+    """)
+
+def downgrade() -> None:
+    op.execute('ALTER TABLE "Member" DROP COLUMN IF EXISTS "nickname";')
 ```
 
-### Supported Column Types
-
-| Type | SQL Syntax |
-|------|------------|
-| String | `VARCHAR(255)` |
-| Text | `TEXT` |
-| Integer | `INTEGER` |
-| Float | `FLOAT` |
-| Boolean | `BOOLEAN` |
-| Date | `DATE` |
-| DateTime | `TIMESTAMP` |
-| Binary | `BYTEA` |
-
-### Example: Adding a new column
+### Example: adding an index
 
 ```python
-'ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "nickname" VARCHAR(100)',
-'ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "isVIP" BOOLEAN DEFAULT FALSE',
+def upgrade() -> None:
+    op.execute("""
+        DO $$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_indexes
+            WHERE tablename = 'Member' AND indexname = 'ix_member_nickname'
+          ) THEN
+            CREATE INDEX ix_member_nickname ON "Member" (nickname);
+          END IF;
+        END $$;
+    """)
+
+def downgrade() -> None:
+    op.execute('DROP INDEX IF EXISTS ix_member_nickname;')
 ```
 
-## Manual Migrations via pgAdmin
+---
 
-1. Open pgAdmin and connect to your database
-2. Navigate to: Databases → your_db → Schemas → public → Tables
-3. Right-click the table → Properties → Columns → Add Column
-4. Or use SQL directly:
+## Check Current Migration State
 
-```sql
-ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "newField" VARCHAR(255);
+```bash
+cd backend
+venv\Scripts\alembic current      # which revision is applied
+venv\Scripts\alembic history      # full migration chain
+venv\Scripts\alembic heads        # latest revision(s)
 ```
 
-## Creating New Tables
+---
 
-New tables are automatically created via SQLAlchemy models:
+## Rollback One Migration
 
-1. Add your model to `backend/models/all_models.py`
-2. Restart the backend - `Base.metadata.create_all()` will create the table
-
-```python
-class NewTable(Base):
-    __tablename__ = "NewTable"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    gymId = Column(Integer, ForeignKey("Gym.id"))
-    name = Column(String(255))
-    createdAt = Column(DateTime, default=datetime.utcnow)
+```bash
+cd backend
+venv\Scripts\alembic downgrade -1
 ```
 
-## Rollback/Undo Migrations
+---
 
-For manual rollback in pgAdmin:
-```sql
-ALTER TABLE "TableName" DROP COLUMN IF EXISTS "columnName";
+## Migration Chain
+
 ```
-
-> ⚠️ **Warning**: Always backup your database before running migrations in production!
+000_create_tables          ← creates all tables (Base.metadata.create_all)
+001_unique_constraints     ← gym/user unique indexes
+002_member_status_indexes  ← partial indexes for Active/Expired status
+003_partition_auditlog     ← AuditLog partitioned by month (2026-03 → 2027-12)
+004_rls_policies           ← Row Level Security on all data tables
+005_member_status_column   ← status_computed column + trigger + nightly function
+006_optimized_dashboard_indexes
+007_composite_hot_indexes
+008_branch_soft_delete     ← isDeleted / deletedAt / deletedBy on Branch
+009_trgm_brin_indexes      ← pg_trgm GIN indexes for member name/mobile search
+```

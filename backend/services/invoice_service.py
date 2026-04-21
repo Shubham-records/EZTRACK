@@ -78,7 +78,6 @@ async def create_membership_invoice(
     from models import InvoiceLineItem
     line_models = [
         InvoiceLineItem(
-            gymId=gym_id,
             description=item["description"],
             quantity=item["quantity"],
             rate=item["rate"],
@@ -90,12 +89,12 @@ async def create_membership_invoice(
         gymId=gym_id,
         memberId=member_id,
         customerName=member_name,
-        invoiceDate=datetime.now(),
+        invoiceDate=datetime.now().date(),
         lineItems=line_models,
         subTotal=total_amount,
         total=total_amount,
         status=payment_status,
-        paymentMode=payment_mode, 
+        paymentMode=payment_mode,
         tax=0.0,
         discount=0.0,
         paidAmount=paid_amount,
@@ -109,7 +108,6 @@ async def create_membership_invoice(
     if paid_amount > 0:
         db.add(PaymentEvent(
             invoiceId=new_invoice.id,
-            gymId=gym_id,
             amount=paid_amount,
             paymentMode=payment_mode or "CASH",
             notes=invoice_type,
@@ -190,13 +188,14 @@ async def process_invoice_creation(
     # Cap paid at total to prevent overpayment
     paid = min(paid, total)
         
-    actual_invoice_date = invoice_date or datetime.now()
+    # SCH-06: invoiceDate is Date — coerce invoice_date to a date object
+    _raw_date = invoice_date or datetime.now()
+    actual_invoice_date = _raw_date.date() if isinstance(_raw_date, datetime) else _raw_date
     actual_edit_reason = edit_reason or (invoice_type if invoice_type else 'New Invoice')
 
     from models import InvoiceLineItem
     line_models = [
         InvoiceLineItem(
-            gymId=gym_id,
             description=item["description"],
             quantity=item["quantity"],
             rate=item["rate"],
@@ -228,7 +227,6 @@ async def process_invoice_creation(
     # ARCH-NEW-09: Always create a PaymentEvent when paid > 0.
     if paid > 0:
         payment_event = PaymentEvent(
-            gymId=gym_id,
             invoiceId=new_invoice.id,
             amount=paid,
             paymentMode=payment_mode or "CASH",
@@ -276,7 +274,6 @@ async def process_invoice_payment(
     # Insert the PaymentEvent row (append-only)
     payment_event = PaymentEvent(
         invoiceId   = invoice.id,
-        gymId       = gym_id,
         amount      = amount,
         paymentMode = payment_mode,
         notes       = notes,

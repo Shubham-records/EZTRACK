@@ -96,3 +96,10 @@ class MemberResponse(MemberBase):
     @staticmethod
     def resolve__id(obj):
         return obj.id
+
+
+class DuplicateSearchRequest(BaseModel):
+    Name: Optional[str] = None
+    Mobile: Optional[str] = None
+    Whatsapp: Optional[str] = None
+    Aadhaar: Optional[str] = None

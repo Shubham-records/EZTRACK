@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
+import { getAuthHeaders } from '@/lib/api';
 import { History, Filter, ChevronDown, ChevronRight, Clock, User, Edit, Plus, Trash2, RefreshCw } from 'lucide-react';
 
 const cardStyle = "bg-surface-light dark:bg-surface-dark p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm";
@@ -14,15 +15,6 @@ export default function AuditLogs() {
         entityType: '',
         action: ''
     });
-
-    const getAuthHeaders = () => {
-        const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-        return {
-                        'Content-Type': 'application/json',
-            'X-Database-Name': dbName,
-        };
-    };
 
     useEffect(() => {
         fetchLogs();

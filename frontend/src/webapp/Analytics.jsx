@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { getAuthHeaders } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import { TrendingUp, Users, Package, DollarSign, ArrowUp, ArrowDown, Wallet, Filter, Calendar, Clock, AlertTriangle, Target, Percent, Download, RefreshCw } from 'lucide-react';
 import {
@@ -60,12 +61,6 @@ export default function Analytics() {
     const [data, setData] = useState({
         members: null, revenue: null, protein: null, expenses: null, pending: null
     });
-
-    const getAuthHeaders = () => {
-        const token  = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-        return {  'Content-Type': 'application/json', 'X-Database-Name': dbName };
-    };
 
     const getDateParams = useCallback(() => {
         if (datePreset === 'custom') return { date_from: customFrom, date_to: customTo };

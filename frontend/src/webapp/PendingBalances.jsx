@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
+import { getAuthHeaders } from '@/lib/api';
 import { Search, Filter, DollarSign, Phone, MessageCircle, Plus, X } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -29,15 +30,6 @@ export default function PendingBalances() {
         paymentMode: 'cash',
         notes: ''
     });
-
-    const getAuthHeaders = () => {
-        const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-        return {
-                        'Content-Type': 'application/json',
-            'X-Database-Name': dbName,
-        };
-    };
 
     useEffect(() => {
         fetchBalances();

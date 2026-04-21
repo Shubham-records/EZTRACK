@@ -24,10 +24,11 @@ def upgrade():
     
     # 2. Create the new partitioned table
     # Postgres doesn't allow 'ALTER TABLE ... PARTITION BY' on an existing table.
+    # id/gymId use UUID (not VARCHAR) to match the Gym.id primary key type.
     op.execute("""
         CREATE TABLE "AuditLog" (
-            id VARCHAR NOT NULL,
-            "gymId" VARCHAR NOT NULL REFERENCES "Gym" (id),
+            id UUID NOT NULL,
+            "gymId" UUID NOT NULL REFERENCES "Gym" (id),
             "entityType" VARCHAR NOT NULL,
             "entityId" VARCHAR NOT NULL,
             action VARCHAR NOT NULL,
@@ -39,22 +40,45 @@ def upgrade():
             PRIMARY KEY (id, "createdAt")
         ) PARTITION BY RANGE ("createdAt");
     """)
-    
+
     # 3. Create indexes on the parent table (will be inherited/propagated by PostgreSQL)
-    # The indexes in all_models.py are defined on the table, so we recreate them here.
+    # Recreate indexes on the parent table; PostgreSQL propagates them to partitions.
     op.execute('CREATE INDEX ix_audit_gym_created ON "AuditLog" ("gymId", "createdAt")')
     op.execute('CREATE INDEX ix_audit_gym_entity ON "AuditLog" ("gymId", "entityType", "entityId")')
     op.execute('CREATE INDEX ix_audit_created_at ON "AuditLog" ("createdAt")')
-    
-    # 4. Create initial partitions for current month (March 2026) and next month (April 2026)
-    op.execute("""
-        CREATE TABLE "AuditLog_2026_03" PARTITION OF "AuditLog"
-        FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');
-    """)
-    op.execute("""
-        CREATE TABLE "AuditLog_2026_04" PARTITION OF "AuditLog"
-        FOR VALUES FROM ('2026-04-01') TO ('2026-05-01');
-    """)
+
+    # 4. Create monthly partitions: 2026-03 through 2027-12
+    # Migration 003 originally only created March and April 2026, causing insert failures
+    # for any month after April. Added the full 2026/2027 range to cover foreseeable use.
+    months = [
+        ("2026_03", "2026-03-01", "2026-04-01"),
+        ("2026_04", "2026-04-01", "2026-05-01"),
+        ("2026_05", "2026-05-01", "2026-06-01"),
+        ("2026_06", "2026-06-01", "2026-07-01"),
+        ("2026_07", "2026-07-01", "2026-08-01"),
+        ("2026_08", "2026-08-01", "2026-09-01"),
+        ("2026_09", "2026-09-01", "2026-10-01"),
+        ("2026_10", "2026-10-01", "2026-11-01"),
+        ("2026_11", "2026-11-01", "2026-12-01"),
+        ("2026_12", "2026-12-01", "2027-01-01"),
+        ("2027_01", "2027-01-01", "2027-02-01"),
+        ("2027_02", "2027-02-01", "2027-03-01"),
+        ("2027_03", "2027-03-01", "2027-04-01"),
+        ("2027_04", "2027-04-01", "2027-05-01"),
+        ("2027_05", "2027-05-01", "2027-06-01"),
+        ("2027_06", "2027-06-01", "2027-07-01"),
+        ("2027_07", "2027-07-01", "2027-08-01"),
+        ("2027_08", "2027-08-01", "2027-09-01"),
+        ("2027_09", "2027-09-01", "2027-10-01"),
+        ("2027_10", "2027-10-01", "2027-11-01"),
+        ("2027_11", "2027-11-01", "2027-12-01"),
+        ("2027_12", "2027-12-01", "2028-01-01"),
+    ]
+    for suffix, start, end in months:
+        op.execute(f"""
+            CREATE TABLE IF NOT EXISTS "AuditLog_{suffix}" PARTITION OF "AuditLog"
+            FOR VALUES FROM ('{start}') TO ('{end}');
+        """)
     
     # 5. Migrate data from old table to new
     op.execute('''
@@ -76,8 +100,8 @@ def downgrade():
     
     op.execute("""
         CREATE TABLE "AuditLog" (
-            id VARCHAR PRIMARY KEY,
-            "gymId" VARCHAR NOT NULL REFERENCES "Gym" (id),
+            id UUID PRIMARY KEY,
+            "gymId" UUID NOT NULL REFERENCES "Gym" (id),
             "entityType" VARCHAR NOT NULL,
             "entityId" VARCHAR NOT NULL,
             action VARCHAR NOT NULL,

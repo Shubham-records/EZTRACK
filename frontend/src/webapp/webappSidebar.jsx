@@ -1,184 +1,23 @@
 "use client";
-import React, { useState, useEffect } from 'react';
-import { useToast } from "@/context/ToastContext";
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import logo from "../assets/logo.png";
 import {
-  Activity,
-  Users,
-  Calendar,
-  DollarSign,
-  UserCheck,
   ChevronDown,
   ChevronRight,
-  Package,
-  Utensils,
   LogOut,
-  LayoutDashboard,
-  ShieldCheck,
-  Settings,
-  Wallet,
-  BarChart2,
-  History,
   PanelLeftClose,
   PanelLeftOpen
 } from 'lucide-react';
+import useSidebarData from './hooks/useSidebarData';
 
 export default function WebappSidebar({ clickedBUTTON }) {
   const router = useRouter();
-  const { showToast } = useToast();
+  const { userRole, gymInfo, gymLogoUrl, sidebarItems, handleLogout } = useSidebarData();
   const [selectedItem, setSelectedItem] = useState('Dashboard');
   const [openDropdown, setOpenDropdown] = useState(null);
-  const [userRole, setUserRole] = useState(null);
   const [isCollapsed, setIsCollapsed] = useState(false);
-  const [gymInfo, setGymInfo] = useState({ gymName: 'EZTRACK', slogan: '' });
-  const [gymLogoUrl, setGymLogoUrl] = useState(null);
-
-  useEffect(() => {
-    const fetchUser = async () => {
-      try {
-        const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-        if (!token) return;
-
-        const res = await fetch('/api/auth/me', {
-          headers: {
-                        'X-Database-Name': dbName
-          },
-          credentials: 'include'
-        });
-        if (res.ok) {
-          const user = await res.json();
-          setUserRole(user.role); // OWNER, MANAGER, STAFF
-        }
-      } catch (e) {
-        console.error("Failed to fetch user role", e);
-      }
-    };
-
-    const fetchGymDetails = async () => {
-      try {
-        const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
-        if (!token) return;
-
-        const res = await fetch('/api/branch-details?include_logo=true', {
-          headers: {
-                        'Content-Type': 'application/json',
-            'X-Database-Name': dbName,
-          },
-          credentials: 'include'
-        });
-        if (res.ok) {
-          const data = await res.json();
-          setGymInfo({
-            gymName: data.gymName || 'EZTRACK',
-            slogan: data.slogan || '',
-          });
-          if (data.hasLogo && data.logoUrl) {
-            setGymLogoUrl(data.logoUrl);
-          }
-        }
-      } catch (e) {
-        console.error("Failed to fetch gym details", e);
-      }
-    };
-
-    fetchUser();
-    fetchGymDetails();
-  }, []);
-
-  const baseItems = [
-    {
-      name: 'Dashboard',
-      icon: LayoutDashboard,
-      dropdownItems: []
-    },
-    {
-      name: 'Analytics',
-      icon: BarChart2,
-      dropdownItems: []
-    },
-    {
-      name: 'Billing',
-      label: 'Registration',
-      icon: UserCheck,
-      dropdownItems: []
-    },
-    {
-      name: 'AllMember',
-      label: 'Members',
-      icon: Users,
-      dropdownItems: []
-    },
-    {
-      name: 'Protein',
-      label: 'Supplements',
-      icon: Package,
-      dropdownItems: []
-    },
-    {
-      name: 'Finance',
-      icon: DollarSign,
-      dropdownItems: ['Invoices', 'Expenses']
-    },
-    {
-      name: 'Bmi',
-      label: 'diet',
-      icon: Utensils,
-      dropdownItems: []
-    },
-    {
-      name: 'Attendance',
-      icon: Calendar,
-      dropdownItems: ['Attendance data', "Add face"]
-    },
-    {
-      name: 'Settings',
-      icon: Settings,
-      dropdownItems: []
-    },
-    {
-      name: 'AuditLogs',
-      icon: History,
-      dropdownItems: []
-    },
-  ];
-
-  const staffItem = {
-    name: 'Staff',
-    icon: ShieldCheck,
-    dropdownItems: ['All Staff', 'Add Staff', 'Staff Performance']
-  };
-
-  const sidebarItems = (userRole === 'OWNER' || userRole === 'MANAGER')
-    ? [...baseItems.slice(0, 6), staffItem, ...baseItems.slice(6)]
-    : baseItems;
-
-  async function handleLogout() {
-    try {
-      const response = await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: {
-                    'Content-Type': 'application/json',
-        },
-        credentials: 'include'
-      });
-
-      if (response.ok) {
-        localStorage.removeItem('eztracker_jwt_access_control_token');
-        localStorage.removeItem('eztracker_jwt_databaseName_control_token');
-        window.location.href = '/login';
-      } else {
-        const errorData = await response.json();
-        console.log(errorData.message);
-        showToast('Failed to log out. Please try again.', 'error');
-      }
-    } catch (error) {
-      showToast('An error occurred while logging out. Please try again.', 'error');
-    }
-  }
 
   const handleItemClick = (itemName) => {
     setSelectedItem(itemName);

@@ -18,51 +18,66 @@ depends_on = None
 # breaking the initial login/signup flows which perform cross-tenant lookups.
 # Once authenticated, dependencies set app.current_gym_id to enforce 
 # isolation on these data tables.
-DATA_TABLES = [
-    ("Member", "gymId"),
-    ("Invoice", "gymId"),
-    ("PaymentEvent", "gymId"),
-    ("ProteinStock", "gymId"),
-    ("ProteinLot", "gymId"),
-    ("GymSettings", "gymId"),
-    ("Expense", "gymId"),
-    ("ExternalContact", "gymId"),
-    ("PricingConfig", "gymId"),
-    ("AuditLog", "gymId"),
-    ("TermsAndConditions", "gymId"),
-    ("WhatsAppTemplate", "gymId"),
-    ("SoftDeleteArchives", "gymId"),
-    ("Branch", "gymId"),
-    ("GymSubscription", "gymId"),
+# Tables where gymId is a direct column — simple equality policy.
+DIRECT_GYM_TABLES = [
+    "Member",
+    "Invoice",
+    "ProteinStock",
+    "ProteinLot",
+    "GymSettings",
+    "Expense",
+    "ExternalContact",
+    "MemberPricing",   # replaced PricingConfig
+    "PTPricing",       # replaced PricingConfig
+    "ProteinPricing",  # replaced PricingConfig
+    "AuditLog",
+    "TermsAndConditions",
+    "WhatsAppTemplate",
+    "SoftDeleteArchives",
+    "Branch",
+    "GymSubscription",
 ]
 
-def upgrade():
-    for table_name, column_name in DATA_TABLES:
-        # 1. Enable RLS
-        op.execute(f'ALTER TABLE "{table_name}" ENABLE ROW LEVEL SECURITY;')
-        
-        # 2. Force RLS (defense-in-depth: ensures it's applied even for the table owner)
-        op.execute(f'ALTER TABLE "{table_name}" FORCE ROW LEVEL SECURITY;')
+# Tables where gym context is derived via a FK join (no direct gymId column).
+# Value is the SQL expression used in the USING clause.
+INDIRECT_GYM_TABLES = {
+    # PaymentEvent has no gymId; gym is derived through invoiceId → Invoice.gymId
+    "PaymentEvent": '(SELECT "gymId" FROM "Invoice" WHERE id = "invoiceId")::text = current_setting(\'app.current_gym_id\', true)',
+}
 
-        # 3. Create the tenant isolation policy
-        # current_setting('app.current_gym_id', true) returns NULL if not set.
-        # This blocks ALL access unless the session variable is explicitly set
-        # by the application dependencies or auth handlers.
-        op.execute(f"""
-            DO $$
-            BEGIN
-                IF NOT EXISTS (
-                    SELECT 1 FROM pg_policies 
-                    WHERE tablename = '{table_name}' AND policyname = 'gym_isolation'
-                ) THEN
-                    CREATE POLICY gym_isolation ON "{table_name}"
-                    USING ("{column_name}"::text = current_setting('app.current_gym_id', true));
-                END IF;
-            END $$;
-        """)
+
+def _enable_rls(table_name: str) -> None:
+    op.execute(f'ALTER TABLE "{table_name}" ENABLE ROW LEVEL SECURITY;')
+    op.execute(f'ALTER TABLE "{table_name}" FORCE ROW LEVEL SECURITY;')
+
+
+def _create_policy(table_name: str, using_expr: str) -> None:
+    op.execute(f"""
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_policies
+                WHERE tablename = '{table_name}' AND policyname = 'gym_isolation'
+            ) THEN
+                CREATE POLICY gym_isolation ON "{table_name}"
+                USING ({using_expr});
+            END IF;
+        END $$;
+    """)
+
+
+def upgrade():
+    for table_name in DIRECT_GYM_TABLES:
+        _enable_rls(table_name)
+        _create_policy(table_name, f'"gymId"::text = current_setting(\'app.current_gym_id\', true)')
+
+    for table_name, using_expr in INDIRECT_GYM_TABLES.items():
+        _enable_rls(table_name)
+        _create_policy(table_name, using_expr)
+
 
 def downgrade():
-    for table_name, _ in DATA_TABLES:
+    for table_name in list(DIRECT_GYM_TABLES) + list(INDIRECT_GYM_TABLES):
         op.execute(f'DROP POLICY IF EXISTS gym_isolation ON "{table_name}";')
         op.execute(f'ALTER TABLE "{table_name}" DISABLE ROW LEVEL SECURITY;')
         op.execute(f'ALTER TABLE "{table_name}" NO FORCE ROW LEVEL SECURITY;')

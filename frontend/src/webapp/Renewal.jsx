@@ -1,0 +1,477 @@
+"use client";
+import React, { useState, useEffect } from 'react';
+import { addMonths, addYears, addDays, subDays, format, parse, parseISO } from 'date-fns';
+import { useToast } from "@/context/ToastContext";
+import { generateInvoicePDF } from './utils/generateInvoicePDF';
+import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
+import {
+  validateContactFields, loadPricingAndSettings,
+  computeBasePrice, computePtAmount, computeExtraAmount, computeTotal,
+  inputStyle, labelStyle, selectStyle,
+} from './utils/formHelpers';
+
+export default function Renewal() {
+  const { showToast } = useToast();
+  const [clientNumber, setClientNumber] = useState('');
+  const [formData, setFormData] = useState({
+    Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
+    Mobile: '', PlanPeriod: '', PlanType: '', DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
+    MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', extraDays: '0', agreeTerms: false,
+    LastExpiryDate: '',
+    extraAmount: 0, paymentMode: 'CASH', paidAmount: null,
+    ptPlanType: '', ptAmount: 0
+  });
+
+  const [plans, setPlans] = useState([]);
+  const [pricingMatrix, setPricingMatrix] = useState({});
+  const [ptPricingMatrix, setPtPricingMatrix] = useState({});
+  const [ptPlans, setPtPlans] = useState([]);
+  const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
+  const [dateFormat, setDateFormat] = useState('dd/MM/yyyy');
+  const [gymSettings, setGymSettings] = useState(null);
+  const [termsPoints, setTermsPoints] = useState([]);
+
+  useEffect(() => {
+    const init = async () => {
+      const { pricingMatrix: pm, plans: pList, ptPricingMatrix: ptpm, ptPlans: ptList, settings } = await loadPricingAndSettings();
+      if (pm) setPricingMatrix(pm);
+      if (pList) setPlans(pList);
+      if (ptpm) setPtPricingMatrix(ptpm);
+      if (ptList) setPtPlans(ptList);
+      if (settings) {
+        setGymSettings(settings);
+        if (settings.enablePersonalTraining) setEnablePersonalTraining(true);
+        if (settings.dateFormat) setDateFormat(settings.dateFormat);
+      }
+
+      try {
+        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const resTerms = await fetch('/api/terms?appliesTo=Renewal', {
+          headers: { 'X-Database-Name': dbName }
+        });
+        if (resTerms.ok) setTermsPoints(await resTerms.json());
+      } catch (e) {
+        console.error('Failed to load terms', e);
+      }
+    };
+    init();
+  }, []);
+
+  useEffect(() => {
+    const { total } = computeTotal(formData, pricingMatrix, ptPricingMatrix, { applyAdmissionFee: false });
+    setFormData(prev => ({ ...prev, LastPaymentAmount: total, paidAmount: total }));
+  }, [formData.PlanType, formData.PlanPeriod, formData.extraAmount, formData.ptPlanType, formData.ptAmount, pricingMatrix, ptPricingMatrix]);
+
+  useEffect(() => {
+    const base = computeBasePrice(formData, pricingMatrix);
+    const calculatedExtra = computeExtraAmount(base, formData.PlanPeriod, formData.extraDays);
+    setFormData(prev => ({ ...prev, extraAmount: calculatedExtra }));
+  }, [formData.extraDays, formData.PlanType, formData.PlanPeriod, pricingMatrix]);
+
+  useEffect(() => {
+    const pt = computePtAmount(formData, ptPricingMatrix);
+    setFormData(prev => ({ ...prev, ptAmount: pt }));
+  }, [formData.ptPlanType, formData.PlanPeriod, ptPricingMatrix]);
+
+  const handleInputChange = (e) => {
+    const { name, value, type, checked } = e.target;
+    setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
+  };
+
+  const fetchClientData = async () => {
+    try {
+      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      if (!dbName) throw new Error('No token found.');
+
+      const response = await fetch(`/api/members/client/${clientNumber}`, {
+        headers: { 'X-Database-Name': dbName }
+      });
+
+      if (!response.ok) {
+        if (response.status === 404) {
+          setFormData({
+            Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
+            Mobile: '', PlanPeriod: '', PlanType: '', DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
+            MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', extraDays: '0', agreeTerms: false,
+            LastExpiryDate: '',
+            extraAmount: 0, paymentMode: 'CASH', paidAmount: null,
+            ptPlanType: '', ptAmount: 0
+          });
+          throw new Error('Client not found');
+        }
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      const data = await response.json();
+      showToast('Client found', 'success');
+      const lastExp = data.NextDuedate ? format(new Date(data.NextDuedate), 'yyyy-MM-dd') : '';
+      setFormData(prev => ({
+        ...prev,
+        ...data,
+        LastExpiryDate: lastExp,
+        DateOfRenewal: '',
+        MembershipExpiryDate: '',
+        NextDuedate: '',
+        admissionPrice: 0,
+        extraAmount: 0,
+        extraDays: '0',
+        ptPlanType: '',
+        ptAmount: 0
+      }));
+
+      try {
+        const basePrice = computeBasePrice(data, pricingMatrix);
+        const pt = computePtAmount(data, ptPricingMatrix);
+        const total = basePrice + pt;
+        setFormData(prev => ({ ...prev, LastPaymentAmount: total, paidAmount: total }));
+      } catch (err) {
+        console.debug('Could not compute total from client data yet', err);
+      }
+    } catch (error) {
+      showToast(error.message, 'error');
+    }
+  };
+
+  useEffect(() => {
+    if (clientNumber) {
+      fetchClientData();
+    } else {
+      setFormData({
+        Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
+        Mobile: '', PlanPeriod: '', PlanType: '', DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
+        MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', extraDays: '0', agreeTerms: false,
+        LastExpiryDate: '',
+        extraAmount: 0, paymentMode: 'CASH', paidAmount: null,
+        ptPlanType: '', ptAmount: 0
+      });
+    }
+  }, [clientNumber]);
+
+  const updateExpiryDate = () => {
+    if (!formData.DateOfRenewal) return;
+    const renewalDate = parse(formData.DateOfRenewal, 'yyyy-MM-dd', new Date());
+    let expiryDate = renewalDate;
+    switch (formData.PlanPeriod) {
+      case 'Monthly': expiryDate = subDays(addMonths(renewalDate, 1), 1); break;
+      case 'Quaterly': expiryDate = subDays(addMonths(renewalDate, 3), 1); break;
+      case 'HalfYearly': expiryDate = subDays(addMonths(renewalDate, 6), 1); break;
+      case 'Yearly': expiryDate = subDays(addYears(renewalDate, 1), 1); break;
+    }
+    if (formData.extraDays) expiryDate = addDays(expiryDate, parseInt(formData.extraDays));
+    setFormData(prev => ({ ...prev, MembershipExpiryDate: format(expiryDate, 'yyyy-MM-dd'), NextDuedate: format(addDays(expiryDate, 1), 'yyyy-MM-dd') }));
+  };
+
+  useEffect(() => {
+    if (formData.PlanPeriod && formData.DateOfRenewal) updateExpiryDate();
+  }, [formData.PlanPeriod, formData.DateOfRenewal, formData.extraDays]);
+
+  const buildRenewalInvoiceData = (responseData) => ({
+    ...formData,
+    ...responseData,
+    customerName: formData.Name,
+    customerWhatsapp: formData.Whatsapp,
+    customerPhone: formData.Mobile,
+    customerAddress: formData.Address,
+    Aadhaar: formData.Aadhaar,
+    clientNumber: formData.MembershipReceiptnumber,
+    invoiceDate: formData.DateOfRenewal,
+    total: formData.LastPaymentAmount,
+    paidAmount: formData.paidAmount,
+    billType: 'Renewal',
+    planType: formData.PlanType,
+    planPeriod: formData.PlanPeriod,
+    dateOfJoining: formData.DateOfRenewal,
+    expiryDate: formData.MembershipExpiryDate,
+    nextDueDate: formData.NextDuedate,
+    paymentMode: formData.paymentMode || 'CASH',
+    status: (parseFloat(formData.LastPaymentAmount) || 0) - (parseFloat(formData.paidAmount) || 0) > 0 ? 'PARTIAL' : 'PAID',
+  });
+
+  const submitRenewal = async (e) => {
+    if (e) e.preventDefault();
+    try {
+      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      if (!dbName) throw new Error('No token found.');
+
+      if (!formData.MembershipReceiptnumber) throw new Error('Please search for a client first.');
+      if (!formData.DateOfRenewal) throw new Error('Renewal Date is required.');
+      if (!formData.PlanType) throw new Error('Plan is required.');
+      if (!formData.PlanPeriod) throw new Error('Duration is required.');
+      validateContactFields(formData);
+
+      const payload = {
+        ...formData,
+        Billtype: 'Renewal',
+        LastPaymentDate: formData.DateOfRenewal,
+        DateOfReJoin: formData.DateOfRenewal,
+        RenewalReceiptNumber: formData.RenewalReceiptNumber,
+        termsAndConditions: termsPoints
+      };
+
+      const response = await fetch('/api/members/renewal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Database-Name': dbName },
+        body: JSON.stringify(payload)
+      });
+
+      const responseData = await response.json();
+      if (!response.ok) throw new Error(responseData.detail || responseData.error || `HTTP error! status: ${response.status}`);
+
+      return responseData;
+    } catch (error) {
+      showToast(error.message, 'error');
+      return null;
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    const inv = await submitRenewal(e);
+    if (inv) {
+      try {
+        const branchDetails = await fetchBranchDetailsForInvoice();
+        const invoicePayload = buildRenewalInvoiceData(inv);
+        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
+        const pdfBlob = doc.output('blob');
+        const url = URL.createObjectURL(pdfBlob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Invoice_${formData.Name}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 100);
+      } catch (pdfErr) {
+        console.error('PDF generation failed', pdfErr);
+      }
+
+      showToast('Renewal saved successfully!', 'success');
+      if (inv.id) sessionStorage.setItem('highlightInvoiceId', inv.id);
+      setTimeout(() => { window.location.href = '/webapp?page=Invoices'; }, 1500);
+    }
+  };
+
+  const handleSaveAndShare = async (e) => {
+    e.preventDefault();
+
+    const invoiceData = await submitRenewal(e);
+
+    if (invoiceData) {
+      try {
+        const branchDetails = await fetchBranchDetailsForInvoice();
+        const invoicePayload = buildRenewalInvoiceData(invoiceData);
+        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
+        const pdfBlob = doc.output('blob');
+
+        const template = await fetchWhatsAppTemplate('Renewal');
+        const renderedMsg = renderTemplate(template, {
+          ...invoicePayload,
+          gymName: branchDetails.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || '',
+        });
+
+        const sharePhone = formData.Whatsapp || formData.Mobile;
+        await shareViaWhatsApp(sharePhone, pdfBlob, invoicePayload, renderedMsg);
+      } catch (err) {
+        console.error(err);
+        showToast('Failed to generate PDF for sharing', 'error');
+      }
+    }
+  };
+
+  return (
+    <div className="bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+      <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
+        <div className="flex justify-between items-center border-b border-zinc-100 dark:border-zinc-800 pb-4 mb-6">
+          <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">Renewal</h1>
+          <div className="bg-zinc-100 dark:bg-zinc-800 px-4 py-2 rounded-lg">
+            <span className="text-xs font-bold text-zinc-500 uppercase mr-2">Info</span>
+            <span className="text-sm font-bold text-zinc-700 dark:text-zinc-300">{formData.Name || 'Search User'}</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="col-span-1 md:col-span-2">
+            <label className={labelStyle}>Search Client</label>
+            <input type="text" value={clientNumber} onChange={(e) => setClientNumber(e.target.value)} onBlur={fetchClientData} placeholder="Enter Client ID to search" className={inputStyle} />
+          </div>
+
+          <div>
+            <label className={labelStyle}>Plan</label>
+            <select name="PlanType" value={formData.PlanType} onChange={handleInputChange} className={selectStyle} required>
+              <option value="" disabled hidden>Select Plan</option>
+              {plans.map(plan => (
+                <option key={plan} value={plan}>{plan}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={labelStyle}>Duration</label>
+            <select name="PlanPeriod" value={formData.PlanPeriod} onChange={handleInputChange} className={selectStyle} required>
+              <option value="" disabled hidden>Select Duration</option>
+              {formData.PlanType && pricingMatrix[formData.PlanType] ? (
+                Object.keys(pricingMatrix[formData.PlanType]).map(p => (
+                  <option key={p} value={p}>{p}</option>
+                ))
+              ) : (
+                <option value="" disabled>Select a Plan first</option>
+              )}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-4 gap-4 col-span-1 md:col-span-2">
+            <div>
+              <label className={labelStyle}>Last Expiry Date</label>
+              <input
+                type="text"
+                value={formData.LastExpiryDate ? format(parseISO(formData.LastExpiryDate), dateFormat) : ''}
+                readOnly
+                className={`${inputStyle} bg-zinc-50 dark:bg-zinc-900 cursor-not-allowed`}
+              />
+            </div>
+            <div>
+              <label className={labelStyle}>Renewal Date</label>
+              <input type="date" name="DateOfRenewal" value={formData.DateOfRenewal} onChange={handleInputChange} className={inputStyle} required />
+            </div>
+            <div>
+              <label className={labelStyle}>New Expiry</label>
+              <input
+                type="text"
+                value={formData.MembershipExpiryDate ? format(parseISO(formData.MembershipExpiryDate), dateFormat) : ''}
+                readOnly
+                className={`${inputStyle} bg-zinc-50 dark:bg-zinc-900 cursor-not-allowed`}
+              />
+            </div>
+            <div>
+              <label className={labelStyle}>Extra Days</label>
+              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} />
+            </div>
+            <div>
+              <label className={labelStyle}>Receipt No.</label>
+              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Renewal Ref#" className={inputStyle} />
+            </div>
+          </div>
+
+          {enablePersonalTraining && ptPlans.length > 0 && (
+            <div className="col-span-1 md:col-span-2 grid grid-cols-2 md:grid-cols-3 gap-4 items-end">
+              <div>
+                <label className={labelStyle}>Personal Training</label>
+                <select
+                  value={formData.ptPlanType || ''}
+                  onChange={(e) => setFormData(prev => ({ ...prev, ptPlanType: e.target.value }))}
+                  className={selectStyle}
+                >
+                  <option value="">None</option>
+                  {ptPlans.map(p => (<option key={p} value={p}>{p}</option>))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="col-span-1 md:col-span-2">
+            <div className="bg-zinc-50 dark:bg-zinc-900 rounded-xl p-5 space-y-4 border border-zinc-200 dark:border-zinc-700">
+              <h3 className="font-bold text-zinc-900 dark:text-white text-base">Bill Summary</h3>
+
+              <div className="flex justify-between items-center">
+                <span className="text-zinc-600 dark:text-zinc-400">Plan Price</span>
+                <span className="font-medium text-zinc-900 dark:text-white">
+                  ₹{formData.PlanType && formData.PlanPeriod && pricingMatrix[formData.PlanType]?.[formData.PlanPeriod]?.price
+                    ? parseFloat(pricingMatrix[formData.PlanType][formData.PlanPeriod].price).toLocaleString()
+                    : '0'}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-center group">
+                <span className="text-zinc-600 dark:text-zinc-400 flex items-center gap-2">
+                  Extra Charges
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-zinc-400 text-xs mr-2">Editable</span>
+                  <input
+                    type="number"
+                    name="extraAmount"
+                    value={formData.extraAmount}
+                    onChange={handleInputChange}
+                    className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
+                    min="0"
+                  />
+                </div>
+              </div>
+
+              {formData.ptPlanType && formData.ptAmount > 0 && (
+                <div className="flex justify-between items-center">
+                  <span className="text-zinc-600 dark:text-zinc-400">🏋️ Personal Training ({formData.ptPlanType})</span>
+                  <span className="font-medium">₹{parseFloat(formData.ptAmount).toLocaleString()}</span>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-zinc-200 dark:border-zinc-700 space-y-3">
+                <div className="flex justify-between items-center">
+                  <span className="font-bold text-zinc-900 dark:text-white">Total Payable</span>
+                  <span className="font-bold text-xl text-primary">₹{(parseFloat(formData.LastPaymentAmount) || 0).toLocaleString()}</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Paid Amount</label>
+                    <input
+                      type="number"
+                      name="paidAmount"
+                      value={formData.paidAmount === null ? '' : formData.paidAmount}
+                      onChange={handleInputChange}
+                      className={inputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>
+                    <select name="paymentMode" value={formData.paymentMode} onChange={handleInputChange} className={selectStyle}>
+                      <option value="CASH">Cash</option>
+                      <option value="UPI">UPI</option>
+                      <option value="CARD">Card</option>
+                      <option value="BANK">Bank Transfer</option>
+                    </select>
+                  </div>
+                </div>
+                {(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)) > 0 && (
+                  <div className="text-right text-rose-500 font-bold text-sm">
+                    Pending Balance: ₹{(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)).toLocaleString()}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {termsPoints.length > 0 && (
+          <div className="bg-zinc-50 dark:bg-zinc-800/80 p-5 rounded-xl border border-zinc-200 dark:border-zinc-700 mt-6">
+            <h3 className="text-sm font-bold text-zinc-900 dark:text-white mb-3">Terms & Conditions</h3>
+            <div className="space-y-2 mb-4">
+              {termsPoints.map((term) => (
+                <div key={term.id} className="flex gap-2 text-sm text-zinc-600 dark:text-zinc-400">
+                  <span className="whitespace-pre-wrap">{term.text}</span>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 pt-3 border-t border-zinc-200 dark:border-zinc-700">
+              <input type="checkbox" id="agreeTerms" name="agreeTerms" checked={formData.agreeTerms} onChange={handleInputChange} className="w-5 h-5 text-primary rounded focus:ring-primary" required />
+              <label htmlFor="agreeTerms" className="text-sm font-medium text-zinc-900 dark:text-white">I agree to the terms and conditions outlined above.</label>
+            </div>
+          </div>
+        )}
+
+        {termsPoints.length === 0 && (
+          <div className="flex items-center gap-2 pt-4">
+            <input type="checkbox" id="agreeTerms" name="agreeTerms" checked={formData.agreeTerms} onChange={handleInputChange} className="w-5 h-5 text-primary rounded focus:ring-primary" required />
+            <label htmlFor="agreeTerms" className="text-sm text-zinc-600 dark:text-zinc-400">I agree to the terms and conditions.</label>
+          </div>
+        )}
+
+        <div className="flex gap-3 mt-4">
+          <button type="submit" onClick={handleSubmit} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5">
+            Save Renewal
+          </button>
+          <button type="button" onClick={handleSaveAndShare} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2">
+            <span className="text-lg">💬</span> Save & Share via WhatsApp
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

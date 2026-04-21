@@ -23,7 +23,7 @@ from core.database import get_async_db  # RD-01: removed unused sync get_db
 from core.dependencies import get_current_gym, require_owner_or_manager, require_branch_access
 from core.storage import upload_image, get_signed_url, delete_image, StorageFolder
 from models import Gym, Branch
-from schemas.branch_details import BranchDetailsUpdate
+from schemas.branch_details import BranchDetailsUpdate, BranchDetailsCreate
 
 router = APIRouter()
 
@@ -170,6 +170,42 @@ async def get_branch_details(
     if not branch:
         raise HTTPException(status_code=404, detail="Branch not found")
     return _to_response(branch, include_logo=include_logo)
+
+
+# ─── POST endpoints ──────────────────────────────────────────────────────────
+
+@router.post("/branch", status_code=201)
+async def create_branch(
+    data: BranchDetailsCreate,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
+):
+    """HIGH-03: Create a new branch, enforcing subscription branch limits."""
+    from core.subscription import check_plan_limit
+    await check_plan_limit(db, current_gym.id, "branches")
+
+    branch = Branch(
+        gymId=current_gym.id,
+        name=data.gymName or current_gym.gymname,
+        displayName=data.gymName or current_gym.gymname,
+        phone=data.phone,
+        whatsapp=data.whatsapp,
+        email=data.email,
+        slogan=data.slogan,
+        website=data.website,
+        address=data.address,
+        city=data.city,
+        state=data.state,
+        pincode=data.pincode,
+        phoneCountryCode=data.phoneCountryCode or "+91",
+        isActive=True,
+        isDefault=False,
+    )
+    db.add(branch)
+    await db.commit()
+    await db.refresh(branch)
+    return _to_response(branch)
 
 
 # ─── PUT endpoints ────────────────────────────────────────────────────────────
