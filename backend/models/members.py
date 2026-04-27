@@ -121,8 +121,9 @@ class Member(Base):
     # Multi-branch support
     branchId = Column(UUID(as_uuid=True), ForeignKey("Branch.id"), nullable=True)
 
-    lastEditedBy = Column(String, nullable=True)
-    editReason   = Column(String, nullable=True)
+    lastEditedBy        = Column(String, nullable=True)
+    lastEditedByUserId  = Column(UUID(as_uuid=True), ForeignKey("User.id", ondelete="SET NULL"), nullable=True)
+    editReason          = Column(String, nullable=True)
 
     createdAt = Column(DateTime(timezone=True), default=func.now())
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
@@ -141,22 +142,14 @@ class Member(Base):
     branch  = relationship("Branch")
 
     # ── Computed membership status ────────────────────────────────────────────
-    # SW-08: The stored `status_computed` column is the primary source of truth.
-    # The hybrid_property reads from it (Python side) and falls back to live
-    # calculation for rows that haven't been backfilled.  The SQL expression
-    # still uses CASE for backward compatibility with ORM filters.
+    # SW-08: The stored `status_computed` column is the authoritative source.
+    # Updated by trg_member_status_computed on INSERT/UPDATE; nightly sweep via
+    # refresh_member_status_computed(). The hybrid_property exposes it for ORM
+    # filtering; the Python-side path simply reads the stored column.
 
     @hybrid_property
     def computed_status(self):
-        # Prefer the trigger-maintained stored column
-        if self.status_computed:
-            return self.status_computed
-        # Fallback for un-migrated rows
-        from datetime import datetime
-        today = datetime.now().date()
-        if not self.NextDuedate:
-            return "Inactive"
-        return "Active" if self.NextDuedate >= today else "Expired"
+        return self.status_computed
 
     @computed_status.expression
     def computed_status(cls):

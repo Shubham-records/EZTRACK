@@ -4,7 +4,7 @@ Centralized audit logging utility.
 Call after every state-changing operation on core entities.
 Does NOT commit — caller commits as part of their transaction.
 
-SEC-13: SENSITIVE_FIELDS are redacted to '[REDACTED]' in compute_diff()
+SEC-13: SENSITIVE_FIELDS are redacted to '[REDACTED]' in _scrub_sensitive()
         so Aadhaar/phone never appear in AuditLog.changes JSON.
 
 SEC-NEW-08: log_audit() now accepts an optional `ip_address` parameter.
@@ -36,15 +36,17 @@ SENSITIVE_FIELDS = frozenset({
     "Aadhaar", "AadhaarHash", "password", "Mobile", "Whatsapp",
     "cardNumber", "cvv", "bankAccount", "Email", "Address",
     "EmergencyContactName", "EmergencyContactNumber", "Dob",
-    "phone", "email", "address", "DateOfBirth", "bloodGroup", 
-    "medicalConditions", "Gender"
+    "phone", "email", "address", "DateOfBirth", "bloodGroup",
+    "medicalConditions", "Gender",
+    # SEC-MEDIUM: Added fields that carry PII or correlation risk
+    "clientNumber", "MembershipReceiptnumber", "Remark",
 })
+# SEC-09: lowercase mirror for case-insensitive matching
+_SENSITIVE_LOWER = frozenset(f.lower() for f in SENSITIVE_FIELDS)
 
-
-from core.config import settings
 
 def log_audit(
-    db, 
+    db,
     gym_id: str,
     entity_type: str,
     entity_id: str,
@@ -54,12 +56,9 @@ def log_audit(
     ip_address: Optional[str] = None,
 ):
     """
-    Push one row to the AuditLog. 
-    On Vercel: db.add(entry) immediately.
-    On VPS: Push to async queue.
+    Push one row to AuditQueue. The audit_worker flushes it to AuditLog.
+    Always uses the queue path — no deployment-coupled branches.
     """
-    from models import AuditLog
-
     # SEC-13: Scrub sensitive fields
     safe_changes = _scrub_sensitive(changes)
 
@@ -67,45 +66,27 @@ def log_audit(
     if ip_address is None:
         ip_address = request_ip_var.get()
 
-    entry = AuditLog(
-        gymId=gym_id,
-        entityType=entity_type,
-        entityId=entity_id,
-        action=action,
-        changes=safe_changes,
-        userName=user_name,
-        ipAddress=ip_address,   # SEC-NEW-08: populated when request context is available
-    )
-    
-    # Check if running on Vercel
-    if settings.is_vercel:
-        # PB-VERCEL: Bypass queue — no background worker in serverless
-        try:
-            db.add(entry)
-            # We don't commit here — caller commits. 
-            # This is safe as long as the caller is using the same session.
-        except Exception as exc:
-            logger.error(f"Failed to add audit log on Vercel: {exc}")
-    else:
-        # WA-02/P2-6: Non-blocking persistent queue insertion for dedicated workers (VPS)
-        from models import AuditQueue
-        try:
-            queue_entry = AuditQueue(
-                payload={
-                    "gymId": gym_id,
-                    "entityType": entity_type,
-                    "entityId": entity_id,
-                    "action": action,
-                    "changes": safe_changes,
-                    "userName": user_name,
-                    "ipAddress": ip_address,
-                }
-            )
-            # Add to the current active transaction. 
-            # If the transaction rolls back, this rollbacks with it safely.
-            db.add(queue_entry)
-        except Exception as exc:
-            logger.error(f"Failed to persistently queue audit log: {exc}")
+    # WA-02/P2-6: Always insert into the persistent queue so the request
+    # transaction and the audit write succeed or fail atomically. The
+    # audit_worker drains the queue into the partitioned AuditLog table.
+    # On Vercel (no long-running worker) entries accumulate until the next
+    # serverless cold-start that processes them — no entries are lost.
+    from models import AuditQueue
+    try:
+        queue_entry = AuditQueue(
+            payload={
+                "gymId": gym_id,
+                "entityType": entity_type,
+                "entityId": entity_id,
+                "action": action,
+                "changes": safe_changes,
+                "userName": user_name,
+                "ipAddress": ip_address,
+            }
+        )
+        db.add(queue_entry)
+    except Exception as exc:
+        logger.error(f"Failed to queue audit log: {exc}")
 
 
 async def audit_worker():
@@ -153,10 +134,11 @@ async def audit_worker():
                     ))
                 session.add_all(audit_logs)
                 
-                # 3. Delete processed queue items
-                for entry in entries:
-                    await session.delete(entry)
-                    
+                # 3. Batch-delete processed queue items in one statement (BN-W01)
+                from sqlalchemy import delete
+                ids = [entry.id for entry in entries]
+                await session.execute(delete(AuditQueue).where(AuditQueue.id.in_(ids)))
+
                 await session.commit()
                 
         except asyncio.CancelledError:
@@ -167,72 +149,45 @@ async def audit_worker():
 
 
 def _scrub_sensitive(changes: dict) -> dict:
-    """Replace values of sensitive fields with '[REDACTED]'."""
+    """Replace values of sensitive fields with '[REDACTED]'.
+    WA-2: Also caps the number of keys to 50 to prevent accidental full-snapshot
+    serialization (e.g. passing member.__dict__ instead of a diff dict).
+    """
     if not changes:
         return changes
     scrubbed: dict[str, Any] = {}
-    for key, value in changes.items():
-        if key in SENSITIVE_FIELDS:
-            scrubbed[key] = "[REDACTED]"
-        elif isinstance(value, dict) and ("from" in value or "to" in value):
-            # Diff format: { "from": old, "to": new }
-            scrubbed[key] = {"from": "[REDACTED]", "to": "[REDACTED]"}
+    for key, value in list(changes.items())[:50]:   # WA-2: cap to 50 fields
+        if (isinstance(key, str) and key.lower() in _SENSITIVE_LOWER) or key in SENSITIVE_FIELDS:
+            # Redact at both the scalar and diff-format levels
+            if isinstance(value, dict) and ("from" in value or "to" in value):
+                scrubbed[key] = {"from": "[REDACTED]", "to": "[REDACTED]"}
+            else:
+                scrubbed[key] = "[REDACTED]"
         else:
             scrubbed[key] = value
     return scrubbed
 
 
-def compute_diff(old_dict: dict, new_dict: dict, fields: Optional[list] = None) -> dict:
-    """
-    Compute a diff between two dicts for audit logging.
-
-    Args:
-        old_dict: Previous state (e.g. from __dict__ before update).
-        new_dict: New state.
-        fields:   Optional list of field names to compare. If None, compares all keys.
-
-    Returns:
-        Dict of changed fields: { "field": { "from": old_value, "to": new_value } }
-        Sensitive fields are automatically redacted.
-    """
-    diff: dict[str, Any] = {}
-    keys = fields if fields else set(list(old_dict.keys()) + list(new_dict.keys()))
-
-    for key in keys:
-        if isinstance(key, str) and key.startswith('_'):
-            continue
-        old_val: Any = old_dict.get(key)
-        new_val: Any = new_dict.get(key)
-        # Convert non-serializable types to strings for JSON storage
-        if hasattr(old_val, 'isoformat'):
-            old_val = old_val.isoformat()
-        if hasattr(new_val, 'isoformat'):
-            new_val = new_val.isoformat()
-        if old_val != new_val:
-            if key in SENSITIVE_FIELDS:
-                diff[key] = {"from": "[REDACTED]", "to": "[REDACTED]"}
-            else:
-                diff[key] = {"from": old_val, "to": new_val}
-
-    return diff
-
 
 async def ensure_audit_partitions():
     """
     SW-02: Ensure that PostgreSQL partitions for AuditLog exist for the current
-    and next month. This is a lightweight check run on startup that prevents
-    INSERT failures when the month rolls over.
+    month and the next TWO months. Pre-creating two months ahead prevents INSERT
+    failures on a deploy that happens near month-end when next-next partition is
+    missing. Idempotent (CREATE TABLE IF NOT EXISTS) — safe to call repeatedly.
+    Scheduled nightly via pg_cron (see init_cron.sql) so partitions are always
+    ready well in advance of the rollover.
     """
     from core.database import async_engine
     from sqlalchemy import text
     from datetime import datetime, timedelta
 
-    # Targets: current month and next month
+    # Targets: current month + next 2 months
     now = datetime.now()
-    # next month is roughly now + 32 days
-    next_month_date = now.replace(day=28) + timedelta(days=7)
-    
-    targets = [now, next_month_date]
+    m1 = now.replace(day=28) + timedelta(days=7)   # ≈ next month
+    m2 = m1.replace(day=28) + timedelta(days=7)    # ≈ month after next
+
+    targets = [now, m1, m2]
     
     try:
         async with async_engine.connect() as conn:

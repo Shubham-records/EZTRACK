@@ -15,20 +15,31 @@ from schemas.expense import ExpenseCreate, ExpenseUpdate, ExpenseResponse, BulkE
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
 from core.cache import get_expense_summary_cache, invalidate_expense_cache
-from routers.dashboard import invalidate_dashboard_stats
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
 def map_expense_response(expense: Expense):
-    e_dict = expense.__dict__.copy()
-    e_dict['_id'] = expense.id
-    e_dict.pop('_sa_instance_state', None)
-    e_dict['hasReceipt'] = bool(getattr(expense, 'receiptUrl', None))
-    # Format date as DD/MM/YYYY
-    e_dict['date'] = format_date(expense.date)
-    return ExpenseResponse.model_validate(e_dict).model_dump(by_alias=True)
+    # DATA-02: Explicit allowlist — never expose ORM internals or unexpected columns
+    return ExpenseResponse.model_validate({
+        "id": expense.id,
+        "_id": expense.id,
+        "gymId": expense.gymId,
+        "category": expense.category,
+        "description": expense.description,
+        "amount": expense.amount,
+        "date": format_date(expense.date),
+        "paymentMode": expense.paymentMode,
+        "reference": expense.reference,
+        "notes": expense.notes,
+        "branchId": expense.branchId,
+        "entryType": expense.entryType,
+        "createdAt": expense.createdAt,
+        "updatedAt": expense.updatedAt,
+        "hasReceipt": bool(getattr(expense, "receiptUrl", None)),
+        "receiptUrl": expense.receiptUrl,
+    }).model_dump(by_alias=True)
 
 
 @router.get("")
@@ -126,7 +137,6 @@ async def create_expense(
               {"category": expense.category, "amount": expense.amount},
               current_gym.username)
     await invalidate_expense_cache(current_gym.id, db=db)
-    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     await db.refresh(expense)
     return map_expense_response(expense)
@@ -174,7 +184,6 @@ async def bulk_create_expenses(
             continue
 
     await invalidate_expense_cache(current_gym.id, db=db)
-    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     return {"message": f"Created {created_count} expenses, {failed_count} failed", "count": created_count, "failed": failed_count}
 
@@ -204,7 +213,6 @@ async def bulk_delete_expenses(
                   {"ids_count": result.rowcount, "requested_ids": len(ids)},
                   current_gym.username)
         await invalidate_expense_cache(current_gym.id, db=db)
-        await invalidate_dashboard_stats(current_gym.id)
         await db.commit()
         return {"message": f"Deleted {result.rowcount} expenses", "count": result.rowcount}
     except Exception as e:
@@ -242,7 +250,6 @@ async def update_expense(
     log_audit(db, current_gym.id, "Expense", expense.id, "UPDATE",
               update_data, current_gym.username)
     await invalidate_expense_cache(current_gym.id, db=db)
-    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     await db.refresh(expense)
     return map_expense_response(expense)
@@ -274,7 +281,6 @@ async def delete_expense(
     expense.isDeleted = True
     expense.deletedAt = datetime.now(timezone.utc)
     await invalidate_expense_cache(current_gym.id, db=db)
-    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
     return None
 
@@ -307,7 +313,7 @@ async def upload_receipt(
 
     image_data = await file.read()
     # FIX: store in object storage, keep only the key in DB
-    storage_key = upload_image(
+    storage_key = await upload_image(
         image_data,
         folder=StorageFolder.RECEIPTS,
         mime_type=file.content_type,
@@ -316,7 +322,6 @@ async def upload_receipt(
     expense.receiptUrl      = storage_key
     expense.hasReceipt      = True
     await invalidate_expense_cache(current_gym.id, db=db)
-    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
 
     return {

@@ -26,8 +26,15 @@ JWT_AUDIENCE = "eztrack-client"
 DUMMY_HASH = "$2b$12$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36zLtKlIVVPdL.rXY66qIq2"
 
 
-def verify_password(plain_password, hashed_password):
+def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
+
+
+async def verify_password_async(plain_password: str, hashed_password: str) -> bool:
+    """Issue-21: bcrypt is CPU-bound (~80-150 ms). Run off the event loop so
+    concurrent requests are not blocked during login bursts."""
+    import asyncio
+    return await asyncio.to_thread(verify_password, plain_password, hashed_password)
 
 
 

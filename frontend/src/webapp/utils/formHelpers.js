@@ -25,7 +25,7 @@ export function validateContactFields(data) {
 export async function loadPricingAndSettings() {
   try {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    const dbName = localStorage.getItem('gym_id');
     if (!token || !dbName) return {};
 
     const [pricingData, settingsData, ptData] = await Promise.all([

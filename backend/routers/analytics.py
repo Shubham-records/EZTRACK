@@ -26,10 +26,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func, case, text, and_
+from sqlalchemy import func, case, text, and_, cast, String
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
+from core.format_utils import parse_date as _parse_date_util
 from models import Gym, Member, Invoice, Expense, ProteinStock
 
 logger = logging.getLogger(__name__)
@@ -37,39 +38,51 @@ router = APIRouter()
 
 # BN-8: Per-endpoint LRU cache — keyed by "{gym_id}:{endpoint}:{date_from}:{date_to}"
 # Shared invalidation with dashboard so mutations clear both caches.
-from core.cache import LRUTTLCache
+from core.cache import LRUTTLCache, register_analytics_invalidator
 _analytics_cache: LRUTTLCache = LRUTTLCache(maxsize=500, ttl=120)
 
 
-def invalidate_analytics_cache(gym_id: str) -> None:
-    """Drop all cached analytics results for a gym. Called after any mutation."""
+def _invalidate_analytics_cache_local(gym_id: str) -> None:
+    """Drop all local cached analytics results for a gym."""
     prefix = f"{gym_id}:"
-    keys_to_del = [k for k in _analytics_cache.cache.keys() if k.startswith(prefix)]
+    keys_to_del = [k for k in _analytics_cache.keys() if k.startswith(prefix)]
     for k in keys_to_del:
         _analytics_cache.pop(k, None)
+
+# BN-W02: register so cache.py listener can call this on pg_notify
+register_analytics_invalidator(_invalidate_analytics_cache_local)
+
+
+async def invalidate_analytics_cache(gym_id: str, db=None) -> None:
+    """Drop analytics cache for a gym and broadcast to all workers. BN-W02."""
+    _invalidate_analytics_cache_local(gym_id)
+    from sqlalchemy import text as _text
+    from core.database import async_engine
+    _notify_sql = _text("SELECT pg_notify('analytics_stats_changed', :payload)")
+    try:
+        if db is not None:
+            await db.execute(_notify_sql, {"payload": str(gym_id)})
+        else:
+            async with async_engine.connect() as _conn:
+                await _conn.execute(_notify_sql, {"payload": str(gym_id)})
+                await _conn.commit()
+    except Exception as exc:
+        logger.error("Failed to broadcast analytics cache invalidation for gym %s: %s", gym_id, exc)
 
 
 # ─── Date helpers ─────────────────────────────────────────────────────────────
 
-def _month_bounds():
-    """Return (first_day_of_month, today) as date objects."""
-    today = date.today()
-    return today.replace(day=1), today
-
-
-def _parse_date(value: Optional[str], fallback: date) -> date:
-    if not value:
-        return fallback
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return fallback
-
-
 def _date_range(date_from: Optional[str], date_to: Optional[str]):
-    month_start, today = _month_bounds()
-    d_from = _parse_date(date_from, month_start)
-    d_to   = _parse_date(date_to,   today)
+    today = date.today()
+    month_start = today.replace(day=1)
+    # DUP-03/DUP-04: use shared parse_date — returns None on malformed input
+    # instead of silently substituting a fallback for a bad value.
+    d_from = _parse_date_util(date_from) or month_start
+    d_to   = _parse_date_util(date_to)   or today
+    # CACHE-DATE-NORM: both values are Python date objects; str(date) is always
+    # "YYYY-MM-DD" regardless of what string format the frontend sent, so cache
+    # keys derived from these are canonical and won't be defeated by JS date-
+    # string variance (e.g. "2026-4-1" → date(2026,4,1) → "2026-04-01").
     return d_from, d_to
 
 
@@ -97,125 +110,97 @@ async def analytics_members(
         return _cached["data"]
 
     today = date.today()
-
-    # ── 1. Status / gender / age / plan breakdowns ─────────────────────────
-    status_counts = await db.execute(
-        select(
-            Member.status_computed.label("status"),
-            func.count(Member.id).label("cnt"),
-        )
-        .where(Member.gymId == gym_id, Member.isDeleted == False)
-        .group_by(Member.status_computed)
-    )
-    status_rows = status_counts.all()
-    status_map = {r.status: r.cnt for r in status_rows}
-    total_members = sum(status_map.values())
-    active_count  = status_map.get("Active", 0)
-
-    gender_counts = await db.execute(
-        select(
-            Member.Gender.label("gender"),
-            func.count(Member.id).label("cnt"),
-        )
-        .where(Member.gymId == gym_id, Member.isDeleted == False)
-        .group_by(Member.Gender)
-    )
-    gender_rows = gender_counts.all()
-
-    age_counts = await db.execute(
-        select(
-            case(
-                (and_(Member.Age >= 1,  Member.Age <= 25), "16-25"),
-                (and_(Member.Age >= 26, Member.Age <= 35), "26-35"),
-                (and_(Member.Age >= 36, Member.Age <= 45), "36-45"),
-                else_="46+"
-            ).label("age_group"),
-            func.count(Member.id).label("cnt"),
-        )
-        .where(Member.gymId == gym_id, Member.isDeleted == False, Member.Age.isnot(None))
-        .group_by(text("age_group"))
-    )
-    age_rows = age_counts.all()
-
-    plan_counts = await db.execute(
-        select(
-            Member.PlanType.label("plan"),
-            func.count(Member.id).label("cnt"),
-        )
-        .where(Member.gymId == gym_id, Member.isDeleted == False, Member.PlanType.isnot(None))
-        .group_by(Member.PlanType)
-    )
-    plan_rows = plan_counts.all()
-
-    # ── 2. New members this period & last period ────────────────────────────
     prev_from = d_from - (d_to - d_from + timedelta(days=1))
     prev_to   = d_from - timedelta(days=1)
-
-    new_this = await db.execute(
-        select(func.count(Member.id))
-        .where(
-            Member.gymId == gym_id,
-            Member.isDeleted == False,
-            func.date(Member.createdAt) >= d_from,
-            func.date(Member.createdAt) <= d_to,
-        )
-    )
-    new_this_count = new_this.scalar() or 0
-
-    new_prev = await db.execute(
-        select(func.count(Member.id))
-        .where(
-            Member.gymId == gym_id,
-            Member.isDeleted == False,
-            func.date(Member.createdAt) >= prev_from,
-            func.date(Member.createdAt) <= prev_to,
-        )
-    )
-    new_prev_count = new_prev.scalar() or 0
-
-    # ── 3. Monthly growth (last 6 months) — FAIL-03: Single GROUP BY ─────
     six_months_ago = (today.replace(day=1) - timedelta(days=5 * 28)).replace(day=1)
-    monthly_growth_res = await db.execute(
-        select(
-            func.date_trunc('month', Member.createdAt).label("month"),
-            func.count(Member.id).label("cnt"),
-        )
-        .where(
-            Member.gymId == gym_id,
-            Member.isDeleted == False,
-            func.date(Member.createdAt) >= six_months_ago,
-        )
-        .group_by(text("month"))
-        .order_by(text("month"))
-    )
-    monthly_map = {r.month.strftime("%b"): r.cnt for r in monthly_growth_res.all()}
 
+    # BN-R02: single CTE round-trip replaces 9 serial queries
+    row = (await db.execute(text("""
+        WITH member_base AS (
+            SELECT status_computed, "Gender", "Age", "PlanType", "createdAt", "NextDuedate"
+            FROM "Member"
+            WHERE "gymId" = :gym_id AND "isDeleted" = false
+        ),
+        counts_cte AS (
+            SELECT
+                COUNT(*)                                                              AS total,
+                COUNT(*) FILTER (WHERE status_computed = 'Active')                   AS active,
+                COUNT(*) FILTER (WHERE status_computed = 'Inactive')                 AS inactive,
+                COUNT(*) FILTER (WHERE status_computed = 'Expired')                  AS expired,
+                COUNT(*) FILTER (WHERE DATE("createdAt") BETWEEN :d_from AND :d_to)  AS new_this,
+                COUNT(*) FILTER (WHERE DATE("createdAt") BETWEEN :prev_from AND :prev_to) AS new_prev,
+                COUNT(*) FILTER (WHERE "NextDuedate" BETWEEN :today AND :today_p7)   AS exp_7,
+                COUNT(*) FILTER (WHERE "NextDuedate" BETWEEN :today AND :today_p30)  AS exp_30
+            FROM member_base
+        ),
+        status_cte AS (
+            SELECT json_agg(json_build_object('status', COALESCE(status_computed, 'Unknown'), 'cnt', cnt))
+            FROM (SELECT status_computed, COUNT(*) AS cnt FROM member_base GROUP BY 1) t
+        ),
+        gender_cte AS (
+            SELECT json_agg(json_build_object('gender', "Gender", 'cnt', cnt))
+            FROM (SELECT "Gender", COUNT(*) AS cnt FROM member_base GROUP BY 1) t
+        ),
+        age_cte AS (
+            SELECT json_agg(json_build_object('age_group', ag, 'cnt', cnt))
+            FROM (
+                SELECT CASE
+                    WHEN "Age" BETWEEN 1  AND 25 THEN '16-25'
+                    WHEN "Age" BETWEEN 26 AND 35 THEN '26-35'
+                    WHEN "Age" BETWEEN 36 AND 45 THEN '36-45'
+                    ELSE '46+'
+                END AS ag, COUNT(*) AS cnt
+                FROM member_base WHERE "Age" IS NOT NULL GROUP BY 1
+            ) t
+        ),
+        plan_cte AS (
+            SELECT json_agg(json_build_object('plan', COALESCE("PlanType", 'Unknown'), 'cnt', cnt))
+            FROM (SELECT "PlanType", COUNT(*) AS cnt FROM member_base WHERE "PlanType" IS NOT NULL GROUP BY 1) t
+        ),
+        monthly_cte AS (
+            SELECT json_agg(
+                json_build_object('month', TO_CHAR(month, 'Mon'), 'cnt', cnt)
+                ORDER BY month
+            )
+            FROM (
+                SELECT DATE_TRUNC('month', "createdAt") AS month, COUNT(*) AS cnt
+                FROM member_base
+                WHERE DATE("createdAt") >= :six_months_ago
+                GROUP BY 1
+            ) t
+        )
+        SELECT
+            c.total, c.active, c.inactive, c.expired,
+            c.new_this, c.new_prev, c.exp_7, c.exp_30,
+            (SELECT * FROM status_cte)  AS status_data,
+            (SELECT * FROM gender_cte)  AS gender_data,
+            (SELECT * FROM age_cte)     AS age_data,
+            (SELECT * FROM plan_cte)    AS plan_data,
+            (SELECT * FROM monthly_cte) AS monthly_data
+        FROM counts_cte c
+    """), {
+        "gym_id":        gym_id,
+        "d_from":        d_from,
+        "d_to":          d_to,
+        "prev_from":     prev_from,
+        "prev_to":       prev_to,
+        "today":         today,
+        "today_p7":      today + timedelta(days=7),
+        "today_p30":     today + timedelta(days=30),
+        "six_months_ago": six_months_ago,
+    })).first()
+
+    total_members  = int(row.total   or 0)
+    active_count   = int(row.active  or 0)
+    new_this_count = int(row.new_this or 0)
+    new_prev_count = int(row.new_prev or 0)
+
+    monthly_db_map = {e["month"]: e["cnt"] for e in (row.monthly_data or [])}
     monthly_growth = []
     for i in range(5, -1, -1):
         d = today.replace(day=1) - timedelta(days=i * 28)
-        m_start = d.replace(day=1)
-        label = m_start.strftime("%b")
-        monthly_growth.append({"month": label, "members": monthly_map.get(label, 0)})
-
-    # ── 4. Expiry alerts ────────────────────────────────────────────────────
-    exp_7 = await db.execute(
-        select(func.count(Member.id))
-        .where(
-            Member.gymId == gym_id,
-            Member.isDeleted == False,
-            Member.NextDuedate >= today,
-            Member.NextDuedate <= today + timedelta(days=7),
-        )
-    )
-    exp_30 = await db.execute(
-        select(func.count(Member.id))
-        .where(
-            Member.gymId == gym_id,
-            Member.isDeleted == False,
-            Member.NextDuedate >= today,
-            Member.NextDuedate <= today + timedelta(days=30),
-        )
-    )
+        label = d.replace(day=1).strftime("%b")
+        monthly_growth.append({"month": label, "members": monthly_db_map.get(label, 0)})
 
     growth_rate = (
         round(((new_this_count - new_prev_count) / new_prev_count) * 100, 1)
@@ -224,20 +209,20 @@ async def analytics_members(
     retention_rate = round((active_count / total_members) * 100, 1) if total_members > 0 else 0
 
     result = {
-        "total": total_members,
-        "active": active_count,
-        "inactive": status_map.get("Inactive", 0),
-        "expired": status_map.get("Expired", 0),
-        "newThisMonth": new_this_count,
-        "newLastMonth": new_prev_count,
-        "growthRate": growth_rate,
-        "retentionRate": retention_rate,
-        "expiringIn7Days": exp_7.scalar() or 0,
-        "expiringIn30Days": exp_30.scalar() or 0,
-        "statusData": [{"name": r.status or "Unknown", "value": r.cnt} for r in status_rows],
-        "genderData": [{"name": {"M": "Male", "F": "Female"}.get(r.gender, "Other"), "value": r.cnt} for r in gender_rows],
-        "ageGroups": [{"name": r.age_group, "value": r.cnt} for r in age_rows],
-        "planData": [{"name": r.plan or "Unknown", "value": r.cnt} for r in plan_rows],
+        "total":             total_members,
+        "active":            active_count,
+        "inactive":          int(row.inactive or 0),
+        "expired":           int(row.expired  or 0),
+        "newThisMonth":      new_this_count,
+        "newLastMonth":      new_prev_count,
+        "growthRate":        growth_rate,
+        "retentionRate":     retention_rate,
+        "expiringIn7Days":   int(row.exp_7  or 0),
+        "expiringIn30Days":  int(row.exp_30 or 0),
+        "statusData":  [{"name": e["status"],  "value": e["cnt"]} for e in (row.status_data  or [])],
+        "genderData":  [{"name": {"M": "Male", "F": "Female"}.get(e["gender"], "Other"), "value": e["cnt"]} for e in (row.gender_data or [])],
+        "ageGroups":   [{"name": e["age_group"], "value": e["cnt"]} for e in (row.age_data   or [])],
+        "planData":    [{"name": e["plan"],    "value": e["cnt"]} for e in (row.plan_data    or [])],
         "monthlyGrowth": monthly_growth,
     }
     _analytics_cache.set(_cache_key, {"data": result})
@@ -503,86 +488,78 @@ async def analytics_pending(
     gym_id = current_gym.id
     today  = date.today()
 
-    # ── Overall totals ───────────────────────────────────────────────────────
-    totals = await db.execute(
-        select(
-            func.coalesce(
-                func.sum(Invoice.total - func.coalesce(Invoice.paidAmount, 0)), 0
-            ).label("outstanding"),
-            func.count(Invoice.id).label("cnt"),
-        )
-        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               Invoice.status.in_(["PENDING", "PARTIAL"]))
-    )
-    t = totals.first()
-    total_outstanding = round(float(t.outstanding or 0), 2)
-    total_count       = int(t.cnt or 0)
+    _cache_key = f"{gym_id}:pending"
+    _cached = _analytics_cache.get(_cache_key)
+    if _cached:
+        return _cached["data"]
 
-    # ── Overdue count ────────────────────────────────────────────────────────
+    pending_filter = [
+        Invoice.gymId == gym_id,
+        Invoice.isDeleted == False,
+        Invoice.status.in_(["PENDING", "PARTIAL"]),
+    ]
+    outstanding_expr = func.coalesce(Invoice.total - func.coalesce(Invoice.paidAmount, 0), 0)
+
+    # ── 4 sequential queries (down from 8: aging buckets collapsed into 1 CASE) ──
+    totals_res = await db.execute(
+        select(
+            func.coalesce(func.sum(outstanding_expr), 0).label("outstanding"),
+            func.count(Invoice.id).label("cnt"),
+        ).where(*pending_filter)
+    )
     overdue_res = await db.execute(
         select(func.count(Invoice.id))
-        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               Invoice.status.in_(["PENDING", "PARTIAL"]),
-               Invoice.dueDate < today)
+        .where(*pending_filter, Invoice.dueDate < today)
     )
-    overdue_count = int(overdue_res.scalar() or 0)
-
-    # ── Aging buckets: <30, 30-60, 60-90, 90+ days overdue ──────────────────
-    aging_buckets = [
-        {"label": "Current",   "min": None,  "max": 0},
-        {"label": "1-30 days", "min": 1,     "max": 30},
-        {"label": "31-60 d",   "min": 31,    "max": 60},
-        {"label": "61-90 d",   "min": 61,    "max": 90},
-        {"label": "90+ days",  "min": 91,    "max": None},
-    ]
-    aging_data = []
-    for bucket in aging_buckets:
-        lo, hi = bucket["min"], bucket["max"]
-        cond = [
-            Invoice.gymId == gym_id,
-            Invoice.isDeleted == False,
-            Invoice.status.in_(["PENDING", "PARTIAL"]),
-        ]
-        if lo is None:
-            # Current means not yet overdue
-            cond.append(Invoice.dueDate >= today)
-        elif hi is None:
-            cond.append(Invoice.dueDate <= today - timedelta(days=lo))
-        else:
-            cond.append(Invoice.dueDate >= today - timedelta(days=hi))
-            cond.append(Invoice.dueDate <= today - timedelta(days=lo))
-
-        bucket_res = await db.execute(
-            select(
-                func.coalesce(
-                    func.sum(Invoice.total - func.coalesce(Invoice.paidAmount, 0)), 0
-                ).label("amount"),
-                func.count(Invoice.id).label("count"),
-            )
-            .where(*cond)
+    # Single CASE query replaces 5 sequential bucket queries (BN-1 fix)
+    bucket_case = case(
+        (Invoice.dueDate >= today, "Current"),
+        (Invoice.dueDate >= today - timedelta(days=30), "1-30 days"),
+        (Invoice.dueDate >= today - timedelta(days=60), "31-60 d"),
+        (Invoice.dueDate >= today - timedelta(days=90), "61-90 d"),
+        else_="90+ days",
+    )
+    aging_res = await db.execute(
+        select(
+            bucket_case.label("bucket"),
+            func.coalesce(func.sum(outstanding_expr), 0).label("amount"),
+            func.count(Invoice.id).label("count"),
         )
-        row = bucket_res.first()
-        aging_data.append({
-            "name": bucket["label"],
-            "amount": round(float(row.amount or 0), 2),
-            "count": int(row.count or 0),
-        })
-
-    # ── Top defaulters (top 5 by outstanding balance) ───────────────────────
+        .where(*pending_filter)
+        .group_by(bucket_case)
+    )
+    # RR-1 fix: group by COALESCE(memberId::text, customerName) so two invoices for the
+    # same member with slightly different name spellings are not counted as separate defaulters
+    _dedup_key = func.coalesce(cast(Invoice.memberId, String), Invoice.customerName)
     defaulters_res = await db.execute(
         select(
-            Invoice.customerName.label("name"),
-            func.sum(Invoice.total - func.coalesce(Invoice.paidAmount, 0)).label("outstanding"),
+            func.max(Invoice.customerName).label("name"),
+            func.sum(outstanding_expr).label("outstanding"),
             func.count(Invoice.id).label("invoices"),
         )
-        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               Invoice.status.in_(["PENDING", "PARTIAL"]))
-        .group_by(Invoice.customerName)
-        .order_by(func.sum(Invoice.total - func.coalesce(Invoice.paidAmount, 0)).desc())
+        .where(*pending_filter)
+        .group_by(_dedup_key)
+        .order_by(func.sum(outstanding_expr).desc())
         .limit(5)
     )
 
-    return {
+    t = totals_res.first()
+    total_outstanding = round(float(t.outstanding or 0), 2)
+    total_count       = int(t.cnt or 0)
+    overdue_count     = int(overdue_res.scalar() or 0)
+
+    bucket_order = ["Current", "1-30 days", "31-60 d", "61-90 d", "90+ days"]
+    aging_map = {row.bucket: row for row in aging_res.all()}
+    aging_data = [
+        {
+            "name": label,
+            "amount": round(float(aging_map[label].amount if label in aging_map else 0), 2),
+            "count": int(aging_map[label].count if label in aging_map else 0),
+        }
+        for label in bucket_order
+    ]
+
+    result = {
         "total": total_outstanding,
         "count": total_count,
         "overdueCount": overdue_count,
@@ -596,6 +573,8 @@ async def analytics_pending(
             for r in defaulters_res.all()
         ],
     }
+    _analytics_cache.set(_cache_key, {"data": result})
+    return result
 
 
 # ─── /protein ─────────────────────────────────────────────────────────────────

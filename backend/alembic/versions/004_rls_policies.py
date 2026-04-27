@@ -14,10 +14,16 @@ branch_labels = None
 depends_on = None
 
 # List of tables to enable RLS on. These are the primary "Data" tables.
-# Metadata/Auth tables like Gym, User, RefreshToken are excluded to avoid 
-# breaking the initial login/signup flows which perform cross-tenant lookups.
-# Once authenticated, dependencies set app.current_gym_id to enforce 
-# isolation on these data tables.
+# Metadata/Auth tables (Gym, User, RefreshToken, OTPStore) are intentionally
+# excluded — login flows need cross-tenant lookups before app.current_gym_id is set.
+#
+# ISSUE-8 / ARCH-RISK: Because Gym/User/RefreshToken/OTPStore have no RLS,
+# any code path that queries them before calling set_config() gets full cross-tenant
+# data.  The current auth.py login flows set the variable only AFTER finding the gym
+# (auth.py:150, 240, 388, 620), which is safe today because those tables are excluded.
+# However: if RLS is ever added to Gym or User, the set_config() calls MUST be moved
+# before the first SELECT on those tables.  Until then, keep this comment as a
+# lint gate — search for "set_config" usages before adding RLS to these tables.
 # Tables where gymId is a direct column — simple equality policy.
 DIRECT_GYM_TABLES = [
     "Member",
@@ -43,6 +49,8 @@ DIRECT_GYM_TABLES = [
 INDIRECT_GYM_TABLES = {
     # PaymentEvent has no gymId; gym is derived through invoiceId → Invoice.gymId
     "PaymentEvent": '(SELECT "gymId" FROM "Invoice" WHERE id = "invoiceId")::text = current_setting(\'app.current_gym_id\', true)',
+    # VULN-2: InvoiceLineItem has no gymId; derived through invoiceId → Invoice.gymId
+    "InvoiceLineItem": '(SELECT "gymId" FROM "Invoice" WHERE id = "invoiceId")::text = current_setting(\'app.current_gym_id\', true)',
 }
 
 

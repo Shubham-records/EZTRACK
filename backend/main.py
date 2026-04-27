@@ -32,7 +32,8 @@ import logging
 from contextlib import asynccontextmanager
 
 import asyncio
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, Depends
+from core.dependencies import require_owner
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
@@ -47,22 +48,6 @@ from core.database import Base, async_engine
 
 logger = logging.getLogger(__name__)
 
-
-async def _periodic_token_cleanup():
-    """BN-6: Nightly cleanup of expired RefreshTokens and OTPs.
-    Runs every 24 h. Replaces the per-process _login_counter approach that
-    failed across multiple workers. Prefer pg_cron for zero-app-code overhead.
-    """
-    from core.database import AsyncSessionLocal
-    from routers.auth import cleanup_expired_tokens
-    while True:
-        await asyncio.sleep(86400)  # 24 hours
-        try:
-            async with AsyncSessionLocal() as db:
-                await cleanup_expired_tokens(db)
-                await db.commit()
-        except Exception as exc:
-            logger.error("Periodic token cleanup failed: %s", exc)
 
 
 async def _audit_watchdog(audit_task_ref: list):
@@ -103,14 +88,20 @@ async def lifespan(app: FastAPI):
     env_name = os.getenv("VERCEL_ENV", "development").lower()
     
     from core.audit_utils import audit_worker, ensure_audit_partitions
-    from core.cache import gym_settings_cache_listener
+    from core.cache import gym_settings_cache_listener, register_plan_limit_invalidator
+    from core.subscription import _invalidate_plan_limit_local
     from core.config import settings as app_settings
+
+    # WA-03: Register plan-limit cache invalidator so pg_notify listener can clear
+    # local counts on all workers when another worker commits a new member/staff/branch.
+    register_plan_limit_invalidator(_invalidate_plan_limit_local)
     
-    # SEC-03: Refuse to start production without rate limiting
+    # SEC-04: Refuse to start any non-development deployment without rate limiting.
+    # Previously only checked env_name == "production" — staging was silently unprotected.
     from core.rate_limit import limiter as _limiter
-    if _limiter is None and env_name == "production":
+    if _limiter is None and env_name != "development":
         raise RuntimeError(
-            "SEC-03: slowapi not installed — refusing to start without rate limiting in production. "
+            "SEC-04: slowapi not installed — refusing to start without rate limiting outside development. "
             "Run: pip install slowapi"
         )
 
@@ -119,16 +110,50 @@ async def lifespan(app: FastAPI):
         # MED-01: mutable ref so the watchdog can swap in a restarted task
         _audit_task_ref = [audit_task]
         cache_listener_task = asyncio.create_task(gym_settings_cache_listener())
-        token_cleanup_task = asyncio.create_task(_periodic_token_cleanup())
         watchdog_task = asyncio.create_task(_audit_watchdog(_audit_task_ref))
     else:
-        logger.info("Vercel environment detected: skipping baseline background workers.")
+        logger.warning(
+            "ARCH-WARN: Running on Vercel — pg_notify LISTEN/NOTIFY is disabled. "
+            "Cache invalidations (settings, expenses, dashboard, analytics, plan-limits) "
+            "rely on TTL expiry only (60 s) instead of immediate broadcast. "
+            "For full cache consistency, deploy to a long-running host "
+            "(Railway, Render, Fly.io, etc.) where background workers can run."
+        )
         audit_task = None
         _audit_task_ref = [None]
         cache_listener_task = None
-        token_cleanup_task = None
         watchdog_task = None
     
+    # BN-BULK-FIX: Orphan-claim stale running jobs from a previous crashed worker.
+    # Any BackgroundJob stuck in 'running' with updatedAt > 5 min ago is unreachable
+    # (the asyncio.Task that owned it is dead). Mark them 'failed' so the frontend
+    # doesn't show a permanently stuck progress bar.
+    try:
+        from models.jobs import BackgroundJob
+        from sqlalchemy import update as sa_update
+        from datetime import datetime, timedelta, timezone
+        stale_cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
+        async with AsyncSessionLocal() as _db:
+            result = await _db.execute(
+                sa_update(BackgroundJob)
+                .where(BackgroundJob.status == "running", BackgroundJob.updatedAt < stale_cutoff)
+                .values(
+                    status="failed",
+                    error="Worker restart — job interrupted. Re-submit to retry.",
+                    completedAt=datetime.now(timezone.utc),  # noqa: F821 — datetime imported above
+                )
+                .returning(BackgroundJob.id)
+            )
+            orphaned = result.scalars().all()
+            await _db.commit()
+        if orphaned:
+            logger.warning(
+                "BN-BULK: Marked %d orphaned running job(s) as failed: %s",
+                len(orphaned), [str(j) for j in orphaned]
+            )
+    except Exception as exc:
+        logger.error("BN-BULK: Orphan-claim startup check failed (non-fatal): %s", exc)
+
     # SW-02: Ensure AuditLog partitions exist for current/next month
     try:
         await ensure_audit_partitions()
@@ -196,38 +221,9 @@ except ImportError:
     logger.warning("slowapi not installed — rate limiting DISABLED. Run: pip install slowapi")
 
 
-# ─── Pagination Header Middleware ─────────────────────────────────────────────
-
-class PaginationHeaderMiddleware(BaseHTTPMiddleware):
-    """
-    Translates X-Page and X-Page-Size headers into query parameters.
-    This allows the frontend to keep URLs clean while the backend's
-    existing Query-param dependencies remain functional.
-
-    MED-02: Uses parse_qsl (preserves order, handles multi-value params correctly)
-    instead of parse_qs to avoid the [] → scalar normalization issue.
-    """
-    async def dispatch(self, request: Request, call_next):
-        from urllib.parse import urlencode, parse_qsl
-
-        x_page = request.headers.get("X-Page")
-        x_page_size = request.headers.get("X-Page-Size")
-
-        if x_page or x_page_size:
-            raw_qs = request.scope.get("query_string", b"").decode()
-            pairs = parse_qsl(raw_qs, keep_blank_values=True)
-            existing_keys = {k for k, _ in pairs}
-
-            if x_page and "page" not in existing_keys:
-                pairs.append(("page", x_page))
-            if x_page_size and "page_size" not in existing_keys:
-                pairs.append(("page_size", x_page_size))
-
-            request.scope["query_string"] = urlencode(pairs).encode()
-
-        return await call_next(request)
-
-app.add_middleware(PaginationHeaderMiddleware)
+# PaginationHeaderMiddleware removed (audit issue 5 / LOW).
+# All list endpoints accept ?page=N&page_size=N query params directly.
+# Frontend callers have been updated to use query params instead of X-Page headers.
 
 
 # ─── CORS (SEC-09) ───────────────────────────────────────────────────────────
@@ -258,10 +254,9 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     # X-CSRF-Token: double-submit CSRF protection
-    # X-Page / X-Page-Size: pagination header middleware (main.py:184)
     # X-Request-ID: request tracing middleware
     # X-Database-Name: legacy header sent by older frontend components (backend ignores it — safe to allow)
-    allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID", "X-Page", "X-Page-Size", "X-Database-Name"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID", "X-Database-Name"],
 )
 
 # ─── GZip Compression (P0-6 / PB-08) ─────────────────────────────────────────
@@ -277,9 +272,19 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
+        # X-Frame-Options is superseded by frame-ancestors in CSP below
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "connect-src 'self'; "
+            "img-src 'self' data: blob: https://*.supabase.co https://*.r2.dev; "
+            "frame-ancestors 'none';"
+        )
+        response.headers["Permissions-Policy"] = (
+            "camera=(), microphone=(), geolocation=(), usb=(), payment=()"
+        )
         return response
 
 app.add_middleware(SecurityHeadersMiddleware)
@@ -360,11 +365,17 @@ app.add_middleware(ContentSizeLimitMiddleware)
 _trusted_proxies_raw = os.getenv("TRUSTED_PROXY_IPS", "")
 TRUSTED_PROXY_IPS = {ip.strip() for ip in _trusted_proxies_raw.split(",") if ip.strip()}
 
-# SEC-10: Warn if proxy IPs are unconfigured in non-local environments
-if not TRUSTED_PROXY_IPS and os.getenv("VERCEL_ENV", "development").lower() != "development":
-    logger.warning(
-        "SEC-10: TRUSTED_PROXY_IPS is not configured. Audit logs will record proxy IPs "
-        "instead of real client IPs. Set TRUSTED_PROXY_IPS in your environment."
+_is_vercel = os.getenv("VERCEL") == "1" or os.getenv("VERCEL_ENV") is not None
+_is_dev = os.getenv("VERCEL_ENV", "development").lower() == "development"
+
+# SEC-HIGH: In production without Vercel edge (where x-vercel-forwarded-for is
+# authoritative), TRUSTED_PROXY_IPS must be set or client IPs cannot be
+# determined. Refuse to start rather than silently record wrong audit IPs.
+if not TRUSTED_PROXY_IPS and not _is_vercel and not _is_dev:
+    raise RuntimeError(
+        "SEC-10: TRUSTED_PROXY_IPS is not set and this is not a Vercel deployment. "
+        "Audit logs would record proxy IPs instead of real client IPs. "
+        "Set TRUSTED_PROXY_IPS=<proxy-ip1>,<proxy-ip2> in your environment."
     )
 
 class RequestIPMiddleware(BaseHTTPMiddleware):
@@ -502,9 +513,50 @@ app.include_router(analytics.router,          prefix="/api/analytics",          
 async def read_root():
     return {"message": "EZTRACK API v2", "status": "ok"}
 
+@app.get("/admin/cache/stats")
+async def admin_cache_stats(
+    _rbac=Depends(require_owner),
+):
+    """DC-04: Expose cache diagnostics. Gated to OWNER role."""
+    from core.cache import cache_stats
+    return cache_stats()
+
+
+@app.delete("/admin/cache/flush")
+async def admin_cache_flush(
+    _rbac=Depends(require_owner),
+):
+    """DC-05: Flush the entire GymSettings cache. Gated to OWNER role."""
+    from core.cache import invalidate_all
+    invalidate_all()
+    return {"detail": "GymSettings cache flushed."}
+
+
 @app.get("/health")
 async def health_check():
-    return {"status": "ok"}
+    from core.config import settings
+    result: dict = {"status": "ok"}
+    # WA-01: report audit queue depth so ops can detect a stuck audit_worker
+    if not settings.is_vercel:
+        try:
+            from core.database import async_engine
+            from sqlalchemy import text
+            async with async_engine.connect() as conn:
+                row = await conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM \"AuditQueue\" "
+                        "WHERE \"createdAt\" < NOW() - INTERVAL '5 minutes'"
+                    )
+                )
+                stale_count = row.scalar() or 0
+            result["audit_queue_stale"] = stale_count
+            if stale_count > 10000:
+                result["status"] = "degraded"
+                result["warning"] = "AuditQueue backlog exceeds 10 000 rows — audit_worker may be stuck"
+        except Exception as exc:
+            result["audit_queue_stale"] = -1
+            result["audit_queue_error"] = str(exc)
+    return result
 
 
 # ─── Dev Entry Point ──────────────────────────────────────────────────────────

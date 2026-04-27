@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { getCookie } from '@/lib/api';
 
 /**
  * Global fetch interceptor for Cloudflare Pages.
@@ -25,12 +26,6 @@ export default function FetchInterceptor() {
       // SEC-VULN-10: Automatically inject X-CSRF-Token for state-changing requests
       const method = (config.method || 'GET').toUpperCase();
       if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-        const getCookie = (name) => {
-          const value = `; ${typeof document !== 'undefined' ? document.cookie : ''}`;
-          const parts = value.split(`; ${name}=`);
-          if (parts.length === 2) return parts.pop().split(';').shift();
-          return null;
-        };
         const csrfToken = getCookie('csrf_token');
         if (csrfToken) {
           config.headers = {

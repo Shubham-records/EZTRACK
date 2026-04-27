@@ -47,12 +47,8 @@ export default function Expenses({ initialFilter = '' }) {
     const fetchExpenses = async (page = 1, currentData = []) => {
         try {
             const pageSize = 100;
-            const res = await fetch('/api/expenses', { 
-                headers: { 
-                    ...getAuthHeaders(),
-                    'X-Page': page.toString(),
-                    'X-Page-Size': pageSize.toString()
-                } 
+            const res = await fetch(`/api/expenses?page=${page}&page_size=${pageSize}`, {
+                headers: getAuthHeaders()
             });
             if (res.ok) {
                 const result = await res.json();

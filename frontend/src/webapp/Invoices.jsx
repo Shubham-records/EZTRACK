@@ -61,7 +61,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
             setLoadingMember(true);
             try {
                 const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+                const dbName = localStorage.getItem('gym_id');
                 const res = await fetch(`/api/members/${invoice.memberId}`, {
                     headers: {  'X-Database-Name': dbName }
                 });
@@ -113,7 +113,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
         setIsPaying(true);
         try {
             const token = localStorage.getItem('eztracker_jwt_access_control_token');
-            const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+            const dbName = localStorage.getItem('gym_id');
             const res = await fetch(`/api/invoices/${invoice.id}/pay`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json',  'X-Database-Name': dbName },
@@ -476,7 +476,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
     const fetchDetailsForPDF = async () => {
         try {
             const token = localStorage.getItem('eztracker_jwt_access_control_token');
-            const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+            const dbName = localStorage.getItem('gym_id');
             const headers = {  'X-Database-Name': dbName };
 
             const [branchRes, settingsRes, termsRes, logoRes] = await Promise.all([
@@ -526,12 +526,8 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
     const fetchInvoices = async (page = 1, currentData = []) => {
         try {
             const pageSize = 100;
-            const res = await fetch('/api/invoices', { 
-                headers: { 
-                    ...getAuthHeaders(),
-                    'X-Page': page.toString(),
-                    'X-Page-Size': pageSize.toString()
-                } 
+            const res = await fetch(`/api/invoices?page=${page}&page_size=${pageSize}`, {
+                headers: getAuthHeaders()
             });
             if (res.ok) {
                 const result = await res.json();
@@ -785,7 +781,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                     onNavigateToMember={handleNavigateToMember}
                     onRefresh={async () => {
                         const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+                        const dbName = localStorage.getItem('gym_id');
                         const res = await fetch(`/api/invoices/${selectedInvoice.id}`, { headers: {  'X-Database-Name': dbName } });
                         if (res.ok) setSelectedInvoice(await res.json());
                         fetchInvoices();

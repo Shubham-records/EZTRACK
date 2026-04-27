@@ -1,20 +1,51 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 
-/**
- * AUDIT-FIX (AUTH-02): Decode JWT and check `exp` claim before rendering.
- * Previously only checked token existence — expired tokens showed dashboard
- * briefly before first API call returned 401.
- */
-function isTokenValid(token) {
+// SEC-01: stores only the exp timestamp (ms) — NOT the full JWT — so XSS cannot
+// pivot via localStorage. All other components only check key presence.
+const TOKEN_KEY = "eztracker_jwt_access_control_token";
+const REFRESH_THRESHOLD_MS = 5 * 60 * 1000; // 5 minutes
+const CHECK_INTERVAL_MS = 4 * 60 * 1000;    // 4 minutes
+
+function getStoredExpMs() {
     try {
-        // JWT is base64url-encoded: header.payload.signature
-        const payload = JSON.parse(atob(token.split('.')[1]));
-        if (!payload.exp) return false;
-        // exp is in seconds, Date.now() is in milliseconds
-        // Add 30s buffer to avoid edge-case expiry during page load
-        return payload.exp * 1000 > Date.now() + 30000;
+        const v = localStorage.getItem(TOKEN_KEY);
+        return v ? parseInt(v, 10) : 0;
+    } catch {
+        return 0;
+    }
+}
+
+function isSessionValid() {
+    return getStoredExpMs() > Date.now() + 30_000;
+}
+
+function storeSessionExp(jwtToken) {
+    // Extract only the exp claim and persist as an integer string.
+    try {
+        const payload = JSON.parse(atob(jwtToken.split(".")[1]));
+        localStorage.setItem(TOKEN_KEY, String((payload.exp || 0) * 1000));
+    } catch {
+        localStorage.removeItem(TOKEN_KEY);
+    }
+}
+
+async function attemptRefresh() {
+    try {
+        const backendUrl = process.env.NEXT_PUBLIC_API_URL || "";
+        const res = await fetch(`${backendUrl}/api/auth/refresh`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data.access_token) {
+            storeSessionExp(data.access_token);
+            return true;
+        }
+        return false;
     } catch {
         return false;
     }
@@ -24,22 +55,32 @@ export default function ProtectedRoute({ children }) {
     const router = useRouter();
     const [isAuthenticated, setIsAuthenticated] = useState(false);
 
-    useEffect(() => {
-        // Check if window is defined (client-side)
-        if (typeof window !== "undefined") {
-            const token = localStorage.getItem("eztracker_jwt_access_control_token");
-            if (!token || !isTokenValid(token)) {
-                // Clear stale tokens before redirecting
-                localStorage.removeItem("eztracker_jwt_access_control_token");
-                localStorage.removeItem("eztracker_jwt_databaseName_control_token");
+    const checkAndRefresh = useCallback(async () => {
+        if (typeof window === "undefined") return;
+
+        if (!isSessionValid()) {
+            const refreshed = await attemptRefresh();
+            if (!refreshed) {
+                localStorage.removeItem(TOKEN_KEY);
+                localStorage.removeItem("gym_id");
                 router.push("/login");
-            } else {
-                setIsAuthenticated(true);
+                return;
+            }
+        } else {
+            const remainingMs = getStoredExpMs() - Date.now();
+            if (remainingMs < REFRESH_THRESHOLD_MS) {
+                await attemptRefresh();
             }
         }
+        setIsAuthenticated(true);
     }, [router]);
 
-    // Prevent flashing content by only rendering children when authenticated
+    useEffect(() => {
+        checkAndRefresh();
+        const interval = setInterval(checkAndRefresh, CHECK_INTERVAL_MS);
+        return () => clearInterval(interval);
+    }, [checkAndRefresh]);
+
     if (!isAuthenticated) {
         return null;
     }

@@ -61,7 +61,7 @@ export default function WebappMain() {
   const handleUnauthorized = () => {
     console.warn('Session expired. Redirecting to login...');
     localStorage.removeItem('eztracker_jwt_access_control_token');
-    localStorage.removeItem('eztracker_jwt_databaseName_control_token');
+    localStorage.removeItem('gym_id');
     localStorage.removeItem('eztracker_user_data');
     window.location.href = '/login';
   };
@@ -78,12 +78,8 @@ export default function WebappMain() {
     const pageSize = 100;
     try {
       while (true) {
-        const res = await fetch('/api/expenses', { 
-          headers: { 
-            ...getAuthHeaders(), 
-            'X-Page': page.toString(), 
-            'X-Page-Size': pageSize.toString() 
-          } 
+        const res = await fetch(`/api/expenses?page=${page}&page_size=${pageSize}`, {
+          headers: getAuthHeaders()
         });
         if (!res.ok) break;
         const result = await res.json();
@@ -105,12 +101,8 @@ export default function WebappMain() {
     const pageSize = 100;
     try {
       while (true) {
-        const res = await fetch('/api/invoices', { 
-          headers: { 
-            ...getAuthHeaders(), 
-            'X-Page': page.toString(), 
-            'X-Page-Size': pageSize.toString() 
-          } 
+        const res = await fetch(`/api/invoices?page=${page}&page_size=${pageSize}`, {
+          headers: getAuthHeaders()
         });
         if (!res.ok) break;
         const result = await res.json();
@@ -195,19 +187,15 @@ export default function WebappMain() {
     const fetchMembers = async () => {
       try {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const dbName = localStorage.getItem('gym_id');
 
         if (!jwtToken || !dbName) {
           handleUnauthorized();
           return;
         }
 
-        const response = await fetch('/api/members/', {
-          headers: {
-            ...getAuthHeaders(),
-            'X-Page': '1',
-            'X-Page-Size': '30'
-          }
+        const response = await fetch('/api/members/?page=1&page_size=30', {
+          headers: getAuthHeaders()
         });
 
         if (response.status === 401) {
@@ -234,19 +222,15 @@ export default function WebappMain() {
     const fetchProteins = async () => {
       try {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const dbName = localStorage.getItem('gym_id');
 
         if (!jwtToken || !dbName) {
           handleUnauthorized();
           return;
         }
 
-        const response = await fetch('/api/proteins/', {
-          headers: {
-            ...getAuthHeaders(),
-            'X-Page': '1',
-            'X-Page-Size': '30'
-          }
+        const response = await fetch('/api/proteins/?page=1&page_size=30', {
+          headers: getAuthHeaders()
         });
 
         if (response.status === 401) {

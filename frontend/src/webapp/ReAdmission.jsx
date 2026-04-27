@@ -59,7 +59,7 @@ export default function ReAdmission() {
       }
 
       try {
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const dbName = localStorage.getItem('gym_id');
         const resTerms = await fetch('/api/terms?appliesTo=Re-Admission', {
           headers: { 'X-Database-Name': dbName }
         });
@@ -92,7 +92,7 @@ export default function ReAdmission() {
 
   const fetchClientData = async () => {
     try {
-      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      const dbName = localStorage.getItem('gym_id');
       if (!dbName) throw new Error('No token found.');
 
       const response = await fetch(`/api/members/client/${clientNumber}`, {
@@ -214,7 +214,7 @@ export default function ReAdmission() {
   const submitReAdmission = async (e) => {
     if (e) e.preventDefault();
     try {
-      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      const dbName = localStorage.getItem('gym_id');
       if (!dbName) throw new Error('No token found.');
       validateContactFields(formData);
 

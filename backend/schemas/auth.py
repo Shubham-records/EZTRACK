@@ -1,6 +1,6 @@
-import re
 from schemas.base import AppBaseModel as BaseModel
 from pydantic import field_validator
+from core.validators import validate_password
 
 
 class LoginRequest(BaseModel):
@@ -10,9 +10,8 @@ class LoginRequest(BaseModel):
 
 class LoginResponse(BaseModel):
     message: str
-    eztracker_jwt_access_control_token: str
-    eztracker_jwt_databaseName_control_token: str
-    refresh_token: str
+    session_indicator: str
+    gym_id: str
 
 
 class SignupRequest(BaseModel):
@@ -24,19 +23,7 @@ class SignupRequest(BaseModel):
     @field_validator('password')
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        """AUDIT-FIX (AUTH-04): Enforce password complexity."""
-        if len(v) < 8:
-            raise ValueError('Password must be at least 8 characters long')
-        if not re.search(r'[A-Z]', v):
-            raise ValueError('Password must contain at least one uppercase letter')
-        if not re.search(r'\d', v):
-            raise ValueError('Password must contain at least one digit')
-        return v
-
-
-class TokenData(BaseModel):
-    gymId: str | None = None
-    username: str | None = None
+        return validate_password(v)
 
 
 class RefreshRequest(BaseModel):
@@ -63,14 +50,7 @@ class VerifySignupRequest(BaseModel):
     @field_validator('password')
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        """AUDIT-FIX (AUTH-04): Enforce password complexity."""
-        if len(v) < 8:
-            raise ValueError('Password must be at least 8 characters long')
-        if not re.search(r'[A-Z]', v):
-            raise ValueError('Password must contain at least one uppercase letter')
-        if not re.search(r'\d', v):
-            raise ValueError('Password must contain at least one digit')
-        return v
+        return validate_password(v)
 
 class VerifyOTPRequest(BaseModel):
     email: str
@@ -85,11 +65,4 @@ class ResetPasswordRequest(BaseModel):
     @field_validator('password')
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        """AUDIT-FIX (AUTH-04): Enforce password complexity."""
-        if len(v) < 8:
-            raise ValueError('Password must be at least 8 characters long')
-        if not re.search(r'[A-Z]', v):
-            raise ValueError('Password must contain at least one uppercase letter')
-        if not re.search(r'\d', v):
-            raise ValueError('Password must contain at least one digit')
-        return v
+        return validate_password(v)

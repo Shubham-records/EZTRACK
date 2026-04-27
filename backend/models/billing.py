@@ -65,8 +65,9 @@ class Invoice(Base):
     paymentMode = Column(String, nullable=True)        # CASH | UPI | CARD | BANK
 
     # editReason is a CATEGORY TAG only: Admission | Renewal | Re-Admission | Protein
-    lastEditedBy      = Column(String, nullable=True)
-    editReason        = Column(String, nullable=True)   # category tag — NOT financial data
+    lastEditedBy        = Column(String, nullable=True)
+    lastEditedByUserId  = Column(UUID(as_uuid=True), ForeignKey("User.id", ondelete="SET NULL"), nullable=True)
+    editReason          = Column(String, nullable=True)   # category tag — NOT financial data
     termsAndConditions = Column(JSON, nullable=True)    # snapshot of T&C at invoice time
 
     branchId = Column(UUID(as_uuid=True), ForeignKey("Branch.id"), nullable=True)
@@ -204,8 +205,9 @@ class Expense(Base):
     # Multi-branch support
     branchId = Column(UUID(as_uuid=True), ForeignKey("Branch.id"), nullable=True)
 
-    lastEditedBy = Column(String, nullable=True)
-    editReason   = Column(String, nullable=True)
+    lastEditedBy        = Column(String, nullable=True)
+    lastEditedByUserId  = Column(UUID(as_uuid=True), ForeignKey("User.id", ondelete="SET NULL"), nullable=True)
+    editReason          = Column(String, nullable=True)
     # SW-6: replaces isAdjustment boolean — EXPENSE | ADJUSTMENT | REFUND
     entryType    = Column(String, default="EXPENSE", nullable=False)
 

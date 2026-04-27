@@ -3,6 +3,46 @@ from sqlalchemy.future import select
 from sqlalchemy.sql import func
 from fastapi import HTTPException, status
 from models import GymSubscription, Member, User, Branch
+from core.cache import LRUTTLCache
+
+# Short TTL: plan-limit checks are write-time guards — 60s staleness is acceptable
+# since over-limit by 1 for 60s is far less harmful than a DB query on every create.
+_plan_limit_count_cache: LRUTTLCache = LRUTTLCache(maxsize=500, ttl=60)
+
+
+def invalidate_plan_limit_cache(gym_id: str, resource: str) -> None:
+    """Call after any successful create/delete of a plan-limited resource."""
+    _plan_limit_count_cache.pop(f"{gym_id}:{resource}", None)
+
+
+def _invalidate_plan_limit_local(payload: str) -> None:
+    """Called by the pg_notify listener. payload = 'gym_id:resource'."""
+    _plan_limit_count_cache.pop(payload, None)
+
+
+async def broadcast_plan_limit_invalidation(gym_id: str, resource: str, db=None) -> None:
+    """
+    WA-03: Broadcast plan-limit cache invalidation to all workers via pg_notify.
+    Call after invalidate_plan_limit_cache() on the write path so other workers
+    drop their local cached count instead of serving up to 60 s of stale data.
+    """
+    from sqlalchemy import text
+    payload = f"{gym_id}:{resource}"
+    notify_sql = text("SELECT pg_notify('plan_limit_changed', :payload)")
+    try:
+        if db is not None:
+            await db.execute(notify_sql, {"payload": payload})
+        else:
+            from core.database import async_engine
+            async with async_engine.connect() as conn:
+                await conn.execute(notify_sql, {"payload": payload})
+                await conn.commit()
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).error(
+            "Failed to broadcast plan_limit invalidation for %s: %s", payload, exc
+        )
+
 
 async def get_subscription(db: AsyncSession, gym_id: str):
     stmt = select(GymSubscription).where(GymSubscription.gymId == gym_id)
@@ -44,9 +84,16 @@ async def check_plan_limit(db: AsyncSession, gym_id: str, resource: str):
         return  # zero or None = unlimited for this resource on this plan
 
     model, filter_clause = model_map[resource]
-    count = await db.scalar(
-        select(func.count(model.id)).where(model.gymId == gym_id, filter_clause)
-    )
+    _cache_key = f"{gym_id}:{resource}"
+    _cached = _plan_limit_count_cache.get(_cache_key)
+    if _cached is not None:
+        count = _cached["data"]
+    else:
+        count = await db.scalar(
+            select(func.count(model.id)).where(model.gymId == gym_id, filter_clause)
+        )
+        _plan_limit_count_cache.set(_cache_key, {"data": count})
+
     if count >= max_count:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

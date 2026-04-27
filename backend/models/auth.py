@@ -3,9 +3,9 @@ from uuid import uuid4
 from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy import (
-
     Column, Integer, String, Float, Boolean, Date, ForeignKey,
-    Text, JSON, Index, DateTime, Numeric, CheckConstraint, text
+    Text, JSON, Index, DateTime, Numeric, CheckConstraint, UniqueConstraint,
+    ForeignKeyConstraint, text
 )
 from sqlalchemy.orm import relationship, validates
 from sqlalchemy.ext.hybrid import hybrid_property
@@ -99,11 +99,12 @@ class User(Base):
     __table_args__ = (
         Index("ix_user_gym_id",       "gymId"),
         # Prevent two staff members with the same username in the same gym.
-        # Without this, two concurrent POST /staff requests both pass the
-        # Python duplicate check before either commits, creating duplicates.
         Index("uq_user_gym_username", "gymId", "username", unique=True),
         # SCH-NEW-05: Enforce valid role values at DB level
         CheckConstraint("role IN ('OWNER', 'MANAGER', 'STAFF')", name="ck_user_role"),
+        # Issue-7 fix: composite unique so UserBranchAccess can FK reference (id, gymId).
+        # PostgreSQL requires the referenced columns to have a unique constraint.
+        UniqueConstraint("id", "gymId", name="uq_user_id_gymid"),
     )
 
     id       = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -154,6 +155,16 @@ class UserBranchAccess(Base):
         Index("ix_uba_branch_id", "branchId"),
         # Prevent duplicate access rows for the same user+branch pair
         Index("uq_uba_user_branch", "userId", "branchId", unique=True),
+        # Issue-7 fix: replace the subquery-based CheckConstraint (not enforced by PG
+        # for subselects) with a proper composite ForeignKeyConstraint referencing
+        # User(id, gymId).  This guarantees at the DB level that userId and gymId on
+        # this row always refer to the same User, preventing corrupt RLS context.
+        ForeignKeyConstraint(
+            ["userId", "gymId"],
+            ["User.id", "User.gymId"],
+            name="fk_uba_user_gym",
+            ondelete="CASCADE",
+        ),
     )
 
     id       = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -235,15 +246,21 @@ class OTPStore(Base):
     __tablename__ = "OTPStore"
     __table_args__ = (
         CheckConstraint("\"tokenType\" IN ('otp', 'reset')", name="ck_otpstore_token_type"),
+        # SCH-25: Composite index for OTP lookup query: WHERE email=? AND tokenType=? AND expiresAt>NOW()
+        Index("ix_otpstore_email_type_expiry", "email", "tokenType", "expiresAt"),
     )
 
-    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    email      = Column(String, index=True, nullable=False)
-    otpHash    = Column(String, nullable=True)  # NULL for reset tokens (tokenType='reset')
-    tokenType  = Column(String(10), nullable=False, default="otp")  # SEC-HIGH-01: 'otp' or 'reset'
-    attempts   = Column(Integer, default=0, nullable=False)
-    expiresAt  = Column(DateTime(timezone=True), nullable=False, index=True)  # SCH-02: index for cleanup queries
-    createdAt  = Column(DateTime(timezone=True), default=func.now())
+    id              = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    email           = Column(String, index=True, nullable=False)
+    otpHash         = Column(String, nullable=True)  # NULL for reset tokens (tokenType='reset')
+    tokenType       = Column(String(10), nullable=False, default="otp")  # SEC-HIGH-01: 'otp' or 'reset'
+    # VULN-5: lookupTokenHash is the SHA-256 of the raw lookup token returned to the client.
+    # The client presents the raw token; the server hashes and looks up by this column.
+    # The DB primary key (id) is never exposed externally.
+    lookupTokenHash = Column(String, nullable=True, unique=True, index=True)
+    attempts        = Column(Integer, default=0, nullable=False)
+    expiresAt       = Column(DateTime(timezone=True), nullable=False, index=True)
+    createdAt       = Column(DateTime(timezone=True), default=func.now())
 
 
 # Branch  (physical location within a Gym)

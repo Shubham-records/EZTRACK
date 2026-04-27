@@ -2,6 +2,7 @@ from pydantic import field_validator
 from schemas.base import AppBaseModel as BaseModel
 from typing import List, Optional, Literal
 from datetime import datetime
+from core.validators import validate_password
 
 
 class UserBase(BaseModel):
@@ -19,9 +20,7 @@ class UserCreate(UserBase):
     @field_validator("password")
     @classmethod
     def password_strength(cls, v):
-        if v and len(v) < 8:
-            raise ValueError("Password must be at least 8 characters")
-        return v
+        return validate_password(v)
 
 
 class UserUpdate(BaseModel):
@@ -38,9 +37,7 @@ class UserUpdate(BaseModel):
     @field_validator("password")
     @classmethod
     def password_strength(cls, v):
-        if v and len(v) < 8:
-            raise ValueError("Password must be at least 8 characters")
-        return v
+        return validate_password(v)
 
     # NOTE: username, gymId, id are NOT accepted here.
     # Username changes require a separate endpoint with duplicate checking.

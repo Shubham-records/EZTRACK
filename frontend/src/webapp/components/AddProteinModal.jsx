@@ -63,7 +63,7 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
         setLoading(true);
         try {
             const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-            const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+            const dbName = localStorage.getItem('gym_id');
 
             const payload = {
                 Year: String(formData.Year),
@@ -105,7 +105,7 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                 try {
                     await fetch(`/api/proteins/${createdProtein.id}/image`, {
                         method: 'POST',
-                        headers: { 'X-Database-Name': localStorage.getItem('eztracker_jwt_databaseName_control_token') },
+                        headers: { 'X-Database-Name': localStorage.getItem('gym_id') },
                         body: formData,
                     });
                 } catch (imgErr) {

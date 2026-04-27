@@ -1,8 +1,5 @@
 import uuid
 
-def generate_uuid():
-    return str(uuid.uuid4())
-
 from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
@@ -14,11 +11,16 @@ ASYNC_DATABASE_URL = SQLALCHEMY_DATABASE_URL.replace("postgresql://", "postgresq
 
 # Only async engine ensures we don't hold synchronous connection pools hostage.
 
-# ARCH-01 / VERCEL: Optimization for serverless.
-# P2-4: Reduced connection pool to 10+20 for PgBouncer transaction mode compatibility
-# preventing connection exhaustion upstream in Postgres.
-pool_size = 5 if settings.is_vercel else 10
-max_overflow = 10 if settings.is_vercel else 20
+# ARCH-01 / VERCEL: These values are PER WORKER (not per fleet).
+# With --workers 4 the pod opens up to (pool_size + max_overflow) × 4 client
+# connections to PgBouncer.  Supabase's transaction-mode pooler multiplexes
+# those over ~25 server connections.  Keep pool_size low enough that the total
+# across all workers stays within the Supabase client-connection limit
+# (typically 200 for paid plans).  Formula: pool_size ≤ client_limit / workers.
+# To move to session-mode pooling (better perf, prepared statements), also set
+# statement_cache_size > 0 and coordinate the Supabase pooler mode change.
+pool_size = 5 if settings.is_vercel else 5
+max_overflow = 10 if settings.is_vercel else 15
 
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
@@ -50,6 +52,9 @@ Base = declarative_base()
 async def get_async_db():
     async with AsyncSessionLocal() as session:
         from sqlalchemy import text
-        # SW-04: Default to no-access state for connection-pool safety
-        await session.execute(text("SELECT set_config('app.current_gym_id', '', false)"))
+        # SW-04: Default to no-access state for connection-pool safety.
+        # Use is_local=true so the reset is transaction-scoped — required for
+        # PgBouncer transaction mode where the next transaction may run on a
+        # different server connection that doesn't share session-level GUCs.
+        await session.execute(text("SELECT set_config('app.current_gym_id', '', true)"))
         yield session

@@ -128,13 +128,13 @@ export default function NewAdmission() {
       }
 
       try {
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const dbName = localStorage.getItem('gym_id');
         const resTerms = await fetch('/api/terms?appliesTo=Admission', { headers: { 'X-Database-Name': dbName } });
         if (resTerms.ok) setTermsPoints(await resTerms.json());
       } catch (e) { console.error('Failed to load terms', e); }
 
       try {
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const dbName = localStorage.getItem('gym_id');
         const resBd = await fetch('/api/branch-details', { headers: { 'X-Database-Name': dbName } });
         if (resBd.ok) {
           const bdData = await resBd.json();
@@ -164,7 +164,7 @@ export default function NewAdmission() {
   useEffect(() => {
     const fetchClientNumber = async () => {
       try {
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const dbName = localStorage.getItem('gym_id');
         if (!dbName) throw new Error('No token found.');
         const response = await fetch('/api/members/generate-client-number', { headers: { 'X-Database-Name': dbName } });
         if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
@@ -233,7 +233,7 @@ export default function NewAdmission() {
 
   const submitAdmission = async () => {
     try {
-      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      const dbName = localStorage.getItem('gym_id');
       if (!dbName) throw new Error('No token found.');
       const requiredFields = ['Name', 'MembershipReceiptnumber', 'Gender', 'Age', 'DateOfJoining', 'PlanPeriod', 'PlanType'];
       for (let field of requiredFields) {
@@ -278,7 +278,7 @@ export default function NewAdmission() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      const dbName = localStorage.getItem('gym_id');
       if (!dbName) throw new Error('No token found.');
       const dupRes = await fetch('/api/members/search-duplicates', {
         method: 'POST',

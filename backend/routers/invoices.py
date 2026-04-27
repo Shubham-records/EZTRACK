@@ -3,14 +3,14 @@ from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import update, delete, func
+from sqlalchemy import update, delete, func, or_
 from sqlalchemy.orm import selectinload
 from typing import List, Optional
 from datetime import datetime, date
 from pydantic import BaseModel, Field, field_validator
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner_or_manager
+from core.dependencies import get_current_gym, require_owner_or_manager, get_branch_filter
 from models import Gym, Invoice, Member, PaymentEvent
 from schemas.invoice import InvoiceCreate, InvoiceResponse, PendingCreate, InvoiceItem
 from core.audit_utils import log_audit
@@ -112,6 +112,7 @@ async def get_invoices(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),  # SEC-VULN-03: Protect financial data
+    branch_filter: list | None = Depends(get_branch_filter),  # SEC-02: branch-level isolation
     ):
     """ARCH-06: Paginated invoice list. max page_size=500. Supports cursor pagination."""
     page_size = max(1, min(page_size, 500))
@@ -122,6 +123,9 @@ async def get_invoices(
         Invoice.gymId == current_gym.id,
         Invoice.isDeleted == False,
     ]
+    # SEC-02: restrict STAFF/MANAGER to their assigned branches
+    if branch_filter is not None:
+        base_filters.append(or_(Invoice.branchId.in_(branch_filter), Invoice.branchId.is_(None)))
     if status_filter:
         base_filters.append(Invoice.status == status_filter.upper())
     if member_id:
@@ -281,7 +285,7 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
         return {"message": f"Created {created_count} invoices, {failed_count} failed", "count": created_count, "failed": failed_count}
 
     # Large imports (>100 rows) — offload to background task
-    job = create_job(current_gym.id, "bulk_create_invoices", total=len(invoices_list))
+    job_id = await create_job(db, current_gym.id, "bulk_create_invoices", total=len(invoices_list))
     gym_id = current_gym.id
     gym_username = current_gym.username
 
@@ -339,17 +343,18 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                         logger.error("BG bulk invoice batch %d failed: %s", i // batch_size, type(e).__name__)
                         failed_count += len(batch)
                         continue
-                    update_job(job.id, created_count + failed_count)
-
+                    await update_job(bg_db, job_id, created_count + failed_count)
 
                 await bg_db.commit()
-            complete_job(job.id, {"count": created_count, "failed": failed_count})
+            async with AsyncSessionLocal() as fin_db:
+                await complete_job(fin_db, job_id, {"count": created_count, "failed": failed_count})
         except Exception as exc:
-            logger.exception("BG bulk_create_invoices job %s crashed", job.id)
-            fail_job(job.id, str(exc))
+            logger.exception("BG bulk_create_invoices job %s crashed", job_id)
+            async with AsyncSessionLocal() as err_db:
+                await fail_job(err_db, job_id, str(exc))
 
     asyncio.create_task(_bg_bulk_create_invoices())
-    return {"jobId": job.id, "message": f"Import of {len(invoices_list)} invoices started in background. Poll GET /api/jobs/{job.id} for status."}
+    return {"jobId": job_id, "message": f"Import of {len(invoices_list)} invoices started in background. Poll GET /api/jobs/{job_id} for status."}
 
 
 @router.post("/bulk-delete")
@@ -581,27 +586,36 @@ def map_invoice_to_pending(invoice: Invoice):
 async def get_pending_balances(
     status_filter: Optional[str] = None,
     entity_type: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 50,
     current_gym: Gym = Depends(get_current_gym),
+    branch_filter: list | None = Depends(get_branch_filter),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager)
 ):
-    """Get all pending balances from invoices."""
-    stmt = select(Invoice).options(joinedload(Invoice.member)).where(Invoice.gymId == current_gym.id)
-    
+    """Get pending balances — Issue-14: paginated + branch-filtered."""
+    page_size = min(max(page_size, 1), 200)
+    stmt = select(Invoice).options(joinedload(Invoice.member)).where(
+        Invoice.gymId == current_gym.id,
+        Invoice.isDeleted == False,
+    )
+    if branch_filter is not None:
+        stmt = stmt.where(or_(Invoice.branchId.in_(branch_filter), Invoice.branchId.is_(None)))
+
     if status_filter:
         stmt = stmt.where(Invoice.status == status_filter.upper())
     else:
         stmt = stmt.where(Invoice.status.in_(['PENDING', 'PARTIAL']))
-        
+
     if entity_type == 'member':
         stmt = stmt.where(Invoice.memberId != None)
     elif entity_type == 'external':
         stmt = stmt.where(Invoice.memberId == None)
-    
-    stmt = stmt.order_by(Invoice.dueDate)
+
+    stmt = stmt.order_by(Invoice.dueDate).offset((page - 1) * page_size).limit(page_size)
     res = await db.execute(stmt)
     invoices = res.scalars().all()
-    
+
     return [map_invoice_to_pending(inv) for inv in invoices]
 
 @pending_router.post("")
@@ -688,21 +702,30 @@ async def get_pending_summary(
 
 @pending_router.get("/overdue")
 async def get_overdue_balances(
+    page: int = 1,
+    page_size: int = 50,
     current_gym: Gym = Depends(get_current_gym),
+    branch_filter: list | None = Depends(get_branch_filter),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager)
 ):
-    """Get overdue pending balances from invoices."""
+    """Get overdue pending balances — Issue-15: paginated + branch-filtered."""
     today = datetime.now().date()
-    
+    page_size = min(max(page_size, 1), 200)
+
     stmt = select(Invoice).options(joinedload(Invoice.member)).where(
         Invoice.gymId == current_gym.id,
         Invoice.status.in_(['PENDING', 'PARTIAL']),
-        Invoice.dueDate < today
-    ).order_by(Invoice.dueDate)
+        Invoice.dueDate < today,
+        Invoice.isDeleted == False,
+    )
+    if branch_filter is not None:
+        stmt = stmt.where(or_(Invoice.branchId.in_(branch_filter), Invoice.branchId.is_(None)))
+
+    stmt = stmt.order_by(Invoice.dueDate).offset((page - 1) * page_size).limit(page_size)
     res = await db.execute(stmt)
     invoices = res.scalars().all()
-    
+
     return [map_invoice_to_pending(inv) for inv in invoices]
 
 @pending_router.get("/{pending_id}")

@@ -3,12 +3,18 @@
  * Use this instead of raw fetch() for all authenticated API calls
  */
 
+export const getCookie = (name) => {
+    const value = `; ${typeof document !== 'undefined' ? document.cookie : ''}`;
+    const parts = value.split(`; ${name}=`);
+    if (parts.length === 2) return parts.pop().split(';').shift();
+    return null;
+};
+
 export const getAuthHeaders = () => {
-    const token = localStorage.getItem('eztracker_jwt_access_control_token');
     // AUDIT-FIX (DATA-06): Removed X-Database-Name header — leaked internal gymId.
-    // The backend already extracts gymId from the JWT payload.
+    // The backend extracts gymId from the HttpOnly JWT cookie; no Authorization header needed.
     return {
-                'Content-Type': 'application/json',
+        'Content-Type': 'application/json',
     };
 };
 
@@ -16,7 +22,7 @@ const handleUnauthorized = () => {
     console.warn('Session expired or unauthorized. Logging out...');
     // Clear all auth tokens
     localStorage.removeItem('eztracker_jwt_access_control_token');
-    localStorage.removeItem('eztracker_jwt_databaseName_control_token');
+    localStorage.removeItem('gym_id');
     localStorage.removeItem('eztracker_user_data');
     // Redirect to login
     window.location.href = '/login';
@@ -46,12 +52,6 @@ export const apiFetch = async (url, options = {}) => {
     // SEC-VULN-10: Send X-CSRF-Token for state-changing requests
     const method = (options.method || 'GET').toUpperCase();
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-        const getCookie = (name) => {
-            const value = `; ${typeof document !== 'undefined' ? document.cookie : ''}`;
-            const parts = value.split(`; ${name}=`);
-            if (parts.length === 2) return parts.pop().split(';').shift();
-            return null;
-        };
         const csrfToken = getCookie('csrf_token');
         if (csrfToken) {
             headers['X-CSRF-Token'] = csrfToken;
@@ -136,12 +136,6 @@ export const api = {
         formData.append(fieldName, file);
 
         // SEC-VULN-10: Send X-CSRF-Token for form data upload
-        const getCookie = (name) => {
-            const value = `; ${typeof document !== 'undefined' ? document.cookie : ''}`;
-            const parts = value.split(`; ${name}=`);
-            if (parts.length === 2) return parts.pop().split(';').shift();
-            return null;
-        };
         const csrfToken = getCookie('csrf_token');
         const headers = {
             // Don't set Content-Type — browser sets it with boundary for FormData

@@ -17,7 +17,10 @@ Usage in routers
                       _=Depends(require_owner)):
         ...
 """
+import os
 import logging
+from datetime import datetime
+from types import SimpleNamespace
 from fastapi import Depends, HTTPException, status, Request
 from jose import jwt, JWTError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,9 +29,52 @@ from sqlalchemy.future import select
 from core.database import get_async_db
 from core.config import settings
 from core.security import JWT_AUDIENCE, JWT_ISSUER, decode_access_token  # SEC-NEW-02
+from core.cache import LRUTTLCache
 from models import Gym, User
 
 logger = logging.getLogger(__name__)
+
+# On Vercel, pg_notify LISTEN is disabled — caches can only expire by TTL.
+# Use shorter TTLs so stale data from a PUT /settings or staff-update doesn't
+# persist across the full default window.
+_IS_VERCEL = os.getenv("VERCEL") == "1" or os.getenv("VERCEL_ENV") is not None
+_TTL_GYM  = 10 if _IS_VERCEL else 60   # gym row changes rarely
+_TTL_ROLE = 10 if _IS_VERCEL else 30   # role/branch changes on staff mgmt actions
+
+# Short-lived caches for the most frequent per-request DB lookups.
+_gym_cache: LRUTTLCache = LRUTTLCache(maxsize=500,  ttl=_TTL_GYM)
+_user_role_cache: LRUTTLCache = LRUTTLCache(maxsize=2000, ttl=_TTL_ROLE)
+# SW-06: cache UserBranchAccess checks keyed on "userId:branchId:gymId"
+_branch_access_cache: LRUTTLCache = LRUTTLCache(maxsize=2000, ttl=_TTL_ROLE)
+# Issue-2 fix: cache member→branchId mapping so each request with ?memberId=X
+# doesn't add an extra SELECT Member.branchId round-trip.
+_member_branch_cache: LRUTTLCache = LRUTTLCache(maxsize=5000, ttl=_TTL_ROLE)
+
+
+def invalidate_gym_cache(gym_id: str) -> None:
+    """Call after Gym.gymname/email/isDeleted changes so the next request re-reads from DB."""
+    _gym_cache.pop(str(gym_id), None)
+
+
+def invalidate_user_role_cache(user_id: str) -> None:
+    """Call after staff deactivation or role change so the next request re-reads from DB."""
+    _user_role_cache.pop(str(user_id), None)
+
+
+def invalidate_branch_access_cache(user_id: str) -> None:
+    """Call after UserBranchAccess changes so the next request re-reads from DB."""
+    prefix = f"{user_id}:"
+    for k in _branch_access_cache.keys():
+        if k.startswith(prefix):
+            _branch_access_cache.pop(k, None)
+
+
+def invalidate_member_branch_cache(member_id: str) -> None:
+    """Call after Member.branchId changes so branch-access checks re-read from DB."""
+    prefix = f"{member_id}:"
+    for k in _member_branch_cache.keys():
+        if k.startswith(prefix):
+            _member_branch_cache.pop(k, None)
 
 async def get_token(request: Request) -> str:
     """SEC-01: Extract JWT strictly from HttpOnly cookie — no header fallback."""
@@ -66,13 +112,39 @@ async def get_current_gym(
         gymId: str | None = payload.get("sub") or payload.get("gymId")
         if gymId is None:
             raise credentials_exception
-        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gymId})
     except JWTError:
         raise credentials_exception
 
-    stmt = select(Gym).where(Gym.id == gymId, Gym.isDeleted == False)
-    res = await db.execute(stmt)
-    gym = res.scalars().first()
+    # WA-RLS-FIX: On cache hit the RLS set_config is the only DB call — fast but still
+    # a round-trip.  On cache miss we combine set_config + SELECT Gym into one query
+    # (reduces cold-gym from 2 round-trips to 1).  Full elimination of the per-request
+    # set_config round-trip on cache hits requires a contextvars + session-event approach
+    # (M-complexity deferred; tracked in audit section 4).
+    _cached_gym = _gym_cache.get(gymId)
+    if _cached_gym:
+        # Cache hit: set RLS variable (unavoidable on transaction-mode pooler)
+        await db.execute(
+            text("SELECT set_config('app.current_gym_id', :gym_id, true)"),
+            {"gym_id": gymId},
+        )
+        gym = SimpleNamespace(**_cached_gym["data"])
+    else:
+        # Cache miss: combined set_config + Gym SELECT in a single round-trip
+        combined = text(
+            "SELECT set_config('app.current_gym_id', :gym_id, true),"
+            " g.* FROM \"Gym\" g"
+            " WHERE g.id = :gym_id AND g.\"isDeleted\" = false"
+        )
+        res = await db.execute(combined, {"gym_id": gymId})
+        # Capture keys before consuming the cursor
+        cols = [k for k in res.keys() if k != "set_config"]
+        gym_row = res.first()
+        if gym_row is None:
+            raise credentials_exception
+        # Build dict from Gym columns only (set_config column excluded)
+        gym_dict = {k: gym_row[k] for k in cols}
+        _gym_cache.set(gymId, {"data": gym_dict})
+        gym = SimpleNamespace(**gym_dict)
     if gym is None:
         raise credentials_exception
 
@@ -82,13 +154,18 @@ async def get_current_gym(
     branch_id_param = request.query_params.get("branchId") or request.query_params.get("branch_id")
     if branch_id_param and user_id:
         from models import UserBranchAccess
-        stmt_access = select(UserBranchAccess).where(
-            UserBranchAccess.userId == user_id,
-            UserBranchAccess.branchId == branch_id_param,
-            UserBranchAccess.gymId == gymId,
-        )
-        res_access = await db.execute(stmt_access)
-        if not res_access.scalars().first():
+        _bac_key = f"{user_id}:{branch_id_param}:{gymId}"
+        _has_access = _branch_access_cache.get(_bac_key)
+        if _has_access is None:
+            stmt_access = select(UserBranchAccess).where(
+                UserBranchAccess.userId == user_id,
+                UserBranchAccess.branchId == branch_id_param,
+                UserBranchAccess.gymId == gymId,
+            )
+            res_access = await db.execute(stmt_access)
+            _has_access = res_access.scalars().first() is not None
+            _branch_access_cache.set(_bac_key, _has_access)
+        if not _has_access:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have access to this branch.",
@@ -99,21 +176,35 @@ async def get_current_gym(
     member_id_param = request.query_params.get("member_id") or request.query_params.get("memberId")
     if member_id_param and user_id:
         from models import Member, UserBranchAccess
-        stmt_member = select(Member.branchId).where(
-            Member.id == member_id_param,
-            Member.gymId == gymId,
-            Member.isDeleted == False,
-        )
-        member_res = await db.execute(stmt_member)
-        member_branch = member_res.scalar()
-        if member_branch is not None:
-            stmt_allowed = select(UserBranchAccess).where(
-                UserBranchAccess.userId == user_id,
-                UserBranchAccess.branchId == member_branch,
-                UserBranchAccess.gymId == gymId,
+        # Issue-2 fix: cache member→branchId to avoid a DB round-trip on every request.
+        _mbr_cache_key = f"{member_id_param}:{gymId}"
+        _cached_branch = _member_branch_cache.get(_mbr_cache_key)
+        if _cached_branch is None:
+            stmt_member = select(Member.branchId).where(
+                Member.id == member_id_param,
+                Member.gymId == gymId,
+                Member.isDeleted == False,
             )
-            allowed_res = await db.execute(stmt_allowed)
-            if not allowed_res.scalars().first():
+            member_res = await db.execute(stmt_member)
+            member_branch = member_res.scalar()
+            # "" sentinel = "member exists but has no branch" (distinct from cache-miss None)
+            _member_branch_cache.set(_mbr_cache_key, member_branch or "")
+        else:
+            member_branch = _cached_branch if _cached_branch != "" else None
+
+        if member_branch is not None:
+            _bac_key = f"{user_id}:{member_branch}:{gymId}"
+            _has_access = _branch_access_cache.get(_bac_key)
+            if _has_access is None:
+                stmt_allowed = select(UserBranchAccess).where(
+                    UserBranchAccess.userId == user_id,
+                    UserBranchAccess.branchId == member_branch,
+                    UserBranchAccess.gymId == gymId,
+                )
+                allowed_res = await db.execute(stmt_allowed)
+                _has_access = allowed_res.scalars().first() is not None
+                _branch_access_cache.set(_bac_key, _has_access)
+            if not _has_access:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You do not have access to this member's branch.",
@@ -127,44 +218,55 @@ async def get_current_gym(
 def _decode_payload(token: str) -> dict:
     """Decode JWT and return payload dict; raises 401 on failure.
     SEC-NEW-02: Validates audience claim.
+    SEC-LOW-02: Rejects ui_only tokens — they have no 'sub' and must never
+    be accepted as API credentials, even if signed with JWT_SECRET_KEY.
     """
     try:
-        return decode_access_token(token)
+        payload = decode_access_token(token)
     except JWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if payload.get("ui_only"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return payload
 
 
-# ─── Caller identity: returns (role, username) ────────────────────────────────
+# ─── Caller identity: returns (role, username, user_id_or_none) ──────────────
 
 async def get_caller_role(
     token: str = Depends(get_token),
     db: AsyncSession = Depends(get_async_db),
-) -> tuple[str, str]:
+) -> tuple[str, str, str | None]:
     """
-    Return (role, gymId) of the caller.
-    - If token contains 'userId' → look up the User and return their role.
-    - Otherwise (gym-owner token) → return ('OWNER', gym.username).
-    This is the source of truth for RBAC checks.
+    Return (role, username, user_id_or_none) of the caller.
+    - Staff token (has 'userId'): (role, username, userId)
+    - Gym-owner token: ('OWNER', gym.username, None)
+    user_id_or_none can be stored as lastEditedByUserId for FK referential integrity.
     """
     payload = _decode_payload(token)
     # DATA-04: Read gymId purely from 'sub' claim
     gymId: str | None = payload.get("sub") or payload.get("gymId")
-    
-    # SW-04: Set session variable for PostgreSQL RLS isolation
+
+    # SW-04: Set session variable for PostgreSQL RLS isolation (transaction-local).
     from sqlalchemy import text
     if gymId:
-        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": gymId})
+        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": gymId})
 
     userId: str | None = payload.get("userId")  # staff tokens include this
-    # We no longer read username from JWT (DATA-04). We'll query it if needed or return a placeholder.
-    # Return placeholder username since it's only logged, not used for auth.
-    username: str = "redacted_user"
 
     if userId:
+        # Cache hit: skip SELECT FROM User for staff role lookup
+        _cached_role = _user_role_cache.get(userId)
+        if _cached_role:
+            return _cached_role["data"]
+
         # SEC-V-08: Also check isActive — deleted staff members' access tokens
         # must be rejected immediately, not allowed to run until natural expiry.
         stmt = select(User).where(
@@ -174,9 +276,11 @@ async def get_caller_role(
         )
         res = await db.execute(stmt)
         user = res.scalars().first()
-        
+
         if user:
-            return (user.role or "STAFF", user.username)
+            role_tuple = (user.role or "STAFF", user.username, str(user.id))
+            _user_role_cache.set(userId, {"data": role_tuple})
+            return role_tuple
         # userId in token but no active DB record → 401 (user deleted or invalid)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -184,17 +288,21 @@ async def get_caller_role(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Gym-owner token — no userId in payload
+    # Gym-owner token — no userId in payload; use gym cache if warm
+    _cached_gym = _gym_cache.get(gymId)
+    if _cached_gym:
+        return ("OWNER", _cached_gym["data"].get("username", "owner"), None)
+
     stmt = select(Gym).where(Gym.id == gymId, Gym.isDeleted == False)
     res = await db.execute(stmt)
     gym = res.scalars().first()
-    
+
     if not gym:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
         )
-    return ("OWNER", gym.username)
+    return ("OWNER", gym.username, None)
 
 
 # ─── RBAC gate dependencies ───────────────────────────────────────────────────
@@ -206,7 +314,7 @@ def require_owner(
     Dependency that blocks non-OWNER callers with HTTP 403.
     Inject with: _rbac=Depends(require_owner)
     """
-    role, _ = caller
+    role, *_ = caller
     if ROLE_RANK.get(role, 0) < ROLE_RANK["OWNER"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -221,7 +329,7 @@ def require_owner_or_manager(
     Dependency that blocks STAFF-only callers.
     OWNERs and MANAGERs pass through.
     """
-    role, _ = caller
+    role, *_ = caller
     if ROLE_RANK.get(role, 0) < ROLE_RANK["MANAGER"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

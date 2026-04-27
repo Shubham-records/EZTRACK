@@ -11,7 +11,7 @@ export default function StockAlertsSection() {
         const fetchStockAlerts = async () => {
             try {
                 const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+                const dbName = localStorage.getItem('gym_id');
                 const headers = {
                                         'Content-Type': 'application/json',
                     'X-Database-Name': dbName

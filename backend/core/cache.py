@@ -31,13 +31,13 @@ Usage
         await invalidate_gym_settings(current_gym.id)                # after PUT /settings
 """
 
+import os
 import asyncio
 import logging
 from datetime import datetime
 from threading import Lock
 from types import SimpleNamespace
 
-from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -45,7 +45,12 @@ logger = logging.getLogger(__name__)
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 
-TTL_SECONDS = 600   # 10 minutes — safe for GymSettings
+# On Vercel, pg_notify LISTEN is disabled — caches expire by TTL only.
+# Use 60 s on Vercel so a PUT /settings is stale for at most 1 minute instead
+# of 10 minutes.  On a dedicated host, pg_notify fires immediately so the full
+# 600 s TTL is just a safety backstop.
+_IS_VERCEL = os.getenv("VERCEL") == "1" or os.getenv("VERCEL_ENV") is not None
+TTL_SECONDS = 60 if _IS_VERCEL else 600
 MAX_CACHE_SIZE = 500  # Max number of gyms to keep in memory (LRU)
 
 # ─── Internal State ───────────────────────────────────────────────────────────
@@ -55,37 +60,50 @@ from collections import OrderedDict
 class LRUTTLCache:
     def __init__(self, maxsize=MAX_CACHE_SIZE, ttl=TTL_SECONDS):
         self.cache = OrderedDict()
+        self._timestamps: dict = {}  # tracks set-time per key, independent of stored value
         self.maxsize = maxsize
         self.ttl = ttl
-        
+        self._lock = Lock()  # SW-05: protect multi-step check→mutate sequences from GIL preemption
+
     def get(self, key):
-        if key in self.cache:
-            entry = self.cache[key]
-            age = (datetime.now() - entry["ts"]).total_seconds()
-            if age < self.ttl:
-                # Move to end (most recently used)
-                self.cache.move_to_end(key)
-                return entry
-            else:
-                self.cache.pop(key, None)
+        with self._lock:
+            if key in self.cache:
+                ts = self._timestamps.get(key)
+                if ts and (datetime.now() - ts).total_seconds() < self.ttl:
+                    self.cache.move_to_end(key)
+                    return self.cache[key]
+                else:
+                    self.cache.pop(key, None)
+                    self._timestamps.pop(key, None)
         return None
-        
+
     def set(self, key, value):
-        if key in self.cache:
-            self.cache.move_to_end(key)
-        self.cache[key] = value
-        if len(self.cache) > self.maxsize:
-            # Evict oldest (least recently used)
-            self.cache.popitem(last=False)
-            
+        with self._lock:
+            if key in self.cache:
+                self.cache.move_to_end(key)
+            self.cache[key] = value
+            self._timestamps[key] = datetime.now()
+            if len(self.cache) > self.maxsize:
+                evicted, _ = self.cache.popitem(last=False)
+                self._timestamps.pop(evicted, None)
+
     def pop(self, key, default=None):
-        return self.cache.pop(key, default)
-        
+        with self._lock:
+            self._timestamps.pop(key, None)
+            return self.cache.pop(key, default)
+
     def clear(self):
-        self.cache.clear()
+        with self._lock:
+            self.cache.clear()
+            self._timestamps.clear()
+
+    def keys(self):
+        with self._lock:
+            return list(self.cache.keys())
 
     def get_all_entries(self):
-        return list(self.cache.items())
+        with self._lock:
+            return list(self.cache.items())
 
     def __len__(self):
         return len(self.cache)
@@ -96,8 +114,24 @@ _async_settings_lock: asyncio.Lock | None = None   # asyncio.Lock for async hot 
 _inflight: dict[str, asyncio.Event] = {}           # singleflight guard (BN-4)
 
 _expense_cache = LRUTTLCache(maxsize=1000, ttl=300)
-_expense_lock = Lock()             # threading.Lock for sync paths
-_async_expense_lock: asyncio.Lock | None = None    # asyncio.Lock for async expense writes (BN-3)
+
+# SW-02 / BN-W02 / WA-03: pluggable callbacks so router/service modules can
+# register local invalidators without creating circular imports (cache.py → routers).
+_dashboard_cache_invalidator = None
+_analytics_cache_invalidator = None
+_plan_limit_cache_invalidator = None
+
+def register_dashboard_invalidator(fn) -> None:
+    global _dashboard_cache_invalidator
+    _dashboard_cache_invalidator = fn
+
+def register_analytics_invalidator(fn) -> None:
+    global _analytics_cache_invalidator
+    _analytics_cache_invalidator = fn
+
+def register_plan_limit_invalidator(fn) -> None:
+    global _plan_limit_cache_invalidator
+    _plan_limit_cache_invalidator = fn
 
 
 def _get_async_settings_lock() -> asyncio.Lock:
@@ -107,12 +141,6 @@ def _get_async_settings_lock() -> asyncio.Lock:
         _async_settings_lock = asyncio.Lock()
     return _async_settings_lock
 
-
-def _get_async_expense_lock() -> asyncio.Lock:
-    global _async_expense_lock
-    if _async_expense_lock is None:
-        _async_expense_lock = asyncio.Lock()
-    return _async_expense_lock
 
 def get_expense_summary_cache():
     return _expense_cache
@@ -133,56 +161,6 @@ def _dict_to_namespace(d: dict) -> SimpleNamespace:
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────
-
-def get_gym_settings(gym_id: str, db: Session):
-    """
-    Return GymSettings for the given gym_id as a SimpleNamespace (attribute-accessible).
-    Serves from cache if the entry is fresher than TTL_SECONDS.
-    Creates default settings if none exist for this gym.
-
-    ARCH-NEW-07: Returns a SimpleNamespace wrapping a plain dict snapshot.
-    The ORM object is NOT cached — only its column values are snapshotted at
-    query time. This prevents DetachedInstanceError when the DB session closes.
-    """
-    with _lock:
-        cached = _settings_cache.get(gym_id)
-        if cached:
-            age = (datetime.now() - cached["ts"]).total_seconds()
-            if age < TTL_SECONDS:
-                return _dict_to_namespace(cached["data"])
-
-    # Cache miss — hit the database
-    from models import GymSettings
-    settings = db.query(GymSettings).filter(GymSettings.gymId == gym_id).first()
-
-    if not settings:
-        # Auto-create defaults (idempotent — unique constraint on gymId protects
-        # against race on very first request)
-        settings = GymSettings(gymId=gym_id)
-        db.add(settings)
-        try:
-            db.commit()
-            db.refresh(settings)
-        except Exception:
-            db.rollback()
-            settings = db.query(GymSettings).filter(GymSettings.gymId == gym_id).first()
-            if not settings:
-                # If gymId is invalid or insertion failed for another reason, 
-                # fallback to in-memory default to prevent crashing.
-                from schemas.settings import GymSettingsBase
-                try:
-                    defaults = GymSettingsBase().model_dump()
-                except Exception:
-                    defaults = GymSettingsBase().dict()
-                settings = GymSettings(gymId=gym_id, **defaults)
-
-    # ARCH-NEW-07: Store plain dict snapshot — NOT the live ORM object
-    data_snapshot = _orm_to_dict(settings)
-    with _lock:
-        _settings_cache.set(gym_id, {"data": data_snapshot, "ts": datetime.now()})
-
-    logger.debug("GymSettings cache miss for gym %s — refreshed from DB", gym_id)
-    return _dict_to_namespace(data_snapshot)
 
 
 async def get_async_gym_settings(gym_id: str, db: AsyncSession):
@@ -244,7 +222,7 @@ async def get_async_gym_settings(gym_id: str, db: AsyncSession):
         data_snapshot = _orm_to_dict(settings)
         # Use asyncio.Lock for the cache write to prevent concurrent async mutations (BN-3)
         async with _get_async_settings_lock():
-            _settings_cache.set(gym_id, {"data": data_snapshot, "ts": datetime.now()})
+            _settings_cache.set(gym_id, {"data": data_snapshot})
 
         logger.debug("GymSettings cache miss for gym %s — refreshed from Async DB", gym_id)
         return _dict_to_namespace(data_snapshot)
@@ -295,21 +273,26 @@ async def invalidate_gym_settings(gym_id: str, db: AsyncSession | None = None) -
 
 def _invalidate_expense_cache_local(gym_id: str) -> None:
     """Clear all cached expense summaries for a specific gym locally."""
-    with _expense_lock:
-        # LRUTTLCache uses OrderedDict, we can iterate keys
-        keys_to_del = [k for k in _expense_cache.cache.keys() if k.startswith(f"{gym_id}:")]
-        for k in keys_to_del:
-            _expense_cache.pop(k, None)
+    keys_to_del = [k for k in _expense_cache.keys() if k.startswith(f"{gym_id}:")]
+    for k in keys_to_del:
+        _expense_cache.pop(k, None)
     logger.debug("Expense cache invalidated locally for gym %s", gym_id)
 
 
 async def invalidate_expense_cache(gym_id: str, db: AsyncSession | None = None) -> None:
     """
-    Clear expense summaries for a gym and broadcast to all workers.
-    Call this after any Expense CREATE, UPDATE, or DELETE.
-    Pass db to reuse the request's connection instead of opening a new one (WA-3).
+    Clear expense + dashboard + analytics caches locally and broadcast once.
+
+    WA-EXPENSE-FIX: Previously callers issued TWO round-trips (expenses_changed +
+    dashboard_stats_changed). Now a single 'expenses_changed' notify covers all
+    three caches — the listener's notify_expenses_callback was updated to also
+    call the dashboard and analytics invalidators.
     """
     _invalidate_expense_cache_local(gym_id)
+    if _dashboard_cache_invalidator is not None:
+        _dashboard_cache_invalidator(str(gym_id))
+    if _analytics_cache_invalidator is not None:
+        _analytics_cache_invalidator(str(gym_id))
     from sqlalchemy import text
     notify_sql = text("SELECT pg_notify('expenses_changed', :payload)")
     try:
@@ -344,17 +327,57 @@ async def gym_settings_cache_listener():
             conn = await asyncpg.connect(dsn, statement_cache_size=0)
             
             def notify_callback(connection, pid, channel, payload):
-                # payload is the gym_id string
-                logger.info("Refreshed GymSettings for gym %s (notified by other worker)", payload)
-                _invalidate_local(payload)
+                try:
+                    logger.info("Refreshed GymSettings for gym %s (notified by other worker)", payload)
+                    _invalidate_local(payload)
+                except Exception as exc:
+                    logger.error("SEC-07: gym_settings_changed callback raised: %s", exc)
 
             def notify_expenses_callback(connection, pid, channel, payload):
-                logger.debug("Invalidating expense cache for gym %s (notified by other worker)", payload)
-                _invalidate_expense_cache_local(payload)
+                # WA-EXPENSE-FIX: single notify covers expense+dashboard+analytics on all workers
+                try:
+                    logger.debug("Invalidating expense+dashboard+analytics cache for gym %s (expenses_changed)", payload)
+                    _invalidate_expense_cache_local(payload)
+                    if _dashboard_cache_invalidator is not None:
+                        _dashboard_cache_invalidator(payload)
+                    if _analytics_cache_invalidator is not None:
+                        _analytics_cache_invalidator(payload)
+                except Exception as exc:
+                    logger.error("SEC-07: expenses_changed callback raised: %s", exc)
+
+            def notify_dashboard_callback(connection, pid, channel, payload):
+                # Issue-19: single notify now covers both dashboard and analytics.
+                try:
+                    logger.debug("Invalidating dashboard+analytics cache for gym %s", payload)
+                    if _dashboard_cache_invalidator is not None:
+                        _dashboard_cache_invalidator(payload)
+                    if _analytics_cache_invalidator is not None:
+                        _analytics_cache_invalidator(payload)
+                except Exception as exc:
+                    logger.error("SEC-07: dashboard_stats_changed callback raised: %s", exc)
+
+            def notify_analytics_callback(connection, pid, channel, payload):
+                try:
+                    logger.debug("Invalidating analytics cache for gym %s (notified by other worker)", payload)
+                    if _analytics_cache_invalidator is not None:
+                        _analytics_cache_invalidator(payload)
+                except Exception as exc:
+                    logger.error("SEC-07: analytics_stats_changed callback raised: %s", exc)
+
+            def notify_plan_limit_callback(connection, pid, channel, payload):
+                try:
+                    logger.debug("Invalidating plan_limit cache for %s (notified by other worker)", payload)
+                    if _plan_limit_cache_invalidator is not None:
+                        _plan_limit_cache_invalidator(payload)
+                except Exception as exc:
+                    logger.error("SEC-07: plan_limit_changed callback raised: %s", exc)
 
             await conn.add_listener('gym_settings_changed', notify_callback)
             await conn.add_listener('expenses_changed', notify_expenses_callback)
-            logger.info("LISTEN 'gym_settings_changed' and 'expenses_changed' active.")
+            await conn.add_listener('dashboard_stats_changed', notify_dashboard_callback)
+            await conn.add_listener('analytics_stats_changed', notify_analytics_callback)
+            await conn.add_listener('plan_limit_changed', notify_plan_limit_callback)
+            logger.info("LISTEN 'gym_settings_changed', 'expenses_changed', 'dashboard_stats_changed', 'analytics_stats_changed', 'plan_limit_changed' active.")
 
             # Keep the connection alive indefinitely
             while True:
@@ -390,10 +413,12 @@ def cache_stats() -> dict:
         entries = [
             {
                 "gymId": gym_id,
-                "ageSeconds": int((now - v["ts"]).total_seconds()),
-                "isStale": (now - v["ts"]).total_seconds() > TTL_SECONDS,
+                "ageSeconds": int((now - _settings_cache._timestamps[gym_id]).total_seconds())
+                    if gym_id in _settings_cache._timestamps else -1,
+                "isStale": (now - _settings_cache._timestamps[gym_id]).total_seconds() > TTL_SECONDS
+                    if gym_id in _settings_cache._timestamps else True,
             }
-            for gym_id, v in _settings_cache.get_all_entries()
+            for gym_id, _ in _settings_cache.get_all_entries()
         ]
     return {
         "backend": "in-process",

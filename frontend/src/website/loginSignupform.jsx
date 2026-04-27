@@ -26,7 +26,7 @@ export function Signupform() {
 
   React.useEffect(() => {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    const dbName = localStorage.getItem('gym_id');
     if (token && dbName) {
       router.push("/webapp");
     }
@@ -207,7 +207,7 @@ export function Loginform() {
 
   React.useEffect(() => {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    const dbName = localStorage.getItem('gym_id');
     if (token && dbName) {
       router.push("/webapp");
     }
@@ -225,9 +225,16 @@ export function Loginform() {
       showToast(response.data.message, 'success');
 
       if (response.status === 200) {
-        const { session_indicator, eztracker_jwt_databaseName_control_token } = response.data;
-        localStorage.setItem('eztracker_jwt_access_control_token', session_indicator);
-        localStorage.setItem('eztracker_jwt_databaseName_control_token', eztracker_jwt_databaseName_control_token);
+        const { session_indicator, gym_id } = response.data;
+        // SEC-01: store only the exp timestamp — not the full JWT — so XSS cannot
+        // read a usable token from localStorage. All other components check key presence only.
+        try {
+          const payload = JSON.parse(atob(session_indicator.split('.')[1]));
+          localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
+        } catch {
+          localStorage.setItem('eztracker_jwt_access_control_token', '1');
+        }
+        localStorage.setItem('gym_id', gym_id);
 
         router.push("/webapp");
       }
@@ -331,7 +338,7 @@ export function ForgotPassword() {
 
   React.useEffect(() => {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+    const dbName = localStorage.getItem('gym_id');
     if (token && dbName) {
       router.push("/webapp");
     }

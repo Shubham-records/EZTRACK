@@ -1,7 +1,21 @@
 {
   "permissions": {
     "allow": [
-      "mcp__code-review-graph__semantic_search_nodes_tool"
+      "mcp__code-review-graph__semantic_search_nodes_tool",
+      "Bash(sqlite3 *)",
+      "Bash(python3 -c \"import sqlite3; print\\('sqlite3 ok'\\)\")",
+      "Bash(python3 *)",
+      "Bash(python *)",
+      "Bash(grep -v 'def compute_diff\\\\|__pycache__' echo \"---\" grep -n \"get_gym_settings\\(\" backend/routers/members.py echo \"---\" grep -rn \"generate_uuid\" backend/ --include='*.py')",
+      "Bash(grep -v '__pycache__\\\\|def generate_uuid' echo \"---\" grep -rn \"_get_async_expense_lock\" backend/ --include='*.py')",
+      "Bash(grep -v '__pycache__' echo \"---\" grep -rn \"ensure_audit_partitions\\\\|audit_worker\" backend/ --include='*.py')",
+      "Bash(grep -n \"CSRF_EXEMPT_PATHS\\\\|exempt_paths\\\\|f\\\\\"{path}/\\\\\"\" backend/core/csrf.py echo \"---\" grep -rn \"_login_counter\\\\|_periodic_token_cleanup\" backend/ --include='*.py')",
+      "Bash(xargs cat *)",
+      "Bash(awk -F: '{print $1}')"
     ]
-  }
+  },
+  "enableAllProjectMcpServers": true,
+  "enabledMcpjsonServers": [
+    "code-review-graph"
+  ]
 }

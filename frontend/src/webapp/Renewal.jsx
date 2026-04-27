@@ -45,7 +45,7 @@ export default function Renewal() {
       }
 
       try {
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const dbName = localStorage.getItem('gym_id');
         const resTerms = await fetch('/api/terms?appliesTo=Renewal', {
           headers: { 'X-Database-Name': dbName }
         });
@@ -80,7 +80,7 @@ export default function Renewal() {
 
   const fetchClientData = async () => {
     try {
-      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      const dbName = localStorage.getItem('gym_id');
       if (!dbName) throw new Error('No token found.');
 
       const response = await fetch(`/api/members/client/${clientNumber}`, {
@@ -189,7 +189,7 @@ export default function Renewal() {
   const submitRenewal = async (e) => {
     if (e) e.preventDefault();
     try {
-      const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+      const dbName = localStorage.getItem('gym_id');
       if (!dbName) throw new Error('No token found.');
 
       if (!formData.MembershipReceiptnumber) throw new Error('Please search for a client first.');

@@ -16,7 +16,7 @@ from core.cache import get_async_gym_settings
 from models import Gym, ProteinStock, GymSettings, ProteinLot
 from schemas.protein import ProteinCreate, ProteinUpdate, ProteinInlineUpdate, BulkProteinCreate, ProteinResponse, BulkDeleteRequest, ProteinLotCreate, ProteinLotUpdate
 from sqlalchemy.sql import func
-from core.audit_utils import log_audit, compute_diff
+from core.audit_utils import log_audit
 from core.storage import upload_image, get_signed_url, delete_image, StorageFolder, get_signed_url_or_none
 from core.rate_limit import rate_limit
 
@@ -146,8 +146,10 @@ async def get_proteins(
         query = query.where(ProteinStock.Brand == brand)
     
     if search:
-        # SEC-VULN-08: Escape ILIKE wildcards to prevent wildcard injection
-        safe_search = search.replace('%', '\\%').replace('_', '\\_')
+        # SEC-VULN-08: Escape backslash first, then ILIKE wildcards.
+        # Without escaping backslash first, \\% becomes \\\\% which PostgreSQL
+        # interprets as literal \\ + unescaped % (wildcard injection).
+        safe_search = search.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
         search_term = f"%{safe_search}%"
         from sqlalchemy import or_
         query = query.where(
@@ -161,9 +163,26 @@ async def get_proteins(
     if low_stock_only:
         query = query.where(ProteinStock.Quantity < ProteinStock.StockThreshold)
     
-    # Needs two queries for async count and data
+    # Issue-16: build a separate count expression with the same WHERE conditions
+    # instead of wrapping the data-shaped query as a subquery.  The subquery form
+    # prevents the planner from using simple COUNT(*) optimisations.
     from sqlalchemy import func
-    count_query = select(func.count()).select_from(query.subquery())
+    count_query = select(func.count(ProteinStock.id)).where(
+        ProteinStock.gymId == current_gym.id,
+        ProteinStock.isDeleted == False,
+    )
+    if brand:
+        count_query = count_query.where(ProteinStock.Brand == brand)
+    if search:
+        count_query = count_query.where(
+            or_(
+                ProteinStock.ProductName.ilike(search_term),
+                ProteinStock.Brand.ilike(search_term),
+                ProteinStock.Flavour.ilike(search_term),
+            )
+        )
+    if low_stock_only:
+        count_query = count_query.where(ProteinStock.Quantity < ProteinStock.StockThreshold)
     total_res = await db.execute(count_query)
     total = total_res.scalar() or 0
     
@@ -304,7 +323,8 @@ async def get_protein_summary(
 async def get_protein(
     protein_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),  # SEC-HIGH: LandingPrice (cost data) must not leak to STAFF
 ):
     """Get single protein by ID."""
     stmt = select(ProteinStock).where(
@@ -409,11 +429,15 @@ async def bulk_create_proteins(
                 logger.error("Bulk protein batch %d failed: %s", i // batch_size, type(e).__name__)
                 failed_count += len(batch)
                 continue
+        # WA-audit: audit the inline path — previously no audit was logged for ≤100 rows
+        log_audit(db, current_gym.id, "ProteinStock", "bulk", "BULK_CREATE",
+                  {"created": created_count, "failed": failed_count, "total": len(data.stocks)},
+                  current_gym.username)
         await db.commit()
         return {"message": f"Created {created_count} proteins, {failed_count} failed", "count": created_count, "failed": failed_count}
 
     # Large imports (>100 rows) — offload to background
-    job = create_job(current_gym.id, "bulk_create_proteins", total=len(data.stocks))
+    job_id = await create_job(db, current_gym.id, "bulk_create_proteins", total=len(data.stocks))
     gym_id = current_gym.id
     stocks_data = data.stocks  # capture before request scope ends
 
@@ -458,15 +482,17 @@ async def bulk_create_proteins(
                         logger.error("BG bulk protein batch %d failed: %s", i // batch_size, type(e).__name__)
                         failed_count += len(batch)
                         continue
-                    update_job(job.id, created_count + failed_count)
+                    await update_job(bg_db, job_id, created_count + failed_count)
                 await bg_db.commit()
-            complete_job(job.id, {"count": created_count, "failed": failed_count})
+            async with AsyncSessionLocal() as fin_db:
+                await complete_job(fin_db, job_id, {"count": created_count, "failed": failed_count})
         except Exception as exc:
-            logger.exception("BG bulk_create_proteins job %s crashed", job.id)
-            fail_job(job.id, str(exc))
+            logger.exception("BG bulk_create_proteins job %s crashed", job_id)
+            async with AsyncSessionLocal() as err_db:
+                await fail_job(err_db, job_id, str(exc))
 
     asyncio.create_task(_bg_bulk_create_proteins())
-    return {"jobId": job.id, "message": f"Import of {len(data.stocks)} proteins started in background. Poll GET /api/jobs/{job.id} for status."}
+    return {"jobId": job_id, "message": f"Import of {len(data.stocks)} proteins started in background. Poll GET /api/jobs/{job_id} for status."}
 
 
 @router.post("/bulk-delete")
@@ -566,16 +592,20 @@ async def update_protein(
     return map_protein_response(protein)
 
 
+# TODO-EOL: Remove after Q3 2026. All known callers use PUT /proteins/{id}.
 @router.patch("/update")
 async def update_protein_body(
     data: ProteinInlineUpdate,
+    request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager)
 ):
-    """Update protein with ID in body (for table inline edit compatibility).
+    """DEPRECATED — use PUT /proteins/{id} instead.
+    Legacy body-ID variant kept for backward compat until Q3 2026.
     SEC-CRIT-01: Now uses ProteinInlineUpdate typed schema — no raw dict.
     """
+    logger.warning("DEPRECATED: PATCH /proteins/update called from %s — migrate to PUT /proteins/{id}", request.client.host if request.client else "unknown")
     protein_id = data.id
     if not protein_id:
         raise HTTPException(status_code=400, detail="Protein ID required")
@@ -661,7 +691,7 @@ async def upload_protein_image(
     if getattr(protein, 'imageUrl', None):
         delete_image(protein.imageUrl)
         
-    storage_key = upload_image(image_data, folder=StorageFolder.PROTEINS, mime_type=file.content_type)
+    storage_key = await upload_image(image_data, folder=StorageFolder.PROTEINS, mime_type=file.content_type)
     
     protein.imageUrl = storage_key
     protein.hasImage = True

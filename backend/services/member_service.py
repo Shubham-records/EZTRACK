@@ -1,3 +1,11 @@
+# ISSUE-9 (MEDIUM/M — partial): This service leaks transaction control.
+# process_member_creation / process_re_admission / process_renew_member all call
+# db.flush() internally but leave db.commit() to the caller (members.py).
+# Proper service-layer ownership means each function should own its own transaction:
+#   async with db.begin(): ...
+# and the router should never call db.commit() on a session it passed in.
+# Full refactoring is deferred — the current design is safe but brittle.
+# TODO: refactor to service-owned transactions in a follow-up sprint.
 from typing import Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -10,7 +18,7 @@ from core.format_utils import parse_date
 from core.aadhaar_crypto import encrypt_aadhaar, hash_aadhaar
 from services.invoice_service import create_membership_invoice
 
-from core.subscription import check_plan_limit
+from core.subscription import check_plan_limit, invalidate_plan_limit_cache, broadcast_plan_limit_invalidation
 
 async def check_gym_member_limit(db: AsyncSession, gym_id: str) -> bool:
     """Check if gym has reached member subscription limit. Raises HTTPException if exceeded."""
@@ -35,8 +43,8 @@ async def process_member_creation(
     aadhaar_hash = None
     if getattr(data, 'Aadhaar', None):
         raw_aadhar = str(data.Aadhaar).strip()
-        aadhaar_hash = hash_aadhaar(raw_aadhar)
-        
+        aadhaar_hash = hash_aadhaar(raw_aadhar, gym_id=str(gym_id))
+
         ext_stmt = select(Member).where(
             Member.gymId == gym_id,
             Member.AadhaarHash == aadhaar_hash,
@@ -48,11 +56,27 @@ async def process_member_creation(
             
         aadhaar_encrypted = encrypt_aadhaar(raw_aadhar)
 
-    # 3. Create Member Record
+    # 3. Assign MembershipReceiptnumber — Issue-18: use a per-gym advisory lock to
+    # serialise concurrent admissions.  pg_advisory_xact_lock(hashtext(gym_id))
+    # is released automatically when the outer transaction commits/rolls back, so
+    # two concurrent requests for the same gym block here instead of racing to
+    # MAX+1 and colliding at the UNIQUE index.  The retry loop below is kept as a
+    # safety net but should now be unreachable in normal operation.
+    from sqlalchemy import text as _t
+    await db.execute(_t("SELECT pg_advisory_xact_lock(hashtext(:gid))"), {"gid": gym_id})
+    if not getattr(data, 'MembershipReceiptnumber', None):
+        max_res = await db.execute(
+            select(func.max(Member.MembershipReceiptnumber)).where(Member.gymId == gym_id)
+        )
+        receipt_number = (max_res.scalar() or 0) + 1
+    else:
+        receipt_number = data.MembershipReceiptnumber
+
+    # 4. Create Member Record
     new_member = Member(
         gymId=gym_id,
         Name=data.Name,
-        MembershipReceiptnumber=data.MembershipReceiptnumber,
+        MembershipReceiptnumber=receipt_number,
         Gender=data.Gender,
         Age=data.Age,
         height=data.height,
@@ -85,6 +109,7 @@ async def process_member_creation(
     for attempt in range(3):
         try:
             await db.flush()  # Provide ID for invoice
+            invalidate_plan_limit_cache(gym_id, "members")
             break
         except IntegrityError as exc:
             if "MembershipReceiptnumber" not in str(exc.orig) and "uq_member_gym_receipt" not in str(exc.orig):
@@ -92,37 +117,61 @@ async def process_member_creation(
             if attempt == 2:
                 raise ValueError("Could not assign a unique client number after 3 attempts. Please retry.") from exc
             await db.rollback()
+            # Rollback ends the transaction; re-apply RLS variable for the new
+            # transaction so RLS policies remain active on subsequent queries.
+            from sqlalchemy import text as _text
+            await db.execute(_text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": gym_id})
             max_res = await db.execute(
                 select(func.max(Member.MembershipReceiptnumber)).where(Member.gymId == gym_id)
             )
             new_member.MembershipReceiptnumber = (max_res.scalar() or 0) + 1
             db.add(new_member)
 
+    # WA-03: broadcast plan-limit invalidation cross-worker (local drop done above)
+    await broadcast_plan_limit_invalidation(gym_id, "members", db=db)
+
     # 4. Create invoice if payment info provided
-    if data.LastPaymentAmount and getattr(data, 'LastPaymentAmount', 0) > 0:
-        total_amount = float(data.LastPaymentAmount)
-        paid = float(data.paidAmount) if getattr(data, 'paidAmount', None) is not None else total_amount
-        
-        await create_membership_invoice(
-            db=db,
-            gym_id=gym_id,
-            gym_username=gym_username,
-            member_id=str(new_member.id),
-            member_name=new_member.Name,
-            plan_type=data.PlanType,
-            plan_period=data.PlanPeriod,
-            last_payment_amount=total_amount,
-            paid_amount=paid,
-            payment_mode=data.paymentMode,
-            admission_price=float(getattr(data, 'admissionPrice', 0) or 0),
-            extra_amount=float(getattr(data, 'extraAmount', 0) or 0),
-            pt_amount=float(getattr(data, 'ptAmount', 0) or 0) if getattr(data, 'ptPlanType', None) else 0.0,
-            pt_plan_type=getattr(data, 'ptPlanType', None),
-            pt_plan_period=getattr(data, 'ptPlanPeriod', None),
-            invoice_type="New Admission"
-        )
-        
+    await _apply_member_payment(
+        db, gym_id, gym_username, new_member, data,
+        invoice_type="New Admission",
+        admission_price=float(getattr(data, 'admissionPrice', 0) or 0),
+    )
     return new_member
+
+
+async def _apply_member_payment(
+    db: AsyncSession,
+    gym_id: str,
+    gym_username: str,
+    member: Member,
+    data: Any,
+    invoice_type: str,
+    admission_price: float = 0.0,
+) -> None:
+    """Create a membership invoice if payment data is present on data."""
+    if not (data.LastPaymentAmount and getattr(data, 'LastPaymentAmount', 0) > 0):
+        return
+    total_amount = float(data.LastPaymentAmount)
+    paid = float(data.paidAmount) if getattr(data, 'paidAmount', None) is not None else total_amount
+    await create_membership_invoice(
+        db=db,
+        gym_id=gym_id,
+        gym_username=gym_username,
+        member_id=str(member.id),
+        member_name=member.Name,
+        plan_type=data.PlanType,
+        plan_period=data.PlanPeriod,
+        last_payment_amount=total_amount,
+        paid_amount=paid,
+        payment_mode=data.paymentMode,
+        admission_price=admission_price,
+        extra_amount=float(getattr(data, 'extraAmount', 0) or 0),
+        pt_amount=float(getattr(data, 'ptAmount', 0) or 0) if getattr(data, 'ptPlanType', None) else 0.0,
+        pt_plan_type=getattr(data, 'ptPlanType', None),
+        pt_plan_period=getattr(data, 'ptPlanPeriod', None),
+        invoice_type=invoice_type,
+    )
+
 
 async def process_re_admission(
     db: AsyncSession,
@@ -163,7 +212,10 @@ async def process_re_admission(
     # member.LastPaymentAmount = data.LastPaymentAmount
     # member.RenewalReceiptNumber = data.RenewalReceiptNumber
     
-    member.Aadhaar = getattr(data, 'Aadhaar', member.Aadhaar)
+    raw_aadhaar = str(getattr(data, 'Aadhaar', None) or '').strip() or None
+    if raw_aadhaar:
+        member.Aadhaar = encrypt_aadhaar(raw_aadhaar)
+        member.AadhaarHash = hash_aadhaar(raw_aadhaar, gym_id=str(member.gymId))
     member.Remark = data.Remark
     member.Mobile = data.Mobile
     member.extraDays = data.extraDays
@@ -171,30 +223,12 @@ async def process_re_admission(
     
     member.lastEditedBy = gym_username
     member.editReason = 'Re-Admission'
-    
-    if data.LastPaymentAmount and getattr(data, 'LastPaymentAmount', 0) > 0:
-        total_amount = float(data.LastPaymentAmount)
-        paid = float(data.paidAmount) if getattr(data, 'paidAmount', None) is not None else total_amount
-        
-        await create_membership_invoice(
-            db=db,
-            gym_id=gym_id,
-            gym_username=gym_username,
-            member_id=str(member.id),
-            member_name=member.Name,
-            plan_type=data.PlanType,
-            plan_period=data.PlanPeriod,
-            last_payment_amount=total_amount,
-            paid_amount=paid,
-            payment_mode=data.paymentMode,
-            admission_price=float(getattr(data, 'admissionPrice', 0) or 0),
-            extra_amount=float(getattr(data, 'extraAmount', 0) or 0),
-            pt_amount=float(getattr(data, 'ptAmount', 0) or 0) if getattr(data, 'ptPlanType', None) else 0.0,
-            pt_plan_type=getattr(data, 'ptPlanType', None),
-            pt_plan_period=getattr(data, 'ptPlanPeriod', None),
-            invoice_type="Re-Admission"
-        )
-        
+
+    await _apply_member_payment(
+        db, gym_id, gym_username, member, data,
+        invoice_type="Re-Admission",
+        admission_price=float(getattr(data, 'admissionPrice', 0) or 0),
+    )
     return member
 
 async def process_renew_member(
@@ -232,29 +266,11 @@ async def process_renew_member(
     
     member.lastEditedBy = gym_username
     member.editReason = 'Renewal'
-    
-    if data.LastPaymentAmount and getattr(data, 'LastPaymentAmount', 0) > 0:
-        total_amount = float(data.LastPaymentAmount)
-        paid = float(data.paidAmount) if getattr(data, 'paidAmount', None) is not None else total_amount
-        
-        await create_membership_invoice(
-            db=db,
-            gym_id=gym_id,
-            gym_username=gym_username,
-            member_id=str(member.id),
-            member_name=member.Name,
-            plan_type=data.PlanType,
-            plan_period=data.PlanPeriod,
-            last_payment_amount=total_amount,
-            paid_amount=paid,
-            payment_mode=data.paymentMode,
-            admission_price=0.0,
-            extra_amount=float(getattr(data, 'extraAmount', 0) or 0),
-            pt_amount=float(getattr(data, 'ptAmount', 0) or 0) if getattr(data, 'ptPlanType', None) else 0.0,
-            pt_plan_type=getattr(data, 'ptPlanType', None),
-            pt_plan_period=getattr(data, 'ptPlanPeriod', None),
-            invoice_type="Renewal"
-        )
-        
+
+    await _apply_member_payment(
+        db, gym_id, gym_username, member, data,
+        invoice_type="Renewal",
+        admission_price=0.0,
+    )
     return member
 

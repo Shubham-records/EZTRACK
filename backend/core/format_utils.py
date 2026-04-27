@@ -47,10 +47,6 @@ def format_date(value: Optional[date], fmt: str = "%d/%m/%Y") -> Optional[str]:
     return None
 
 
-def format_date_iso(value: Optional[date]) -> Optional[str]:
-    """Format as YYYY-MM-DD (for HTML date inputs)."""
-    return format_date(value, "%Y-%m-%d")
-
 
 def normalize_phone(phone: str, default_country_code: str = "91") -> Optional[str]:
     """

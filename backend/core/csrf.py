@@ -26,6 +26,8 @@ Exempt paths:
   - GET, HEAD, OPTIONS — safe methods (read-only).
 """
 
+import hashlib
+import hmac
 import secrets
 import logging
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -47,16 +49,30 @@ CSRF_EXEMPT_PATHS = frozenset({
     "/api/auth/request_otp",
     "/api/auth/verify_otp",
     "/api/auth/reset_password",
+    "/api/auth/reset_password/",
     "/",
     "/health",
+    "/health/",
 })
 
 # Safe HTTP methods that don't require CSRF validation
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def generate_csrf_token() -> str:
-    """Generate a cryptographically secure CSRF token."""
+def generate_csrf_token(access_token: str | None = None) -> str:
+    """
+    Generate a CSRF token bound to the current access token.
+    VULN-7: HMAC(JWT_SECRET, access_token) binds the CSRF token to the session.
+    A stolen CSRF token becomes invalid once the access token rotates.
+    Falls back to a random token when no access_token is available.
+    """
+    if access_token:
+        from core.config import settings
+        return hmac.new(
+            settings.JWT_SECRET_KEY.encode(),
+            access_token.encode(),
+            hashlib.sha256,
+        ).hexdigest()
     return secrets.token_urlsafe(32)
 
 
@@ -72,8 +88,9 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         if request.method in SAFE_METHODS:
             return await call_next(request)
 
-        # SEC-08: Normalize to lowercase to prevent bypass on case-insensitive hosts
-        path = request.url.path.rstrip("/").lower()
+        # Use exact match — ASGI paths are case-sensitive; .lower() was wrong
+        # and would incorrectly exempt mixed-case paths from CSRF checks.
+        path = request.url.path.rstrip("/")
         if path in CSRF_EXEMPT_PATHS or f"{path}/" in CSRF_EXEMPT_PATHS:
             return await call_next(request)
 
@@ -93,8 +110,17 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                 content={"detail": "CSRF token missing. Please refresh the page and try again."},
             )
 
-        # Constant-time comparison to prevent timing attacks
-        if not secrets.compare_digest(cookie_token, header_token):
+        # VULN-7: Validate against HMAC-derived expected value when access token is available.
+        # This binds the CSRF token to the session — rotating the access token invalidates old CSRF tokens.
+        access_token = request.cookies.get("access_token")
+        if access_token:
+            expected = generate_csrf_token(access_token)
+            valid = secrets.compare_digest(expected, header_token)
+        else:
+            # Fallback: plain double-submit comparison (no access token present)
+            valid = secrets.compare_digest(cookie_token, header_token)
+
+        if not valid:
             logger.warning(
                 "SEC-VULN-10: CSRF token mismatch on %s %s",
                 request.method, request.url.path,

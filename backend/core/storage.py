@@ -182,7 +182,7 @@ def _get_client():
 
 # ─── Public API ───────────────────────────────────────────────────────────────
 
-def upload_image(
+async def upload_image(
     data: bytes,
     folder: str,
     mime_type: str,
@@ -190,6 +190,9 @@ def upload_image(
 ) -> str:
     """
     Upload image bytes to object storage.
+
+    Issue-20: Changed to async. Pillow re-encode (CPU-bound) and boto3 put_object
+    (blocking I/O) are both offloaded to a thread so the event loop is not blocked.
 
     Args:
         data:              Raw image bytes.
@@ -219,8 +222,10 @@ def upload_image(
     # SEC-10: Validate actual file bytes (not just client-supplied MIME header)
     _validate_magic_bytes(data, mime_type)
 
-    # SEC-10: Re-encode through Pillow to strip embedded payloads + EXIF GPS
-    data, mime_type = _reencode_image(data, mime_type)
+    import asyncio
+
+    # SEC-10: Re-encode through Pillow (CPU-bound) — run off the event loop.
+    data, mime_type = await asyncio.to_thread(_reencode_image, data, mime_type)
 
     # Post-re-encode size check (re-encoding can increase size for some PNGs)
     if len(data) > MAX_IMAGE_SIZE_BYTES:
@@ -232,13 +237,17 @@ def upload_image(
     filename = filename_override or str(uuid.uuid4())
     key = f"{folder}/{filename}"
 
-    try:
+    def _put():
         _get_client().put_object(
             Bucket=STORAGE_BUCKET,
             Key=key,
             Body=data,
             ContentType=mime_type,
         )
+
+    try:
+        # boto3 put_object is blocking I/O — run off the event loop.
+        await asyncio.to_thread(_put)
         logger.info("Uploaded %s bytes to %s/%s", len(data), STORAGE_BUCKET, key)
         return key
     except ClientError as e:

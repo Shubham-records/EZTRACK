@@ -27,7 +27,7 @@ from sqlalchemy import func, text
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
-from core.cache import get_async_gym_settings
+from core.cache import get_async_gym_settings, LRUTTLCache, register_dashboard_invalidator
 from models import (
     Gym, Member, Invoice, ProteinStock, ProteinLot, Expense, GymSettings
 )
@@ -82,9 +82,9 @@ from core.background import get_job, job_to_dict
 jobs_router = APIRouter()
 
 @jobs_router.get("/{job_id}")
-async def get_job_status(job_id: str, current_gym: Gym = Depends(get_current_gym)):
+async def get_job_status(job_id: str, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
     """SW-06: Poll background job status. Scoped to calling gym — no cross-tenant leakage."""
-    job = get_job(job_id, current_gym.id)
+    job = await get_job(db, job_id, current_gym.id)
     if not job:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Job not found or expired")
@@ -113,8 +113,14 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
     month_start = today.replace(day=1)
     week_end    = today + timedelta(days=7)
 
-    settings       = await get_async_gym_settings(gym_id, db)
-    default_thresh = int(getattr(settings, "lowStockThreshold", None) or 5)
+    # PB-06-FIX: inline GymSettings lookup as a scalar subquery so the full stats
+    # result is one DB round-trip even on a cold cache (was 2 for a cold gym).
+    settings_subq = (
+        select(GymSettings.lowStockThreshold)
+        .where(GymSettings.gymId == gym_id)
+        .limit(1)
+        .scalar_subquery()
+    )
 
     # ── 1. Member stats CTE ───────────────────────────────────────────────────
     member_cte = (
@@ -165,7 +171,7 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
         .where(
             ProteinStock.gymId == gym_id,
             ProteinStock.isDeleted == False,
-            ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_thresh)
+            ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, settings_subq, 5)
         )
         .cte("protein_stats")
     )
@@ -222,22 +228,42 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
 # In-process cache with 60s TTL per gym. At 200 gyms × 1 poll/60s = 3.3 qps
 # of expensive 4-CTE queries. Caching reduces this to ~0.01 qps per worker.
 
-import time as _time
-
-_dashboard_cache: dict[str, tuple[float, dict]] = {}  # {gym_id: (expires_at, data)}
-_DASHBOARD_CACHE_TTL = 120  # BN-1: 2-minute TTL — stats change at most every few minutes in practice
+_dashboard_cache = LRUTTLCache(maxsize=500, ttl=120)  # keyed on gym_id, 2-minute TTL with LRU eviction
 
 def _invalidate_dashboard_cache(gym_id: str) -> None:
     """Drop cached stats for a gym after a member/invoice/expense mutation."""
     _dashboard_cache.pop(str(gym_id), None)
 
+# SW-02: register local invalidator so cache.py's pg_notify listener can call it
+register_dashboard_invalidator(_invalidate_dashboard_cache)
+
 
 async def invalidate_dashboard_stats(gym_id, db=None) -> None:
-    """Public alias — called by invoices, members, expenses routers after mutations."""
+    """Invalidate dashboard + analytics caches locally and broadcast once.
+
+    Issue-19: Previously sent two separate pg_notify round-trips
+    (dashboard_stats_changed + analytics_stats_changed).  Now both local
+    caches are cleared here and a single notify is sent.  The listener's
+    notify_dashboard_callback also triggers the analytics invalidator so
+    all workers remain consistent.
+    """
     _invalidate_dashboard_cache(gym_id)
-    # BN-8: also clear analytics cache so stale aggregations don't persist
-    from routers.analytics import invalidate_analytics_cache
-    invalidate_analytics_cache(str(gym_id))
+    # Invalidate analytics locally WITHOUT sending an extra notify.
+    from routers.analytics import _invalidate_analytics_cache_local
+    _invalidate_analytics_cache_local(str(gym_id))
+    # One notify covers both dashboard and analytics (listener updated accordingly).
+    from sqlalchemy import text as _text
+    from core.database import async_engine
+    _notify_sql = _text("SELECT pg_notify('dashboard_stats_changed', :payload)")
+    try:
+        if db is not None:
+            await db.execute(_notify_sql, {"payload": str(gym_id)})
+        else:
+            async with async_engine.connect() as _conn:
+                await _conn.execute(_notify_sql, {"payload": str(gym_id)})
+                await _conn.commit()
+    except Exception as exc:
+        logger.error("Failed to broadcast dashboard cache invalidation for gym %s: %s", gym_id, exc)
 
 
 # ─── One-shot stats (polled every 60s by frontend) ────────────────────────────
@@ -248,24 +274,20 @@ async def get_dashboard_stats(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),  # SEC-HIGH-04: revenue/balance data; STAFF must not access
 ):
     """
     Dashboard stats endpoint. Called on page mount and every 60s via setInterval.
     AUDIT-FIX (P1-3): Cached per gym with 60s TTL — reduces DB load by ~95%.
     """
     gym_id = current_gym.id
-    now = _time.monotonic()
 
-    # Check cache
     cached = _dashboard_cache.get(gym_id)
-    if cached and cached[0] > now:
-        return cached[1]
+    if cached is not None:
+        return cached
 
-    # Cache miss — compute fresh stats
     stats = await _compute_stats(gym_id, db)
-
-    # Store with TTL
-    _dashboard_cache[gym_id] = (now + _DASHBOARD_CACHE_TTL, stats)
+    _dashboard_cache.set(gym_id, stats)
     return stats
 
 
@@ -327,13 +349,13 @@ async def get_dashboard_alerts(
         qty = p.Quantity or 0
         alerts.append(make_low_stock_alert(p.id, p.ProductName, p.Brand, qty))
 
-    # 3. Overdue pending balances
+    # 3. Overdue pending balances — Issue-12: push LIMIT into SQL, not Python slice
     stmt_pending = select(Invoice).where(
         Invoice.gymId == current_gym.id,
         Invoice.status.in_(["PENDING", "PARTIAL"]),
         Invoice.dueDate < today,
         Invoice.isDeleted == False,
-    )
+    ).order_by(Invoice.dueDate).limit(20)
     res_pending = await db.execute(stmt_pending)
     pending = res_pending.scalars().all()
 
@@ -352,6 +374,7 @@ async def get_recent_activity(
     limit: int = 10,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),  # SEC-HIGH-04: invoice totals + member names; STAFF must not access
 ):
     activities = []
 
@@ -382,7 +405,9 @@ async def get_recent_activity(
         activities.append({
             "type": "member",
             "title": f"New member: {m.Name}",
-            "amount": m.LastPaymentAmount,
+            # SEC-HIGH: LastPaymentAmount dropped — recent-activity is visible to MANAGER
+            # and the denormalized field may expose raw payment data inconsistently.
+            # Invoice totals are the authoritative source; use those for amounts.
             "timestamp": m.createdAt.isoformat() if m.createdAt else None,
             "entityId": m.id,
         })

@@ -5,3 +5,4 @@ from .inventory import ProteinStock, ProteinLot
 from .settings import GymSettings, MemberPricing, PTPricing, ProteinPricing, TermsAndConditions, TermsAppliesTo, WhatsAppTemplate
 from .contacts import ExternalContact
 from .audit import AuditQueue, AuditLog, SoftDeleteArchive
+from .jobs import BackgroundJob

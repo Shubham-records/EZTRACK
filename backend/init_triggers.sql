@@ -31,47 +31,49 @@ BEFORE INSERT OR UPDATE OF "NextDuedate" ON "Member"
 FOR EACH ROW EXECUTE FUNCTION update_member_status_computed();
 
 
--- ------------------------------------------------------------------------------
--- 2. SCH-WEAK-08: ProteinStock Quantity Reconciliation Trigger
--- ------------------------------------------------------------------------------
--- Automatically updates "ProteinStock"."Quantity" whenever a "ProteinLot" 
--- is created, updated, or soft-deleted. Prevents inventory drift.
--- ------------------------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION refresh_protein_stock_quantity()
-RETURNS TRIGGER AS $$
-DECLARE
-    target_protein_id VARCHAR;
-BEGIN
-    IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND NEW."isDeleted" = TRUE) THEN
-        target_protein_id := OLD."proteinId";
-    ELSE
-        target_protein_id := NEW."proteinId";
-    END IF;
-
-    -- Update the parent ProteinStock's Quantity based on all active lots
-    UPDATE "ProteinStock"
-    SET "Quantity" = COALESCE((
-        SELECT SUM(quantity) 
-        FROM "ProteinLot" 
-        WHERE "proteinId" = target_protein_id AND "isDeleted" = FALSE
-    ), 0)
-    WHERE "id" = target_protein_id;
-
-    RETURN NULL; -- AFTER triggers can return NULL
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_protein_stock_qty ON "ProteinLot";
-CREATE TRIGGER trg_protein_stock_qty
-AFTER INSERT OR UPDATE OR DELETE ON "ProteinLot"
-FOR EACH ROW EXECUTE FUNCTION refresh_protein_stock_quantity();
+-- Section 2 (ProteinStock Quantity triggers) removed.
+-- ProteinStock.Quantity is now maintained exclusively by _resync_protein_quantity()
+-- in backend/routers/proteins.py.  Using a single application-level reconciler
+-- (SELECT SUM ... FOR UPDATE inside the same transaction) prevents the triple-fire
+-- that occurred when all three implementations ran on every ProteinLot mutation.
+-- Migration 012_drop_protein_quantity_triggers.py drops the DB-side triggers from
+-- any existing database.
 
 
 -- ==============================================================================
--- Note: To keep member statuses perfectly accurate at exactly midnight,
--- you should run this simple SQL query daily via a cron job (e.g. pg_cron):
+-- 3. BN-10: Nightly member status sweep
+-- ==============================================================================
+-- Members whose NextDuedate passes midnight become Expired without any write
+-- to their row (so the BEFORE UPDATE trigger never fires). This function
+-- sweeps the whole table and is called by pg_cron nightly (see init_cron.sql).
+-- ==============================================================================
+
+CREATE OR REPLACE FUNCTION refresh_member_status_computed()
+RETURNS void AS $$
+BEGIN
+    UPDATE "Member"
+    SET "status_computed" = CASE
+        WHEN "NextDuedate" IS NULL        THEN 'Inactive'
+        WHEN "NextDuedate" >= CURRENT_DATE THEN 'Active'
+        ELSE 'Expired'
+    END
+    WHERE "isDeleted" = FALSE
+      AND "status_computed" IS DISTINCT FROM CASE
+        WHEN "NextDuedate" IS NULL        THEN 'Inactive'
+        WHEN "NextDuedate" >= CURRENT_DATE THEN 'Active'
+        ELSE 'Expired'
+    END;
+END;
+$$ LANGUAGE plpgsql;
+
+-- To schedule via pg_cron on Supabase (run once in SQL editor after enabling
+-- the pg_cron extension from the Supabase dashboard):
 --
--- UPDATE "Member" SET "status_computed" = 'Expired'
--- WHERE "status_computed" = 'Active' AND "NextDuedate" < CURRENT_DATE;
+--   SELECT cron.schedule(
+--     'refresh-member-status',
+--     '0 1 * * *',
+--     $$ SELECT refresh_member_status_computed(); $$
+--   );
+--
+-- See also: init_cron.sql for the full pg_cron setup script.
 -- ==============================================================================

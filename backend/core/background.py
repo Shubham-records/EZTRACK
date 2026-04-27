@@ -1,16 +1,16 @@
 """
-core/job_utils.py — SW-06: In-process background job tracker
-=============================================================
-Tracks bulk operations that are offloaded to asyncio.create_task().
-Jobs are stored in a per-process TTL dict and expire after 1 hour.
+core/background.py — DB-backed background job tracker
+======================================================
+Jobs are stored in PostgreSQL (BackgroundJob table) so state is visible
+across all uvicorn workers. The in-process asyncio.Task still runs on the
+worker that created it, but any worker can query job status.
 
 Usage in routers:
     from core.background import create_job, update_job, fail_job, complete_job
 
-    job = create_job(gym_id, "bulk_create_members", total=len(items))
-    # return 202 immediately
-    asyncio.create_task(_bg_worker(job.id, ...))
-    return {"jobId": job.id, ...}
+    job_id = await create_job(db, gym_id, "bulk_create_members", total=len(items))
+    asyncio.create_task(_bg_worker(job_id, ...))
+    return {"jobId": job_id, ...}
 
 Frontend polls:
     GET /api/jobs/{job_id}  → { status, progress, total, result, error }
@@ -18,117 +18,100 @@ Frontend polls:
 
 import logging
 import uuid
-from datetime import datetime, timezone, timedelta
-from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
-# How long to keep completed/failed jobs before eviction
-_JOB_TTL_SECONDS = 3600  # 1 hour
 
-# Max jobs to keep in memory (prevents OOM if something goes wrong)
-_MAX_JOBS = 5000
-
-
-@dataclass
-class Job:
-    id: str
-    gym_id: str
-    job_type: str         # e.g. "bulk_create_members"
-    status: str = "pending"  # pending → running → completed | failed
-    progress: int = 0
-    total: int = 0
-    result: dict | None = None
-    error: str | None = None
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-    completed_at: datetime | None = None
-
-
-# ─── In-process store ────────────────────────────────────────────────────────
-_jobs: dict[str, Job] = {}
-
-
-def _evict_stale_jobs() -> None:
-    """Remove expired jobs to prevent unbounded memory growth."""
-    if len(_jobs) <= _MAX_JOBS // 2:
-        return
-    cutoff = datetime.now(timezone.utc) - timedelta(seconds=_JOB_TTL_SECONDS)
-    stale_ids = [
-        jid for jid, j in _jobs.items()
-        if j.status in ("completed", "failed") and j.updated_at < cutoff
-    ]
-    for jid in stale_ids:
-        del _jobs[jid]
-
-
-def create_job(gym_id: str, job_type: str, total: int = 0) -> Job:
-    """Create a new pending job and return it."""
-    _evict_stale_jobs()
-    job = Job(
-        id=str(uuid.uuid4()),
-        gym_id=gym_id,
-        job_type=job_type,
+async def create_job(db: AsyncSession, gym_id: str, job_type: str, total: int = 0) -> str:
+    """Insert a new pending job into the DB; return the job UUID string."""
+    from models.jobs import BackgroundJob
+    job = BackgroundJob(
+        id=uuid.uuid4(),
+        gymId=str(gym_id),
+        jobType=job_type,
+        status="pending",
+        progress=0,
         total=total,
     )
-    _jobs[job.id] = job
-    logger.info("Job %s created: type=%s total=%d gym=%s", job.id, job_type, total, gym_id)
-    return job
+    db.add(job)
+    await db.commit()
+    job_id = str(job.id)
+    logger.info("Job %s created: type=%s total=%d gym=%s", job_id, job_type, total, gym_id)
+    return job_id
 
 
-def update_job(job_id: str, progress: int, status: str = "running") -> None:
+async def update_job(db: AsyncSession, job_id: str, progress: int, status: str = "running") -> None:
     """Update progress on an active job."""
-    job = _jobs.get(job_id)
-    if job:
-        job.progress = progress
-        job.status = status
-        job.updated_at = datetime.now(timezone.utc)
+    from models.jobs import BackgroundJob
+    await db.execute(
+        update(BackgroundJob)
+        .where(BackgroundJob.id == job_id)
+        .values(progress=progress, status=status, updatedAt=datetime.now(timezone.utc))
+    )
+    await db.commit()
 
 
-def complete_job(job_id: str, result: dict) -> None:
+async def complete_job(db: AsyncSession, job_id: str, result: dict) -> None:
     """Mark a job as completed with its result."""
-    job = _jobs.get(job_id)
-    if job:
-        job.status = "completed"
-        job.progress = job.total
-        job.result = result
-        job.completed_at = datetime.now(timezone.utc)
-        job.updated_at = job.completed_at
-        logger.info("Job %s completed: %s", job_id, result)
+    from models.jobs import BackgroundJob
+    now = datetime.now(timezone.utc)
+    await db.execute(
+        update(BackgroundJob)
+        .where(BackgroundJob.id == job_id)
+        .values(status="completed", result=result, completedAt=now, updatedAt=now)
+    )
+    await db.commit()
+    logger.info("Job %s completed: %s", job_id, result)
 
 
-def fail_job(job_id: str, error: str) -> None:
+async def fail_job(db: AsyncSession, job_id: str, error: str) -> None:
     """Mark a job as failed with an error message."""
-    job = _jobs.get(job_id)
-    if job:
-        job.status = "failed"
-        job.error = error
-        job.completed_at = datetime.now(timezone.utc)
-        job.updated_at = job.completed_at
-        logger.error("Job %s failed: %s", job_id, error)
+    from models.jobs import BackgroundJob
+    now = datetime.now(timezone.utc)
+    await db.execute(
+        update(BackgroundJob)
+        .where(BackgroundJob.id == job_id)
+        .values(status="failed", error=error, completedAt=now, updatedAt=now)
+    )
+    await db.commit()
+    logger.error("Job %s failed: %s", job_id, error)
 
 
-def get_job(job_id: str, gym_id: str) -> Job | None:
-    """Retrieve a job by ID, scoped to gym_id for tenant isolation."""
-    job = _jobs.get(job_id)
-    if job and job.gym_id == gym_id:
-        return job
-    return None
+async def get_job(db: AsyncSession, job_id: str, gym_id: str):
+    """Retrieve a job by ID, scoped to gym_id for tenant isolation. Returns None if not found."""
+    from models.jobs import BackgroundJob
+    result = await db.execute(
+        select(BackgroundJob).where(
+            BackgroundJob.id == job_id,
+            BackgroundJob.gymId == str(gym_id),
+        )
+    )
+    return result.scalars().first()
 
 
-def job_to_dict(job: Job) -> dict[str, Any]:
-    """Serialize a Job to a JSON-safe dict for API responses."""
+def job_to_dict(job) -> dict[str, Any]:
+    """Serialize a BackgroundJob row to a JSON-safe dict for API responses."""
+    if job.status == "completed":
+        pct = 100.0
+    elif job.total > 0:
+        pct = round(job.progress / job.total * 100, 1)
+    else:
+        pct = 0.0
     return {
-        "jobId": job.id,
-        "jobType": job.job_type,
+        "jobId": str(job.id),
+        "jobType": job.jobType,
         "status": job.status,
         "progress": job.progress,
         "total": job.total,
-        "percentComplete": round((job.progress / job.total * 100) if job.total > 0 else 0, 1),
+        "percentComplete": pct,
         "result": job.result,
         "error": job.error,
-        "createdAt": job.created_at.isoformat(),
-        "updatedAt": job.updated_at.isoformat(),
-        "completedAt": job.completed_at.isoformat() if job.completed_at else None,
+        "createdAt": job.createdAt.isoformat() if job.createdAt else None,
+        "updatedAt": job.updatedAt.isoformat() if job.updatedAt else None,
+        "completedAt": job.completedAt.isoformat() if job.completedAt else None,
     }

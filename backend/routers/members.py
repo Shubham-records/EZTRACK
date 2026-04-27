@@ -3,14 +3,14 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import update, delete, desc, or_, func, String
+from sqlalchemy import update, delete, desc, or_, func, String, lateral, true
 from typing import List, Optional
 from datetime import datetime, date, timedelta
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter
 from core.format_utils import parse_date, format_date
-from core.cache import get_gym_settings, get_async_gym_settings, LRUTTLCache
+from core.cache import get_async_gym_settings, LRUTTLCache
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar
 from models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
 from schemas.member import MemberCreate, MemberResponse, MemberUpdate, DuplicateSearchRequest
@@ -191,19 +191,29 @@ async def get_members(
     if branch_filter is not None:
         stmt = stmt.where(or_(Member.branchId.in_(branch_filter), Member.branchId.is_(None)))
 
-    # WA-02 Phase 1: Lateral Join to fetch latest invoice info per member efficiently
-    latest_inv_sub = select(
-        Invoice.total.label("total"),
-        Invoice.invoiceDate.label("invoiceDate"),
-        Invoice.memberId.label("memberId")
-    ).where(
-        Invoice.gymId == current_gym.id,  # CRIT-01: scope to current gym, prevents cross-tenant full table scan
-        Invoice.isDeleted == False
-    ).order_by(Invoice.memberId, desc(Invoice.createdAt)).distinct(Invoice.memberId).subquery()
+    # BN-R01-FIX: Use a LATERAL join with LIMIT 1 so PostgreSQL can use
+    # idx_invoice_member_latest (memberId, createdAt DESC) per result-page row.
+    # The previous DISTINCT ON subquery read ALL gym invoices before deduplication
+    # (80× the Member row count at 8 invoices/member avg) and could not use the
+    # partial index because the subquery lacked per-member correlation.
+    latest_inv_lateral = (
+        select(
+            Invoice.total.label("total"),
+            Invoice.invoiceDate.label("invoiceDate"),
+        )
+        .where(
+            Invoice.gymId == current_gym.id,
+            Invoice.memberId == Member.id,  # correlation — enables index scan per member
+            Invoice.isDeleted == False,
+        )
+        .order_by(desc(Invoice.createdAt))
+        .limit(1)
+        .lateral("latest_inv")
+    )
 
-    stmt = stmt.outerjoin(latest_inv_sub, Member.id == latest_inv_sub.c.memberId).add_columns(
-        latest_inv_sub.c.total.label("latest_invoice_total"),
-        latest_inv_sub.c.invoiceDate.label("latest_invoice_date")
+    stmt = stmt.outerjoin(latest_inv_lateral, true()).add_columns(
+        latest_inv_lateral.c.total.label("latest_invoice_total"),
+        latest_inv_lateral.c.invoiceDate.label("latest_invoice_date"),
     )
 
     # Base query for count
@@ -217,8 +227,10 @@ async def get_members(
 
     # Apply filters
     if search:
-        # AUDIT-FIX (INJ-03): Escape ILIKE wildcards to prevent wildcard injection
-        safe_search = search.replace('%', '\\%').replace('_', '\\_')
+        # AUDIT-FIX (INJ-03): Escape backslash first, then ILIKE wildcards.
+        # Without escaping backslash first, \\% becomes \\\\% which PostgreSQL
+        # interprets as literal \\ + unescaped % (wildcard injection).
+        safe_search = search.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
         search_term = f"%{safe_search}%"
         filter_clause = or_(
             Member.Name.ilike(search_term),
@@ -382,7 +394,7 @@ async def search_duplicates(data: DuplicateSearchRequest, current_gym: Gym = Dep
     if whatsapp:
         conditions.append(Member.Whatsapp == str(whatsapp))
     if aadhaar:
-        conditions.append(Member.AadhaarHash == hash_aadhaar(str(aadhaar).strip()))
+        conditions.append(Member.AadhaarHash == hash_aadhaar(str(aadhaar).strip(), gym_id=str(current_gym.id)))
             
     if not conditions:
         return []
@@ -469,7 +481,7 @@ async def check_duplicates(data: dict, current_gym: Gym = Depends(get_current_gy
                 "existingMember": {
                     "id": existing.id,
                     "Name": existing.Name,
-                    "maskedPhone": existing.Mobile[:2] + "******" + existing.Mobile[-2:] if existing.Mobile and len(existing.Mobile) >= 4 else None,
+                    "maskedPhone": "******" + existing.Mobile[-4:] if existing.Mobile and len(existing.Mobile) >= 4 else None,
                     "DateOfJoining": format_date(existing.DateOfJoining),
                 },
                 "matchedOn": matched_on,
@@ -538,6 +550,9 @@ async def bulk_create_members(
             try:
                 async with db.begin_nested():
                     for member_data in batch:
+                        raw_aadhaar = str(member_data.get("Aadhaar")).strip() if member_data.get("Aadhaar") else None
+                        aadhaar_encrypted = encrypt_aadhaar(raw_aadhaar) if raw_aadhaar else None
+                        aadhaar_hash = hash_aadhaar(raw_aadhaar, gym_id=str(current_gym.id)) if raw_aadhaar else None
                         new_member = Member(
                             gymId=current_gym.id,
                             Name=member_data.get("Name"),
@@ -558,7 +573,8 @@ async def bulk_create_members(
                             NextDuedate=parse_date(member_data.get("NextDuedate")),
                             LastPaymentAmount=float(member_data.get("LastPaymentAmount")) if member_data.get("LastPaymentAmount") else None,
                             RenewalReceiptNumber=member_data.get("RenewalReceiptNumber"),
-                            Aadhaar=str(member_data.get("Aadhaar")) if member_data.get("Aadhaar") else None,
+                            Aadhaar=aadhaar_encrypted,
+                            AadhaarHash=aadhaar_hash,
                             Remark=member_data.get("Remark"),
                             Mobile=str(member_data.get("Mobile")) if member_data.get("Mobile") else None,
                             extraDays=int(member_data.get("extraDays") or 0),
@@ -574,11 +590,15 @@ async def bulk_create_members(
                 failed_count += len(batch)
                 continue
 
+        # WA-audit: audit the inline path — previously no audit was logged for ≤100 rows
+        log_audit(db, current_gym.id, "Member", "bulk", "BULK_CREATE",
+                  {"created": created_count, "failed": failed_count, "total": len(members_list)},
+                  current_gym.username)
         await db.commit()
         return {"message": f"Created {created_count} members, {failed_count} failed", "count": created_count, "failed": failed_count}
 
     # Large imports (>100 rows) — offload to background task
-    job = create_job(current_gym.id, "bulk_create_members", total=len(members_list))
+    job_id = await create_job(db, current_gym.id, "bulk_create_members", total=len(members_list))
     gym_id = current_gym.id
     gym_username = current_gym.username
 
@@ -596,6 +616,9 @@ async def bulk_create_members(
                     try:
                         async with bg_db.begin_nested():
                             for member_data in batch:
+                                raw_aadhaar = str(member_data.get("Aadhaar")).strip() if member_data.get("Aadhaar") else None
+                                aadhaar_encrypted = encrypt_aadhaar(raw_aadhaar) if raw_aadhaar else None
+                                aadhaar_hash = hash_aadhaar(raw_aadhaar, gym_id=str(gym_id)) if raw_aadhaar else None
                                 new_member = Member(
                                     gymId=gym_id,
                                     Name=member_data.get("Name"),
@@ -613,7 +636,8 @@ async def bulk_create_members(
                                     PlanType=member_data.get("PlanType"),
                                     MembershipExpiryDate=parse_date(member_data.get("MembershipExpiryDate")),
                                     NextDuedate=parse_date(member_data.get("NextDuedate")),
-                                    Aadhaar=str(member_data.get("Aadhaar")) if member_data.get("Aadhaar") else None,
+                                    Aadhaar=aadhaar_encrypted,
+                                    AadhaarHash=aadhaar_hash,
                                     Remark=member_data.get("Remark"),
                                     Mobile=str(member_data.get("Mobile")) if member_data.get("Mobile") else None,
                                     extraDays=int(member_data.get("extraDays") or 0),
@@ -628,17 +652,24 @@ async def bulk_create_members(
                         logger.error("BG bulk member batch %d failed: %s", i // batch_size, type(e).__name__)
                         failed_count += len(batch)
                         continue
-                    update_job(job.id, created_count + failed_count)
-
+                    await update_job(bg_db, job_id, created_count + failed_count)
 
                 await bg_db.commit()
-            complete_job(job.id, {"count": created_count, "failed": failed_count})
+            # WA-04: invalidate dashboard/analytics after bulk import so stats
+            # don't stay stale until the next cache TTL expires.
+            from routers.dashboard import invalidate_dashboard_stats
+            await invalidate_dashboard_stats(gym_id)
+            from core.subscription import invalidate_plan_limit_cache
+            invalidate_plan_limit_cache(gym_id, "members")
+            async with AsyncSessionLocal() as fin_db:
+                await complete_job(fin_db, job_id, {"count": created_count, "failed": failed_count})
         except Exception as exc:
-            logger.exception("BG bulk_create_members job %s crashed", job.id)
-            fail_job(job.id, str(exc))
+            logger.exception("BG bulk_create_members job %s crashed", job_id)
+            async with AsyncSessionLocal() as err_db:
+                await fail_job(err_db, job_id, str(exc))
 
     asyncio.create_task(_bg_bulk_create_members())
-    return {"jobId": job.id, "message": f"Import of {len(members_list)} members started in background. Poll GET /api/jobs/{job.id} for status."}
+    return {"jobId": job_id, "message": f"Import of {len(members_list)} members started in background. Poll GET /api/jobs/{job_id} for status."}
 
 
 @router.post("/bulk-delete")
@@ -713,6 +744,8 @@ async def bulk_update_members(
         member.editReason = 'Bulk Update/Merge'
         updated_count += 1
 
+    log_audit(db, current_gym.id, "Member", "bulk", "UPDATE",
+              {"count": updated_count}, current_gym.username)
     await db.commit()
     return {"message": f"Updated {updated_count} members", "count": updated_count}
 
@@ -884,8 +917,11 @@ async def _apply_member_update(member: Member, update_data: MemberUpdate, curren
                         "to": str(value) if hasattr(value, 'isoformat') else value
                     }
                     setattr(member, key, value)
-            except Exception:
-                pass
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Invalid value for field '{key}': {exc}",
+                ) from exc
                 
     member.lastEditedBy = current_gym.username
     member.editReason = updatable_data.get('editReason', update_data.editReason) or 'Update via Web'
@@ -913,24 +949,27 @@ async def update_member(
     await db.commit()
     return await asyncio.to_thread(map_member_response, member)
 
-# PATCH /update — matches Next.js exactly (ID in body)
+# TODO-EOL: Remove after Q3 2026. All known callers use PATCH /members/{id}.
+# PATCH /update — legacy body-ID variant kept for backward compat
 @router.patch("/update", response_model=MemberResponse)
 async def update_member_body(
-    data: dict, 
-    current_gym: Gym = Depends(get_current_gym), 
+    data: dict,
+    request: Request,
+    current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),
 ):
+    logger.warning("DEPRECATED: PATCH /members/update called from %s — migrate to PATCH /members/{id}", request.client.host if request.client else "unknown")
     member_id = data.get("id")
     if not member_id:
         raise HTTPException(status_code=400, detail="Member ID required")
-    
+
     stmt = select(Member).where(Member.id == member_id, Member.gymId == current_gym.id)
     res = await db.execute(stmt)
     member = res.scalars().first()
     if not member:
         raise HTTPException(status_code=404, detail="Member not found")
-        
+
     # Validate raw dict against Pydantic schema to block mass-assignment
     try:
         update_model = MemberUpdate.model_validate(data)
@@ -969,7 +1008,7 @@ async def upload_member_image(
     if getattr(member, 'imageUrl', None):
         delete_image(member.imageUrl)
 
-    storage_key = upload_image(image_bytes, folder=StorageFolder.MEMBERS, mime_type=file.content_type)
+    storage_key = await upload_image(image_bytes, folder=StorageFolder.MEMBERS, mime_type=file.content_type)
     
     member.imageUrl = storage_key
     member.hasImage = True

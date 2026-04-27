@@ -23,7 +23,6 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-import random
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status, Response
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +31,7 @@ from sqlalchemy import update, delete
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym
-from core.security import verify_password, create_access_token, get_password_hash, DUMMY_HASH
+from core.security import verify_password, verify_password_async, create_access_token, get_password_hash, DUMMY_HASH
 from core.csrf import generate_csrf_token
 from core.config import settings
 from models import Gym, Branch, WhatsAppTemplate, RefreshToken, User
@@ -111,11 +110,52 @@ async def cleanup_expired_tokens(db: AsyncSession) -> None:
 from core.rate_limit import rate_limit as _rate_limit
 
 
+async def _issue_otp(db: AsyncSession, email: str) -> str:
+    """
+    Generate, store, and send an OTP for `email`. Returns the lookup token.
+    Shared by request_signup_otp and request_otp — callers handle the
+    pre-check (email must/must-not exist) before calling this.
+    """
+    from core.notification_utils import send_otp_email, OTP_EXPIRY_MINUTES
+    from models.auth import OTPStore
+
+    otp = str(secrets.randbelow(1000000)).zfill(6)
+    success = await send_otp_email(email, otp)
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to send OTP.")
+
+    otp_hash = get_password_hash(otp)
+
+    # SEC-MED-02: Serialize with FOR UPDATE; throttle if a valid OTP was sent
+    # within the last 60 s to block flood attacks.
+    async with db.begin_nested():
+        lock_stmt = (
+            select(OTPStore)
+            .where(OTPStore.email == email, OTPStore.tokenType == "otp")
+            .with_for_update()
+        )
+        existing = (await db.execute(lock_stmt)).scalars().first()
+        if existing and existing.createdAt > datetime.now(timezone.utc) - timedelta(seconds=60):
+            return "throttled"
+
+        # HIGH-02: delete prior OTP for this email before inserting a new one
+        await db.execute(delete(OTPStore).where(OTPStore.email == email, OTPStore.tokenType == "otp"))
+        otp_lookup_raw = secrets.token_urlsafe(32)
+        otp_lookup_hash = hashlib.sha256(otp_lookup_raw.encode()).hexdigest()
+        db.add(OTPStore(
+            email=email,
+            otpHash=otp_hash,
+            lookupTokenHash=otp_lookup_hash,
+            expiresAt=datetime.now(timezone.utc) + timedelta(minutes=OTP_EXPIRY_MINUTES),
+        ))
+    await db.commit()
+    return otp_lookup_raw
+
+
 # ─── Routes ──────────────────────────────────────────────────────────────────
 
 @router.post("/login", response_model=LoginResponse)
-@router.post("/login")
-@router.post("/login/")
+@router.post("/login/", response_model=LoginResponse, include_in_schema=False)
 @_rate_limit("10/minute")
 async def login_for_access_token(
     body: LoginRequest,
@@ -137,7 +177,7 @@ async def login_for_access_token(
     # SEC-V-05: Always run a bcrypt comparison to equalize response time.
     # If gym not found, verify against DUMMY_HASH (always False) — same cost as real verify.
     stored_hash = gym.password if gym else DUMMY_HASH
-    password_ok = verify_password(body.password, stored_hash)
+    password_ok = await verify_password_async(body.password, stored_hash)
 
     if not gym or not password_ok:
         # SEC-03: Use generic error — don't reveal whether username exists
@@ -148,7 +188,7 @@ async def login_for_access_token(
 
     from sqlalchemy import text
     # SW-04: Set session variable now that we know the gym
-    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": str(gym.id)})
+    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": str(gym.id)})
 
     # DATA-04: Store gym.id in both 'sub' and 'gymId' for backward compatibility while dropping 'username'
     access_token = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id)})
@@ -182,7 +222,7 @@ async def login_for_access_token(
     )
     
     # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
-    csrf_token = generate_csrf_token()
+    csrf_token = generate_csrf_token(access_token)
     response.set_cookie(
         key="csrf_token",
         value=csrf_token,
@@ -198,23 +238,10 @@ async def login_for_access_token(
     # devs from mistaking it for the real access token (which is in the HttpOnly cookie).
     session_indicator = create_access_token(data={"ui_only": True})
 
-    # MED-03: On Vercel the periodic cleanup task never runs. Trigger it probabilistically
-    # on 5% of logins so dead tokens are eventually swept without a cron job dependency.
-    if random.random() < 0.05:
-        async def _bg_cleanup():
-            from core.database import AsyncSessionLocal
-            try:
-                async with AsyncSessionLocal() as _db:
-                    await cleanup_expired_tokens(_db)
-                    await _db.commit()
-            except Exception as _exc:
-                logger.warning("Background token cleanup failed: %s", _exc)
-        background_tasks.add_task(_bg_cleanup)
-
     return {
         "message": "Login successful!",
         "session_indicator": session_indicator,
-        "eztracker_jwt_databaseName_control_token": gym_id,
+        "gym_id": gym_id,
     }
 
 
@@ -238,7 +265,7 @@ async def staff_login(
 
     if gym:
         from sqlalchemy import text
-        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": str(gym.id)})
+        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": str(gym.id)})
 
     user = None
     if gym:
@@ -252,7 +279,7 @@ async def staff_login(
 
     # SEC-V-05: Always run bcrypt — use DUMMY_HASH when gym or user not found.
     stored_hash = user.password if user else DUMMY_HASH
-    password_ok = verify_password(body.password, stored_hash)
+    password_ok = await verify_password_async(body.password, stored_hash)
 
     if not gym or not user or not password_ok:
         raise HTTPException(
@@ -289,7 +316,7 @@ async def staff_login(
     )
     
     # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
-    csrf_token = generate_csrf_token()
+    csrf_token = generate_csrf_token(access_token)
     response.set_cookie(
         key="csrf_token",
         value=csrf_token,
@@ -302,22 +329,10 @@ async def staff_login(
     # SEC-LOW-01: session_indicator is a neutered JWT for frontend session expiry detection only.
     session_indicator = create_access_token(data={"ui_only": True})
 
-    # MED-03: Probabilistic cleanup on Vercel (no persistent background worker)
-    if random.random() < 0.05:
-        async def _bg_cleanup_staff():
-            from core.database import AsyncSessionLocal
-            try:
-                async with AsyncSessionLocal() as _db:
-                    await cleanup_expired_tokens(_db)
-                    await _db.commit()
-            except Exception as _exc:
-                logger.warning("Background token cleanup failed: %s", _exc)
-        background_tasks.add_task(_bg_cleanup_staff)
-
     return {
         "message": "Login successful!",
         "session_indicator": session_indicator,
-        "eztracker_jwt_databaseName_control_token": gym_id,
+        "gym_id": gym_id,
         "role": user_role,
     }
 
@@ -378,15 +393,18 @@ async def refresh_access_token(
             detail="Refresh token has expired.",
         )
 
-    gym_stmt = select(Gym).where(Gym.id == rt.gymId, Gym.isDeleted == False)
+    # SEC-LOW-REFRESH: FOR UPDATE prevents the race where the gym is soft-deleted
+    # between our check and our commit — PostgreSQL will re-evaluate isDeleted=False
+    # against the latest committed state after acquiring the row lock.
+    gym_stmt = select(Gym).where(Gym.id == rt.gymId, Gym.isDeleted == False).with_for_update()
     gym_result = await db.execute(gym_stmt)
     gym = gym_result.scalars().first()
-    
+
     if not gym:
-        raise HTTPException(status_code=401, detail="Gym not found.")
+        raise HTTPException(status_code=401, detail="Gym not found or has been deactivated.")
 
     from sqlalchemy import text
-    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": str(gym.id)})
+    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": str(gym.id)})
 
     # Rotate: revoke old token, issue new pair in the SAME family
     rt.isRevoked = True
@@ -435,8 +453,18 @@ async def refresh_access_token(
         max_age=7 * 24 * 60 * 60
     )
 
+    # Update the access_token HttpOnly cookie with the new access token
+    response.set_cookie(
+        key="access_token",
+        value=new_access,
+        httponly=True,
+        secure=settings.SECURE_COOKIES,
+        samesite="lax",
+        max_age=30 * 60,
+    )
+
     # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
-    csrf_token = generate_csrf_token()
+    csrf_token = generate_csrf_token(new_access)
     response.set_cookie(
         key="csrf_token",
         value=csrf_token,
@@ -495,56 +523,18 @@ async def logout(
 @router.post("/request_signup_otp")
 @_rate_limit("5/minute")
 async def request_signup_otp(body: RequestOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
-    email_stmt = select(Gym).where(Gym.email == body.email)
-    email_result = await db.execute(email_stmt)
-    
-    from core.security import create_access_token, get_password_hash, DUMMY_HASH
-    from datetime import timedelta
-    
-    # SEC-VULN-05 / P1-4: Prevent email enumeration
+    # SEC-VULN-05: Fail closed if email already exists — return an opaque random token
+    # that will never verify, so the frontend flow continues without leaking enumeration.
+    # SEC-LOW-DUMMY-FIX: Previously used a signed JWT which base64-decoded to expose the
+    # email in claims. A random token carries no PII and is equally unverifiable.
+    email_result = await db.execute(select(Gym).where(Gym.email == body.email))
     if email_result.scalars().first():
         logger.info("Signup OTP requested for existing email (enumeration attempt): %s", body.email)
-        # Return a DUMMY token. The frontend workflow continues, but verify_otp will fail.
-        dummy_token = create_access_token(data={"email": body.email, "otp_hash": DUMMY_HASH}, expires_delta=timedelta(minutes=10))
+        dummy_token = secrets.token_urlsafe(32)
         return {"message": "OTP sent to email.", "otp_token": dummy_token}
-        
-    from core.notification_utils import send_otp_email
-    otp = str(secrets.randbelow(1000000)).zfill(6)
 
-    success = send_otp_email(body.email, otp)
-    if not success:
-        logger.error("Failed to send OTP email to %s", body.email)
-        # Also return success here to prevent enumeration of 'invalid' or bouncing emails
-        dummy_token = create_access_token(data={"email": body.email, "otp_hash": DUMMY_HASH}, expires_delta=timedelta(minutes=2))
-        return {"message": "OTP sent to email.", "otp_token": dummy_token}
-        
-    otp_hash = get_password_hash(otp)
-
-    from models.auth import OTPStore
-    # SEC-MED-02: Per-email OTP flood protection — silent throttle if a valid OTP
-    # was sent within the last 60 seconds (blocks VPN-rotating attackers).
-    cooldown_stmt = select(OTPStore).where(
-        OTPStore.email == body.email,
-        OTPStore.tokenType == "otp",
-        OTPStore.expiresAt > datetime.now(timezone.utc),
-        OTPStore.createdAt > datetime.now(timezone.utc) - timedelta(seconds=60),
-    )
-    if (await db.execute(cooldown_stmt)).scalars().first():
-        return {"message": "OTP sent to email.", "otp_token": "throttled"}
-
-    # SEC-VULN-04: Store OTP server-side to prevent offline brute-force.
-    # HIGH-02: delete any prior OTP for this email so the table doesn't grow unboundedly
-    await db.execute(delete(OTPStore).where(OTPStore.email == body.email, OTPStore.tokenType == "otp"))
-    new_otp = OTPStore(
-        email=body.email,
-        otpHash=otp_hash,
-        expiresAt=datetime.now(timezone.utc) + timedelta(minutes=2)
-    )
-    db.add(new_otp)
-    await db.commit()
-
-    # Send the OTPStore.id instead of a JWT containing the hash
-    return {"message": "OTP sent to email.", "otp_token": new_otp.id}
+    otp_token = await _issue_otp(db, body.email)
+    return {"message": "OTP sent to email.", "otp_token": otp_token}
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
@@ -558,7 +548,8 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     
     # SEC-VULN-04: Verify OTP against server-side store
     # SEC-HIGH-01: tokenType filter prevents reset tokens from being accepted as signup OTPs
-    otp_stmt = select(OTPStore).where(OTPStore.id == body.otp_token, OTPStore.tokenType == "otp")
+    _lookup_hash = hashlib.sha256(str(body.otp_token).encode()).hexdigest()
+    otp_stmt = select(OTPStore).where(OTPStore.lookupTokenHash == _lookup_hash, OTPStore.tokenType == "otp")
     otp_result = await db.execute(otp_stmt)
     otp_record = otp_result.scalars().first()
 
@@ -600,7 +591,7 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     await db.flush()
 
     from sqlalchemy import text
-    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, false)"), {"gym_id": str(new_gym.id)})
+    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": str(new_gym.id)})
 
     default_branch = Branch(
         gymId=new_gym.id,
@@ -628,47 +619,14 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
 @router.post("/request_otp")
 @_rate_limit("5/minute")
 async def request_otp(body: RequestOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
-    stmt = select(Gym).where(Gym.email == body.email, Gym.isDeleted == False)
-    result = await db.execute(stmt)
+    # SEC-VULN-05: Fail closed if email is absent (password-reset flow must
+    # require an existing, active account) — generic message prevents enumeration.
+    result = await db.execute(select(Gym).where(Gym.email == body.email, Gym.isDeleted == False))
     if not result.scalars().first():
-        # Generic message to prevent email enumeration
         return {"message": "If that email exists, an OTP has been sent."}
 
-    from core.notification_utils import send_otp_email
-    otp = str(secrets.randbelow(1000000)).zfill(6)
-
-    success = send_otp_email(body.email, otp)
-    if not success:
-        raise HTTPException(status_code=500, detail="Failed to send OTP.")
-
-    from core.security import get_password_hash
-    from datetime import timedelta
-    from models.auth import OTPStore
-
-    otp_hash = get_password_hash(otp)
-
-    # SEC-MED-02: Per-email OTP flood protection
-    cooldown_stmt = select(OTPStore).where(
-        OTPStore.email == body.email,
-        OTPStore.tokenType == "otp",
-        OTPStore.expiresAt > datetime.now(timezone.utc),
-        OTPStore.createdAt > datetime.now(timezone.utc) - timedelta(seconds=60),
-    )
-    if (await db.execute(cooldown_stmt)).scalars().first():
-        return {"message": "If that email exists, an OTP has been sent."}
-
-    # SEC-VULN-04: Server-side OTP storage
-    # HIGH-02: delete any prior OTP for this email so the table doesn't grow unboundedly
-    await db.execute(delete(OTPStore).where(OTPStore.email == body.email, OTPStore.tokenType == "otp"))
-    new_otp = OTPStore(
-        email=body.email,
-        otpHash=otp_hash,
-        expiresAt=datetime.now(timezone.utc) + timedelta(minutes=2)
-    )
-    db.add(new_otp)
-    await db.commit()
-
-    return {"message": "If that email exists, an OTP has been sent.", "otp_token": new_otp.id}
+    otp_token = await _issue_otp(db, body.email)
+    return {"message": "If that email exists, an OTP has been sent.", "otp_token": otp_token}
 
 
 @router.post("/verify_otp")
@@ -687,7 +645,8 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
     if not token:
         raise HTTPException(status_code=400, detail="Missing OTP token")
         
-    otp_stmt = select(OTPStore).where(OTPStore.id == token, OTPStore.tokenType == "otp")
+    _lookup_hash = hashlib.sha256(str(token).encode()).hexdigest()
+    otp_stmt = select(OTPStore).where(OTPStore.lookupTokenHash == _lookup_hash, OTPStore.tokenType == "otp")
     otp_result = await db.execute(otp_stmt)
     otp_record = otp_result.scalars().first()
 
@@ -711,17 +670,20 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
 
     # SEC-09: Issue a single-use reset token via OTPStore (not JWT) — 2-min window
     # SEC-HIGH-01: tokenType='reset' replaces the brittle __RESET_TOKEN__ sentinel
+    reset_lookup_raw = secrets.token_urlsafe(32)
+    reset_lookup_hash = hashlib.sha256(reset_lookup_raw.encode()).hexdigest()
     reset_record = OTPStore(
         email=body.email,
         tokenType="reset",
         otpHash=None,
+        lookupTokenHash=reset_lookup_hash,
         expiresAt=datetime.now(timezone.utc) + timedelta(minutes=2),
     )
     db.add(reset_record)
     await db.commit()
-    await db.refresh(reset_record)
 
-    return {"message": "OTP verified successfully.", "reset_token": str(reset_record.id)}
+    # VULN-5: Return random lookup token (not the DB primary key)
+    return {"message": "OTP verified successfully.", "reset_token": reset_lookup_raw}
 
 
 @router.post("/reset_password")
@@ -730,13 +692,13 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
     from core.security import get_password_hash
     from models.auth import OTPStore
 
-    # SEC-09: Validate single-use OTPStore reset token (not a JWT)
+    # SEC-09: Validate single-use OTPStore reset token (VULN-5: lookup by hash, not PK)
     try:
-        token_id = uuid.UUID(body.reset_token)
+        reset_lookup_hash = hashlib.sha256(str(body.reset_token).encode()).hexdigest()
     except (ValueError, AttributeError):
         raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
 
-    reset_stmt = select(OTPStore).where(OTPStore.id == token_id, OTPStore.tokenType == "reset")
+    reset_stmt = select(OTPStore).where(OTPStore.lookupTokenHash == reset_lookup_hash, OTPStore.tokenType == "reset")
     reset_result = await db.execute(reset_stmt)
     reset_record = reset_result.scalars().first()
 

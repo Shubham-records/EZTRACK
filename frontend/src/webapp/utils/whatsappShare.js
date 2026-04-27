@@ -87,7 +87,7 @@ export function renderTemplate(template, data) {
 export async function fetchWhatsAppTemplate(templateType) {
     try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const dbName = localStorage.getItem('gym_id');
         const res = await fetch(`/api/whatsapp-templates/${templateType}`, {
             headers: {
                                 'Content-Type': 'application/json',
@@ -113,7 +113,7 @@ export async function fetchWhatsAppTemplate(templateType) {
 export async function fetchBranchDetailsForInvoice(branchId = null) {
     try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('eztracker_jwt_databaseName_control_token');
+        const dbName = localStorage.getItem('gym_id');
         const headers = {
                         'Content-Type': 'application/json',
             'X-Database-Name': dbName,

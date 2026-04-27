@@ -20,8 +20,8 @@ from sqlalchemy.future import select
 from typing import Optional
 
 from core.database import get_async_db  # RD-01: removed unused sync get_db
-from core.dependencies import get_current_gym, require_owner_or_manager, require_branch_access
-from core.storage import upload_image, get_signed_url, delete_image, StorageFolder
+from core.dependencies import get_current_gym, require_owner_or_manager, require_branch_access, get_branch_filter
+from core.storage import upload_image, async_get_signed_url, async_get_signed_url_or_none, delete_image, StorageFolder
 from models import Gym, Branch
 from schemas.branch_details import BranchDetailsUpdate, BranchDetailsCreate
 
@@ -30,21 +30,19 @@ router = APIRouter()
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
-def _to_response(b: Branch, include_logo: bool = False) -> dict:
+def _to_response(b: Branch, resolved_logo_url: str | None = None) -> dict:
     """
     Build a branch detail response dict.
 
-    SEC-NEW-07: `get_signed_url()` is NOT called here by default.
-    Generating a signed URL requires a live external HTTP call to the storage
-    provider (Supabase/R2/S3) — embedding it in every list response blocks the
-    response on an external I/O call and leaks short-lived URLs into cached JSON.
+    SEC-NEW-07 / BN-BRANCH-FIX: `get_signed_url()` is NOT called here.
+    Callers that need the logo URL must pre-resolve it with
+    `async_get_signed_url_or_none` and pass it as `resolved_logo_url`.
+    This keeps the sync helper free of blocking boto3 HMAC calls.
 
-    Instead:
     - `hasLogo` is a boolean derived from `b.logoUrl` (no IO).
-    - `logoUrl` is only populated when `include_logo=True` is explicitly requested.
-    - The dedicated GET /logo endpoint always returns a fresh signed URL on demand.
+    - `logoUrl` carries the pre-resolved signed URL when provided.
     """
-    data = {
+    return {
         "id": b.id,
         "gymId": b.gymId,
         "branchId": b.id,
@@ -60,10 +58,8 @@ def _to_response(b: Branch, include_logo: bool = False) -> dict:
         "pincode": b.pincode,
         "phoneCountryCode": b.phoneCountryCode or "+91",
         "hasLogo": bool(b.logoUrl),
-        # logoUrl is only resolved to a signed URL when explicitly requested
-        "logoUrl": get_signed_url(b.logoUrl) if (include_logo and b.logoUrl) else None,
+        "logoUrl": resolved_logo_url,
     }
-    return data
 
 
 async def _get_default_branch(gym_id: str, db: AsyncSession) -> Branch:
@@ -109,7 +105,8 @@ async def get_gym_details(
     Pass ?include_logo=true to get a signed logo URL (adds an external IO call).
     """
     branch = await _get_default_branch(current_gym.id, db)
-    return _to_response(branch, include_logo=include_logo)
+    logo_url = await async_get_signed_url_or_none(branch.logoUrl) if include_logo else None
+    return _to_response(branch, resolved_logo_url=logo_url)
 
 
 @router.get("/all")
@@ -117,14 +114,23 @@ async def get_all_branch_details(
     include_logo: bool = False,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    branch_filter: list | None = Depends(get_branch_filter),  # SEC-MEDIUM: restrict STAFF to their branches
 ):
     """Get all branch details. Pass ?include_logo=true to include signed logo URLs."""
+    import asyncio
+    from sqlalchemy import or_
     stmt = select(Branch).where(Branch.gymId == current_gym.id)
+    if branch_filter is not None:
+        stmt = stmt.where(Branch.id.in_(branch_filter))
     res = await db.execute(stmt)
     branches = res.scalars().all()
     if not branches:
         branches = [await _get_default_branch(current_gym.id, db)]
-    return [_to_response(b, include_logo=include_logo) for b in branches]
+    if include_logo:
+        logo_urls = await asyncio.gather(*[async_get_signed_url_or_none(b.logoUrl) for b in branches])
+    else:
+        logo_urls = [None] * len(branches)
+    return [_to_response(b, resolved_logo_url=u) for b, u in zip(branches, logo_urls)]
 
 
 @router.get("/for-invoice")
@@ -145,10 +151,12 @@ async def get_details_for_invoice(
         res = await db.execute(stmt)
         branch = res.scalars().first()
         if branch:
-            return _to_response(branch, include_logo=include_logo)
-    
+            logo_url = await async_get_signed_url_or_none(branch.logoUrl) if include_logo else None
+            return _to_response(branch, resolved_logo_url=logo_url)
+
     default_branch = await _get_default_branch(current_gym.id, db)
-    return _to_response(default_branch, include_logo=include_logo)
+    logo_url = await async_get_signed_url_or_none(default_branch.logoUrl) if include_logo else None
+    return _to_response(default_branch, resolved_logo_url=logo_url)
 
 
 @router.get("/branch/{branch_id}")
@@ -169,7 +177,8 @@ async def get_branch_details(
     
     if not branch:
         raise HTTPException(status_code=404, detail="Branch not found")
-    return _to_response(branch, include_logo=include_logo)
+    logo_url = await async_get_signed_url_or_none(branch.logoUrl) if include_logo else None
+    return _to_response(branch, resolved_logo_url=logo_url)
 
 
 # ─── POST endpoints ──────────────────────────────────────────────────────────
@@ -182,7 +191,7 @@ async def create_branch(
     _rbac=Depends(require_owner_or_manager),
 ):
     """HIGH-03: Create a new branch, enforcing subscription branch limits."""
-    from core.subscription import check_plan_limit
+    from core.subscription import check_plan_limit, invalidate_plan_limit_cache
     await check_plan_limit(db, current_gym.id, "branches")
 
     branch = Branch(
@@ -204,6 +213,7 @@ async def create_branch(
     )
     db.add(branch)
     await db.commit()
+    invalidate_plan_limit_cache(current_gym.id, "branches")
     await db.refresh(branch)
     return _to_response(branch)
 
@@ -297,14 +307,14 @@ async def upload_gym_logo(
         delete_image(branch.logoUrl)
 
     # Upload new logo — returns storage key (not a URL)
-    storage_key = upload_image(data, folder=StorageFolder.LOGOS, mime_type=file.content_type)
+    storage_key = await upload_image(data, folder=StorageFolder.LOGOS, mime_type=file.content_type)
 
     branch.logoUrl      = storage_key
     await db.commit()
 
     return {
         "message": "Logo uploaded successfully",
-        "logoUrl": get_signed_url(storage_key),
+        "logoUrl": await async_get_signed_url(storage_key),
     }
 
 
@@ -332,13 +342,13 @@ async def upload_branch_logo(
     if branch.logoUrl:
         delete_image(branch.logoUrl)
 
-    storage_key = upload_image(data, folder=StorageFolder.LOGOS, mime_type=file.content_type)
+    storage_key = await upload_image(data, folder=StorageFolder.LOGOS, mime_type=file.content_type)
     branch.logoUrl      = storage_key
     await db.commit()
 
     return {
         "message": "Branch logo uploaded successfully",
-        "logoUrl": get_signed_url(storage_key),
+        "logoUrl": await async_get_signed_url(storage_key),
     }
 
 
@@ -357,7 +367,7 @@ async def get_gym_logo_url(
     branch = await _get_default_branch(current_gym.id, db)
     if not branch.logoUrl:
         raise HTTPException(status_code=404, detail="No logo found")
-    return {"logoUrl": get_signed_url(branch.logoUrl)}
+    return {"logoUrl": await async_get_signed_url(branch.logoUrl)}
 
 
 @router.get("/logo/base64")
@@ -374,7 +384,7 @@ async def get_gym_logo_base64(
     if not branch.logoUrl:
         return {"logo": None}
 
-    signed_url = get_signed_url(branch.logoUrl)
+    signed_url = await async_get_signed_url(branch.logoUrl)
 
     try:
         async with httpx.AsyncClient() as client:
@@ -403,7 +413,7 @@ async def get_branch_logo_url(
     branch = res.scalars().first()
     if not branch or not branch.logoUrl:
         raise HTTPException(status_code=404, detail="No logo found for this branch")
-    return {"logoUrl": get_signed_url(branch.logoUrl)}
+    return {"logoUrl": await async_get_signed_url(branch.logoUrl)}
 
 
 # ─── Logo delete endpoints ────────────────────────────────────────────────────

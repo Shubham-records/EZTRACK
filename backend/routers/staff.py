@@ -24,7 +24,7 @@ from typing import List
 
 from core.database import get_async_db
 from core.dependencies import (
-    get_current_gym, require_owner, require_owner_or_manager, get_caller_role
+    get_current_gym, require_owner, require_owner_or_manager, get_caller_role, ROLE_RANK
 )
 from core.security import get_password_hash
 from core.rate_limit import rate_limit
@@ -33,8 +33,6 @@ from schemas.staff import UserCreate, UserUpdate, UserResponse
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-
-ROLE_RANK = {"OWNER": 3, "MANAGER": 2, "STAFF": 1}
 
 
 @router.get("", response_model=List[UserResponse])
@@ -66,7 +64,7 @@ async def create_staff(
     P14: Enforces GymSubscription.maxStaff limit.
     """
     # P14: Enforce maxStaff subscription limit
-    from core.subscription import check_plan_limit
+    from core.subscription import check_plan_limit, invalidate_plan_limit_cache
     await check_plan_limit(db, current_gym.id, "staff")
 
     # Check for duplicate username within this gym
@@ -110,6 +108,7 @@ async def create_staff(
               current_gym.username)
 
     await db.commit()
+    invalidate_plan_limit_cache(current_gym.id, "staff")
     await db.refresh(new_user)
     logger.info("New staff '%s' (role=%s) created for gym %s", new_user.username, new_user.role, current_gym.id)
     return new_user
@@ -131,7 +130,7 @@ async def update_staff(
     SEC-NEW-05: MANAGERs cannot promote a user to OWNER — only OWNERs can.
     This prevents privilege escalation via the update endpoint.
     """
-    caller_role, caller_username = caller
+    caller_role, caller_username, *_ = caller
 
     stmt = select(User).where(
         User.id == user_id,
@@ -143,6 +142,14 @@ async def update_staff(
     
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
+
+    # SEC-MEDIUM: MANAGER cannot edit an OWNER row at all — not just promotions.
+    # This blocks a MANAGER from clearing an OWNER's branchIds (service-denial).
+    if caller_role != "OWNER" and getattr(user, "role", None) == "OWNER":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only OWNERs can modify other OWNER accounts.",
+        )
 
     # SEC-NEW-05: MANAGER cannot promote anyone to OWNER
     if data.role is not None:

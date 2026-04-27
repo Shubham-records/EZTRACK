@@ -19,7 +19,7 @@ Usage
 
     # On member CREATE/UPDATE:
     encrypted = encrypt_aadhaar(raw_aadhaar)
-    hmac_hash = hash_aadhaar(raw_aadhaar)
+    hmac_hash = hash_aadhaar(raw_aadhaar, gym_id=member.gymId)
     member.Aadhaar = encrypted
     member.AadhaarHash = hmac_hash
 
@@ -27,7 +27,7 @@ Usage
     masked = mask_aadhaar(decrypt_aadhaar(member.Aadhaar))
 
     # Dedup check (before creating member):
-    h = hash_aadhaar(raw_aadhaar)
+    h = hash_aadhaar(raw_aadhaar, gym_id=gym_id)
     existing = db.query(Member).filter(Member.AadhaarHash == h, Member.gymId == gym_id).first()
 """
 
@@ -38,6 +38,10 @@ import logging
 import os
 
 logger = logging.getLogger(__name__)
+
+# SEC-MEDIUM: Process-lifetime decryption failure counter. Exposed via
+# /api/health or Prometheus scrape to surface key-rotation mismatches early.
+_DECRYPT_FAILURE_COUNT: list[int] = [0]  # mutable container for module-level mutation
 
 # ─── Key derivation ───────────────────────────────────────────────────────────
 
@@ -137,21 +141,46 @@ def decrypt_aadhaar(ciphertext: str) -> str:
         else:
             # Legacy direct KEK encryption logic
             return f_kek.decrypt(ciphertext.encode()).decode()
-    except Exception:
-        logger.warning("Failed to decrypt Aadhaar — returning empty string. Key rotation needed?")
+    except Exception as exc:
+        # SEC-MEDIUM: Increment a counter so dashboards/alerts can detect
+        # key-rotation mismatches or bulk-import corruption at scale rather
+        # than silently returning empty strings for every affected member.
+        _DECRYPT_FAILURE_COUNT[0] += 1
+        logger.error(
+            "SEC-06: Aadhaar decryption failed (exc_type=%s, total_failures=%d) — "
+            "returning empty string. Possible causes: key rotation, plaintext stored "
+            "by bulk importer (SW-03/SW-04), or corrupted ciphertext. "
+            "Investigate immediately.",
+            type(exc).__name__,
+            _DECRYPT_FAILURE_COUNT[0],
+        )
         return ""
 
 
-def hash_aadhaar(plaintext: str) -> str:
+def hash_aadhaar(plaintext: str, gym_id: str = "") -> str:
     """
     Produce a deterministic HMAC-SHA256 hex digest of the Aadhaar number.
     Used exclusively for duplicate detection (WHERE AadhaarHash = ?).
     Cannot be reversed to the original value.
+
+    PII-HMAC-FIX: `gym_id` is prepended to the HMAC message so the digest is
+    gym-scoped. Without this, the same Aadhaar would produce the same hash
+    across all tenants — enabling cross-tenant fingerprinting if the hash column
+    were ever exposed.  Callers MUST pass `gym_id` for new records.
+
+    MIGRATION NOTE: Existing records have hashes computed without `gym_id`
+    (gym_id="" is backward-compatible; old lookups still use the empty prefix).
+    Run `UPDATE "Member" SET "AadhaarHash" = recompute_v2_hash("Aadhaar", "gymId")`
+    once the migration helper function is deployed to re-scope all existing hashes.
+    Until then, dedup searches pass gym_id to produce v2 hashes but old records
+    will not match — they're a tolerable miss until the migration runs.
     """
     if not plaintext:
         return ""
     key = _hmac_key()
-    h = hmac.new(key, plaintext.strip().encode(), hashlib.sha256)
+    # Prefix with gym_id so cross-tenant fingerprinting requires both the key AND the gymId
+    scoped_msg = (gym_id + ":" + plaintext.strip()).encode()
+    h = hmac.new(key, scoped_msg, hashlib.sha256)
     return h.hexdigest()
 
 

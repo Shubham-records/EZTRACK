@@ -103,7 +103,7 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
     XLSX.writeFile(wb, cfg.fileName);
   };
 
-  const getDbName = () => localStorage.getItem('eztracker_jwt_databaseName_control_token');
+  const getDbName = () => localStorage.getItem('gym_id');
 
   const bulkCreate = async (records) => {
     if (!records || records.length === 0) return 0;
