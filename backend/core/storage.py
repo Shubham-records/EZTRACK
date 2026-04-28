@@ -76,7 +76,7 @@ STORAGE_SIGNED_URL_EXPIRY = int(os.getenv("STORAGE_SIGNED_URL_EXPIRY", "3600")) 
 # on every image-serving request. Keyed by storage_key.
 # TTL = expiry / 2 so URLs are always refreshed well before they expire.
 from core.cache import LRUTTLCache
-_url_cache: LRUTTLCache = LRUTTLCache(maxsize=2000, ttl=STORAGE_SIGNED_URL_EXPIRY // 2)
+_url_cache: LRUTTLCache = LRUTTLCache(maxsize=20000, ttl=STORAGE_SIGNED_URL_EXPIRY // 2)  # MED-B-02: increased from 2000
 
 # Allowed image MIME types
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
@@ -298,6 +298,30 @@ def delete_image(storage_key: str) -> None:
     except ClientError as e:
         # Log but don't raise — a missing file during delete is not fatal
         logger.warning("Storage delete warning for key %s: %s", storage_key, e)
+
+
+async def download_image(storage_key: str) -> tuple[bytes, str]:
+    """Download image bytes from storage. Returns (bytes, content_type).
+
+    LOW-SEC-12: Used by image endpoints to proxy-stream bytes instead of
+    issuing a 302 to a signed URL (which leaks the URL into browser history).
+    """
+    import asyncio
+
+    def _get():
+        obj = _get_client().get_object(Bucket=STORAGE_BUCKET, Key=storage_key)
+        body = obj["Body"].read()
+        content_type = obj.get("ContentType", "image/jpeg")
+        return body, content_type
+
+    try:
+        return await asyncio.to_thread(_get)
+    except ClientError as e:
+        error_code = e.response.get("Error", {}).get("Code", "")
+        if error_code in ("NoSuchKey", "404"):
+            raise HTTPException(status_code=404, detail="Image not found in storage.")
+        logger.error("Storage download failed: %s", e)
+        raise HTTPException(status_code=500, detail="Image download failed.")
 
 
 def get_signed_url_or_none(storage_key: Optional[str]) -> Optional[str]:

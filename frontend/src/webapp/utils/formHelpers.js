@@ -1,8 +1,8 @@
 import { getAuthHeaders } from '@/lib/api';
 
 // ── Shared fetch helper ────────────────────────────────────────────────────────
-export async function fetchJson(url, token, dbName) {
-  const res = await fetch(url, { headers: { 'X-Database-Name': dbName } });
+export async function fetchJson(url) {
+  const res = await fetch(url);
   if (!res.ok) return null;
   return res.json();
 }
@@ -25,13 +25,12 @@ export function validateContactFields(data) {
 export async function loadPricingAndSettings() {
   try {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('gym_id');
-    if (!token || !dbName) return {};
+    if (!token) return {};
 
     const [pricingData, settingsData, ptData] = await Promise.all([
-      fetchJson('/api/settings/pricing/member-matrix', token, dbName),
-      fetchJson('/api/settings', token, dbName),
-      fetchJson('/api/settings/pricing/pt-matrix', token, dbName),
+      fetchJson('/api/settings/pricing/member-matrix'),
+      fetchJson('/api/settings'),
+      fetchJson('/api/settings/pricing/pt-matrix'),
     ]);
 
     const pricingMatrix = pricingData || {};

@@ -45,9 +45,8 @@ export default function Renewal() {
       }
 
       try {
-        const dbName = localStorage.getItem('gym_id');
         const resTerms = await fetch('/api/terms?appliesTo=Renewal', {
-          headers: { 'X-Database-Name': dbName }
+          headers: {}
         });
         if (resTerms.ok) setTermsPoints(await resTerms.json());
       } catch (e) {
@@ -80,11 +79,9 @@ export default function Renewal() {
 
   const fetchClientData = async () => {
     try {
-      const dbName = localStorage.getItem('gym_id');
-      if (!dbName) throw new Error('No token found.');
 
       const response = await fetch(`/api/members/client/${clientNumber}`, {
-        headers: { 'X-Database-Name': dbName }
+        headers: {}
       });
 
       if (!response.ok) {
@@ -189,8 +186,6 @@ export default function Renewal() {
   const submitRenewal = async (e) => {
     if (e) e.preventDefault();
     try {
-      const dbName = localStorage.getItem('gym_id');
-      if (!dbName) throw new Error('No token found.');
 
       if (!formData.MembershipReceiptnumber) throw new Error('Please search for a client first.');
       if (!formData.DateOfRenewal) throw new Error('Renewal Date is required.');
@@ -209,7 +204,7 @@ export default function Renewal() {
 
       const response = await fetch('/api/members/renewal', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Database-Name': dbName },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
 

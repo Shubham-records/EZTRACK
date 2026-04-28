@@ -15,8 +15,7 @@ export default function WebsiteHeader() {
   useEffect(() => {
     setMounted(true);
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('gym_id');
-    setIsLoggedIn(!!(token && dbName));
+    setIsLoggedIn(!!token);
   }, []);
 
   useEffect(() => {

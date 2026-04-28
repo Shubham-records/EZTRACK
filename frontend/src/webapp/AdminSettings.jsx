@@ -222,11 +222,9 @@ export default function AdminSettings() {
                 const formData = new FormData();
                 formData.append('file', gymLogoFile);
                 const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                const dbName = localStorage.getItem('gym_id');
                 const logoRes = await fetch('/api/branch-details/logo', {
                     method: 'POST',
                     headers: {
-                                                'X-Database-Name': dbName,
                     },
                     body: formData
                 });

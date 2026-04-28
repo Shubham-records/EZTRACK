@@ -111,6 +111,11 @@ class LRUTTLCache:
 _settings_cache = LRUTTLCache()
 _lock = Lock()                   # threading.Lock for sync get_gym_settings / cache_stats / invalidate_all
 _async_settings_lock: asyncio.Lock | None = None   # asyncio.Lock for async hot path (BN-3)
+# MED-S-08: _inflight provides single-flight deduplication within one uvicorn worker only.
+# Across multiple workers/processes a cold gym can trigger N concurrent DB reads (one per
+# worker). This is accepted — no Redis; the IntegrityError → re-select path (below) handles
+# the resulting harmless race safely. Impact: ~1600 cold-fetches on deploy across 8 workers
+# for 200 active gyms; resolved within the first TTL window.
 _inflight: dict[str, asyncio.Event] = {}           # singleflight guard (BN-4)
 
 _expense_cache = LRUTTLCache(maxsize=1000, ttl=300)
@@ -120,6 +125,7 @@ _expense_cache = LRUTTLCache(maxsize=1000, ttl=300)
 _dashboard_cache_invalidator = None
 _analytics_cache_invalidator = None
 _plan_limit_cache_invalidator = None
+_user_role_invalidator = None
 
 def register_dashboard_invalidator(fn) -> None:
     global _dashboard_cache_invalidator
@@ -132,6 +138,10 @@ def register_analytics_invalidator(fn) -> None:
 def register_plan_limit_invalidator(fn) -> None:
     global _plan_limit_cache_invalidator
     _plan_limit_cache_invalidator = fn
+
+def register_user_role_invalidator(fn) -> None:
+    global _user_role_invalidator
+    _user_role_invalidator = fn
 
 
 def _get_async_settings_lock() -> asyncio.Lock:
@@ -244,17 +254,17 @@ async def _broadcast_invalidation(gym_id: str, db: AsyncSession | None = None) -
 
     WA-3: If the caller's db session is provided, reuse it to avoid opening a
     second connection from the pool purely for pg_notify.
+    HIGH-W-01: Unified channel 'gym_changed' with prefix 'settings:<gym_id>'.
     """
     from sqlalchemy import text
-    notify_sql = text("SELECT pg_notify('gym_settings_changed', :payload)")
+    notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
     try:
         if db is not None:
-            # Fires on the same connection/transaction — no extra pool slot needed
-            await db.execute(notify_sql, {"payload": str(gym_id)})
+            await db.execute(notify_sql, {"payload": f"settings:{gym_id}"})
         else:
             from core.database import async_engine
             async with async_engine.connect() as conn:
-                await conn.execute(notify_sql, {"payload": str(gym_id)})
+                await conn.execute(notify_sql, {"payload": f"settings:{gym_id}"})
                 await conn.commit()
         logger.debug("Broadcasted cache invalidation for gym %s", gym_id)
     except Exception as exc:
@@ -294,17 +304,40 @@ async def invalidate_expense_cache(gym_id: str, db: AsyncSession | None = None) 
     if _analytics_cache_invalidator is not None:
         _analytics_cache_invalidator(str(gym_id))
     from sqlalchemy import text
-    notify_sql = text("SELECT pg_notify('expenses_changed', :payload)")
+    # HIGH-W-01: unified 'gym_changed' channel
+    notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
     try:
         if db is not None:
-            await db.execute(notify_sql, {"payload": gym_id})
+            await db.execute(notify_sql, {"payload": f"expenses:{gym_id}"})
         else:
             from core.database import async_engine
             async with async_engine.connect() as conn:
-                await conn.execute(notify_sql, {"payload": gym_id})
+                await conn.execute(notify_sql, {"payload": f"expenses:{gym_id}"})
                 await conn.commit()
     except Exception as exc:
         logger.error("Failed to broadcast expense cache invalidation for gym %s: %s", gym_id, exc)
+
+
+async def broadcast_user_role_invalidation(user_id: str, db: AsyncSession | None = None) -> None:
+    """Notify all workers to drop their role/branch-access caches for this user.
+    Call after staff role change, deactivation, or branch access update.
+    Payload format: just the user_id — each worker calls its registered invalidator.
+    """
+    from sqlalchemy import text
+    # HIGH-W-01: unified 'gym_changed' channel
+    notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
+    if _user_role_invalidator is not None:
+        _user_role_invalidator(str(user_id))
+    try:
+        if db is not None:
+            await db.execute(notify_sql, {"payload": f"user_role:{user_id}"})
+        else:
+            from core.database import async_engine
+            async with async_engine.connect() as conn:
+                await conn.execute(notify_sql, {"payload": f"user_role:{user_id}"})
+                await conn.commit()
+    except Exception as exc:
+        logger.error("Failed to broadcast user_role invalidation for user %s: %s", user_id, exc)
 
 
 async def gym_settings_cache_listener():
@@ -326,58 +359,45 @@ async def gym_settings_cache_listener():
             logger.info("Connecting to Postgres for GymSettings cache listener...")
             conn = await asyncpg.connect(dsn, statement_cache_size=0)
             
-            def notify_callback(connection, pid, channel, payload):
+            def gym_changed_callback(connection, pid, channel, payload):
+                # HIGH-W-01: unified dispatcher — payload format is '<type>:<sub_payload>'
                 try:
-                    logger.info("Refreshed GymSettings for gym %s (notified by other worker)", payload)
-                    _invalidate_local(payload)
+                    msg_type, _, sub_payload = payload.partition(':')
+                    if msg_type == 'settings':
+                        logger.info("Refreshed GymSettings for gym %s (notified by other worker)", sub_payload)
+                        _invalidate_local(sub_payload)
+                    elif msg_type == 'expenses':
+                        logger.debug("Invalidating expense+dashboard+analytics cache for gym %s", sub_payload)
+                        _invalidate_expense_cache_local(sub_payload)
+                        if _dashboard_cache_invalidator is not None:
+                            _dashboard_cache_invalidator(sub_payload)
+                        if _analytics_cache_invalidator is not None:
+                            _analytics_cache_invalidator(sub_payload)
+                    elif msg_type == 'dashboard':
+                        logger.debug("Invalidating dashboard+analytics cache for gym %s", sub_payload)
+                        if _dashboard_cache_invalidator is not None:
+                            _dashboard_cache_invalidator(sub_payload)
+                        if _analytics_cache_invalidator is not None:
+                            _analytics_cache_invalidator(sub_payload)
+                    elif msg_type == 'analytics':
+                        logger.debug("Invalidating analytics cache for gym %s", sub_payload)
+                        if _analytics_cache_invalidator is not None:
+                            _analytics_cache_invalidator(sub_payload)
+                    elif msg_type == 'plan_limit':
+                        logger.debug("Invalidating plan_limit cache for %s", sub_payload)
+                        if _plan_limit_cache_invalidator is not None:
+                            _plan_limit_cache_invalidator(sub_payload)
+                    elif msg_type == 'user_role':
+                        logger.debug("Invalidating user_role/branch_access cache for user %s", sub_payload)
+                        if _user_role_invalidator is not None:
+                            _user_role_invalidator(sub_payload)
+                    else:
+                        logger.warning("SEC-07: gym_changed unknown msg_type=%r payload=%r", msg_type, payload)
                 except Exception as exc:
-                    logger.error("SEC-07: gym_settings_changed callback raised: %s", exc)
+                    logger.error("SEC-07: gym_changed callback raised: %s", exc)
 
-            def notify_expenses_callback(connection, pid, channel, payload):
-                # WA-EXPENSE-FIX: single notify covers expense+dashboard+analytics on all workers
-                try:
-                    logger.debug("Invalidating expense+dashboard+analytics cache for gym %s (expenses_changed)", payload)
-                    _invalidate_expense_cache_local(payload)
-                    if _dashboard_cache_invalidator is not None:
-                        _dashboard_cache_invalidator(payload)
-                    if _analytics_cache_invalidator is not None:
-                        _analytics_cache_invalidator(payload)
-                except Exception as exc:
-                    logger.error("SEC-07: expenses_changed callback raised: %s", exc)
-
-            def notify_dashboard_callback(connection, pid, channel, payload):
-                # Issue-19: single notify now covers both dashboard and analytics.
-                try:
-                    logger.debug("Invalidating dashboard+analytics cache for gym %s", payload)
-                    if _dashboard_cache_invalidator is not None:
-                        _dashboard_cache_invalidator(payload)
-                    if _analytics_cache_invalidator is not None:
-                        _analytics_cache_invalidator(payload)
-                except Exception as exc:
-                    logger.error("SEC-07: dashboard_stats_changed callback raised: %s", exc)
-
-            def notify_analytics_callback(connection, pid, channel, payload):
-                try:
-                    logger.debug("Invalidating analytics cache for gym %s (notified by other worker)", payload)
-                    if _analytics_cache_invalidator is not None:
-                        _analytics_cache_invalidator(payload)
-                except Exception as exc:
-                    logger.error("SEC-07: analytics_stats_changed callback raised: %s", exc)
-
-            def notify_plan_limit_callback(connection, pid, channel, payload):
-                try:
-                    logger.debug("Invalidating plan_limit cache for %s (notified by other worker)", payload)
-                    if _plan_limit_cache_invalidator is not None:
-                        _plan_limit_cache_invalidator(payload)
-                except Exception as exc:
-                    logger.error("SEC-07: plan_limit_changed callback raised: %s", exc)
-
-            await conn.add_listener('gym_settings_changed', notify_callback)
-            await conn.add_listener('expenses_changed', notify_expenses_callback)
-            await conn.add_listener('dashboard_stats_changed', notify_dashboard_callback)
-            await conn.add_listener('analytics_stats_changed', notify_analytics_callback)
-            await conn.add_listener('plan_limit_changed', notify_plan_limit_callback)
-            logger.info("LISTEN 'gym_settings_changed', 'expenses_changed', 'dashboard_stats_changed', 'analytics_stats_changed', 'plan_limit_changed' active.")
+            await conn.add_listener('gym_changed', gym_changed_callback)
+            logger.info("LISTEN 'gym_changed' active (unified channel for settings/expenses/dashboard/analytics/plan_limit/user_role).")
 
             # Keep the connection alive indefinitely
             while True:

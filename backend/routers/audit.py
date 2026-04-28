@@ -8,7 +8,7 @@ import random
 import os
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner
+from core.dependencies import get_current_gym, require_owner, require_owner_or_manager
 from models import Gym, Member, ProteinStock, Expense, Invoice, AuditLog
 
 from core.audit_utils import log_audit  # imported if needed
@@ -108,7 +108,8 @@ def get_entity_types():
 async def get_price_history(
     protein_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get price change history for a protein product."""
     # SEC-06: Verify the protein belongs to the requesting gym (IDOR prevention)

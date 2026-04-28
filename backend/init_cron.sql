@@ -125,6 +125,43 @@ SELECT cron.schedule(
     $cron$
 );
 
+-- MED-S-17: Monthly AuditLog partition cleanup at 04:00 UTC on the 1st of each month.
+-- Detaches and drops partitions older than 13 months (keeps 12 full months + current).
+-- DETACH removes the partition from the inheritance tree; DROP reclaims disk space.
+-- Idempotent — skips months where the partition does not exist.
+SELECT cron.schedule(
+    'cleanup-audit-partitions',
+    '0 4 1 * *',
+    $cron$
+    DO $fn$
+    DECLARE
+        partition_name TEXT;
+        t DATE;
+    BEGIN
+        FOR t IN
+            SELECT generate_series(
+                DATE_TRUNC('month', NOW()) - INTERVAL '24 months',
+                DATE_TRUNC('month', NOW()) - INTERVAL '13 months',
+                INTERVAL '1 month'
+            )::DATE
+        LOOP
+            partition_name := 'AuditLog_' || TO_CHAR(t, 'YYYY_MM');
+            IF EXISTS (
+                SELECT 1 FROM pg_inherits i
+                JOIN pg_class c ON c.oid = i.inhrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relname = partition_name AND n.nspname = 'public'
+            ) THEN
+                EXECUTE format('ALTER TABLE "AuditLog" DETACH PARTITION %I', partition_name);
+                EXECUTE format('DROP TABLE %I', partition_name);
+                RAISE NOTICE 'Dropped audit partition: %', partition_name;
+            END IF;
+        END LOOP;
+    END;
+    $fn$ LANGUAGE plpgsql;
+    $cron$
+);
+
 -- Verify the jobs were created:
 -- SELECT * FROM cron.job;
 -- ==============================================================================

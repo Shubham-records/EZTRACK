@@ -103,13 +103,12 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
     XLSX.writeFile(wb, cfg.fileName);
   };
 
-  const getDbName = () => localStorage.getItem('gym_id');
 
   const bulkCreate = async (records) => {
     if (!records || records.length === 0) return 0;
     const response = await fetch(cfg.endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Database-Name': getDbName() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ [cfg.bodyKey]: records }),
     });
     if (!response.ok) {
@@ -124,7 +123,7 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
     if (!members || members.length === 0) return 0;
     const response = await fetch(cfg.updateEndpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Database-Name': getDbName() },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ members }),
     });
     if (!response.ok) {
@@ -160,7 +159,7 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
       if (cfg.hasConflictCheck) {
         const checkRes = await fetch(cfg.duplicateEndpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Database-Name': getDbName() },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ members: jsonData }),
         });
         if (!checkRes.ok) throw new Error('Failed to check duplicates');

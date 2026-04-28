@@ -61,7 +61,6 @@ export default function WebappMain() {
   const handleUnauthorized = () => {
     console.warn('Session expired. Redirecting to login...');
     localStorage.removeItem('eztracker_jwt_access_control_token');
-    localStorage.removeItem('gym_id');
     localStorage.removeItem('eztracker_user_data');
     window.location.href = '/login';
   };
@@ -187,9 +186,8 @@ export default function WebappMain() {
     const fetchMembers = async () => {
       try {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('gym_id');
 
-        if (!jwtToken || !dbName) {
+        if (!jwtToken) {
           handleUnauthorized();
           return;
         }
@@ -222,9 +220,8 @@ export default function WebappMain() {
     const fetchProteins = async () => {
       try {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-        const dbName = localStorage.getItem('gym_id');
 
-        if (!jwtToken || !dbName) {
+        if (!jwtToken) {
           handleUnauthorized();
           return;
         }

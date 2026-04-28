@@ -59,9 +59,8 @@ export default function ReAdmission() {
       }
 
       try {
-        const dbName = localStorage.getItem('gym_id');
         const resTerms = await fetch('/api/terms?appliesTo=Re-Admission', {
-          headers: { 'X-Database-Name': dbName }
+          headers: {}
         });
         if (resTerms.ok) setTermsPoints(await resTerms.json());
       } catch (e) { console.error('Failed to load terms', e); }
@@ -92,11 +91,9 @@ export default function ReAdmission() {
 
   const fetchClientData = async () => {
     try {
-      const dbName = localStorage.getItem('gym_id');
-      if (!dbName) throw new Error('No token found.');
 
       const response = await fetch(`/api/members/client/${clientNumber}`, {
-        headers: { 'X-Database-Name': dbName }
+        headers: {}
       });
 
       if (!response.ok) {
@@ -214,13 +211,11 @@ export default function ReAdmission() {
   const submitReAdmission = async (e) => {
     if (e) e.preventDefault();
     try {
-      const dbName = localStorage.getItem('gym_id');
-      if (!dbName) throw new Error('No token found.');
       validateContactFields(formData);
 
       const response = await fetch('/api/members/re-admission', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Database-Name': dbName },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...formData, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin })
       });
 

@@ -55,6 +55,14 @@ def prevent_gym_hard_delete(mapper, connection, target):
 
 
 
+class GymMemberCounter(Base):
+    """HIGH-B-08: Atomic per-gym counter for MembershipReceiptnumber assignment."""
+    __tablename__ = "GymMemberCounter"
+
+    gymId   = Column(UUID(as_uuid=True), ForeignKey("Gym.id", ondelete="CASCADE"), primary_key=True)
+    nextSeq = Column(Integer, nullable=False, default=1)
+
+
 class GymSubscription(Base):
     """
     SaaS plan limits.  Enforced via core/subscription.py::check_plan_limit().
@@ -245,7 +253,7 @@ class OTPStore(Base):
     """
     __tablename__ = "OTPStore"
     __table_args__ = (
-        CheckConstraint("\"tokenType\" IN ('otp', 'reset')", name="ck_otpstore_token_type"),
+        CheckConstraint("\"tokenType\" IN ('otp', 'reset', 'otp_discarded')", name="ck_otpstore_token_type"),
         # SCH-25: Composite index for OTP lookup query: WHERE email=? AND tokenType=? AND expiresAt>NOW()
         Index("ix_otpstore_email_type_expiry", "email", "tokenType", "expiresAt"),
     )
@@ -253,7 +261,7 @@ class OTPStore(Base):
     id              = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     email           = Column(String, index=True, nullable=False)
     otpHash         = Column(String, nullable=True)  # NULL for reset tokens (tokenType='reset')
-    tokenType       = Column(String(10), nullable=False, default="otp")  # SEC-HIGH-01: 'otp' or 'reset'
+    tokenType       = Column(String(16), nullable=False, default="otp")  # SEC-HIGH-01: 'otp', 'reset', or 'otp_discarded'
     # VULN-5: lookupTokenHash is the SHA-256 of the raw lookup token returned to the client.
     # The client presents the raw token; the server hashes and looks up by this column.
     # The DB primary key (id) is never exposed externally.

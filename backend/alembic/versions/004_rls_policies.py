@@ -14,16 +14,17 @@ branch_labels = None
 depends_on = None
 
 # List of tables to enable RLS on. These are the primary "Data" tables.
-# Metadata/Auth tables (Gym, User, RefreshToken, OTPStore) are intentionally
-# excluded — login flows need cross-tenant lookups before app.current_gym_id is set.
+# Auth tables (Gym, RefreshToken, OTPStore) are intentionally excluded — login flows
+# need cross-tenant lookups before app.current_gym_id is set.
+# User and UserBranchAccess RLS is added in migration 014_user_rls.py.
 #
-# ISSUE-8 / ARCH-RISK: Because Gym/User/RefreshToken/OTPStore have no RLS,
-# any code path that queries them before calling set_config() gets full cross-tenant
-# data.  The current auth.py login flows set the variable only AFTER finding the gym
-# (auth.py:150, 240, 388, 620), which is safe today because those tables are excluded.
-# However: if RLS is ever added to Gym or User, the set_config() calls MUST be moved
-# before the first SELECT on those tables.  Until then, keep this comment as a
-# lint gate — search for "set_config" usages before adding RLS to these tables.
+# ARCH-RISK: Because Gym/RefreshToken/OTPStore have no RLS, any code path that queries
+# them before calling set_config() gets full cross-tenant data. This is accepted for auth
+# flows (login/refresh/OTP) which cannot know gymId before authenticating.
+# Remaining exclusion rationale:
+#   Gym       — login must look up Gym.email or Gym.id before gymId is known
+#   RefreshToken — refresh queries by tokenHash; gymId comes FROM the record
+#   OTPStore  — OTP flows keyed by email; no gymId at lookup time
 # Tables where gymId is a direct column — simple equality policy.
 DIRECT_GYM_TABLES = [
     "Member",

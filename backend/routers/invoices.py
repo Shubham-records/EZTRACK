@@ -11,10 +11,12 @@ from pydantic import BaseModel, Field, field_validator
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, get_branch_filter
+from core.format_utils import safe_orm_to_dict
 from models import Gym, Invoice, Member, PaymentEvent
 from schemas.invoice import InvoiceCreate, InvoiceResponse, PendingCreate, InvoiceItem
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
+from core.queries import invoice_overdue_filters
 from services.invoice_service import process_invoice_creation, process_invoice_payment
 
 logger = logging.getLogger(__name__)
@@ -58,8 +60,7 @@ _INVOICE_ALLOWED_FIELDS = {
 
 def map_invoice_response(invoice: Invoice):
     # SEC-06: Explicit allowlist — never expose gymId, branchId, or future ORM columns
-    i_dict = {field: getattr(invoice, field, None) for field in _INVOICE_ALLOWED_FIELDS}
-    i_dict['_id'] = invoice.id
+    i_dict = safe_orm_to_dict(invoice, _INVOICE_ALLOWED_FIELDS)
 
     # P2-1: Dynamically reconstruct standard JSON array for frontend consumption
     line_arr = invoice.lineItems if hasattr(invoice, "lineItems") and invoice.lineItems else []
@@ -109,6 +110,7 @@ async def get_invoices(
     status_filter: Optional[str] = None,   # PENDING | PARTIAL | PAID
     member_id: Optional[str] = None,
     cursor: Optional[str] = None,          # BN-2: keyset cursor = last invoiceDate ISO string
+    include_lines: bool = True,            # MED-B-06: set false to skip InvoiceLineItem join on list views
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),  # SEC-VULN-03: Protect financial data
@@ -150,8 +152,11 @@ async def get_invoices(
     else:
         offset = (page - 1) * page_size
 
-    stmt = (stmt.options(selectinload(Invoice.lineItems))
-               .order_by(Invoice.invoiceDate.desc())
+    # MED-B-06: skip the InvoiceLineItem join when include_lines=false (default true for
+    # backward compat). List views that don't need line-item detail should pass ?include_lines=false.
+    if include_lines:
+        stmt = stmt.options(selectinload(Invoice.lineItems))
+    stmt = (stmt.order_by(Invoice.invoiceDate.desc())
                .offset(offset)
                .limit(page_size + 1))
     inv_res = await db.execute(stmt)
@@ -225,8 +230,7 @@ async def create_invoice(
 async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
     """SW-06: Bulk create invoices — returns 202 with jobId for large imports."""
     import asyncio
-    from core.background import create_job, update_job, complete_job, fail_job
-    from core.database import AsyncSessionLocal
+    from core.background import create_job
 
     invoices_list = [inv.model_dump(by_alias=True) for inv in data.invoices]
 
@@ -289,69 +293,49 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
     gym_id = current_gym.id
     gym_username = current_gym.username
 
+    async def _invoice_batch_fn(bg_db, batch):
+        from models import InvoiceLineItem
+        for invoice_data in batch:
+            customer_name = invoice_data.get("CustomerName") or invoice_data.get("customerName")
+            if not customer_name:
+                continue
+            total_amount = float(invoice_data.get("Total") or invoice_data.get("total") or 0)
+            items = invoice_data.get("Items") or invoice_data.get("items")
+            if not items:
+                items = [{"description": "Imported Item", "quantity": 1, "rate": total_amount, "amount": total_amount}]
+            line_models = [InvoiceLineItem(
+                description=it.get("description", "Item"),
+                quantity=it.get("quantity", 1),
+                rate=it.get("rate", total_amount),
+                amount=it.get("amount", total_amount),
+            ) for it in items]
+            date_str = invoice_data.get("InvoiceDate") or invoice_data.get("invoiceDate")
+            status_val = (invoice_data.get("Status") or invoice_data.get("status") or "PAID").upper()
+            new_invoice = Invoice(
+                gymId=gym_id, customerName=customer_name, lineItems=line_models,
+                subTotal=total_amount, tax=0, discount=0, total=total_amount, status=status_val,
+                paymentMode=(invoice_data.get("PaymentMode") or invoice_data.get("paymentMode") or "CASH").upper(),
+                invoiceDate=date_str or date.today(),
+                dueDate=invoice_data.get("DueDate") or invoice_data.get("dueDate"),
+                paidAmount=total_amount if status_val == "PAID" else 0,
+                lastEditedBy=gym_username, editReason='Bulk Import',
+            )
+            bg_db.add(new_invoice)
+            await bg_db.flush()
+            if new_invoice.paidAmount and new_invoice.paidAmount > 0:
+                bg_db.add(PaymentEvent(
+                    invoiceId=new_invoice.id,
+                    amount=new_invoice.paidAmount, paymentMode=new_invoice.paymentMode or "CASH",
+                    notes="Bulk import", recordedBy=gym_username,
+                ))
+        await bg_db.flush()
+
     async def _bg_bulk_create_invoices():
-        created_count = 0
-        failed_count = 0
-        batch_size = 100
-        try:
-            async with AsyncSessionLocal() as bg_db:
-                from sqlalchemy import text
-                await bg_db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": gym_id})
-
-                for i in range(0, len(invoices_list), batch_size):
-                    batch = invoices_list[i : i + batch_size]
-                    try:
-                        async with bg_db.begin_nested():
-                            for invoice_data in batch:
-                                customer_name = invoice_data.get("CustomerName") or invoice_data.get("customerName")
-                                if not customer_name:
-                                    continue
-                                total_amount = float(invoice_data.get("Total") or invoice_data.get("total") or 0)
-                                items = invoice_data.get("Items") or invoice_data.get("items")
-                                if not items:
-                                    items = [{"description": "Imported Item", "quantity": 1, "rate": total_amount, "amount": total_amount}]
-                                from models import InvoiceLineItem
-                                line_models = [InvoiceLineItem(
-                                    description=it.get("description", "Item"),
-                                    quantity=it.get("quantity", 1),
-                                    rate=it.get("rate", total_amount),
-                                    amount=it.get("amount", total_amount)
-                                ) for it in items]
-
-                                date_str = invoice_data.get("InvoiceDate") or invoice_data.get("invoiceDate")
-                                status_val = (invoice_data.get("Status") or invoice_data.get("status") or "PAID").upper()
-                                new_invoice = Invoice(
-                                    gymId=gym_id, customerName=customer_name, lineItems=line_models,
-                                    subTotal=total_amount, tax=0, discount=0, total=total_amount, status=status_val,
-                                    paymentMode=(invoice_data.get("PaymentMode") or invoice_data.get("paymentMode") or "CASH").upper(),
-                                    invoiceDate=date_str or date.today(),
-                                    dueDate=invoice_data.get("DueDate") or invoice_data.get("dueDate"),
-                                    paidAmount=total_amount if status_val == "PAID" else 0,
-                                    lastEditedBy=gym_username, editReason='Bulk Import'
-                                )
-                                bg_db.add(new_invoice)
-                                await bg_db.flush()
-                                if new_invoice.paidAmount and new_invoice.paidAmount > 0:
-                                    bg_db.add(PaymentEvent(
-                                        invoiceId=new_invoice.id,
-                                        amount=new_invoice.paidAmount, paymentMode=new_invoice.paymentMode or "CASH",
-                                        notes="Bulk import", recordedBy=gym_username,
-                                    ))
-                            await bg_db.flush()
-                        created_count += len(batch)
-                    except Exception as e:
-                        logger.error("BG bulk invoice batch %d failed: %s", i // batch_size, type(e).__name__)
-                        failed_count += len(batch)
-                        continue
-                    await update_job(bg_db, job_id, created_count + failed_count)
-
-                await bg_db.commit()
-            async with AsyncSessionLocal() as fin_db:
-                await complete_job(fin_db, job_id, {"count": created_count, "failed": failed_count})
-        except Exception as exc:
-            logger.exception("BG bulk_create_invoices job %s crashed", job_id)
-            async with AsyncSessionLocal() as err_db:
-                await fail_job(err_db, job_id, str(exc))
+        from core.bulk import bulk_runner
+        await bulk_runner(
+            invoices_list, _invoice_batch_fn,
+            gym_id=gym_id, job_id=job_id, job_label="bulk_create_invoices",
+        )
 
     asyncio.create_task(_bg_bulk_create_invoices())
     return {"jobId": job_id, "message": f"Import of {len(invoices_list)} invoices started in background. Poll GET /api/jobs/{job_id} for status."}
@@ -446,8 +430,19 @@ async def update_invoice(
     if data.customerName is not None:
         invoice.customerName = data.customerName
     if data.items is not None:
-        invoice.items = data.items
-    
+        from models import InvoiceLineItem
+        await db.execute(
+            delete(InvoiceLineItem).where(InvoiceLineItem.invoiceId == invoice.id)
+        )
+        for item in data.items:
+            db.add(InvoiceLineItem(
+                invoiceId=invoice.id,
+                description=item.description,
+                quantity=item.quantity,
+                rate=item.rate,
+                amount=item.amount,
+            ))
+
     invoice.lastEditedBy = current_gym.username
     invoice.editReason = data.editReason or 'Invoice Updated'
     
@@ -474,6 +469,8 @@ async def delete_invoice(
     invoice.isDeleted = True
     invoice.deletedAt = datetime.now(timezone.utc)
     await db.commit()
+    from routers.dashboard import invalidate_dashboard_stats
+    await invalidate_dashboard_stats(current_gym.id)
     return None
 
 
@@ -548,6 +545,8 @@ async def pay_invoice(
               current_gym.username)
 
     await db.commit()
+    from routers.dashboard import invalidate_dashboard_stats
+    await invalidate_dashboard_stats(current_gym.id)
     return map_invoice_response(invoice)
 
 
@@ -715,9 +714,7 @@ async def get_overdue_balances(
 
     stmt = select(Invoice).options(joinedload(Invoice.member)).where(
         Invoice.gymId == current_gym.id,
-        Invoice.status.in_(['PENDING', 'PARTIAL']),
-        Invoice.dueDate < today,
-        Invoice.isDeleted == False,
+        *invoice_overdue_filters(today),
     )
     if branch_filter is not None:
         stmt = stmt.where(or_(Invoice.branchId.in_(branch_filter), Invoice.branchId.is_(None)))

@@ -26,6 +26,7 @@ from core.database import get_async_db
 from core.dependencies import (
     get_current_gym, require_owner, require_owner_or_manager, get_caller_role, ROLE_RANK
 )
+from core.cache import broadcast_user_role_invalidation
 from core.security import get_password_hash
 from core.rate_limit import rate_limit
 from models import Gym, User, UserBranchAccess, RefreshToken
@@ -200,6 +201,7 @@ async def update_staff(
 
     await db.commit()
     await db.refresh(user)
+    await broadcast_user_role_invalidation(str(user.id), db=db)
     logger.info(
         "Staff '%s' updated by '%s' (caller_role=%s)",
         user.username, caller_username, caller_role
@@ -254,6 +256,7 @@ async def delete_staff(
               current_gym.username)
 
     await db.commit()
+    await broadcast_user_role_invalidation(str(user.id), db=db)
     logger.info(
         "Staff '%s' (id=%s) deleted by gym %s — %d refresh token(s) revoked (SEC-V-08).",
         user.username, user.id, current_gym.id, revoked_count,

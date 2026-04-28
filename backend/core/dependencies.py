@@ -76,6 +76,20 @@ def invalidate_member_branch_cache(member_id: str) -> None:
         if k.startswith(prefix):
             _member_branch_cache.pop(k, None)
 
+
+def _invalidate_user_role_cache_local(user_id: str) -> None:
+    """Clears both role and branch-access caches for a user. Called by pg_notify listener."""
+    invalidate_user_role_cache(user_id)
+    invalidate_branch_access_cache(user_id)
+
+
+def _register_caches() -> None:
+    from core.cache import register_user_role_invalidator
+    register_user_role_invalidator(_invalidate_user_role_cache_local)
+
+
+_register_caches()
+
 async def get_token(request: Request) -> str:
     """SEC-01: Extract JWT strictly from HttpOnly cookie — no header fallback."""
     token = request.cookies.get("access_token")
@@ -87,6 +101,27 @@ async def get_token(request: Request) -> str:
         )
     return token
 
+
+async def get_jwt_payload(token: str = Depends(get_token)) -> dict:
+    """Decode the JWT exactly once per request.
+
+    HIGH-S-06: FastAPI deduplicates Depends — both get_current_gym and
+    get_caller_role depend on this, so decode_access_token() runs once.
+    Rejects ui_only tokens (neutered session indicator JWTs).
+    """
+    _creds_exc = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = decode_access_token(token)
+    except JWTError:
+        raise _creds_exc
+    if payload.get("ui_only"):
+        raise _creds_exc
+    return payload
+
 ROLE_RANK = {"OWNER": 3, "MANAGER": 2, "STAFF": 1}
 
 
@@ -94,12 +129,13 @@ ROLE_RANK = {"OWNER": 3, "MANAGER": 2, "STAFF": 1}
 
 async def get_current_gym(
     request: Request,
-    token: str = Depends(get_token),
+    payload: dict = Depends(get_jwt_payload),
     db: AsyncSession = Depends(get_async_db),
 ) -> Gym:
     """
-    Decode the JWT, validate the gymId, and return the Gym entity.
+    Validate the JWT gymId, set RLS context, and return the Gym entity.
     SEC-02: Auto-validates branchId query param for STAFF — 403 if accessing an unauthorized branch.
+    HIGH-S-06: JWT already decoded once by Depends(get_jwt_payload).
     """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -107,12 +143,8 @@ async def get_current_gym(
         headers={"WWW-Authenticate": "Bearer"},
     )
     from sqlalchemy import text
-    try:
-        payload = decode_access_token(token)
-        gymId: str | None = payload.get("sub") or payload.get("gymId")
-        if gymId is None:
-            raise credentials_exception
-    except JWTError:
+    gymId: str | None = payload.get("sub") or payload.get("gymId")
+    if gymId is None:
         raise credentials_exception
 
     # WA-RLS-FIX: On cache hit the RLS set_config is the only DB call — fast but still
@@ -213,35 +245,10 @@ async def get_current_gym(
     return gym
 
 
-# ─── Token payload extractor ──────────────────────────────────────────────────
-
-def _decode_payload(token: str) -> dict:
-    """Decode JWT and return payload dict; raises 401 on failure.
-    SEC-NEW-02: Validates audience claim.
-    SEC-LOW-02: Rejects ui_only tokens — they have no 'sub' and must never
-    be accepted as API credentials, even if signed with JWT_SECRET_KEY.
-    """
-    try:
-        payload = decode_access_token(token)
-    except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if payload.get("ui_only"):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return payload
-
-
 # ─── Caller identity: returns (role, username, user_id_or_none) ──────────────
 
 async def get_caller_role(
-    token: str = Depends(get_token),
+    payload: dict = Depends(get_jwt_payload),
     db: AsyncSession = Depends(get_async_db),
 ) -> tuple[str, str, str | None]:
     """
@@ -249,15 +256,11 @@ async def get_caller_role(
     - Staff token (has 'userId'): (role, username, userId)
     - Gym-owner token: ('OWNER', gym.username, None)
     user_id_or_none can be stored as lastEditedByUserId for FK referential integrity.
+    HIGH-S-06: JWT decoded once by Depends(get_jwt_payload); set_config already
+    done by get_current_gym (always present on protected routes).
     """
-    payload = _decode_payload(token)
     # DATA-04: Read gymId purely from 'sub' claim
     gymId: str | None = payload.get("sub") or payload.get("gymId")
-
-    # SW-04: Set session variable for PostgreSQL RLS isolation (transaction-local).
-    from sqlalchemy import text
-    if gymId:
-        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": gymId})
 
     userId: str | None = payload.get("userId")  # staff tokens include this
 
@@ -341,7 +344,7 @@ def require_owner_or_manager(
 
 async def require_branch_access(
     branch_id: str,
-    token: str = Depends(get_token),
+    payload: dict = Depends(get_jwt_payload),
     db: AsyncSession = Depends(get_async_db),
 ) -> None:
     """
@@ -360,7 +363,6 @@ async def require_branch_access(
     """
     from models import UserBranchAccess
 
-    payload = _decode_payload(token)
     gym_id = payload.get("sub") or payload.get("gymId")
     user_id = payload.get("userId")
 
@@ -387,17 +389,17 @@ async def require_branch_access(
 # ─── Branch filter for data queries (SEC-02) ─────────────────────────────────
 
 async def get_branch_filter(
-    token: str = Depends(get_token),
+    payload: dict = Depends(get_jwt_payload),
     db: AsyncSession = Depends(get_async_db),
 ) -> list | None:
     """
     SEC-02: Returns allowed branch UUIDs for STAFF callers; None for MANAGER/OWNER (unrestricted).
     Used in list endpoints to restrict STAFF to their assigned branches.
     Empty list → STAFF has no branch assignment → 403.
+    HIGH-S-06: JWT decoded once by Depends(get_jwt_payload).
     """
     from models import UserBranchAccess
 
-    payload = _decode_payload(token)
     user_id = payload.get("userId")
     gym_id = payload.get("sub") or payload.get("gymId")
 

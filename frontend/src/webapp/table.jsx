@@ -160,7 +160,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     setshowloading(true)
     try {
       const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-      const gym_id = localStorage.getItem('gym_id');
       const baseUrl = dataType === 'member'
         ? `/api/members`
         : `/api/proteins`;
@@ -173,7 +172,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       const response = await fetch(`${baseUrl}?${params}`, {
         headers: {
           'Content-Type': 'application/json',
-          'X-Database-Name': gym_id,
         },
       });
 
@@ -273,7 +271,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     if (editedMember) {
       try {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-        const gym_id = localStorage.getItem('gym_id');
 
         const isNew = editedMember._id.toString().startsWith('TEMP_');
         const url = isNew
@@ -290,7 +287,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           method: method,
           headers: {
                         'Content-Type': 'application/json',
-            'X-Database-Name': gym_id,
           },
           body: JSON.stringify(bodyData),
         });
@@ -349,7 +345,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       action: async () => {
         try {
           const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-          const gym_id = localStorage.getItem('gym_id');
           const url = dataType === 'member'
             ? `/api/members/bulk-delete`
             : `/api/proteins/bulk-delete`;
@@ -358,7 +353,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-                            'X-Database-Name': gym_id,
             },
             body: JSON.stringify({ ids: selectedIds })
           });
@@ -386,7 +380,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       action: async () => {
         try {
           const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token')
-          const gym_id = localStorage.getItem('gym_id')
           const url = dataType === 'member'
             ? `/api/members/${_id}`
             : `/api/proteins/${_id}`
@@ -394,7 +387,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           const response = await fetch(url, {
             method: 'DELETE',
             headers: {
-                            'X-Database-Name': gym_id,
             },
           })
 
@@ -431,10 +423,8 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
     try {
       const token = localStorage.getItem('eztracker_jwt_access_control_token');
-      const dbName = localStorage.getItem('gym_id');
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'X-Database-Name': dbName },
         body: formData,
       });
       if (res.ok) {

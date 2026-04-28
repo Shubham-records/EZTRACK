@@ -1,11 +1,8 @@
-# ISSUE-9 (MEDIUM/M — partial): This service leaks transaction control.
-# process_member_creation / process_re_admission / process_renew_member all call
-# db.flush() internally but leave db.commit() to the caller (members.py).
-# Proper service-layer ownership means each function should own its own transaction:
-#   async with db.begin(): ...
-# and the router should never call db.commit() on a session it passed in.
-# Full refactoring is deferred — the current design is safe but brittle.
-# TODO: refactor to service-owned transactions in a follow-up sprint.
+# MED-S-12 (ACCEPTED): Transaction control is intentionally owned by the router, not the service.
+# Keeping flush() in the service and commit() in the router lets the router atomically include
+# the AuditQueue entry (added via log_audit) in the same transaction as the member write.
+# Service methods call db.flush() to get IDs (needed for invoice FK and audit), then return.
+# Callers must call db.commit() — this is documented and all current callers do so.
 from typing import Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -56,19 +53,24 @@ async def process_member_creation(
             
         aadhaar_encrypted = encrypt_aadhaar(raw_aadhar)
 
-    # 3. Assign MembershipReceiptnumber — Issue-18: use a per-gym advisory lock to
-    # serialise concurrent admissions.  pg_advisory_xact_lock(hashtext(gym_id))
-    # is released automatically when the outer transaction commits/rolls back, so
-    # two concurrent requests for the same gym block here instead of racing to
-    # MAX+1 and colliding at the UNIQUE index.  The retry loop below is kept as a
-    # safety net but should now be unreachable in normal operation.
-    from sqlalchemy import text as _t
-    await db.execute(_t("SELECT pg_advisory_xact_lock(hashtext(:gid))"), {"gid": gym_id})
+    # 3. Assign MembershipReceiptnumber — HIGH-B-08: atomic counter row replaces the
+    # pg_advisory_xact_lock + MAX+1 pattern. The INSERT … ON CONFLICT UPDATE atomically
+    # increments GymMemberCounter.nextSeq and returns the assigned number; no advisory
+    # lock needed. For re-admission/renewal callers the caller may supply a specific
+    # receipt number; this path is only taken for new admissions (MembershipReceiptnumber=None).
     if not getattr(data, 'MembershipReceiptnumber', None):
-        max_res = await db.execute(
-            select(func.max(Member.MembershipReceiptnumber)).where(Member.gymId == gym_id)
+        from sqlalchemy import text as _t
+        ctr_res = await db.execute(
+            _t("""
+                INSERT INTO "GymMemberCounter" ("gymId", "nextSeq")
+                VALUES (:gid, 2)
+                ON CONFLICT ("gymId") DO UPDATE
+                    SET "nextSeq" = "GymMemberCounter"."nextSeq" + 1
+                RETURNING "nextSeq" - 1
+            """),
+            {"gid": gym_id},
         )
-        receipt_number = (max_res.scalar() or 0) + 1
+        receipt_number = ctr_res.scalar()
     else:
         receipt_number = data.MembershipReceiptnumber
 
@@ -103,29 +105,14 @@ async def process_member_creation(
     )
     
     db.add(new_member)
-    # CRIT-02: Retry on unique constraint conflict for MembershipReceiptnumber.
-    # Two concurrent requests may get the same MAX+1 — the UNIQUE constraint
-    # catches it; we re-query MAX and assign the next available number.
-    for attempt in range(3):
-        try:
-            await db.flush()  # Provide ID for invoice
-            invalidate_plan_limit_cache(gym_id, "members")
-            break
-        except IntegrityError as exc:
-            if "MembershipReceiptnumber" not in str(exc.orig) and "uq_member_gym_receipt" not in str(exc.orig):
-                raise
-            if attempt == 2:
-                raise ValueError("Could not assign a unique client number after 3 attempts. Please retry.") from exc
-            await db.rollback()
-            # Rollback ends the transaction; re-apply RLS variable for the new
-            # transaction so RLS policies remain active on subsequent queries.
-            from sqlalchemy import text as _text
-            await db.execute(_text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": gym_id})
-            max_res = await db.execute(
-                select(func.max(Member.MembershipReceiptnumber)).where(Member.gymId == gym_id)
-            )
-            new_member.MembershipReceiptnumber = (max_res.scalar() or 0) + 1
-            db.add(new_member)
+    # HIGH-B-08: GymMemberCounter guarantees collision-free sequence, so the retry loop
+    # for MembershipReceiptnumber races is no longer needed. Keep a single flush+flush
+    # pattern; any unexpected IntegrityError on other columns will propagate normally.
+    try:
+        await db.flush()  # Provide ID for invoice FK
+        invalidate_plan_limit_cache(gym_id, "members")
+    except IntegrityError as exc:
+        raise ValueError(f"Could not create member: {exc.orig}") from exc
 
     # WA-03: broadcast plan-limit invalidation cross-worker (local drop done above)
     await broadcast_plan_limit_invalidation(gym_id, "members", db=db)

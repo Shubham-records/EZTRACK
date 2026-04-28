@@ -1,4 +1,4 @@
-from .auth import Gym, GymSubscription, User, UserBranchAccess, RefreshToken, Branch
+from .auth import Gym, GymSubscription, GymMemberCounter, User, UserBranchAccess, RefreshToken, Branch
 from .billing import Invoice, InvoiceLineItem, PaymentEvent, Expense
 from .members import Member
 from .inventory import ProteinStock, ProteinLot

@@ -199,6 +199,7 @@ async def preview_template(
     data: TemplatePreviewRequest,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),  # LOW-SEC-08: STAFF cannot preview templates
 ):
     """Preview a rendered template. Returns PLAIN TEXT — never HTML.
     SEC-11: All substitution values are HTML-escaped before insertion.

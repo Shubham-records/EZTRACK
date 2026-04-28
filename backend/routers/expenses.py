@@ -1,6 +1,6 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import update, func, or_
@@ -9,7 +9,7 @@ from typing import List, Optional
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, get_branch_filter
 from core.format_utils import parse_date, format_date
-from core.storage import upload_image, get_signed_url, delete_image, StorageFolder
+from core.storage import upload_image, get_signed_url, delete_image, StorageFolder, download_image
 from models import Gym, Expense
 from schemas.expense import ExpenseCreate, ExpenseUpdate, ExpenseResponse, BulkExpenseCreate, BulkDeleteRequest
 from core.audit_utils import log_audit
@@ -136,9 +136,9 @@ async def create_expense(
     log_audit(db, current_gym.id, "Expense", expense.id, "CREATE",
               {"category": expense.category, "amount": expense.amount},
               current_gym.username)
-    await invalidate_expense_cache(current_gym.id, db=db)
     await db.commit()
     await db.refresh(expense)
+    await invalidate_expense_cache(current_gym.id)
     return map_expense_response(expense)
 
 
@@ -183,8 +183,8 @@ async def bulk_create_expenses(
             failed_count += len(batch)
             continue
 
-    await invalidate_expense_cache(current_gym.id, db=db)
     await db.commit()
+    await invalidate_expense_cache(current_gym.id)
     return {"message": f"Created {created_count} expenses, {failed_count} failed", "count": created_count, "failed": failed_count}
 
 
@@ -212,8 +212,8 @@ async def bulk_delete_expenses(
         log_audit(db, current_gym.id, "Expense", "bulk", "DELETE",
                   {"ids_count": result.rowcount, "requested_ids": len(ids)},
                   current_gym.username)
-        await invalidate_expense_cache(current_gym.id, db=db)
         await db.commit()
+        await invalidate_expense_cache(current_gym.id)
         return {"message": f"Deleted {result.rowcount} expenses", "count": result.rowcount}
     except Exception as e:
         await db.rollback()
@@ -249,9 +249,9 @@ async def update_expense(
     
     log_audit(db, current_gym.id, "Expense", expense.id, "UPDATE",
               update_data, current_gym.username)
-    await invalidate_expense_cache(current_gym.id, db=db)
     await db.commit()
     await db.refresh(expense)
+    await invalidate_expense_cache(current_gym.id)
     return map_expense_response(expense)
 
 
@@ -280,8 +280,8 @@ async def delete_expense(
     from datetime import datetime, timezone
     expense.isDeleted = True
     expense.deletedAt = datetime.now(timezone.utc)
-    await invalidate_expense_cache(current_gym.id, db=db)
     await db.commit()
+    await invalidate_expense_cache(current_gym.id)
     return None
 
 
@@ -321,8 +321,8 @@ async def upload_receipt(
 
     expense.receiptUrl      = storage_key
     expense.hasReceipt      = True
-    await invalidate_expense_cache(current_gym.id, db=db)
     await db.commit()
+    await invalidate_expense_cache(current_gym.id)
 
     return {
         "message":    "Receipt uploaded successfully",
@@ -351,9 +351,9 @@ async def get_receipt(
 
     if not expense or not expense.receiptUrl:
         raise HTTPException(status_code=404, detail="Receipt not found")
-    # FIX: generate a short-lived signed URL and redirect the client to it
-    signed_url = get_signed_url(expense.receiptUrl)
-    return RedirectResponse(url=signed_url, status_code=302)
+    # LOW-SEC-12: proxy-stream bytes instead of redirecting to a signed URL
+    image_bytes, content_type = await download_image(expense.receiptUrl)
+    return Response(content=image_bytes, media_type=content_type)
 
 
 # Expense summary cache is now managed centrally in core/cache.py for multi worker consistency.

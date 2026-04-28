@@ -23,7 +23,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Response
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -77,7 +77,10 @@ async def _create_refresh_token(
 
 
 async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str | None = None):
-    """Revoke all outstanding refresh tokens for this gym (or user)."""
+    """Revoke all outstanding refresh tokens for this gym (or user).
+    MED-B-12: Intentional single-device-per-account policy — each login kicks out all
+    other sessions. SEC-12 token-family rotation handles theft detection independently.
+    """
     stmt = update(RefreshToken).where(
         RefreshToken.gymId == gym_id,
         RefreshToken.isRevoked == False,
@@ -88,33 +91,19 @@ async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str
         
     await db.execute(stmt)
 
-async def cleanup_expired_tokens(db: AsyncSession) -> None:
-    """Delete expired refresh tokens and OTP records.
-    Should be called from a scheduled job (pg_cron or external cron), NOT from login handlers.
-    In-process counters are not safe across multiple uvicorn workers (VULN-14).
-    """
-    # SEC-HIGH-02: delete immediately on expiry, no grace period (index on expiresAt makes this efficient)
-    cutoff = datetime.now(tz=timezone.utc)
-    stmt_rt = delete(RefreshToken).where(RefreshToken.expiresAt < cutoff)
-    res_rt = await db.execute(stmt_rt)
-    if res_rt.rowcount:
-        logger.info("Cleaned up %d expired refresh tokens", res_rt.rowcount)
 
-    from models.auth import OTPStore
-    stmt_otp = delete(OTPStore).where(OTPStore.expiresAt < datetime.now(tz=timezone.utc))
-    res_otp = await db.execute(stmt_otp)
-    if res_otp.rowcount:
-        logger.info("Cleaned up %d expired OTP records", res_otp.rowcount)
+from core.rate_limit import rate_limit
 
 
-from core.rate_limit import rate_limit as _rate_limit
-
-
-async def _issue_otp(db: AsyncSession, email: str) -> str:
+async def _issue_otp(db: AsyncSession, email: str, discard: bool = False) -> str:
     """
     Generate, store, and send an OTP for `email`. Returns the lookup token.
     Shared by request_signup_otp and request_otp — callers handle the
     pre-check (email must/must-not exist) before calling this.
+
+    MED-SEC-02: When discard=True, stores tokenType="otp_discarded" so SMTP
+    latency is equalised for existing vs new emails, but the token cannot be
+    redeemed by any verification endpoint (all filter tokenType == "otp").
     """
     from core.notification_utils import send_otp_email, OTP_EXPIRY_MINUTES
     from models.auth import OTPStore
@@ -125,6 +114,7 @@ async def _issue_otp(db: AsyncSession, email: str) -> str:
         raise HTTPException(status_code=500, detail="Failed to send OTP.")
 
     otp_hash = get_password_hash(otp)
+    token_type = "otp_discarded" if discard else "otp"
 
     # SEC-MED-02: Serialize with FOR UPDATE; throttle if a valid OTP was sent
     # within the last 60 s to block flood attacks.
@@ -138,14 +128,15 @@ async def _issue_otp(db: AsyncSession, email: str) -> str:
         if existing and existing.createdAt > datetime.now(timezone.utc) - timedelta(seconds=60):
             return "throttled"
 
-        # HIGH-02: delete prior OTP for this email before inserting a new one
-        await db.execute(delete(OTPStore).where(OTPStore.email == email, OTPStore.tokenType == "otp"))
+        # HIGH-02: delete prior OTP/discarded rows for this email before inserting a new one
+        await db.execute(delete(OTPStore).where(OTPStore.email == email, OTPStore.tokenType.in_(["otp", "otp_discarded"])))
         otp_lookup_raw = secrets.token_urlsafe(32)
         otp_lookup_hash = hashlib.sha256(otp_lookup_raw.encode()).hexdigest()
         db.add(OTPStore(
             email=email,
             otpHash=otp_hash,
             lookupTokenHash=otp_lookup_hash,
+            tokenType=token_type,
             expiresAt=datetime.now(timezone.utc) + timedelta(minutes=OTP_EXPIRY_MINUTES),
         ))
     await db.commit()
@@ -156,12 +147,11 @@ async def _issue_otp(db: AsyncSession, email: str) -> str:
 
 @router.post("/login", response_model=LoginResponse)
 @router.post("/login/", response_model=LoginResponse, include_in_schema=False)
-@_rate_limit("10/minute")
+@rate_limit("10/minute")
 async def login_for_access_token(
     body: LoginRequest,
     request: Request,
     response: Response,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_async_db),
 ):
     """
@@ -207,7 +197,7 @@ async def login_for_access_token(
         value=raw_refresh,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="lax",
+        samesite="strict",
         max_age=7 * 24 * 60 * 60
     )
     
@@ -217,7 +207,7 @@ async def login_for_access_token(
         value=access_token,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="lax",
+        samesite="strict",
         max_age=30 * 60
     )
     
@@ -229,7 +219,7 @@ async def login_for_access_token(
         httponly=False,  # JavaScript must be able to read this to set the header
         secure=settings.SECURE_COOKIES,
         samesite="lax",
-        max_age=30 * 60
+        max_age=7 * 24 * 60 * 60
     )
     
     # SEC-LOW-01: session_indicator is a neutered JWT used ONLY for frontend session
@@ -247,12 +237,11 @@ async def login_for_access_token(
 
 @router.post("/staff-login")
 @router.post("/staff-login/", include_in_schema=False)
-@_rate_limit("10/minute")
+@rate_limit("10/minute")
 async def staff_login(
     body: StaffLoginRequest,
     request: Request,
     response: Response,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_async_db),
 ):
     """
@@ -311,10 +300,21 @@ async def staff_login(
         value=raw_refresh,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="lax",
+        samesite="strict",
         max_age=7 * 24 * 60 * 60
     )
-    
+
+    # HIGH-SEC-09: access_token cookie was missing from staff_login — staff could not
+    # authenticate subsequent requests without it.
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        secure=settings.SECURE_COOKIES,
+        samesite="strict",
+        max_age=30 * 60
+    )
+
     # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
     csrf_token = generate_csrf_token(access_token)
     response.set_cookie(
@@ -323,9 +323,9 @@ async def staff_login(
         httponly=False,
         secure=settings.SECURE_COOKIES,
         samesite="lax",
-        max_age=30 * 60
+        max_age=7 * 24 * 60 * 60
     )
-    
+
     # SEC-LOW-01: session_indicator is a neutered JWT for frontend session expiry detection only.
     session_indicator = create_access_token(data={"ui_only": True})
 
@@ -338,7 +338,7 @@ async def staff_login(
 
 
 @router.post("/refresh")
-@_rate_limit("30/minute")
+@rate_limit("30/minute")
 async def refresh_access_token(
     request: Request,
     response: Response,
@@ -449,7 +449,7 @@ async def refresh_access_token(
         value=new_refresh_raw,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="lax",
+        samesite="strict",
         max_age=7 * 24 * 60 * 60
     )
 
@@ -459,7 +459,7 @@ async def refresh_access_token(
         value=new_access,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="lax",
+        samesite="strict",
         max_age=30 * 60,
     )
 
@@ -471,7 +471,7 @@ async def refresh_access_token(
         httponly=False,
         secure=settings.SECURE_COOKIES,
         samesite="lax",
-        max_age=30 * 60
+        max_age=7 * 24 * 60 * 60
     )
 
     # DATA-05: Neutered UI token
@@ -521,25 +521,24 @@ async def logout(
 
 
 @router.post("/request_signup_otp")
-@_rate_limit("5/minute")
+@rate_limit("5/minute")
 async def request_signup_otp(body: RequestOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
-    # SEC-VULN-05: Fail closed if email already exists — return an opaque random token
-    # that will never verify, so the frontend flow continues without leaking enumeration.
-    # SEC-LOW-DUMMY-FIX: Previously used a signed JWT which base64-decoded to expose the
-    # email in claims. A random token carries no PII and is equally unverifiable.
+    # MED-SEC-02: Always call _issue_otp so SMTP latency equalises response time
+    # for existing vs new email addresses (prevents timing oracle enumeration).
+    # For existing accounts the OTP is written with tokenType="otp_discarded" —
+    # the signup verification rejects that type, so the token never grants access.
     email_result = await db.execute(select(Gym).where(Gym.email == body.email))
-    if email_result.scalars().first():
-        logger.info("Signup OTP requested for existing email (enumeration attempt): %s", body.email)
-        dummy_token = secrets.token_urlsafe(32)
-        return {"message": "OTP sent to email.", "otp_token": dummy_token}
+    email_exists = email_result.scalars().first() is not None
 
-    otp_token = await _issue_otp(db, body.email)
+    otp_token = await _issue_otp(db, body.email, discard=email_exists)
+    if email_exists:
+        logger.info("Signup OTP requested for existing email (enumeration probe): %s", body.email)
     return {"message": "OTP sent to email.", "otp_token": otp_token}
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
 @router.post("/signup/", status_code=status.HTTP_201_CREATED, include_in_schema=False)
-@_rate_limit("5/minute")
+@rate_limit("5/minute")
 async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
     """ARCH-10: Rate limited to 5 req/min/IP. Upgraded to require OTP via email."""
     # AUDIT-FIX (AUTH-01): Re-enabled OTP verification — was disabled for dev.
@@ -617,20 +616,20 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
 
 
 @router.post("/request_otp")
-@_rate_limit("5/minute")
+@rate_limit("5/minute")
 async def request_otp(body: RequestOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
-    # SEC-VULN-05: Fail closed if email is absent (password-reset flow must
-    # require an existing, active account) — generic message prevents enumeration.
+    # MED-SEC-02 / LOW-D-02: Always call _issue_otp so SMTP latency equalises timing
+    # for existing vs non-existing emails — prevents enumeration via response-time diff.
+    # For non-existent emails the OTP is discarded (tokenType="otp_discarded") and the
+    # returned token is unusable. Response message is always generic.
     result = await db.execute(select(Gym).where(Gym.email == body.email, Gym.isDeleted == False))
-    if not result.scalars().first():
-        return {"message": "If that email exists, an OTP has been sent."}
-
-    otp_token = await _issue_otp(db, body.email)
+    email_exists = result.scalars().first() is not None
+    otp_token = await _issue_otp(db, body.email, discard=not email_exists)
     return {"message": "If that email exists, an OTP has been sent.", "otp_token": otp_token}
 
 
 @router.post("/verify_otp")
-@_rate_limit("10/minute")
+@rate_limit("10/minute")
 async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
     # Wait, the body needs an otp_token to be completely stateless!
     # I will assume the frontend sends it as a field or header.
@@ -687,7 +686,7 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
 
 
 @router.post("/reset_password")
-@_rate_limit("5/minute")
+@rate_limit("5/minute")
 async def reset_password(body: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
     from core.security import get_password_hash
     from models.auth import OTPStore
@@ -710,19 +709,19 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
         await db.commit()
         raise HTTPException(status_code=400, detail="Reset token expired.")
 
-    # Consume the reset token (single-use)
-    await db.delete(reset_record)
-
     # AUDIT-FIX (RATE-03): Exclude soft-deleted gyms from password reset
     stmt = select(Gym).where(Gym.email == body.email, Gym.isDeleted == False)
     result = await db.execute(stmt)
     gym = result.scalars().first()
     if not gym:
-        await db.commit()
         raise HTTPException(status_code=400, detail="User not found.")
 
-    await _revoke_all_refresh_tokens(db, gym.id)
-    gym.password = get_password_hash(body.password)
+    # Consume the reset token + update password atomically so a failed password
+    # commit doesn't burn the user's token.
+    async with db.begin_nested():
+        await db.delete(reset_record)
+        await _revoke_all_refresh_tokens(db, gym.id)
+        gym.password = get_password_hash(body.password)
     await db.commit()
 
     return {"message": "Password reset successfully!"}

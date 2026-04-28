@@ -8,8 +8,8 @@ from typing import List, Optional
 from datetime import datetime, date, timedelta
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter
-from core.format_utils import parse_date, format_date
+from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, invalidate_member_branch_cache
+from core.format_utils import parse_date, format_date, safe_orm_to_dict
 from core.cache import get_async_gym_settings, LRUTTLCache
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar
 from models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
@@ -25,6 +25,10 @@ router = APIRouter()
 
 # PB-04: Per-gym member count cache (5 min TTL) to avoid full-table count on every page
 _member_count_cache = LRUTTLCache(maxsize=500, ttl=300)
+# HIGH-B-01: Per-gym list-payload cache (60 s TTL) — avoids O(page_size) lateral-join
+# index dives on repeated list reads. Key includes all filter/page dimensions.
+# Cleared alongside _member_count_cache on every member write path.
+_member_list_cache = LRUTTLCache(maxsize=2000, ttl=60)
 
 
 def calculate_member_status(member: Member, admission_expiry_days: int = 365) -> dict:
@@ -71,7 +75,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     to prevent leaking SQLAlchemy internals and sensitive fields.
     """
     # DATA-02: Explicit allowlist — never expose gymId, branchId, or ORM internals
-    ALLOWED_FIELDS = {
+    _MEMBER_ALLOWED_FIELDS = {
         'id', 'Name', 'MembershipReceiptnumber', 'Gender', 'Mobile', 'Whatsapp',
         'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate',
         'PlanType', 'PlanPeriod', 'LastPaymentAmount', 'LastPaymentDate',
@@ -83,8 +87,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
         'ptPlanType', 'ptPlanPeriod', 'ptAmount',
         'clientNumber',
     }
-    m_dict = {k: getattr(member, k, None) for k in ALLOWED_FIELDS}
-    m_dict['_id'] = member.id
+    m_dict = safe_orm_to_dict(member, _MEMBER_ALLOWED_FIELDS)
 
     # Phone are String(15) in v2 — cast to str for safety
     for field in ('Mobile', 'Whatsapp'):
@@ -258,6 +261,12 @@ async def get_members(
         total = res_count.scalar() or 0
         _member_count_cache.set(cache_key, {"data": total, "ts": datetime.now()})
 
+    # HIGH-B-01: Check list-payload cache before running the lateral-join query
+    list_cache_key = f"{cache_key}:{page}:{page_size}:{cursor or ''}"
+    cached_list = _member_list_cache.get(list_cache_key)
+    if cached_list is not None:
+        return cached_list
+
     # PB-04: Keyset pagination
     if cursor:
         cursor_date = parse_date(cursor)
@@ -301,7 +310,7 @@ async def get_members(
     for m_dict, url in zip(member_dicts, resolved_urls):
         m_dict['imageUrl'] = url
 
-    return {
+    response_payload = {
         "data":       member_dicts,
         "total":      total,
         "page":       page,
@@ -310,6 +319,8 @@ async def get_members(
         "hasMore":    has_more,
         "nextCursor": next_cursor
     }
+    _member_list_cache.set(list_cache_key, response_payload)
+    return response_payload
 
 
 @router.get("/export", dependencies=[Depends(require_owner)])
@@ -508,8 +519,7 @@ async def bulk_create_members(
 ):
     """SW-06: Bulk create members — returns 202 with jobId, processes in background."""
     import asyncio
-    from core.background import create_job, update_job, complete_job, fail_job
-    from core.database import AsyncSessionLocal
+    from core.background import create_job
 
     members_list = data.get("members", [])
 
@@ -595,6 +605,8 @@ async def bulk_create_members(
                   {"created": created_count, "failed": failed_count, "total": len(members_list)},
                   current_gym.username)
         await db.commit()
+        _member_count_cache.clear()
+        _member_list_cache.clear()
         return {"message": f"Created {created_count} members, {failed_count} failed", "count": created_count, "failed": failed_count}
 
     # Large imports (>100 rows) — offload to background task
@@ -602,71 +614,53 @@ async def bulk_create_members(
     gym_id = current_gym.id
     gym_username = current_gym.username
 
+    async def _member_batch_fn(bg_db, batch):
+        for member_data in batch:
+            raw_aadhaar = str(member_data.get("Aadhaar")).strip() if member_data.get("Aadhaar") else None
+            aadhaar_encrypted = encrypt_aadhaar(raw_aadhaar) if raw_aadhaar else None
+            aadhaar_hash = hash_aadhaar(raw_aadhaar, gym_id=str(gym_id)) if raw_aadhaar else None
+            new_member = Member(
+                gymId=gym_id,
+                Name=member_data.get("Name"),
+                MembershipReceiptnumber=member_data.get("MembershipReceiptnumber"),
+                Gender=member_data.get("Gender"),
+                Age=int(member_data.get("Age")) if member_data.get("Age") else None,
+                height=float(member_data.get("height")) if member_data.get("height") else None,
+                weight=int(member_data.get("weight")) if member_data.get("weight") else None,
+                DateOfJoining=parse_date(member_data.get("DateOfJoining")),
+                DateOfReJoin=parse_date(member_data.get("DateOfReJoin")),
+                Billtype=member_data.get("Billtype"),
+                Address=member_data.get("Address"),
+                Whatsapp=str(member_data.get("Whatsapp")) if member_data.get("Whatsapp") else None,
+                PlanPeriod=member_data.get("PlanPeriod"),
+                PlanType=member_data.get("PlanType"),
+                MembershipExpiryDate=parse_date(member_data.get("MembershipExpiryDate")),
+                NextDuedate=parse_date(member_data.get("NextDuedate")),
+                Aadhaar=aadhaar_encrypted,
+                AadhaarHash=aadhaar_hash,
+                Remark=member_data.get("Remark"),
+                Mobile=str(member_data.get("Mobile")) if member_data.get("Mobile") else None,
+                extraDays=int(member_data.get("extraDays") or 0),
+                agreeTerms=member_data.get("agreeTerms") in [True, "true", "True", "1", 1],
+                lastEditedBy=gym_username,
+                editReason='Bulk Import',
+            )
+            bg_db.add(new_member)
+        await bg_db.flush()
+
     async def _bg_bulk_create_members():
-        created_count = 0
-        failed_count = 0
-        batch_size = 100
-        try:
-            async with AsyncSessionLocal() as bg_db:
-                from sqlalchemy import text
-                await bg_db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": gym_id})
-
-                for i in range(0, len(members_list), batch_size):
-                    batch = members_list[i : i + batch_size]
-                    try:
-                        async with bg_db.begin_nested():
-                            for member_data in batch:
-                                raw_aadhaar = str(member_data.get("Aadhaar")).strip() if member_data.get("Aadhaar") else None
-                                aadhaar_encrypted = encrypt_aadhaar(raw_aadhaar) if raw_aadhaar else None
-                                aadhaar_hash = hash_aadhaar(raw_aadhaar, gym_id=str(gym_id)) if raw_aadhaar else None
-                                new_member = Member(
-                                    gymId=gym_id,
-                                    Name=member_data.get("Name"),
-                                    MembershipReceiptnumber=member_data.get("MembershipReceiptnumber"),
-                                    Gender=member_data.get("Gender"),
-                                    Age=int(member_data.get("Age")) if member_data.get("Age") else None,
-                                    height=float(member_data.get("height")) if member_data.get("height") else None,
-                                    weight=int(member_data.get("weight")) if member_data.get("weight") else None,
-                                    DateOfJoining=parse_date(member_data.get("DateOfJoining")),
-                                    DateOfReJoin=parse_date(member_data.get("DateOfReJoin")),
-                                    Billtype=member_data.get("Billtype"),
-                                    Address=member_data.get("Address"),
-                                    Whatsapp=str(member_data.get("Whatsapp")) if member_data.get("Whatsapp") else None,
-                                    PlanPeriod=member_data.get("PlanPeriod"),
-                                    PlanType=member_data.get("PlanType"),
-                                    MembershipExpiryDate=parse_date(member_data.get("MembershipExpiryDate")),
-                                    NextDuedate=parse_date(member_data.get("NextDuedate")),
-                                    Aadhaar=aadhaar_encrypted,
-                                    AadhaarHash=aadhaar_hash,
-                                    Remark=member_data.get("Remark"),
-                                    Mobile=str(member_data.get("Mobile")) if member_data.get("Mobile") else None,
-                                    extraDays=int(member_data.get("extraDays") or 0),
-                                    agreeTerms=member_data.get("agreeTerms") in [True, "true", "True", "1", 1],
-                                    lastEditedBy=gym_username,
-                                    editReason='Bulk Import'
-                                )
-                                bg_db.add(new_member)
-                            await bg_db.flush()
-                        created_count += len(batch)
-                    except Exception as e:
-                        logger.error("BG bulk member batch %d failed: %s", i // batch_size, type(e).__name__)
-                        failed_count += len(batch)
-                        continue
-                    await update_job(bg_db, job_id, created_count + failed_count)
-
-                await bg_db.commit()
-            # WA-04: invalidate dashboard/analytics after bulk import so stats
-            # don't stay stale until the next cache TTL expires.
-            from routers.dashboard import invalidate_dashboard_stats
-            await invalidate_dashboard_stats(gym_id)
-            from core.subscription import invalidate_plan_limit_cache
-            invalidate_plan_limit_cache(gym_id, "members")
-            async with AsyncSessionLocal() as fin_db:
-                await complete_job(fin_db, job_id, {"count": created_count, "failed": failed_count})
-        except Exception as exc:
-            logger.exception("BG bulk_create_members job %s crashed", job_id)
-            async with AsyncSessionLocal() as err_db:
-                await fail_job(err_db, job_id, str(exc))
+        from core.bulk import bulk_runner
+        await bulk_runner(
+            members_list, _member_batch_fn,
+            gym_id=gym_id, job_id=job_id, job_label="bulk_create_members",
+        )
+        # WA-04: invalidate caches after import
+        from routers.dashboard import invalidate_dashboard_stats
+        await invalidate_dashboard_stats(gym_id)
+        from core.subscription import invalidate_plan_limit_cache
+        invalidate_plan_limit_cache(gym_id, "members")
+        _member_count_cache.clear()
+        _member_list_cache.clear()
 
     asyncio.create_task(_bg_bulk_create_members())
     return {"jobId": job_id, "message": f"Import of {len(members_list)} members started in background. Poll GET /api/jobs/{job_id} for status."}
@@ -702,6 +696,8 @@ async def bulk_delete_members(
         from routers.dashboard import invalidate_dashboard_stats
         await invalidate_dashboard_stats(current_gym.id)
         await db.commit()
+        _member_count_cache.clear()
+        _member_list_cache.clear()
         return {"message": f"Deleted {result.rowcount} members", "count": result.rowcount}
     except Exception as e:
         await db.rollback()
@@ -747,6 +743,11 @@ async def bulk_update_members(
     log_audit(db, current_gym.id, "Member", "bulk", "UPDATE",
               {"count": updated_count}, current_gym.username)
     await db.commit()
+    _member_count_cache.clear()
+    _member_list_cache.clear()
+    for mu in data.members:
+        if mu.id:
+            invalidate_member_branch_cache(str(mu.id))
     return {"message": f"Updated {updated_count} members", "count": updated_count}
 
 @router.post("/re-admission", status_code=status.HTTP_200_OK)
@@ -867,7 +868,9 @@ async def create_member(
     from routers.dashboard import invalidate_dashboard_stats
     await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
-    
+    _member_count_cache.clear()
+    _member_list_cache.clear()
+
     response_data = await asyncio.to_thread(map_member_response, new_member)
     return {
         "message": "New admission added successfully",
@@ -947,6 +950,7 @@ async def update_member(
         
     await _apply_member_update(member, data, current_gym, db)
     await db.commit()
+    invalidate_member_branch_cache(str(member.id))
     return await asyncio.to_thread(map_member_response, member)
 
 # TODO-EOL: Remove after Q3 2026. All known callers use PATCH /members/{id}.
@@ -979,6 +983,7 @@ async def update_member_body(
     # Use the shared update logic
     await _apply_member_update(member, update_model, current_gym, db)
     await db.commit()
+    invalidate_member_branch_cache(str(member.id))
     await db.refresh(member)
     return await asyncio.to_thread(map_member_response, member)
 
@@ -1027,18 +1032,19 @@ async def get_member_image(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db)
 ):
-    """Get signed URL for member profile photo."""
-    from core.storage import get_signed_url
-    from fastapi.responses import RedirectResponse
+    """Proxy-stream member profile photo. LOW-SEC-12: avoids signed URL in browser history."""
+    from core.storage import download_image
+    from fastapi.responses import Response
 
     stmt = select(Member).where(Member.id == member_id, Member.gymId == current_gym.id)
     res = await db.execute(stmt)
     member = res.scalars().first()
-    
+
     if not member or not getattr(member, 'imageUrl', None):
         raise HTTPException(status_code=404, detail="Image not found")
-        
-    return RedirectResponse(get_signed_url(member.imageUrl))
+
+    image_bytes, content_type = await download_image(member.imageUrl)
+    return Response(content=image_bytes, media_type=content_type)
 
 
 @router.delete("/{member_id}/image", status_code=status.HTTP_204_NO_CONTENT)
@@ -1071,7 +1077,12 @@ async def delete_member_image(
     return None
 
 @router.get("/client/{client_number}", response_model=MemberResponse)
-async def get_member_by_client_number(client_number: int, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def get_member_by_client_number(
+    client_number: int,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    branch_filter: list | None = Depends(get_branch_filter),
+):
     """Get member details by client number (receipt number)"""
     stmt = select(Member).where(
         Member.MembershipReceiptnumber == client_number,
@@ -1083,6 +1094,9 @@ async def get_member_by_client_number(client_number: int, current_gym: Gym = Dep
     if not member:
         raise HTTPException(status_code=404, detail="Member not found")
 
+    if branch_filter is not None and member.branchId not in branch_filter:
+        raise HTTPException(status_code=403, detail="Access to this member is restricted")
+
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
@@ -1090,7 +1104,12 @@ async def get_member_by_client_number(client_number: int, current_gym: Gym = Dep
 
 
 @router.get("/{member_id}", response_model=MemberResponse)
-async def get_member_by_id(member_id: str, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def get_member_by_id(
+    member_id: str,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    branch_filter: list | None = Depends(get_branch_filter),
+):
     """Get a single member by their UUID (used by invoice detail view)"""
     stmt = select(Member).where(
         Member.id == member_id,
@@ -1101,6 +1120,9 @@ async def get_member_by_id(member_id: str, current_gym: Gym = Depends(get_curren
 
     if not member:
         raise HTTPException(status_code=404, detail="Member not found")
+
+    if branch_filter is not None and member.branchId not in branch_filter:
+        raise HTTPException(status_code=403, detail="Access to this member is restricted")
 
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)

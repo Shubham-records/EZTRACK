@@ -1,6 +1,6 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request
-from fastapi.responses import Response, RedirectResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
-from core.format_utils import parse_date, format_date
+from core.format_utils import parse_date, format_date, safe_orm_to_dict
 from core.cache import get_async_gym_settings
 from models import Gym, ProteinStock, GymSettings, ProteinLot
 from schemas.protein import ProteinCreate, ProteinUpdate, ProteinInlineUpdate, BulkProteinCreate, ProteinResponse, BulkDeleteRequest, ProteinLotCreate, ProteinLotUpdate
@@ -78,14 +78,13 @@ def recalculate_computed_fields(protein):
 def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5):
     """SEC-VULN-12: Uses explicit allowlist instead of __dict__.copy()
     to prevent leaking new model columns to API responses."""
-    ALLOWED_FIELDS = {
+    _PROTEIN_ALLOWED_FIELDS = {
         'id', 'Brand', 'ProductName', 'Flavour', 'Weight',
         'Quantity', 'MRPPrice', 'LandingPrice', 'SellingPrice',
         'MarginPrice', 'OfferPrice', 'ProfitAmount', 'StockThreshold',
         'Remark', 'createdAt', 'updatedAt',
     }
-    p_dict = {k: getattr(p, k, None) for k in ALLOWED_FIELDS}
-    p_dict['_id'] = p.id
+    p_dict = safe_orm_to_dict(p, _PROTEIN_ALLOWED_FIELDS)
     p_dict['hasImage'] = getattr(p, 'hasImage', False) or False
     p_dict['imageUrl'] = get_signed_url_or_none(getattr(p, 'imageUrl', None))
 
@@ -257,7 +256,8 @@ async def get_low_stock_proteins(
 @router.get("/summary")
 async def get_protein_summary(
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get protein stock summary statistics.
 
@@ -389,8 +389,7 @@ async def bulk_create_proteins(
 ):
     """SW-06: Bulk create proteins — returns 202 with jobId for large imports."""
     import asyncio
-    from core.background import create_job, update_job, complete_job, fail_job
-    from core.database import AsyncSessionLocal
+    from core.background import create_job
 
     # Small imports (≤100 rows) — process inline
     if len(data.stocks) <= 100:
@@ -441,55 +440,37 @@ async def bulk_create_proteins(
     gym_id = current_gym.id
     stocks_data = data.stocks  # capture before request scope ends
 
-    async def _bg_bulk_create_proteins():
-        created_count = 0
-        failed_count = 0
-        batch_size = 100
-        try:
-            async with AsyncSessionLocal() as bg_db:
-                from sqlalchemy import text
-                await bg_db.execute(text("SET app.current_gym_id = :gym_id"), {"gym_id": gym_id})
+    async def _protein_batch_fn(bg_db, batch):
+        for stock_data in batch:
+            landing = float(stock_data.LandingPrice or 0)
+            margin  = float(stock_data.MarginPrice or 0)
+            offer   = float(stock_data.OfferPrice or 0)
+            if stock_data.SellingPrice is not None:
+                selling = float(stock_data.SellingPrice)
+            elif margin or offer:
+                selling = landing + margin - offer
+            else:
+                selling = 0
+            protein = ProteinStock(
+                gymId=gym_id,
+                Brand=stock_data.Brand, ProductName=stock_data.ProductName,
+                Flavour=stock_data.Flavour, Weight=str(stock_data.Weight or ""),
+                Quantity=int(stock_data.Quantity or 0), MRPPrice=float(stock_data.MRPPrice or 0),
+                LandingPrice=landing, Remark=stock_data.Remark,
+                MarginPrice=margin, OfferPrice=offer, SellingPrice=selling,
+                ExpiryDate=parse_date(stock_data.ExpiryDate),
+                StockThreshold=int(stock_data.StockThreshold or 5),
+            )
+            recalculate_computed_fields(protein)
+            bg_db.add(protein)
+        await bg_db.flush()
 
-                for i in range(0, len(stocks_data), batch_size):
-                    batch = stocks_data[i : i + batch_size]
-                    try:
-                        async with bg_db.begin_nested():
-                            for stock_data in batch:
-                                landing = float(stock_data.LandingPrice or 0)
-                                margin  = float(stock_data.MarginPrice or 0)
-                                offer   = float(stock_data.OfferPrice or 0)
-                                if stock_data.SellingPrice is not None:
-                                    selling = float(stock_data.SellingPrice)
-                                elif margin or offer:
-                                    selling = landing + margin - offer
-                                else:
-                                    selling = 0
-                                protein = ProteinStock(
-                                    gymId=gym_id,
-                                    Brand=stock_data.Brand, ProductName=stock_data.ProductName,
-                                    Flavour=stock_data.Flavour, Weight=str(stock_data.Weight or ""),
-                                    Quantity=int(stock_data.Quantity or 0), MRPPrice=float(stock_data.MRPPrice or 0),
-                                    LandingPrice=landing, Remark=stock_data.Remark,
-                                    MarginPrice=margin, OfferPrice=offer, SellingPrice=selling,
-                                    ExpiryDate=parse_date(stock_data.ExpiryDate),
-                                    StockThreshold=int(stock_data.StockThreshold or 5),
-                                )
-                                recalculate_computed_fields(protein)
-                                bg_db.add(protein)
-                            await bg_db.flush()
-                        created_count += len(batch)
-                    except Exception as e:
-                        logger.error("BG bulk protein batch %d failed: %s", i // batch_size, type(e).__name__)
-                        failed_count += len(batch)
-                        continue
-                    await update_job(bg_db, job_id, created_count + failed_count)
-                await bg_db.commit()
-            async with AsyncSessionLocal() as fin_db:
-                await complete_job(fin_db, job_id, {"count": created_count, "failed": failed_count})
-        except Exception as exc:
-            logger.exception("BG bulk_create_proteins job %s crashed", job_id)
-            async with AsyncSessionLocal() as err_db:
-                await fail_job(err_db, job_id, str(exc))
+    async def _bg_bulk_create_proteins():
+        from core.bulk import bulk_runner
+        await bulk_runner(
+            stocks_data, _protein_batch_fn,
+            gym_id=gym_id, job_id=job_id, job_label="bulk_create_proteins",
+        )
 
     asyncio.create_task(_bg_bulk_create_proteins())
     return {"jobId": job_id, "message": f"Import of {len(data.stocks)} proteins started in background. Poll GET /api/jobs/{job_id} for status."}
@@ -704,9 +685,11 @@ async def upload_protein_image(
 async def get_protein_image(
     protein_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
-    """Get signed URL for a protein product image, then redirect to it."""
+    """Proxy-stream protein product image. LOW-SEC-12: avoids signed URL in browser history."""
+    from core.storage import download_image
     stmt = select(ProteinStock).where(
         ProteinStock.id == protein_id,
         ProteinStock.gymId == current_gym.id,
@@ -714,12 +697,12 @@ async def get_protein_image(
     )
     res = await db.execute(stmt)
     protein = res.scalars().first()
-    
+
     if not protein or not getattr(protein, 'imageUrl', None):
         raise HTTPException(status_code=404, detail="Image not found")
-    
-    signed_url = get_signed_url(protein.imageUrl)
-    return RedirectResponse(url=signed_url)
+
+    image_bytes, content_type = await download_image(protein.imageUrl)
+    return Response(content=image_bytes, media_type=content_type)
 
 
 @router.delete("/{protein_id}/image", status_code=status.HTTP_204_NO_CONTENT)
@@ -822,7 +805,8 @@ async def adjust_protein_stock(
 async def get_protein_lots(
     protein_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     stmt = select(ProteinStock).where(
         ProteinStock.id == protein_id,

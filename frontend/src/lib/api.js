@@ -22,7 +22,6 @@ const handleUnauthorized = () => {
     console.warn('Session expired or unauthorized. Logging out...');
     // Clear all auth tokens
     localStorage.removeItem('eztracker_jwt_access_control_token');
-    localStorage.removeItem('gym_id');
     localStorage.removeItem('eztracker_user_data');
     // Redirect to login
     window.location.href = '/login';

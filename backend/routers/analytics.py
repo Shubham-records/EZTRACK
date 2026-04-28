@@ -58,13 +58,14 @@ async def invalidate_analytics_cache(gym_id: str, db=None) -> None:
     _invalidate_analytics_cache_local(gym_id)
     from sqlalchemy import text as _text
     from core.database import async_engine
-    _notify_sql = _text("SELECT pg_notify('analytics_stats_changed', :payload)")
+    # HIGH-W-01: unified 'gym_changed' channel
+    _notify_sql = _text("SELECT pg_notify('gym_changed', :payload)")
     try:
         if db is not None:
-            await db.execute(_notify_sql, {"payload": str(gym_id)})
+            await db.execute(_notify_sql, {"payload": f"analytics:{gym_id}"})
         else:
             async with async_engine.connect() as _conn:
-                await _conn.execute(_notify_sql, {"payload": str(gym_id)})
+                await _conn.execute(_notify_sql, {"payload": f"analytics:{gym_id}"})
                 await _conn.commit()
     except Exception as exc:
         logger.error("Failed to broadcast analytics cache invalidation for gym %s: %s", gym_id, exc)
@@ -257,8 +258,8 @@ async def analytics_revenue(
         .where(
             Invoice.gymId == gym_id,
             Invoice.isDeleted == False,
-            func.date(Invoice.invoiceDate) >= d_from,
-            func.date(Invoice.invoiceDate) <= d_to,
+            Invoice.invoiceDate >= d_from,
+            Invoice.invoiceDate <= d_to,
         )
     )
     t = totals.first()
@@ -275,14 +276,14 @@ async def analytics_revenue(
     this_month_res = await db.execute(
         select(func.coalesce(func.sum(Invoice.total), 0))
         .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               func.date(Invoice.invoiceDate) >= this_start,
-               func.date(Invoice.invoiceDate) <= today)
+               Invoice.invoiceDate >= this_start,
+               Invoice.invoiceDate <= today)
     )
     last_month_res = await db.execute(
         select(func.coalesce(func.sum(Invoice.total), 0))
         .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               func.date(Invoice.invoiceDate) >= last_start,
-               func.date(Invoice.invoiceDate) <= last_end)
+               Invoice.invoiceDate >= last_start,
+               Invoice.invoiceDate <= last_end)
     )
     this_month = float(this_month_res.scalar() or 0)
     last_month = float(last_month_res.scalar() or 0)
@@ -299,8 +300,8 @@ async def analytics_revenue(
             func.count(Invoice.id).label("count"),
         )
         .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               func.date(Invoice.invoiceDate) >= d_from,
-               func.date(Invoice.invoiceDate) <= d_to)
+               Invoice.invoiceDate >= d_from,
+               Invoice.invoiceDate <= d_to)
         .group_by(Invoice.editReason)
     )
 
@@ -312,8 +313,8 @@ async def analytics_revenue(
             func.count(Invoice.id).label("count"),
         )
         .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               func.date(Invoice.invoiceDate) >= d_from,
-               func.date(Invoice.invoiceDate) <= d_to)
+               Invoice.invoiceDate >= d_from,
+               Invoice.invoiceDate <= d_to)
         .group_by(Invoice.paymentMode)
     )
 
@@ -326,7 +327,7 @@ async def analytics_revenue(
         )
         .where(
             Invoice.gymId == gym_id, Invoice.isDeleted == False,
-            func.date(Invoice.invoiceDate) >= six_months_ago,
+            Invoice.invoiceDate >= six_months_ago,
         )
         .group_by(text("month"))
         .order_by(text("month"))
@@ -394,8 +395,8 @@ async def analytics_expenses(
     total_rev_res = await db.execute(
         select(func.coalesce(func.sum(Invoice.total), 0))
         .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               func.date(Invoice.invoiceDate) >= d_from,
-               func.date(Invoice.invoiceDate) <= d_to)
+               Invoice.invoiceDate >= d_from,
+               Invoice.invoiceDate <= d_to)
     )
     total_rev = float(total_rev_res.scalar() or 0)
 
@@ -440,7 +441,7 @@ async def analytics_expenses(
             func.coalesce(func.sum(Invoice.total), 0).label("revenue"),
         )
         .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               func.date(Invoice.invoiceDate) >= six_months_ago)
+               Invoice.invoiceDate >= six_months_ago)
         .group_by(text("month"))
     )
     monthly_rev_map = {r.month.strftime("%b"): float(r.revenue) for r in monthly_rev_res.all()}
@@ -684,8 +685,8 @@ async def analytics_sankey(
             func.coalesce(func.sum(Invoice.total), 0).label("amount"),
         )
         .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               func.date(Invoice.invoiceDate) >= d_from,
-               func.date(Invoice.invoiceDate) <= d_to)
+               Invoice.invoiceDate >= d_from,
+               Invoice.invoiceDate <= d_to)
         .group_by(Invoice.editReason)
         .having(func.sum(Invoice.total) > 0)
     )
@@ -747,7 +748,7 @@ async def analytics_revenue_growth(
             func.coalesce(func.sum(Invoice.total), 0).label("revenue"),
         )
         .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               func.date(Invoice.invoiceDate) >= six_months_ago)
+               Invoice.invoiceDate >= six_months_ago)
         .group_by(text("month"))
     )
     rev_map = {r.month.strftime("%b"): float(r.revenue) for r in rev_monthly.all()}

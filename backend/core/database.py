@@ -1,26 +1,26 @@
-import uuid
+import logging
+import os
 
-from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from core.config import settings
 
+logger = logging.getLogger(__name__)
+
 SQLALCHEMY_DATABASE_URL = settings.DATABASE_URL
 ASYNC_DATABASE_URL = SQLALCHEMY_DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://")
 
-# Only async engine ensures we don't hold synchronous connection pools hostage.
+# ARCH-01: pool_size/max_overflow are PER WORKER. Set DB_POOL_SIZE and DB_MAX_OVERFLOW
+# env vars to tune. Formula: (pool_size + max_overflow) × workers × pods ≤ Supabase client limit.
+pool_size = settings.DB_POOL_SIZE
+max_overflow = settings.DB_MAX_OVERFLOW
 
-# ARCH-01 / VERCEL: These values are PER WORKER (not per fleet).
-# With --workers 4 the pod opens up to (pool_size + max_overflow) × 4 client
-# connections to PgBouncer.  Supabase's transaction-mode pooler multiplexes
-# those over ~25 server connections.  Keep pool_size low enough that the total
-# across all workers stays within the Supabase client-connection limit
-# (typically 200 for paid plans).  Formula: pool_size ≤ client_limit / workers.
-# To move to session-mode pooling (better perf, prepared statements), also set
-# statement_cache_size > 0 and coordinate the Supabase pooler mode change.
-pool_size = 5 if settings.is_vercel else 5
-max_overflow = 10 if settings.is_vercel else 15
+_workers = int(os.getenv("UVICORN_WORKERS", "1"))
+logger.info(
+    "DB pool capacity: pool=%d overflow=%d workers=%d → max_client_conns_per_pod=%d",
+    pool_size, max_overflow, _workers, (pool_size + max_overflow) * _workers,
+)
 
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
@@ -50,11 +50,10 @@ Base = declarative_base()
 
 
 async def get_async_db():
+    # MED-S-05: Removed the per-request set_config('app.current_gym_id', '', true) reset.
+    # All RLS policies use current_setting(..., true) (missing_ok), so an unset value
+    # returns NULL — default-deny — without an extra round-trip. get_current_gym is the
+    # authoritative setter for every protected route. Auth routes (login/OTP) query tables
+    # excluded from RLS (Gym/User) so they are unaffected.
     async with AsyncSessionLocal() as session:
-        from sqlalchemy import text
-        # SW-04: Default to no-access state for connection-pool safety.
-        # Use is_local=true so the reset is transaction-scoped — required for
-        # PgBouncer transaction mode where the next transaction may run on a
-        # different server connection that doesn't share session-level GUCs.
-        await session.execute(text("SELECT set_config('app.current_gym_id', '', true)"))
         yield session

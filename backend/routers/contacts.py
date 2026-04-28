@@ -26,7 +26,8 @@ async def get_contacts(
     page: int = 1,
     page_size: int = 50,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get all external contacts."""
     stmt = select(ExternalContact).where(
@@ -73,7 +74,8 @@ async def get_contact_types():
 async def get_contact(
     contact_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
 ):
     """Get single contact by ID.
     SEC-V-09: isActive==True ensures soft-deleted contacts cannot be

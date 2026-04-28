@@ -2,7 +2,6 @@ from datetime import datetime, date
 from typing import Optional, List, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func
 from models import Invoice, PaymentEvent, Member
 
 async def create_membership_invoice(
@@ -280,22 +279,19 @@ async def process_invoice_payment(
         recordedBy  = gym_username,
     )
     db.add(payment_event)
-    await db.flush()  # persist payment_event so the SUM below includes it
 
-    # WA-2: Recompute paidAmount from PaymentEvent SUM — never add to stored value.
-    sum_stmt = select(func.coalesce(func.sum(PaymentEvent.amount), 0)).where(
-        PaymentEvent.invoiceId == invoice.id
-    )
-    sum_res = await db.execute(sum_stmt)
-    new_paid = float(sum_res.scalar())
-    total    = float(invoice.total or 0)
+    # HIGH-B-09: Increment paidAmount in-memory under the FOR UPDATE lock instead of
+    # re-running SUM(PaymentEvent.amount). Avoids O(n) aggregate over payment history.
+    # dashboard.reconcile_payments does a full SUM periodically as a correctness sweep.
+    total     = float(invoice.total or 0)
+    new_paid  = float(invoice.paidAmount or 0) + float(amount)
 
     if new_paid >= total:
         invoice.status     = "PAID"
         invoice.paidAmount = total          # cap at total; no overpayment drift
     else:
         invoice.status     = "PARTIAL"
-        invoice.paidAmount = new_paid
+        invoice.paidAmount = round(new_paid, 2)
 
     invoice.lastEditedBy = gym_username
     return invoice

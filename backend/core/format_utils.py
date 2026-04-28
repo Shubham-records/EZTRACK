@@ -48,6 +48,14 @@ def format_date(value: Optional[date], fmt: str = "%d/%m/%Y") -> Optional[str]:
 
 
 
+def safe_orm_to_dict(orm_obj, allowed_fields) -> dict:
+    """LOW-D-05: Extract only allowed fields from an ORM object, adding _id alias.
+    Prevents leaking SQLAlchemy internals, gymId, or future schema additions."""
+    d = {k: getattr(orm_obj, k, None) for k in allowed_fields}
+    d['_id'] = orm_obj.id
+    return d
+
+
 def normalize_phone(phone: str, default_country_code: str = "91") -> Optional[str]:
     """
     SCH-01: Normalize a phone number to E.164 format.

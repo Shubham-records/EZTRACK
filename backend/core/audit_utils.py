@@ -89,12 +89,23 @@ def log_audit(
         logger.error(f"Failed to queue audit log: {exc}")
 
 
+# HIGH-W-03: counters exposed via /health and audit_worker_stats()
+_audit_drained_total: int = 0
+_audit_queue_lag_ms: float = 0.0
+
+def audit_worker_stats() -> dict:
+    return {"drained_total": _audit_drained_total, "queue_lag_ms": round(_audit_queue_lag_ms, 1)}
+
+
 async def audit_worker():
     """
     WA-02/P2-6: Background worker that processes the persistent audit queue using
-    PostgreSQL FOR UPDATE SKIP LOCKED. Runs safely alongside multiple concurrent workers 
+    PostgreSQL FOR UPDATE SKIP LOCKED. Runs safely alongside multiple concurrent workers
     without duplicating inserts or dropping logs on shutdown.
+    HIGH-W-03: batch=2000, sleep=0.5s when busy, exposes lag metric.
     """
+    global _audit_drained_total, _audit_queue_lag_ms
+    import time
     from core.database import async_engine
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.future import select
@@ -107,16 +118,25 @@ async def audit_worker():
     while True:
         try:
             async with AsyncSessionLocal() as session:
-                # 1. Fetch up to 500 queue entries FOR UPDATE SKIP LOCKED (BN-5)
-                stmt = select(AuditQueue).with_for_update(skip_locked=True).limit(500)
+                # 1. Fetch up to 2000 queue entries FOR UPDATE SKIP LOCKED (BN-5)
+                stmt = select(AuditQueue).with_for_update(skip_locked=True).limit(2000)
                 result = await session.execute(stmt)
                 entries = result.scalars().all()
-                
+
                 if not entries:
-                    # Nothing in queue, sleep slightly to yield CPU
+                    _audit_queue_lag_ms = 0.0
                     await asyncio.sleep(2)
                     continue
-                    
+
+                # Track lag using the oldest unprocessed entry's timestamp
+                from datetime import timezone
+                import datetime as _dt
+                oldest_ts = min((e.createdAt for e in entries), default=None)
+                if oldest_ts:
+                    if oldest_ts.tzinfo is None:
+                        oldest_ts = oldest_ts.replace(tzinfo=timezone.utc)
+                    _audit_queue_lag_ms = (_dt.datetime.now(timezone.utc) - oldest_ts).total_seconds() * 1000
+
                 # 2. Insert into main partitioned AuditLog table
                 from models import AuditLog
                 audit_logs = []
@@ -130,17 +150,21 @@ async def audit_worker():
                         changes=p.get("changes"),
                         userName=p.get("userName"),
                         ipAddress=p.get("ipAddress"),
-                        createdAt=entry.createdAt # Preserve origin timestamp
+                        createdAt=entry.createdAt  # Preserve origin timestamp
                     ))
                 session.add_all(audit_logs)
-                
+
                 # 3. Batch-delete processed queue items in one statement (BN-W01)
                 from sqlalchemy import delete
                 ids = [entry.id for entry in entries]
                 await session.execute(delete(AuditQueue).where(AuditQueue.id.in_(ids)))
 
                 await session.commit()
-                
+                _audit_drained_total += len(entries)
+
+                # Drain more quickly when the queue is non-empty
+                await asyncio.sleep(0.5)
+
         except asyncio.CancelledError:
             break
         except Exception as exc:

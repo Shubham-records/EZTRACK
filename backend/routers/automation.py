@@ -8,6 +8,7 @@ import urllib.parse
 from core.database import get_async_db  # RD-01: removed unused sync get_db
 from core.dependencies import get_current_gym, require_owner_or_manager
 from core.rate_limit import rate_limit
+from core.queries import low_stock_predicate, invoice_overdue_filters
 from models import Gym, Member, ProteinStock, Invoice
 
 router = APIRouter()
@@ -58,11 +59,10 @@ async def get_low_stock_items(
     _rbac=Depends(require_owner_or_manager)
 ):
     """Get products with low stock."""
-    from sqlalchemy import func
     stmt = select(ProteinStock).where(
         ProteinStock.gymId == current_gym.id,
         ProteinStock.isDeleted == False,
-        ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, 5)
+        low_stock_predicate(),
     ).order_by(ProteinStock.Quantity.asc())
     
     res = await db.execute(stmt)
@@ -93,9 +93,7 @@ async def get_overdue_payments(
 
     stmt = select(Invoice).where(
         Invoice.gymId == current_gym.id,
-        Invoice.status.in_(["PENDING", "PARTIAL"]),
-        Invoice.dueDate < today,
-        Invoice.isDeleted == False,
+        *invoice_overdue_filters(today),
     )
     res = await db.execute(stmt)
     pending = res.scalars().all()
@@ -144,7 +142,7 @@ async def get_smart_suggestions(
     stmt2 = select(func.count(ProteinStock.id)).where(
         ProteinStock.gymId == current_gym.id,
         ProteinStock.isDeleted == False,
-        ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, 5)
+        low_stock_predicate(),
     )
     res2 = await db.execute(stmt2)
     low_stock_count = res2.scalar() or 0
@@ -159,9 +157,7 @@ async def get_smart_suggestions(
 
     stmt3 = select(func.count(Invoice.id)).where(
         Invoice.gymId == current_gym.id,
-        Invoice.status.in_(["PENDING", "PARTIAL"]),
-        Invoice.dueDate < today,   # P9: today is already datetime.now().date() above
-        Invoice.isDeleted == False,
+        *invoice_overdue_filters(today),
     )
     res3 = await db.execute(stmt3)
     overdue = res3.scalar() or 0
@@ -232,9 +228,7 @@ async def generate_bulk_whatsapp_links(
         from sqlalchemy.orm import joinedload
         stmt = select(Invoice).options(joinedload(Invoice.member)).where(
             Invoice.gymId == current_gym.id,
-            Invoice.status.in_(["PENDING", "PARTIAL"]),
-            Invoice.dueDate < datetime.now().date(),  # P9: date comparison avoids IST offset
-            Invoice.isDeleted == False,
+            *invoice_overdue_filters(),
         ).limit(100)
         res = await db.execute(stmt)
         pending = res.scalars().all()

@@ -84,7 +84,6 @@ export default function useSidebarData() {
       });
       if (response.ok) {
         localStorage.removeItem('eztracker_jwt_access_control_token');
-        localStorage.removeItem('gym_id');
         window.location.href = '/login';
       } else {
         showToast('Failed to log out. Please try again.', 'error');

@@ -26,8 +26,7 @@ export function Signupform() {
 
   React.useEffect(() => {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('gym_id');
-    if (token && dbName) {
+    if (token) {
       router.push("/webapp");
     }
   }, [router]);
@@ -207,8 +206,7 @@ export function Loginform() {
 
   React.useEffect(() => {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('gym_id');
-    if (token && dbName) {
+    if (token) {
       router.push("/webapp");
     }
   }, [router]);
@@ -234,7 +232,6 @@ export function Loginform() {
         } catch {
           localStorage.setItem('eztracker_jwt_access_control_token', '1');
         }
-        localStorage.setItem('gym_id', gym_id);
 
         router.push("/webapp");
       }
@@ -338,8 +335,7 @@ export function ForgotPassword() {
 
   React.useEffect(() => {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('gym_id');
-    if (token && dbName) {
+    if (token) {
       router.push("/webapp");
     }
   }, [router]);

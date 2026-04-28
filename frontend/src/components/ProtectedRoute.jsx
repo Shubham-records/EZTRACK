@@ -62,7 +62,6 @@ export default function ProtectedRoute({ children }) {
             const refreshed = await attemptRefresh();
             if (!refreshed) {
                 localStorage.removeItem(TOKEN_KEY);
-                localStorage.removeItem("gym_id");
                 router.push("/login");
                 return;
             }

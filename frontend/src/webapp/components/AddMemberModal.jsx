@@ -135,7 +135,6 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                 try {
                     await fetch(`/api/members/${createdMember.id}/image`, {
                         method: 'POST',
-                        headers: { 'X-Database-Name': localStorage.getItem('gym_id') },
                         body: formData,
                     });
                 } catch (imgErr) {

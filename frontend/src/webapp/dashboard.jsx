@@ -55,8 +55,7 @@ export default function Dashboard() {
 
   const getHeaders = () => {
     const token  = localStorage.getItem('eztracker_jwt_access_control_token');
-    const dbName = localStorage.getItem('gym_id');
-    return {  'Content-Type': 'application/json', 'X-Database-Name': dbName };
+    return {  'Content-Type': 'application/json' };
   };
 
   // ── Load stats + area chart on mount (these don't change with date picker) ──

@@ -27,20 +27,21 @@ async def broadcast_plan_limit_invalidation(gym_id: str, resource: str, db=None)
     drop their local cached count instead of serving up to 60 s of stale data.
     """
     from sqlalchemy import text
-    payload = f"{gym_id}:{resource}"
-    notify_sql = text("SELECT pg_notify('plan_limit_changed', :payload)")
+    # HIGH-W-01: unified 'gym_changed' channel; sub_payload = 'gym_id:resource'
+    sub_payload = f"{gym_id}:{resource}"
+    notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
     try:
         if db is not None:
-            await db.execute(notify_sql, {"payload": payload})
+            await db.execute(notify_sql, {"payload": f"plan_limit:{sub_payload}"})
         else:
             from core.database import async_engine
             async with async_engine.connect() as conn:
-                await conn.execute(notify_sql, {"payload": payload})
+                await conn.execute(notify_sql, {"payload": f"plan_limit:{sub_payload}"})
                 await conn.commit()
     except Exception as exc:
         import logging
         logging.getLogger(__name__).error(
-            "Failed to broadcast plan_limit invalidation for %s: %s", payload, exc
+            "Failed to broadcast plan_limit invalidation for %s: %s", sub_payload, exc
         )
 
 

@@ -17,11 +17,9 @@ export default function StaffComponent() {
     const fetchStaff = async () => {
         try {
             const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-            const dbName = localStorage.getItem('gym_id');
 
             const response = await fetch('/api/staff', {
                 headers: {
-                                        'X-Database-Name': dbName
                 }
             });
             if (response.ok) {
@@ -40,13 +38,11 @@ export default function StaffComponent() {
         setIsSubmitting(true);
         try {
             const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-            const dbName = localStorage.getItem('gym_id');
 
             const response = await fetch('/api/staff', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                                        'X-Database-Name': dbName
                 },
                 body: JSON.stringify(newStaff)
             });

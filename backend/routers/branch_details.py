@@ -237,7 +237,8 @@ async def update_gym_details(
             setattr(branch, key, value)
     await db.commit()
     await db.refresh(branch)
-    return _to_response(branch, include_logo=True)  # include logo after update
+    logo_url = await async_get_signed_url_or_none(branch.logoUrl)
+    return _to_response(branch, resolved_logo_url=logo_url)
 
 
 @router.put("/branch/{branch_id}")

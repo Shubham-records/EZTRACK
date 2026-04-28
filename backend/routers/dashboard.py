@@ -29,9 +29,10 @@ from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
 from core.cache import get_async_gym_settings, LRUTTLCache, register_dashboard_invalidator
 from models import (
-    Gym, Member, Invoice, ProteinStock, ProteinLot, Expense, GymSettings
+    Gym, Member, Invoice, ProteinStock, ProteinLot, Expense
 )
 from core.rate_limit import rate_limit
+from core.queries import low_stock_predicate, invoice_overdue_filters
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -113,14 +114,10 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
     month_start = today.replace(day=1)
     week_end    = today + timedelta(days=7)
 
-    # PB-06-FIX: inline GymSettings lookup as a scalar subquery so the full stats
-    # result is one DB round-trip even on a cold cache (was 2 for a cold gym).
-    settings_subq = (
-        select(GymSettings.lowStockThreshold)
-        .where(GymSettings.gymId == gym_id)
-        .limit(1)
-        .scalar_subquery()
-    )
+    # MED-S-14: pre-load threshold from in-process cache (TTL hit) to avoid a
+    # per-row correlated subquery inside the protein_cte. Falls back to 5.
+    _gs = await get_async_gym_settings(gym_id, db)
+    _low_stock_threshold = int(getattr(_gs, "lowStockThreshold", None) or 5)
 
     # ── 1. Member stats CTE ───────────────────────────────────────────────────
     member_cte = (
@@ -171,7 +168,7 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
         .where(
             ProteinStock.gymId == gym_id,
             ProteinStock.isDeleted == False,
-            ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, settings_subq, 5)
+            low_stock_predicate(_low_stock_threshold)
         )
         .cte("protein_stats")
     )
@@ -251,16 +248,16 @@ async def invalidate_dashboard_stats(gym_id, db=None) -> None:
     # Invalidate analytics locally WITHOUT sending an extra notify.
     from routers.analytics import _invalidate_analytics_cache_local
     _invalidate_analytics_cache_local(str(gym_id))
-    # One notify covers both dashboard and analytics (listener updated accordingly).
+    # One notify covers both dashboard and analytics (HIGH-W-01: unified 'gym_changed' channel).
     from sqlalchemy import text as _text
     from core.database import async_engine
-    _notify_sql = _text("SELECT pg_notify('dashboard_stats_changed', :payload)")
+    _notify_sql = _text("SELECT pg_notify('gym_changed', :payload)")
     try:
         if db is not None:
-            await db.execute(_notify_sql, {"payload": str(gym_id)})
+            await db.execute(_notify_sql, {"payload": f"dashboard:{gym_id}"})
         else:
             async with async_engine.connect() as _conn:
-                await _conn.execute(_notify_sql, {"payload": str(gym_id)})
+                await _conn.execute(_notify_sql, {"payload": f"dashboard:{gym_id}"})
                 await _conn.commit()
     except Exception as exc:
         logger.error("Failed to broadcast dashboard cache invalidation for gym %s: %s", gym_id, exc)
@@ -318,7 +315,7 @@ async def get_dashboard_alerts(
         Member.NextDuedate >= grace_cutoff,
         Member.NextDuedate <= alert_end,
         Member.isDeleted == False,
-    )
+    ).order_by(Member.NextDuedate).limit(50)
     res_members = await db.execute(stmt_members)
     members = res_members.scalars().all()
 
@@ -340,7 +337,7 @@ async def get_dashboard_alerts(
         ProteinStock.StockThreshold,
     ).where(
         ProteinStock.gymId == current_gym.id,
-        ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_stock_threshold),
+        low_stock_predicate(default_stock_threshold),
     )
     res_low_stock = await db.execute(stmt_low_stock)
     low_stock_proteins = res_low_stock.all()
@@ -352,9 +349,7 @@ async def get_dashboard_alerts(
     # 3. Overdue pending balances — Issue-12: push LIMIT into SQL, not Python slice
     stmt_pending = select(Invoice).where(
         Invoice.gymId == current_gym.id,
-        Invoice.status.in_(["PENDING", "PARTIAL"]),
-        Invoice.dueDate < today,
-        Invoice.isDeleted == False,
+        *invoice_overdue_filters(today),
     ).order_by(Invoice.dueDate).limit(20)
     res_pending = await db.execute(stmt_pending)
     pending = res_pending.scalars().all()

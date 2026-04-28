@@ -44,7 +44,7 @@ from routers import (
     settings, expenses, contacts, automation, audit,
     terms, branch_details, whatsapp_templates, analytics,
 )
-from core.database import Base, async_engine
+from core.database import Base, async_engine, AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
 
@@ -187,8 +187,6 @@ async def lifespan(app: FastAPI):
         watchdog_task.cancel()
     if cache_listener_task:
         cache_listener_task.cancel()
-    if token_cleanup_task:
-        token_cleanup_task.cancel()
 
 
 # ─── App ─────────────────────────────────────────────────────────────────────
@@ -556,6 +554,13 @@ async def health_check():
         except Exception as exc:
             result["audit_queue_stale"] = -1
             result["audit_queue_error"] = str(exc)
+        # HIGH-W-03: expose drain metrics for observability
+        from core.audit_utils import audit_worker_stats
+        result["audit_worker"] = audit_worker_stats()
+        # LOW-SEC-17: expose Aadhaar decryption failure count so key-rotation mismatches
+        # surface in monitoring before silent data loss accumulates.
+        from core.aadhaar_crypto import _DECRYPT_FAILURE_COUNT
+        result["aadhaar_decrypt_failures"] = _DECRYPT_FAILURE_COUNT[0]
     return result
 
 
