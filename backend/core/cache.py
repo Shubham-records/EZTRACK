@@ -97,6 +97,13 @@ class LRUTTLCache:
             self.cache.clear()
             self._timestamps.clear()
 
+    def pop_by_prefix(self, prefix: str):
+        with self._lock:
+            keys_to_del = [k for k in self.cache.keys() if isinstance(k, str) and k.startswith(prefix)]
+            for k in keys_to_del:
+                self.cache.pop(k, None)
+                self._timestamps.pop(k, None)
+
     def keys(self):
         with self._lock:
             return list(self.cache.keys())
@@ -109,7 +116,7 @@ class LRUTTLCache:
         return len(self.cache)
 
 _settings_cache = LRUTTLCache()
-_lock = Lock()                   # threading.Lock for sync get_gym_settings / cache_stats / invalidate_all
+_lock = Lock()                   # threading.Lock for cache_stats / invalidate_all
 _async_settings_lock: asyncio.Lock | None = None   # asyncio.Lock for async hot path (BN-3)
 # MED-S-08: _inflight provides single-flight deduplication within one uvicorn worker only.
 # Across multiple workers/processes a cold gym can trigger N concurrent DB reads (one per
@@ -120,28 +127,8 @@ _inflight: dict[str, asyncio.Event] = {}           # singleflight guard (BN-4)
 
 _expense_cache = LRUTTLCache(maxsize=1000, ttl=300)
 
-# SW-02 / BN-W02 / WA-03: pluggable callbacks so router/service modules can
-# register local invalidators without creating circular imports (cache.py → routers).
-_dashboard_cache_invalidator = None
-_analytics_cache_invalidator = None
-_plan_limit_cache_invalidator = None
-_user_role_invalidator = None
-
-def register_dashboard_invalidator(fn) -> None:
-    global _dashboard_cache_invalidator
-    _dashboard_cache_invalidator = fn
-
-def register_analytics_invalidator(fn) -> None:
-    global _analytics_cache_invalidator
-    _analytics_cache_invalidator = fn
-
-def register_plan_limit_invalidator(fn) -> None:
-    global _plan_limit_cache_invalidator
-    _plan_limit_cache_invalidator = fn
-
-def register_user_role_invalidator(fn) -> None:
-    global _user_role_invalidator
-    _user_role_invalidator = fn
+# MED-32: Removed fragile registration globals (_dashboard_cache_invalidator, etc.)
+# Cache listener now uses safe late-imports directly inside the event loop.
 
 
 def _get_async_settings_lock() -> asyncio.Lock:
@@ -152,22 +139,7 @@ def _get_async_settings_lock() -> asyncio.Lock:
     return _async_settings_lock
 
 
-def get_expense_summary_cache():
-    return _expense_cache
 
-
-def _orm_to_dict(settings) -> dict:
-    """Convert a GymSettings ORM object to a plain dict snapshot."""
-    return {c.name: getattr(settings, c.name) for c in settings.__table__.columns}
-
-
-def _dict_to_namespace(d: dict) -> SimpleNamespace:
-    """
-    Wrap a plain dict in a SimpleNamespace so callers can use attribute access
-    (settings.admissionExpiryDays) instead of dict access (settings['admissionExpiryDays']).
-    This maintains backward compatibility with all router code.
-    """
-    return SimpleNamespace(**d)
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────
@@ -175,7 +147,7 @@ def _dict_to_namespace(d: dict) -> SimpleNamespace:
 
 async def get_async_gym_settings(gym_id: str, db: AsyncSession):
     """
-    Async equivalent of get_gym_settings.
+    
 
     BN-3: Uses asyncio.Lock (not threading.Lock) to avoid blocking the event loop.
     BN-4: Singleflight — at most one DB query per gym_id per cache window. Any
@@ -185,7 +157,7 @@ async def get_async_gym_settings(gym_id: str, db: AsyncSession):
     # Fast path: no lock needed — Python GIL protects individual dict reads
     cached = _settings_cache.get(gym_id)
     if cached:
-        return _dict_to_namespace(cached["data"])
+        return SimpleNamespace(**cached["data"])
 
     # Singleflight: asyncio is single-threaded so check + insert is atomic
     # (no await between the check and the assignment → no interleaving)
@@ -193,7 +165,7 @@ async def get_async_gym_settings(gym_id: str, db: AsyncSession):
         await _inflight[gym_id].wait()
         cached = _settings_cache.get(gym_id)
         if cached:
-            return _dict_to_namespace(cached["data"])
+            return SimpleNamespace(**cached["data"])
         return None  # leader's DB fetch failed
 
     _inflight[gym_id] = asyncio.Event()
@@ -229,13 +201,13 @@ async def get_async_gym_settings(gym_id: str, db: AsyncSession):
                         defaults = GymSettingsBase().dict()
                     settings = GymSettings(gymId=gym_id, **defaults)
 
-        data_snapshot = _orm_to_dict(settings)
+        data_snapshot = {c.name: getattr(settings, c.name) for c in settings.__table__.columns}
         # Use asyncio.Lock for the cache write to prevent concurrent async mutations (BN-3)
         async with _get_async_settings_lock():
             _settings_cache.set(gym_id, {"data": data_snapshot})
 
         logger.debug("GymSettings cache miss for gym %s — refreshed from Async DB", gym_id)
-        return _dict_to_namespace(data_snapshot)
+        return SimpleNamespace(**data_snapshot)
     finally:
         # Signal all waiters regardless of success or failure
         _inflight.pop(gym_id, asyncio.Event()).set()
@@ -283,9 +255,7 @@ async def invalidate_gym_settings(gym_id: str, db: AsyncSession | None = None) -
 
 def _invalidate_expense_cache_local(gym_id: str) -> None:
     """Clear all cached expense summaries for a specific gym locally."""
-    keys_to_del = [k for k in _expense_cache.keys() if k.startswith(f"{gym_id}:")]
-    for k in keys_to_del:
-        _expense_cache.pop(k, None)
+    _expense_cache.pop_by_prefix(f"{gym_id}:")
     logger.debug("Expense cache invalidated locally for gym %s", gym_id)
 
 
@@ -369,28 +339,46 @@ async def gym_settings_cache_listener():
                     elif msg_type == 'expenses':
                         logger.debug("Invalidating expense+dashboard+analytics cache for gym %s", sub_payload)
                         _invalidate_expense_cache_local(sub_payload)
-                        if _dashboard_cache_invalidator is not None:
-                            _dashboard_cache_invalidator(sub_payload)
-                        if _analytics_cache_invalidator is not None:
-                            _analytics_cache_invalidator(sub_payload)
+                        from routers.dashboard import _invalidate_dashboard_cache
+                        _invalidate_dashboard_cache(sub_payload)
+                        from routers.analytics import _invalidate_analytics_cache_local
+                        _invalidate_analytics_cache_local(sub_payload)
                     elif msg_type == 'dashboard':
                         logger.debug("Invalidating dashboard+analytics cache for gym %s", sub_payload)
-                        if _dashboard_cache_invalidator is not None:
-                            _dashboard_cache_invalidator(sub_payload)
-                        if _analytics_cache_invalidator is not None:
-                            _analytics_cache_invalidator(sub_payload)
+                        from routers.dashboard import _invalidate_dashboard_cache
+                        _invalidate_dashboard_cache(sub_payload)
+                        from routers.analytics import _invalidate_analytics_cache_local
+                        _invalidate_analytics_cache_local(sub_payload)
                     elif msg_type == 'analytics':
                         logger.debug("Invalidating analytics cache for gym %s", sub_payload)
-                        if _analytics_cache_invalidator is not None:
-                            _analytics_cache_invalidator(sub_payload)
+                        from routers.analytics import _invalidate_analytics_cache_local
+                        _invalidate_analytics_cache_local(sub_payload)
                     elif msg_type == 'plan_limit':
                         logger.debug("Invalidating plan_limit cache for %s", sub_payload)
-                        if _plan_limit_cache_invalidator is not None:
-                            _plan_limit_cache_invalidator(sub_payload)
+                        from core.subscription import _invalidate_plan_limit_local
+                        _invalidate_plan_limit_local(sub_payload)
                     elif msg_type == 'user_role':
                         logger.debug("Invalidating user_role/branch_access cache for user %s", sub_payload)
-                        if _user_role_invalidator is not None:
-                            _user_role_invalidator(sub_payload)
+                        from core.dependencies import _invalidate_user_role_cache_local
+                        _invalidate_user_role_cache_local(sub_payload)
+                    elif msg_type == 'staff':
+                        logger.debug("Invalidating staff cache for gym %s", sub_payload)
+                        from routers.staff import _invalidate_staff_list_cache_local
+                        _invalidate_staff_list_cache_local(sub_payload)
+                    elif msg_type == 'member_mutation':
+                        logger.debug("Invalidating dashboard+analytics+plan_limit+members cache for gym %s", sub_payload)
+                        # local member cache
+                        from routers.members import _invalidate_member_caches_for_gym
+                        _invalidate_member_caches_for_gym(sub_payload)
+                        # plan limit cache
+                        from core.subscription import _invalidate_plan_limit_local
+                        _invalidate_plan_limit_local(f"{sub_payload}:members")
+                        # dashboard cache
+                        from routers.dashboard import _invalidate_dashboard_cache
+                        _invalidate_dashboard_cache(sub_payload)
+                        # analytics cache
+                        from routers.analytics import _invalidate_analytics_cache_local
+                        _invalidate_analytics_cache_local(sub_payload)
                     else:
                         logger.warning("SEC-07: gym_changed unknown msg_type=%r payload=%r", msg_type, payload)
                 except Exception as exc:

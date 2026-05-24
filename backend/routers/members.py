@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import update, delete, desc, or_, func, String, lateral, true
@@ -139,7 +139,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     return m_dict
 
 @router.get("/generate-client-number")
-async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db), _rbac=Depends(require_owner_or_manager)):
+async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db), background_tasks: BackgroundTasks = None, _rbac=Depends(require_owner_or_manager)):
     """Generate the next available client number.
     Uses MAX + 1. The previous FOR UPDATE gym lock was removed (2.6 bottleneck fix)
     because it caused P95 latency spikes at scale.
@@ -364,7 +364,7 @@ async def export_members(
     # SEC-15: Audit every export page — who, when, which page, how many records
     log_audit(db, current_gym.id, "Member", "bulk", "EXPORT",
               {"page": page, "page_size": page_size, "record_count": len(members)},
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
     await db.commit()
 
     total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
@@ -515,6 +515,7 @@ async def bulk_create_members(
     data: dict,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
 ):
     """SW-06: Bulk create members — returns 202 with jobId, processes in background."""
@@ -603,7 +604,7 @@ async def bulk_create_members(
         # WA-audit: audit the inline path — previously no audit was logged for ≤100 rows
         log_audit(db, current_gym.id, "Member", "bulk", "BULK_CREATE",
                   {"created": created_count, "failed": failed_count, "total": len(members_list)},
-                  current_gym.username)
+                  current_gym.username, background_tasks=background_tasks)
         await db.commit()
         _member_count_cache.clear()
         _member_list_cache.clear()
@@ -671,6 +672,7 @@ async def bulk_delete_members(
     data: BulkDeleteRequest,  # AUDIT-FIX (RBAC-04): typed schema, not raw dict
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager)
 ):
     """Bulk delete members (soft-delete). Capped at 500 IDs per request."""
@@ -692,7 +694,7 @@ async def bulk_delete_members(
         # WA-1: single summarized audit entry instead of N individual ones
         log_audit(db, current_gym.id, "Member", "bulk", "DELETE",
                   {"count": result.rowcount, "requestedIds": len(ids)},
-                  current_gym.username)
+                  current_gym.username, background_tasks=background_tasks)
         from routers.dashboard import invalidate_dashboard_stats
         await invalidate_dashboard_stats(current_gym.id)
         await db.commit()
@@ -710,6 +712,7 @@ async def bulk_update_members(
     data: BulkUpdateRequest,  # SEC-VULN-02: typed schema prevents mass assignment
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
 ):
     """Bulk update members from import merge. Requires MANAGER+.
@@ -741,7 +744,7 @@ async def bulk_update_members(
         updated_count += 1
 
     log_audit(db, current_gym.id, "Member", "bulk", "UPDATE",
-              {"count": updated_count}, current_gym.username)
+              {"count": updated_count}, current_gym.username, background_tasks=background_tasks)
     await db.commit()
     _member_count_cache.clear()
     _member_list_cache.clear()
@@ -755,6 +758,7 @@ async def re_admission(
     data: MemberCreate, 
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
 ):
     """Re-activate a member and create invoice"""
@@ -777,7 +781,7 @@ async def re_admission(
         await db.flush()  # populate IDs for audit
         log_audit(db, current_gym.id, "Member", member.id, "UPDATE",
                   {"action": "Re-Admission", "PlanType": data.PlanType, "PlanPeriod": data.PlanPeriod},
-                  current_gym.username)
+                  current_gym.username, background_tasks=background_tasks)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -798,6 +802,7 @@ async def renew_member(
     data: MemberCreate, 
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
 ):
     """Renew a member's plan and create invoice"""
@@ -820,7 +825,7 @@ async def renew_member(
         await db.flush()
         log_audit(db, current_gym.id, "Member", member.id, "UPDATE",
                   {"action": "Renewal", "PlanType": data.PlanType, "PlanPeriod": data.PlanPeriod},
-                  current_gym.username)
+                  current_gym.username, background_tasks=background_tasks)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -843,6 +848,7 @@ async def create_member(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-01: MANAGER+ can create members
 ):
     """Create a new member (admission). SEC-14: Enforces subscription maxMembers limit."""
@@ -864,7 +870,7 @@ async def create_member(
 
     log_audit(db, current_gym.id, "Member", new_member.id, "CREATE",
               {"Name": data.Name, "PlanType": data.PlanType, "PlanPeriod": data.PlanPeriod},
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
     from routers.dashboard import invalidate_dashboard_stats
     await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
@@ -930,7 +936,7 @@ async def _apply_member_update(member: Member, update_data: MemberUpdate, curren
     member.editReason = updatable_data.get('editReason', update_data.editReason) or 'Update via Web'
     
     if changed:
-        log_audit(db, current_gym.id, "Member", member.id, "UPDATE", changed, current_gym.username)
+        log_audit(db, current_gym.id, "Member", member.id, "UPDATE", changed, current_gym.username, background_tasks=background_tasks)
 
 @router.patch("/{id}", response_model=MemberResponse)
 @router.put("/{id}", response_model=MemberResponse)
@@ -939,6 +945,7 @@ async def update_member(
     data: MemberUpdate,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
 ):
     """Update member details. Used by both PUT and PATCH for compatibility."""
@@ -953,39 +960,6 @@ async def update_member(
     invalidate_member_branch_cache(str(member.id))
     return await asyncio.to_thread(map_member_response, member)
 
-# TODO-EOL: Remove after Q3 2026. All known callers use PATCH /members/{id}.
-# PATCH /update — legacy body-ID variant kept for backward compat
-@router.patch("/update", response_model=MemberResponse)
-async def update_member_body(
-    data: dict,
-    request: Request,
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),
-):
-    logger.warning("DEPRECATED: PATCH /members/update called from %s — migrate to PATCH /members/{id}", request.client.host if request.client else "unknown")
-    member_id = data.get("id")
-    if not member_id:
-        raise HTTPException(status_code=400, detail="Member ID required")
-
-    stmt = select(Member).where(Member.id == member_id, Member.gymId == current_gym.id)
-    res = await db.execute(stmt)
-    member = res.scalars().first()
-    if not member:
-        raise HTTPException(status_code=404, detail="Member not found")
-
-    # Validate raw dict against Pydantic schema to block mass-assignment
-    try:
-        update_model = MemberUpdate.model_validate(data)
-    except Exception: # fallback for pydantic v1
-        update_model = MemberUpdate(**data)
-
-    # Use the shared update logic
-    await _apply_member_update(member, update_model, current_gym, db)
-    await db.commit()
-    invalidate_member_branch_cache(str(member.id))
-    await db.refresh(member)
-    return await asyncio.to_thread(map_member_response, member)
 
 
 @router.post("/{member_id}/image")
@@ -996,6 +970,7 @@ async def upload_member_image(
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
 ):
     """Upload profile photo for a member using object storage."""
@@ -1020,7 +995,7 @@ async def upload_member_image(
     member.lastEditedBy = current_gym.username
     member.editReason = "Uploaded Profile Photo"
 
-    log_audit(db, current_gym.id, "Member", member.id, "UPDATE", {"action": "Image Upload"}, current_gym.username)
+    log_audit(db, current_gym.id, "Member", member.id, "UPDATE", {"action": "Image Upload"}, current_gym.username, background_tasks=background_tasks)
     await db.commit()
 
     return {"message": "Image uploaded successfully", "imageUrl": get_signed_url(storage_key)}
@@ -1052,6 +1027,7 @@ async def delete_member_image(
     member_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
 ):
     """Remove member profile photo."""
@@ -1071,7 +1047,7 @@ async def delete_member_image(
     member.lastEditedBy = current_gym.username
     member.editReason = "Removed Profile Photo"
 
-    log_audit(db, current_gym.id, "Member", member.id, "UPDATE", {"action": "Image Deleted"}, current_gym.username)
+    log_audit(db, current_gym.id, "Member", member.id, "UPDATE", {"action": "Image Deleted"}, current_gym.username, background_tasks=background_tasks)
     await db.commit()
     
     return None

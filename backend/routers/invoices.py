@@ -1,5 +1,5 @@
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -113,6 +113,7 @@ async def get_invoices(
     include_lines: bool = True,            # MED-B-06: set false to skip InvoiceLineItem join on list views
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),  # SEC-VULN-03: Protect financial data
     branch_filter: list | None = Depends(get_branch_filter),  # SEC-02: branch-level isolation
     ):
@@ -187,6 +188,7 @@ async def create_invoice(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-02: MANAGER+ can create invoices
     ):
     # SW-04: Delegate core business logic to the service layer
@@ -219,7 +221,7 @@ async def create_invoice(
 
     log_audit(db, current_gym.id, "Invoice", new_invoice.id, "CREATE",
               {"customerName": data.customerName, "total": new_invoice.total, "status": data.status},
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
     await db.commit()
     await db.refresh(new_invoice)
     return map_invoice_response(new_invoice)
@@ -346,6 +348,7 @@ async def bulk_delete_invoices(
     data: dict,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager)
     ):
     """Bulk delete invoices (soft-delete)"""
@@ -374,7 +377,7 @@ async def bulk_delete_invoices(
         from core.audit_utils import log_audit
         log_audit(db, current_gym.id, "Invoice", "bulk", "DELETE",
                   {"count": result.rowcount, "requestedIds": len(ids)},
-                  current_gym.username)
+                  current_gym.username, background_tasks=background_tasks)
         from routers.dashboard import invalidate_dashboard_stats
         await invalidate_dashboard_stats(current_gym.id)
         await db.commit()
@@ -390,6 +393,7 @@ async def get_invoice(
     invoice_id: str, 
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager)
 ):
     stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
@@ -407,6 +411,7 @@ async def update_invoice(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
     ):
     invoice_id = data.id
@@ -456,6 +461,7 @@ async def delete_invoice(
     invoice_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),   # SEC-02: MANAGER+ only
     ):
     stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
@@ -480,6 +486,7 @@ async def get_payment_history(
     invoice_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager)
     ):
     stmt = select(Invoice).where(
@@ -514,6 +521,7 @@ async def pay_invoice(
     data: PaymentRequest,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-02: MANAGER+ can record payments
     ):
     amount = float(data.amount)
@@ -542,7 +550,7 @@ async def pay_invoice(
 
     log_audit(db, current_gym.id, "Invoice", invoice.id, "UPDATE",
               {"action": "Payment", "amount": amount, "paymentMode": mode, "newStatus": invoice.status},
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
 
     await db.commit()
     from routers.dashboard import invalidate_dashboard_stats
@@ -590,6 +598,7 @@ async def get_pending_balances(
     current_gym: Gym = Depends(get_current_gym),
     branch_filter: list | None = Depends(get_branch_filter),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager)
 ):
     """Get pending balances — Issue-14: paginated + branch-filtered."""
@@ -623,6 +632,7 @@ async def create_pending_balance(
     data: PendingCreate,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
 ):
     """Create a new pending balance (simplified invoice)."""
@@ -653,7 +663,7 @@ async def create_pending_balance(
     
     log_audit(db, current_gym.id, "Invoice", new_invoice.id, "CREATE_PENDING", 
               {"name": data.entityName, "amount": data.amount}, 
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
     
     await db.commit()
     # To map efficiently back to response, but no member because it's newly created manual.
@@ -663,6 +673,7 @@ async def create_pending_balance(
 async def get_pending_summary(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager)
 ):
     """Get pending balance summary from invoices.
@@ -706,6 +717,7 @@ async def get_overdue_balances(
     current_gym: Gym = Depends(get_current_gym),
     branch_filter: list | None = Depends(get_branch_filter),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager)
 ):
     """Get overdue pending balances — Issue-15: paginated + branch-filtered."""
@@ -730,6 +742,7 @@ async def get_pending_balance(
     pending_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager)
 ):
     """Get single pending balance from invoice."""
@@ -751,6 +764,7 @@ async def record_payment(
     data: PaymentRequest,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),
 ):
     """Record a payment against pending balance (invoice).

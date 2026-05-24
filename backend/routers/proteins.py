@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-async def _resync_protein_quantity(db: AsyncSession, protein_id) -> None:
-    """WA-4: Lock the ProteinStock row and recompute Quantity from ProteinLot SUM.
+async def _resync_protein_quantity(db: AsyncSession, protein_id: str, delta: int = None) -> None:
+    """WA-4: Lock the ProteinStock row and update Quantity by delta (or recompute).
     Replaces the DB trigger — eliminates hot-row contention from concurrent lot inserts."""
     locked = await db.execute(
         select(ProteinStock).where(ProteinStock.id == protein_id).with_for_update()
@@ -33,12 +33,16 @@ async def _resync_protein_quantity(db: AsyncSession, protein_id) -> None:
     protein = locked.scalars().first()
     if protein is None:
         return
-    sum_res = await db.execute(
-        select(func.coalesce(func.sum(ProteinLot.quantity), 0)).where(
-            ProteinLot.proteinId == protein_id
+        
+    if delta is not None:
+        protein.Quantity = max(0, (protein.Quantity or 0) + delta)
+    else:
+        sum_res = await db.execute(
+            select(func.coalesce(func.sum(ProteinLot.quantity), 0)).where(
+                ProteinLot.proteinId == protein_id
+            )
         )
-    )
-    protein.Quantity = int(sum_res.scalar())
+        protein.Quantity = int(sum_res.scalar())
 
 class StockAdjustment(BaseModel):
     adjustment: int = Field(..., ge=-10000, le=10000)
@@ -75,7 +79,7 @@ def recalculate_computed_fields(protein):
 
 
 
-def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5):
+def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5, resolve_image: bool = True):
     """SEC-VULN-12: Uses explicit allowlist instead of __dict__.copy()
     to prevent leaking new model columns to API responses."""
     _PROTEIN_ALLOWED_FIELDS = {
@@ -86,7 +90,9 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5):
     }
     p_dict = safe_orm_to_dict(p, _PROTEIN_ALLOWED_FIELDS)
     p_dict['hasImage'] = getattr(p, 'hasImage', False) or False
-    p_dict['imageUrl'] = get_signed_url_or_none(getattr(p, 'imageUrl', None))
+    
+    if resolve_image:
+        p_dict['imageUrl'] = get_signed_url_or_none(getattr(p, 'imageUrl', None))
 
     # Always recompute TotalPrice and ProfitAmount dynamically
     qty = p.Quantity or 0
@@ -185,22 +191,36 @@ async def get_proteins(
     total_res = await db.execute(count_query)
     total = total_res.scalar() or 0
     
-    if page_size > 0:
-        page_size = min(page_size, 5000)
-        offset = (page - 1) * page_size
-        query = query.order_by(ProteinStock.createdAt.desc()).offset(offset).limit(page_size)
-        proteins_res = await db.execute(query)
-        proteins = proteins_res.scalars().all()
-        total_pages = (total + page_size - 1) // page_size
-    else:
-        query = query.order_by(ProteinStock.createdAt.desc())
-        proteins_res = await db.execute(query)
-        proteins = proteins_res.scalars().all()
-        total_pages = 1
-        page_size = total
+    # MED-AUDIT: Cap page size at 200 to prevent event loop blockage on max-page list
+    page_size = max(1, min(page_size, 200))
+    offset = (page - 1) * page_size
+    query = query.order_by(ProteinStock.createdAt.desc()).offset(offset).limit(page_size)
+    proteins_res = await db.execute(query)
+    proteins = proteins_res.scalars().all()
+    total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
+    
+    # Pre-map the dicts without signed URLs
+    data = [map_protein_response(p, default_threshold, resolve_image=False) for p in proteins]
+    
+    # Resolve images concurrently
+    from core.storage import async_get_signed_url_or_none
+    import asyncio
+    
+    async def resolve_img(idx, storage_key):
+        url = await async_get_signed_url_or_none(storage_key)
+        data[idx]['imageUrl'] = url
+
+    tasks = []
+    for i, p in enumerate(proteins):
+        key = getattr(p, 'imageUrl', None)
+        if key:
+            tasks.append(resolve_img(i, key))
+            
+    if tasks:
+        await asyncio.gather(*tasks)
     
     return {
-        "data": [map_protein_response(p, default_threshold) for p in proteins],
+        "data": data,
         "total": total,
         "page": page,
         "pageSize": page_size,
@@ -391,52 +411,6 @@ async def bulk_create_proteins(
     import asyncio
     from core.background import create_job
 
-    # Small imports (≤100 rows) — process inline
-    if len(data.stocks) <= 100:
-        created_count: int = 0
-        failed_count: int = 0
-        batch_size = 100
-        for i in range(0, len(data.stocks), batch_size):
-            batch = data.stocks[i : i + batch_size]
-            try:
-                async with db.begin_nested():
-                    for stock_data in batch:
-                        landing = float(stock_data.LandingPrice or 0)
-                        margin  = float(stock_data.MarginPrice or 0)
-                        offer   = float(stock_data.OfferPrice or 0)
-                        if stock_data.SellingPrice is not None:
-                            selling = float(stock_data.SellingPrice)
-                        elif margin or offer:
-                            selling = landing + margin - offer
-                        else:
-                            selling = 0
-                        protein = ProteinStock(
-                            gymId=current_gym.id,
-                            Brand=stock_data.Brand, ProductName=stock_data.ProductName,
-                            Flavour=stock_data.Flavour, Weight=str(stock_data.Weight or ""),
-                            Quantity=int(stock_data.Quantity or 0), MRPPrice=float(stock_data.MRPPrice or 0),
-                            LandingPrice=landing, Remark=stock_data.Remark,
-                            MarginPrice=margin, OfferPrice=offer, SellingPrice=selling,
-                            ExpiryDate=parse_date(stock_data.ExpiryDate),
-                            StockThreshold=int(stock_data.StockThreshold or 5),
-                        )
-                        recalculate_computed_fields(protein)
-                        db.add(protein)
-                    await db.flush()
-                created_count += len(batch)
-            except Exception as e:
-                logger.error("Bulk protein batch %d failed: %s", i // batch_size, type(e).__name__)
-                failed_count += len(batch)
-                continue
-        # WA-audit: audit the inline path — previously no audit was logged for ≤100 rows
-        log_audit(db, current_gym.id, "ProteinStock", "bulk", "BULK_CREATE",
-                  {"created": created_count, "failed": failed_count, "total": len(data.stocks)},
-                  current_gym.username)
-        await db.commit()
-        return {"message": f"Created {created_count} proteins, {failed_count} failed", "count": created_count, "failed": failed_count}
-
-    # Large imports (>100 rows) — offload to background
-    job_id = await create_job(db, current_gym.id, "bulk_create_proteins", total=len(data.stocks))
     gym_id = current_gym.id
     stocks_data = data.stocks  # capture before request scope ends
 
@@ -447,10 +421,8 @@ async def bulk_create_proteins(
             offer   = float(stock_data.OfferPrice or 0)
             if stock_data.SellingPrice is not None:
                 selling = float(stock_data.SellingPrice)
-            elif margin or offer:
-                selling = landing + margin - offer
             else:
-                selling = 0
+                selling = calculate_selling_price(landing, margin, offer)
             protein = ProteinStock(
                 gymId=gym_id,
                 Brand=stock_data.Brand, ProductName=stock_data.ProductName,
@@ -464,6 +436,24 @@ async def bulk_create_proteins(
             recalculate_computed_fields(protein)
             bg_db.add(protein)
         await bg_db.flush()
+
+    # Small imports (≤100 rows) — process inline
+    if len(data.stocks) <= 100:
+        from core.bulk import bulk_runner
+        created_count, failed_count = await bulk_runner(
+            stocks_data, _protein_batch_fn,
+            gym_id=gym_id, job_label="bulk_create_proteins",
+            inline=True, db=db
+        )
+        # WA-audit: audit the inline path — previously no audit was logged for ≤100 rows
+        log_audit(db, current_gym.id, "ProteinStock", "bulk", "BULK_CREATE",
+                  {"created": created_count, "failed": failed_count, "total": len(data.stocks)},
+                  current_gym.username)
+        await db.commit()
+        return {"message": f"Created {created_count} proteins, {failed_count} failed", "count": created_count, "failed": failed_count}
+
+    # Large imports (>100 rows) — offload to background
+    job_id = await create_job(db, current_gym.id, "bulk_create_proteins", total=len(data.stocks))
 
     async def _bg_bulk_create_proteins():
         from core.bulk import bulk_runner
@@ -515,8 +505,15 @@ async def _apply_protein_update(protein: ProteinStock, update_dict: dict, curren
     if 'ExpiryDate' in update_dict and isinstance(update_dict['ExpiryDate'], str):
         update_dict['ExpiryDate'] = parse_date(update_dict['ExpiryDate'])
     
+    # MED-29: Explicit allowlist at the persistence boundary.
+    _PROTEIN_UPDATE_ALLOWLIST = frozenset({
+        "Brand", "ProductName", "Flavour", "Weight", "Quantity", "MRPPrice",
+        "LandingPrice", "Remark", "SellingPrice", "ProfitAmount", "ExpiryDate",
+        "MarginPrice", "OfferPrice", "StockThreshold"
+    })
+
     for key, value in update_dict.items():
-        if hasattr(protein, key):
+        if key in _PROTEIN_UPDATE_ALLOWLIST and hasattr(protein, key):
             setattr(protein, key, value)
     
     # Only recalculate selling price if margin/offer pricing fields changed
@@ -572,45 +569,6 @@ async def update_protein(
     await db.refresh(protein)
     return map_protein_response(protein)
 
-
-# TODO-EOL: Remove after Q3 2026. All known callers use PUT /proteins/{id}.
-@router.patch("/update")
-async def update_protein_body(
-    data: ProteinInlineUpdate,
-    request: Request,
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
-):
-    """DEPRECATED — use PUT /proteins/{id} instead.
-    Legacy body-ID variant kept for backward compat until Q3 2026.
-    SEC-CRIT-01: Now uses ProteinInlineUpdate typed schema — no raw dict.
-    """
-    logger.warning("DEPRECATED: PATCH /proteins/update called from %s — migrate to PUT /proteins/{id}", request.client.host if request.client else "unknown")
-    protein_id = data.id
-    if not protein_id:
-        raise HTTPException(status_code=400, detail="Protein ID required")
-
-    stmt = select(ProteinStock).where(
-        ProteinStock.id == protein_id,
-        ProteinStock.gymId == current_gym.id,
-        ProteinStock.isDeleted == False
-    )
-    res = await db.execute(stmt)
-    protein = res.scalars().first()
-
-    if not protein:
-        raise HTTPException(status_code=404, detail="Protein not found")
-
-    try:
-        updatable_data = data.model_dump(exclude_unset=True, exclude={"id"})
-    except AttributeError:
-        updatable_data = data.dict(exclude_unset=True, exclude={"id"})
-
-    await _apply_protein_update(protein, updatable_data, current_gym, db)
-    await db.commit()
-    await db.refresh(protein)
-    return map_protein_response(protein)
 
 
 @router.delete("/{protein_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -784,7 +742,7 @@ async def adjust_protein_stock(
     )
     db.add(lot)
     await db.flush()
-    await _resync_protein_quantity(db, protein.id)
+    await _resync_protein_quantity(db, protein.id, delta=adjustment)
 
     log_audit(db, current_gym.id, "ProteinStock", protein_id, "ADJUST_STOCK",
               {"adjustment": adjustment, "new_qty": new_qty, "reason": reason},
@@ -869,7 +827,7 @@ async def create_protein_lot(
 
     db.add(lot)
     await db.flush()
-    await _resync_protein_quantity(db, protein_id)
+    await _resync_protein_quantity(db, protein_id, delta=data.quantity)
     await db.commit()
     await db.refresh(lot)
 
@@ -905,6 +863,8 @@ async def update_protein_lot(
 
     update_data = data.model_dump(exclude_unset=True)
 
+    old_quantity = lot.quantity
+
     if 'quantity' in update_data and update_data['quantity'] is not None:
         lot.quantity = update_data['quantity']
     if 'expiryDate' in update_data:
@@ -917,7 +877,8 @@ async def update_protein_lot(
         lot.lotNumber = update_data['batchNumber']
 
     if 'quantity' in update_data:
-        await _resync_protein_quantity(db, lot.proteinId)
+        delta = lot.quantity - old_quantity
+        await _resync_protein_quantity(db, lot.proteinId, delta=delta)
     await db.commit()
     await db.refresh(lot)
 
@@ -951,8 +912,9 @@ async def delete_protein_lot(
     protein = p_res.scalars().first()
     
     protein_id = lot.proteinId
+    delta = -lot.quantity
     await db.execute(delete(ProteinLot).where(ProteinLot.id == lot.id))
-    await _resync_protein_quantity(db, protein_id)
+    await _resync_protein_quantity(db, protein_id, delta=delta)
     await db.commit()
 
     return None

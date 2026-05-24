@@ -27,7 +27,7 @@ from sqlalchemy import func, text
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
-from core.cache import get_async_gym_settings, LRUTTLCache, register_dashboard_invalidator
+from core.cache import get_async_gym_settings, LRUTTLCache
 from models import (
     Gym, Member, Invoice, ProteinStock, ProteinLot, Expense
 )
@@ -225,14 +225,17 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
 # In-process cache with 60s TTL per gym. At 200 gyms × 1 poll/60s = 3.3 qps
 # of expensive 4-CTE queries. Caching reduces this to ~0.01 qps per worker.
 
-_dashboard_cache = LRUTTLCache(maxsize=500, ttl=120)  # keyed on gym_id, 2-minute TTL with LRU eviction
+_dashboard_cache = LRUTTLCache(maxsize=500, ttl=60)  # keyed on gym_id, 1-minute TTL with LRU eviction
+_alerts_cache = LRUTTLCache(maxsize=500, ttl=60)     # keyed on gym_id, 1-minute TTL with LRU eviction
 
 def _invalidate_dashboard_cache(gym_id: str) -> None:
     """Drop cached stats for a gym after a member/invoice/expense mutation."""
     _dashboard_cache.pop(str(gym_id), None)
+    _alerts_cache.pop(str(gym_id), None)
+    _alerts_cache.pop(f"stock:{gym_id}", None)
 
 # SW-02: register local invalidator so cache.py's pg_notify listener can call it
-register_dashboard_invalidator(_invalidate_dashboard_cache)
+# MED-32: Removed register_dashboard_invalidator call. cache.py now late-imports _invalidate_dashboard_cache.
 
 
 async def invalidate_dashboard_stats(gym_id, db=None) -> None:
@@ -297,6 +300,11 @@ async def get_dashboard_alerts(
     _rbac=Depends(require_owner_or_manager)
 ):
     """Member expiry + low stock + overdue balance alerts."""
+    gym_id = str(current_gym.id)
+    cached = _alerts_cache.get(gym_id)
+    if cached is not None:
+        return cached
+
     today    = datetime.now().date()
     alerts   = []
     settings = await get_async_gym_settings(current_gym.id, db)
@@ -359,7 +367,9 @@ async def get_dashboard_alerts(
         alerts.append(make_overdue_balance_alert(pb.id, pb.customerName, balance))
 
     sort_alerts(alerts)
-    return {"count": len(alerts), "alerts": alerts[:20]}
+    response_payload = {"count": len(alerts), "alerts": alerts[:20]}
+    _alerts_cache.set(gym_id, response_payload)
+    return response_payload
 
 
 # ─── Recent activity ──────────────────────────────────────────────────────────
@@ -383,7 +393,7 @@ async def get_recent_activity(
     for inv in recent_invoices:
         activities.append({
             "type": "invoice",
-            "title": f"Invoice for {inv.customerName or 'Customer'}",
+            "title": f"Invoice for {inv.customerName[0]}***" if inv.customerName else "Invoice",
             "amount": float(inv.total or 0),
             "timestamp": inv.createdAt.isoformat() if inv.createdAt else None,
             "entityId": inv.id,
@@ -399,7 +409,7 @@ async def get_recent_activity(
     for m in recent_members:
         activities.append({
             "type": "member",
-            "title": f"New member: {m.Name}",
+            "title": f"New member: {m.Name[0]}***" if m.Name else "New member",
             # SEC-HIGH: LastPaymentAmount dropped — recent-activity is visible to MANAGER
             # and the denormalized field may expose raw payment data inconsistently.
             # Invoice totals are the authoritative source; use those for amounts.
@@ -421,6 +431,12 @@ async def get_dashboard_stock_alerts(
     """
     SCH-NEW-04: Uses two SQL aggregate queries for low-stock and expiring lots.
     """
+    gym_id = str(current_gym.id)
+    cached = _alerts_cache.get(f"stock:{gym_id}")
+    if cached is not None:
+        return cached
+
+
     settings = await get_async_gym_settings(current_gym.id, db)
     default_threshold   = settings.lowStockThreshold if settings else 5
     expiry_warning_days = (settings.expiryWarningDays or 30) if settings else 30
@@ -444,7 +460,7 @@ async def get_dashboard_stock_alerts(
     ).where(
         ProteinLot.gymId == current_gym.id,
         ProteinLot.quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold),
-    )
+    ).order_by(ProteinLot.quantity).limit(50)
     res_low_stock = await db.execute(stmt_low_stock)
     low_stock_rows = res_low_stock.all()
 
@@ -474,7 +490,7 @@ async def get_dashboard_stock_alerts(
         ProteinLot.gymId == current_gym.id,
         ProteinLot.expiryDate.isnot(None),
         ProteinLot.expiryDate <= expiry_end,
-    ).order_by(ProteinLot.expiryDate)
+    ).order_by(ProteinLot.expiryDate).limit(50)
     res_expiring = await db.execute(stmt_expiring)
     expiring_rows = res_expiring.all()
 
@@ -494,7 +510,12 @@ async def get_dashboard_stock_alerts(
         except (TypeError, AttributeError):
             pass
 
-    return {"lowStock": low_stock_lots, "expiring": expiring_lots}
+    response_payload = {
+        "lowStock": low_stock_lots,
+        "expiring": expiring_lots
+    }
+    _alerts_cache.set(f"stock:{gym_id}", response_payload)
+    return response_payload
 
 
 # ─── Payment reconciliation (ARCH-03, on-demand) ─────────────────────────────
@@ -528,6 +549,9 @@ async def reconcile_payments(
         )
         .group_by(Invoice.id, Invoice.paidAmount)
         .having(func.abs(Invoice.paidAmount - func.coalesce(func.sum(PaymentEvent.amount), 0)) > 0.01)
+        # MED-21: cap at 1000 per call to prevent a malicious OWNER from triggering
+        # a full-table scan across 500K invoices via the 10/min rate-limited endpoint.
+        .limit(1000)
     )
 
     res = await db.execute(stmt)
@@ -556,5 +580,6 @@ async def reconcile_payments(
     return {
         "corrected": len(corrected),
         "details":   corrected,
+        "hasMore":   len(corrected) == 1000,  # True when limit was hit; run again to continue
         "message":   "All invoices balanced." if not corrected else f"{len(corrected)} invoice(s) corrected.",
     }

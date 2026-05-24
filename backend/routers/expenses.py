@@ -14,7 +14,7 @@ from models import Gym, Expense
 from schemas.expense import ExpenseCreate, ExpenseUpdate, ExpenseResponse, BulkExpenseCreate, BulkDeleteRequest
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
-from core.cache import get_expense_summary_cache, invalidate_expense_cache
+from core.cache import _expense_cache, invalidate_expense_cache
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -370,8 +370,14 @@ async def get_expense_summary(
     BUG-03 fix: use SQL GROUP BY instead of Python in-memory grouping.
     PB-09 fix: Cache full-table aggregations.
     """
-    cache_key = f"{current_gym.id}:{start_date}:{end_date}"
-    _cache = get_expense_summary_cache()
+    # MED-19: Normalise date strings before building the cache key so that
+    # '2026-04-01', '2026-4-1', and '01/04/2026' all map to the same entry.
+    # Without normalisation, every date-format variant is a separate cache entry
+    # and the hit-rate collapses for callers with different formatting habits.
+    _norm_start = parse_date(start_date).isoformat() if start_date and parse_date(start_date) else ""
+    _norm_end   = parse_date(end_date).isoformat()   if end_date   and parse_date(end_date)   else ""
+    cache_key = f"{current_gym.id}:{_norm_start}:{_norm_end}"
+    _cache = _expense_cache
     cached_entry = _cache.get(cache_key)
     if cached_entry:
         return cached_entry["data"]

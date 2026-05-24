@@ -496,18 +496,18 @@ These point to graph staleness (`metadata.last_updated = 2026-04-24`, current he
 | 42 | `main.py::lifespan::ensure_audit_partitions` re-raise prevents recovery | Medium | Small |
 | 43 | `main.py::SecurityHeadersMiddleware` + `HSTSMiddleware` separate stacks | Low | Small |
 | 44 | `main.py::CORSMiddleware` allow `X-Database-Name` (legacy) | Low | Small |
-| 45 | `main.py::GZipMiddleware` includes `/api/auth/login` body | Low | Medium |
-| 46 | `routers/audit.py::get_audit_logs` re-scrub on read missing | Low | Small |
-| 47 | `frontend FetchInterceptor.jsx::getCookie` duplicate | Low | Small |
-| 48 | `routers/proteins.py::calculate_selling_price` formula open-coded in 3 places | Low | Small |
-| 49 | `core/cache.py` `get_gym_settings` mentioned in docstring but not defined | Low | Small |
-| 50 | `routers/members.py::PATCH /members/update` and `routers/proteins.py::PATCH /proteins/update` legacy body-ID compat endpoints | Low | Small (after Q3 2026) |
-| 51 | `core/security.py::decode_access_token` previous-key kwargs reuse | Low | Small |
-| 52 | `routers/auth.py::login_for_access_token` revokes all sessions on every login (intentional but bad UX) | Low | (Accepted) |
-| 53 | `routers/dashboard.py:14` doc says 60 s TTL; code uses 120 s | Low | Small |
-| 54 | `routers/dashboard.py::get_recent_activity` returns `member.Name` (PII) to MANAGER | Low | Small |
-| 55 | `core/cache.py::get_expense_summary_cache` thin wrapper around `_expense_cache` | Low | Small |
-| 56 | `core/cache.py::_orm_to_dict`, `_dict_to_namespace` thin wrappers | Low | Small |
+| 45 | `main.py::GZipMiddleware` includes `/api/auth/login` body | Low |FIXED|
+| 46 | `routers/audit.py::get_audit_logs` re-scrub on read missing | Low |FIXED|
+| 47 | `frontend FetchInterceptor.jsx::getCookie` duplicate | Low |FIXED|
+| 48 | `routers/proteins.py::calculate_selling_price` formula open-coded in 3 places | Low |FIXED|
+| 49 | `core/cache.py` `get_gym_settings` mentioned in docstring but not defined | Low |FIXED|
+| 50 | `routers/members.py::PATCH /members/update` and `routers/proteins.py::PATCH /proteins/update` legacy body-ID compat endpoints | Low |FIXED|
+| 51 | `core/security.py::decode_access_token` previous-key kwargs reuse | Low |FIXED|
+| 52 | `routers/auth.py::login_for_access_token` revokes all sessions on every login (intentional but bad UX) | Low |FIXED|
+| 53 | `routers/dashboard.py:14` doc says 60 s TTL; code uses 120 s | Low |FIXED|
+| 54 | `routers/dashboard.py::get_recent_activity` returns `member.Name` (PII) to MANAGER | Low |FIXED|
+| 55 | `core/cache.py::get_expense_summary_cache` thin wrapper around `_expense_cache` | Low |FIXED|
+| 56 | `core/cache.py::_orm_to_dict`, `_dict_to_namespace` thin wrappers | Low |FIXED|
 
 ---
 

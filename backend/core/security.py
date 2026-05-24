@@ -74,13 +74,9 @@ def decode_access_token(token: str) -> dict:
     all active sessions simultaneously.
     """
     algorithms = [settings.ALGORITHM]
-    kwargs = {
-        "audience": JWT_AUDIENCE,
-        "issuer": JWT_ISSUER
-    }
     
     try:
-        return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=algorithms, **kwargs)
+        return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=algorithms, audience=JWT_AUDIENCE, issuer=JWT_ISSUER)
     except jwt.JWTError as e:
         if settings.JWT_SECRET_KEY_PREVIOUS:
             from datetime import datetime
@@ -95,7 +91,7 @@ def decode_access_token(token: str) -> dict:
                     pass # Keep using it if the string is malformed rather than crashing existing sessions
             
             try:
-                return jwt.decode(token, settings.JWT_SECRET_KEY_PREVIOUS, algorithms=algorithms, **kwargs)
+                return jwt.decode(token, settings.JWT_SECRET_KEY_PREVIOUS, algorithms=algorithms, audience=JWT_AUDIENCE, issuer=JWT_ISSUER)
             except jwt.JWTError:
                 raise e
         raise e
