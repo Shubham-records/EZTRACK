@@ -33,7 +33,7 @@ from contextlib import asynccontextmanager
 
 import asyncio
 from fastapi import FastAPI, Request, Response, Depends
-from core.dependencies import require_owner
+from core.dependencies import require_owner, get_current_gym
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
@@ -80,7 +80,90 @@ async def _audit_watchdog(audit_task_ref: list):
                 logger.error("audit_watchdog check failed: %s", exc)
 
 
+async def _periodic_token_cleanup():
+    """HIGH-13: Nightly cleanup of expired RefreshToken and OTPStore rows.
+
+    The audit found that cleanup_expired_tokens was never scheduled in lifespan,
+    causing these tables to grow unboundedly and widening the brute-force window
+    as token lookup scans slow down proportionally to table size.
+
+    pg_cron in init_cron.sql covers managed-Postgres deployments; this task covers
+    self-hosted / Railway / Render deployments where pg_cron may not be available.
+    Running both is safe — DELETE WHERE expiresAt < now() is idempotent.
+    """
+    from core.database import AsyncSessionLocal
+    from sqlalchemy import text
+    while True:
+        try:
+            await asyncio.sleep(24 * 3600)  # run once per day
+        except asyncio.CancelledError:
+            break
+        try:
+            async with AsyncSessionLocal() as db:
+                result_rt = await db.execute(
+                    text('DELETE FROM "RefreshToken" WHERE "expiresAt" < NOW()')
+                )
+                result_otp = await db.execute(
+                    text('DELETE FROM "OTPStore" WHERE "expiresAt" < NOW() - INTERVAL \'1 day\'')
+                )
+                await db.commit()
+            logger.info(
+                "HIGH-13: Token cleanup: deleted %d expired RefreshToken rows, %d OTPStore rows",
+                result_rt.rowcount, result_otp.rowcount,
+            )
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("HIGH-13: Periodic token cleanup failed (non-fatal): %s", exc)
+
+
+async def _periodic_member_status_refresh():
+    """HIGH-04: Nightly refresh of Member.status_computed for all gyms.
+
+    status_computed is written on write-paths (admission/renewal) but never refreshed
+    by time. A member whose NextDuedate passes silently remains 'Active' in every
+    dashboard count / analytics query / expiry alert until the next CRUD write.
+
+    Strategy: one bulk UPDATE per night using Postgres date arithmetic — no Python
+    date math, no per-member round-trips, no RLS context required (background
+    superuser connection, not per-tenant).
+    """
+    from core.database import AsyncSessionLocal
+    from sqlalchemy import text
+    while True:
+        try:
+            await asyncio.sleep(24 * 3600)  # run once per day
+        except asyncio.CancelledError:
+            break
+        try:
+            async with AsyncSessionLocal() as db:
+                result = await db.execute(text("""
+                    UPDATE "Member"
+                    SET "status_computed" = CASE
+                        WHEN "NextDuedate" < CURRENT_DATE THEN 'Expired'
+                        ELSE 'Active'
+                    END
+                    WHERE "NextDuedate" IS NOT NULL
+                      AND "isDeleted" = FALSE
+                      AND "status_computed" IS DISTINCT FROM CASE
+                          WHEN "NextDuedate" < CURRENT_DATE THEN 'Expired'
+                          ELSE 'Active'
+                      END
+                """))
+                await db.commit()
+            logger.info(
+                "HIGH-04: Member.status_computed refreshed — %d rows updated",
+                result.rowcount,
+            )
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("HIGH-04: Periodic member status refresh failed (non-fatal): %s", exc)
+
+
 # ─── Lifespan ─────────────────────────────────────────────────────────────────
+
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -88,13 +171,12 @@ async def lifespan(app: FastAPI):
     env_name = os.getenv("VERCEL_ENV", "development").lower()
     
     from core.audit_utils import audit_worker, ensure_audit_partitions
-    from core.cache import gym_settings_cache_listener, register_plan_limit_invalidator
+    from core.cache import gym_settings_cache_listener
     from core.subscription import _invalidate_plan_limit_local
     from core.config import settings as app_settings
 
-    # WA-03: Register plan-limit cache invalidator so pg_notify listener can clear
-    # local counts on all workers when another worker commits a new member/staff/branch.
-    register_plan_limit_invalidator(_invalidate_plan_limit_local)
+    # WA-03: Plan-limit cache invalidator is now directly imported by the
+    # pg_notify listener in cache.py, removing the need for registration globals.
     
     # SEC-04: Refuse to start any non-development deployment without rate limiting.
     # Previously only checked env_name == "production" — staging was silently unprotected.
@@ -111,6 +193,10 @@ async def lifespan(app: FastAPI):
         _audit_task_ref = [audit_task]
         cache_listener_task = asyncio.create_task(gym_settings_cache_listener())
         watchdog_task = asyncio.create_task(_audit_watchdog(_audit_task_ref))
+        # HIGH-13: nightly cleanup of expired RefreshToken + OTPStore rows
+        token_cleanup_task = asyncio.create_task(_periodic_token_cleanup())
+        # HIGH-04: nightly refresh of Member.status_computed (time-decaying field)
+        member_status_refresh_task = asyncio.create_task(_periodic_member_status_refresh())
     else:
         logger.warning(
             "ARCH-WARN: Running on Vercel — pg_notify LISTEN/NOTIFY is disabled. "
@@ -123,6 +209,8 @@ async def lifespan(app: FastAPI):
         _audit_task_ref = [None]
         cache_listener_task = None
         watchdog_task = None
+        token_cleanup_task = None
+        member_status_refresh_task = None
     
     # BN-BULK-FIX: Orphan-claim stale running jobs from a previous crashed worker.
     # Any BackgroundJob stuck in 'running' with updatedAt > 5 min ago is unreachable
@@ -130,9 +218,10 @@ async def lifespan(app: FastAPI):
     # doesn't show a permanently stuck progress bar.
     try:
         from models.jobs import BackgroundJob
-        from sqlalchemy import update as sa_update
+        from sqlalchemy import update as sa_update, delete as sa_delete
         from datetime import datetime, timedelta, timezone
         stale_cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
+        reap_cutoff  = datetime.now(timezone.utc) - timedelta(days=30)
         async with AsyncSessionLocal() as _db:
             result = await _db.execute(
                 sa_update(BackgroundJob)
@@ -145,12 +234,18 @@ async def lifespan(app: FastAPI):
                 .returning(BackgroundJob.id)
             )
             orphaned = result.scalars().all()
+            # MED-34: Delete rows older than 30 days so the table doesn't grow unboundedly.
+            reap_result = await _db.execute(
+                sa_delete(BackgroundJob).where(BackgroundJob.updatedAt < reap_cutoff)
+            )
             await _db.commit()
         if orphaned:
             logger.warning(
                 "BN-BULK: Marked %d orphaned running job(s) as failed: %s",
                 len(orphaned), [str(j) for j in orphaned]
             )
+        if reap_result.rowcount:
+            logger.info("MED-34: Reaped %d BackgroundJob rows older than 30 days", reap_result.rowcount)
     except Exception as exc:
         logger.error("BN-BULK: Orphan-claim startup check failed (non-fatal): %s", exc)
 
@@ -158,10 +253,15 @@ async def lifespan(app: FastAPI):
     try:
         await ensure_audit_partitions()
     except Exception as e:
-        raise RuntimeError(
-            f"CRITICAL: Failed to ensure AuditLog partitions: {e}. "
-            "Cannot start without a valid audit trail."
-        ) from e
+        # MED-42: Degrade instead of fail-fast — a transient DB hiccup during deploy
+        # should not prevent the API from starting. The nightly pg_cron job in
+        # init_cron.sql will create any missing partitions before the month rolls over.
+        logger.warning(
+            "SW-02: ensure_audit_partitions failed (non-fatal): %s. "
+            "Partition creation will be retried by pg_cron. "
+            "AuditLog inserts may fail if the current-month partition is missing.",
+            e
+        )
     
     if env_name != "production":
         async with async_engine.begin() as conn:
@@ -187,6 +287,10 @@ async def lifespan(app: FastAPI):
         watchdog_task.cancel()
     if cache_listener_task:
         cache_listener_task.cancel()
+    if token_cleanup_task:
+        token_cleanup_task.cancel()
+    if member_status_refresh_task:
+        member_status_refresh_task.cancel()
 
 
 # ─── App ─────────────────────────────────────────────────────────────────────
@@ -253,8 +357,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     # X-CSRF-Token: double-submit CSRF protection
     # X-Request-ID: request tracing middleware
-    # X-Database-Name: legacy header sent by older frontend components (backend ignores it — safe to allow)
-    allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID", "X-Database-Name"],
+    # LOW-44: X-Database-Name removed — it was a legacy header that leaked gymId.
+    # Backend ignores it (DATA-06). Frontend no longer sends it (api.js DATA-06 fix).
+    allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID"],
 )
 
 # ─── GZip Compression (P0-6 / PB-08) ─────────────────────────────────────────
@@ -271,7 +376,14 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         # X-Frame-Options is superseded by frame-ancestors in CSP below
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        
+        # HIGH-AUDIT: Split cache policy for API JSON vs Image proxies
+        path = request.url.path
+        if path.endswith("/image") or path.endswith("/receipt") or path.endswith("/logo"):
+            response.headers["Cache-Control"] = "private, max-age=300"
+        else:
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
@@ -283,6 +395,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Permissions-Policy"] = (
             "camera=(), microphone=(), geolocation=(), usb=(), payment=()"
         )
+        
+        # SEC-NEW-10: Add Strict-Transport-Security header to all responses.
+        # Merged from HSTSMiddleware to save a coroutine hop.
+        response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload"
+        
         return response
 
 app.add_middleware(SecurityHeadersMiddleware)
@@ -290,25 +407,6 @@ app.add_middleware(SecurityHeadersMiddleware)
 # ─── CSRF Protection (SEC-VULN-10) ────────────────────────────────────────────
 from core.csrf import CSRFMiddleware
 app.add_middleware(CSRFMiddleware)
-
-# ─── HSTS Middleware (SEC-NEW-10) ─────────────────────────────────────────────
-
-class HSTSMiddleware(BaseHTTPMiddleware):
-    """
-    SEC-NEW-10: Add Strict-Transport-Security header to all responses.
-    max-age=63072000 = 2 years (HSTS preload minimum is 1 year).
-    This ensures browsers always use HTTPS for this domain, protecting
-    JWT tokens and Aadhaar-encrypted payloads even if Nginx is misconfigured.
-    """
-    async def dispatch(self, request: Request, call_next):
-        response: Response = await call_next(request)
-        response.headers["Strict-Transport-Security"] = (
-            "max-age=63072000; includeSubDomains; preload"
-        )
-        return response
-
-app.add_middleware(HSTSMiddleware)
-
 
 
 # ─── Request Body Size Limit (P0-7 / SEC-V-04) ───────────────────────────────
@@ -324,6 +422,9 @@ class ContentSizeLimitMiddleware(BaseHTTPMiddleware):
     SSE GET streams are excluded (no request body).
     """
     async def dispatch(self, request: Request, call_next):
+        # Cheap pre-flight: reject obvious over-limit before reading any bytes.
+        # A lying client can spoof Content-Length — the streaming counter below
+        # is the actual enforcement gate (audit issue #5: Content-Length trusted).
         content_length = request.headers.get("content-length")
         if content_length:
             try:
@@ -336,22 +437,33 @@ class ContentSizeLimitMiddleware(BaseHTTPMiddleware):
                     content={"detail": "Request body too large. Maximum allowed size is 10 MB."},
                 )
 
-        # For chunked transfers (no Content-Length), count bytes as they arrive
+        # MED-AUDIT: Do not buffer the entire request into memory (request._body).
+        # Instead, wrap the ASGI receive callable to count bytes as they stream.
         if request.method in ("POST", "PUT", "PATCH"):
-            total = 0
-            chunks = []
-            async for chunk in request.stream():
-                total += len(chunk)
-                if total > MAX_REQUEST_BODY_SIZE:
-                    return JSONResponse(
-                        status_code=413,
-                        content={"detail": "Request body too large. Maximum allowed size is 10 MB."},
-                    )
-                chunks.append(chunk)
-            # Reconstruct body so downstream handlers can read it
-            request._body = b"".join(chunks)
+            receive = request.receive
+            total_bytes = 0
 
-        return await call_next(request)
+            async def wrapped_receive():
+                nonlocal total_bytes
+                message = await receive()
+                if message["type"] == "http.request":
+                    total_bytes += len(message.get("body", b""))
+                    if total_bytes > MAX_REQUEST_BODY_SIZE:
+                        # Cannot return JSONResponse from here, must raise and catch
+                        raise RuntimeError("Request body too large")
+                return message
+
+            request._receive = wrapped_receive
+
+        try:
+            return await call_next(request)
+        except RuntimeError as e:
+            if str(e) == "Request body too large":
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "Request body too large. Maximum allowed size is 10 MB."},
+                )
+            raise
 
 app.add_middleware(ContentSizeLimitMiddleware)
 
@@ -396,7 +508,17 @@ class RequestIPMiddleware(BaseHTTPMiddleware):
             forwarded_for = request.headers.get("x-forwarded-for")
             real_ip = request.headers.get("x-real-ip")
             if forwarded_for:
-                client_host = forwarded_for.split(",")[0].strip()
+                ips = [ip.strip() for ip in forwarded_for.split(",")]
+                # MED-31: Traverse right-to-left. The last IP in the list is the one
+                # that connected to the trusted proxy. If *that* IP is also a trusted
+                # proxy, we continue leftwards. The first untrusted IP we hit is the
+                # true client IP. Taking [0] blindly allows clients to spoof by sending
+                # their own X-Forwarded-For header to the outermost proxy.
+                client_host = ips[-1]
+                for ip in reversed(ips):
+                    client_host = ip
+                    if ip not in TRUSTED_PROXY_IPS:
+                        break
             elif real_ip:
                 client_host = real_ip
             else:
@@ -513,21 +635,45 @@ async def read_root():
 
 @app.get("/admin/cache/stats")
 async def admin_cache_stats(
+    current_gym=Depends(get_current_gym),
     _rbac=Depends(require_owner),
 ):
-    """DC-04: Expose cache diagnostics. Gated to OWNER role."""
-    from core.cache import cache_stats
-    return cache_stats()
+    """DC-04: Expose cache diagnostics for the caller's own gym. Gated to OWNER role.
+
+    Returns only the requesting gym's cache entry — not the full multi-tenant list.
+    This prevents cross-tenant gymId enumeration (audit issue #2).
+    """
+    from core.cache import _settings_cache, TTL_SECONDS
+    from datetime import datetime
+    gym_id = str(current_gym.id)
+    now = datetime.now()
+    ts = _settings_cache._timestamps.get(gym_id)
+    entry = {
+        "gymId": gym_id,
+        "ageSeconds": int((now - ts).total_seconds()) if ts else -1,
+        "isStale": ((now - ts).total_seconds() > TTL_SECONDS) if ts else True,
+        "cached": _settings_cache.get(gym_id) is not None,
+    }
+    return {
+        "backend": "in-process",
+        "ttlSeconds": TTL_SECONDS,
+        "entry": entry,
+    }
 
 
 @app.delete("/admin/cache/flush")
 async def admin_cache_flush(
+    current_gym=Depends(get_current_gym),
     _rbac=Depends(require_owner),
 ):
-    """DC-05: Flush the entire GymSettings cache. Gated to OWNER role."""
-    from core.cache import invalidate_all
-    invalidate_all()
-    return {"detail": "GymSettings cache flushed."}
+    """DC-05: Flush the GymSettings cache for the caller's own gym. Gated to OWNER role.
+
+    Only invalidates the requesting gym's cache entry — not the full multi-tenant cache.
+    This prevents a rogue OWNER from DoS-ing other tenants (audit issue #2).
+    """
+    from core.cache import invalidate_gym_settings
+    await invalidate_gym_settings(str(current_gym.id))
+    return {"detail": "GymSettings cache entry flushed for your gym."}
 
 
 @app.get("/health")
@@ -559,8 +705,8 @@ async def health_check():
         result["audit_worker"] = audit_worker_stats()
         # LOW-SEC-17: expose Aadhaar decryption failure count so key-rotation mismatches
         # surface in monitoring before silent data loss accumulates.
-        from core.aadhaar_crypto import _DECRYPT_FAILURE_COUNT
-        result["aadhaar_decrypt_failures"] = _DECRYPT_FAILURE_COUNT[0]
+        from core.aadhaar_crypto import get_decrypt_failures
+        result["aadhaar_decrypt_failures"] = get_decrypt_failures()
     return result
 
 

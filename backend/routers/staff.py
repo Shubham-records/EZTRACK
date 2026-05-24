@@ -32,8 +32,32 @@ from core.rate_limit import rate_limit
 from models import Gym, User, UserBranchAccess, RefreshToken
 from schemas.staff import UserCreate, UserUpdate, UserResponse
 
+from core.cache import LRUTTLCache
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# AUDIT-FIX (Medium): Cache the staff list for 5 minutes.
+_staff_list_cache = LRUTTLCache(maxsize=500, ttl=300)
+
+def _invalidate_staff_list_cache_local(gym_id: str) -> None:
+    _staff_list_cache.pop(str(gym_id), None)
+
+async def broadcast_staff_invalidation(gym_id: str, db: AsyncSession | None = None) -> None:
+    _invalidate_staff_list_cache_local(gym_id)
+    from sqlalchemy import text
+    notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
+    payload = f"staff:{gym_id}"
+    try:
+        if db is not None:
+            await db.execute(notify_sql, {"payload": payload})
+        else:
+            from core.database import async_engine
+            async with async_engine.connect() as conn:
+                await conn.execute(notify_sql, {"payload": payload})
+                await conn.commit()
+    except Exception as exc:
+        logger.error("Failed to broadcast staff invalidation for gym %s: %s", gym_id, exc)
 
 
 @router.get("", response_model=List[UserResponse])
@@ -44,12 +68,18 @@ async def get_staff(
     _rbac=Depends(require_owner_or_manager),   # SEC-01: MANAGER+ only
 ):
     """List all staff members for the gym."""
+    gym_id = str(current_gym.id)
+    cached = _staff_list_cache.get(gym_id)
+    if cached is not None:
+        return cached
+
     stmt = select(User).where(
         User.gymId == current_gym.id,
         User.isActive == True
     )
     result = await db.execute(stmt)
     users = result.scalars().all()
+    _staff_list_cache.set(gym_id, users)
     return users
 
 
@@ -111,6 +141,7 @@ async def create_staff(
     await db.commit()
     invalidate_plan_limit_cache(current_gym.id, "staff")
     await db.refresh(new_user)
+    await broadcast_staff_invalidation(str(current_gym.id), db=db)
     logger.info("New staff '%s' (role=%s) created for gym %s", new_user.username, new_user.role, current_gym.id)
     return new_user
 
@@ -202,6 +233,7 @@ async def update_staff(
     await db.commit()
     await db.refresh(user)
     await broadcast_user_role_invalidation(str(user.id), db=db)
+    await broadcast_staff_invalidation(str(current_gym.id), db=db)
     logger.info(
         "Staff '%s' updated by '%s' (caller_role=%s)",
         user.username, caller_username, caller_role
@@ -257,6 +289,7 @@ async def delete_staff(
 
     await db.commit()
     await broadcast_user_role_invalidation(str(user.id), db=db)
+    await broadcast_staff_invalidation(str(current_gym.id), db=db)
     logger.info(
         "Staff '%s' (id=%s) deleted by gym %s — %d refresh token(s) revoked (SEC-V-08).",
         user.username, user.id, current_gym.id, revoked_count,

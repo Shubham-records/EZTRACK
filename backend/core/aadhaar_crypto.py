@@ -36,35 +36,62 @@ import hashlib
 import hmac
 import logging
 import os
+import tempfile
 
 logger = logging.getLogger(__name__)
 
-# SEC-MEDIUM: Process-lifetime decryption failure counter. Exposed via
-# /api/health or Prometheus scrape to surface key-rotation mismatches early.
-_DECRYPT_FAILURE_COUNT: list[int] = [0]  # mutable container for module-level mutation
+# SEC-MEDIUM (Issue #30): Multi-process decryption failure counter.
+# Replaced per-process in-memory list [0] with a machine-local file counter using fcntl.
+# This ensures that when running behind Uvicorn/Gunicorn with multiple workers,
+# /api/health returns the aggregate count across all processes.
+_COUNTER_FILE = os.path.join(tempfile.gettempdir(), "eztrack_aadhaar_decrypt_fails.cnt")
+
+def _increment_decrypt_failures():
+    try:
+        import fcntl
+        with open(_COUNTER_FILE, 'a+') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            val = f.read().strip()
+            count = int(val) if val else 0
+            f.seek(0)
+            f.truncate()
+            f.write(str(count + 1))
+            fcntl.flock(f, fcntl.LOCK_UN)
+    except Exception:
+        pass
+
+def get_decrypt_failures() -> int:
+    try:
+        with open(_COUNTER_FILE, 'r') as f:
+            return int(f.read().strip())
+    except Exception:
+        return 0
 
 # ─── Key derivation ───────────────────────────────────────────────────────────
 
-def _derive_fernet_key() -> bytes:
+def _derive_fernet_key(env_var_name="ENCRYPTION_KEY") -> bytes | None:
     """
     Derive a 32-byte key from ENCRYPTION_KEY env var (64 hex chars).
     Returns URL-safe base64-encoded 32-byte key (Fernet requirement).
-    In production, this KEK should be fetched from AWS/GCP Secrets Manager.
     """
     from core.config import settings
-    raw_hex = settings.ENCRYPTION_KEY
+    raw_hex = getattr(settings, env_var_name, None)
     if not raw_hex or len(raw_hex) < 32:
-        raise RuntimeError(
-            "ENCRYPTION_KEY env var must be set to at least 64 hex characters "
-            "(32 bytes). Generate with: python3 -c \"import secrets; print(secrets.token_hex(32))\""
-        )
-    key_bytes = bytes.fromhex(raw_hex[:64])   # take first 32 bytes
+        if env_var_name == "ENCRYPTION_KEY":
+            raise RuntimeError(
+                "ENCRYPTION_KEY env var must be set to at least 64 hex characters "
+                "(32 bytes). Generate with: python3 -c \"import secrets; print(secrets.token_hex(32))\""
+            )
+        return None
+    key_bytes = bytes.fromhex(raw_hex[:64])
     return base64.urlsafe_b64encode(key_bytes)
 
 
 # ─── Cached singletons — initialized once at first use ────────────────────────
 
 _FERNET_INSTANCE = None
+_FERNET_PREVIOUS_INSTANCE = None
 _HMAC_KEY_INSTANCE = None
 
 
@@ -74,7 +101,7 @@ def _fernet():
     if _FERNET_INSTANCE is None:
         try:
             from cryptography.fernet import Fernet
-            _FERNET_INSTANCE = Fernet(_derive_fernet_key())
+            _FERNET_INSTANCE = Fernet(_derive_fernet_key("ENCRYPTION_KEY"))
         except ImportError:
             raise RuntimeError(
                 "cryptography package is required for Aadhaar encryption. "
@@ -82,13 +109,27 @@ def _fernet():
             )
     return _FERNET_INSTANCE
 
+def _fernet_previous():
+    """Return a cached Fernet instance for the previous key, or None."""
+    global _FERNET_PREVIOUS_INSTANCE
+    if _FERNET_PREVIOUS_INSTANCE is None:
+        try:
+            from cryptography.fernet import Fernet
+            key = _derive_fernet_key("ENCRYPTION_KEY_PREVIOUS")
+            if key:
+                _FERNET_PREVIOUS_INSTANCE = Fernet(key)
+            else:
+                _FERNET_PREVIOUS_INSTANCE = False # use False to indicate none
+        except Exception:
+            _FERNET_PREVIOUS_INSTANCE = False
+    return _FERNET_PREVIOUS_INSTANCE if _FERNET_PREVIOUS_INSTANCE else None
 
 def _hmac_key() -> bytes:
     """Return a cached HMAC key (derived once from ENCRYPTION_KEY)."""
     global _HMAC_KEY_INSTANCE
     if _HMAC_KEY_INSTANCE is None:
         from core.config import settings
-        raw_hex = settings.ENCRYPTION_KEY
+        raw_hex = getattr(settings, "ENCRYPTION_KEY", "")
         if len(raw_hex) < 64:
             _HMAC_KEY_INSTANCE = bytes.fromhex(raw_hex.ljust(64, "0"))[:32]
         else:
@@ -132,27 +173,39 @@ def decrypt_aadhaar(ciphertext: str) -> str:
         from cryptography.fernet import Fernet
         f_kek = _fernet()
         
-        if ":" in ciphertext:
-            # Envelope encryption logic
-            encrypted_dek, encrypted_data = ciphertext.split(":", 1)
-            dek = f_kek.decrypt(encrypted_dek.encode())
-            f_dek = Fernet(dek)
-            return f_dek.decrypt(encrypted_data.encode()).decode()
-        else:
-            # Legacy direct KEK encryption logic
-            return f_kek.decrypt(ciphertext.encode()).decode()
+        try:
+            if ":" in ciphertext:
+                # Envelope encryption logic
+                encrypted_dek, encrypted_data = ciphertext.split(":", 1)
+                dek = f_kek.decrypt(encrypted_dek.encode())
+                f_dek = Fernet(dek)
+                return f_dek.decrypt(encrypted_data.encode()).decode()
+            else:
+                # Legacy direct KEK encryption logic
+                return f_kek.decrypt(ciphertext.encode()).decode()
+        except Exception:
+            f_kek_prev = _fernet_previous()
+            if f_kek_prev:
+                if ":" in ciphertext:
+                    encrypted_dek, encrypted_data = ciphertext.split(":", 1)
+                    dek = f_kek_prev.decrypt(encrypted_dek.encode())
+                    f_dek = Fernet(dek)
+                    return f_dek.decrypt(encrypted_data.encode()).decode()
+                else:
+                    return f_kek_prev.decrypt(ciphertext.encode()).decode()
+            raise
     except Exception as exc:
         # SEC-MEDIUM: Increment a counter so dashboards/alerts can detect
         # key-rotation mismatches or bulk-import corruption at scale rather
         # than silently returning empty strings for every affected member.
-        _DECRYPT_FAILURE_COUNT[0] += 1
+        _increment_decrypt_failures()
         logger.error(
             "SEC-06: Aadhaar decryption failed (exc_type=%s, total_failures=%d) — "
             "returning empty string. Possible causes: key rotation, plaintext stored "
             "by bulk importer (SW-03/SW-04), or corrupted ciphertext. "
             "Investigate immediately.",
             type(exc).__name__,
-            _DECRYPT_FAILURE_COUNT[0],
+            get_decrypt_failures(),
         )
         return ""
 

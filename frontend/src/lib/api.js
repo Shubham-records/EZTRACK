@@ -18,8 +18,20 @@ export const getAuthHeaders = () => {
     };
 };
 
-const handleUnauthorized = () => {
+export const handleUnauthorized = async () => {
     console.warn('Session expired or unauthorized. Logging out...');
+    // Revoke the HttpOnly refresh-token cookie server-side before redirecting.
+    // Without this, the refresh cookie stays alive for 7 days even after a 401
+    // (audit issue #10 / §5: refresh-token survival after XSS-triggered 401).
+    try {
+        const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
+        await fetch(`${baseUrl}/api/auth/logout`, {
+            method: 'POST',
+            credentials: 'include',
+        });
+    } catch (_) {
+        // best-effort — proceed to redirect regardless
+    }
     // Clear all auth tokens
     localStorage.removeItem('eztracker_jwt_access_control_token');
     localStorage.removeItem('eztracker_user_data');

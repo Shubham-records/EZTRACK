@@ -27,8 +27,52 @@ router = APIRouter()
 _member_count_cache = LRUTTLCache(maxsize=500, ttl=300)
 # HIGH-B-01: Per-gym list-payload cache (60 s TTL) — avoids O(page_size) lateral-join
 # index dives on repeated list reads. Key includes all filter/page dimensions.
-# Cleared alongside _member_count_cache on every member write path.
+# Invalidated per-gym on every member write path via _invalidate_member_caches_for_gym.
 _member_list_cache = LRUTTLCache(maxsize=2000, ttl=60)
+
+
+def _invalidate_member_caches_for_gym(gym_id: str) -> None:
+    """Drop cached member list pages and count for a specific gym.
+
+    BUG-A/BUG-D FIX: Previously .clear() wiped the entire multi-tenant cache.
+    Now uses pop_by_prefix to only evict the mutated gym's entries.
+    Also imported by core/cache.py::gym_changed_callback for cross-worker
+    invalidation via pg_notify 'member_mutation' events.
+    """
+    prefix = f"{gym_id}:"
+    _member_list_cache.pop_by_prefix(prefix)
+    _member_count_cache.pop_by_prefix(prefix)
+    # Also drop the bare gym_id key used by count cache
+    _member_count_cache.pop(gym_id, None)
+
+
+async def broadcast_member_mutation(gym_id: str, db=None) -> None:
+    """
+    BUG-14 FIX: Coalesce all member-related cache invalidations into a single pg_notify.
+    This triggers the cache.py listener to locally clear:
+    1) Member lists & counts
+    2) Dashboard stats
+    3) Analytics stats
+    4) Plan limit cache
+    """
+    _invalidate_member_caches_for_gym(gym_id)
+    # Also invalidate dashboard locally so the current worker doesn't need to wait for notify
+    from routers.dashboard import _invalidate_dashboard_cache
+    _invalidate_dashboard_cache(gym_id)
+    
+    from sqlalchemy import text as _text
+    from core.database import async_engine
+    _notify_sql = _text("SELECT pg_notify('gym_changed', :payload)")
+    try:
+        if db is not None:
+            await db.execute(_notify_sql, {"payload": f"member_mutation:{gym_id}"})
+        else:
+            async with async_engine.connect() as _conn:
+                await _conn.execute(_notify_sql, {"payload": f"member_mutation:{gym_id}"})
+                await _conn.commit()
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).error("Failed to broadcast member_mutation: %s", exc)
 
 
 def calculate_member_status(member: Member, admission_expiry_days: int = 365) -> dict:
@@ -78,7 +122,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     _MEMBER_ALLOWED_FIELDS = {
         'id', 'Name', 'MembershipReceiptnumber', 'Gender', 'Mobile', 'Whatsapp',
         'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate',
-        'PlanType', 'PlanPeriod', 'LastPaymentAmount', 'LastPaymentDate',
+        'PlanType', 'PlanPeriod',
         'Address', 'Age', 'height', 'weight', 'EMAILID',
         'Aadhaar', 'imageUrl', 'hasImage',
         'RenewalReceiptNumber', 'agreeTerms', 'Remark',
@@ -113,7 +157,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     m_dict['hasImage'] = bool(getattr(member, 'hasImage', False))
 
     # Format all date fields as DD/MM/YYYY
-    for field in ('DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'LastPaymentDate', 'NextDuedate'):
+    for field in ('DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate'):
         m_dict[field] = format_date(getattr(member, field, None))
 
     status_info = calculate_member_status(member, admission_expiry_days)
@@ -551,67 +595,6 @@ async def bulk_create_members(
                 detail=f"Import would exceed member limit. You can add {remaining} more members (limit: {subscription.maxMembers}).",
             )
 
-    # Small imports (≤100 rows) — process inline for snappy UX
-    if len(members_list) <= 100:
-        created_count = 0
-        failed_count = 0
-        batch_size = 100
-        for i in range(0, len(members_list), batch_size):
-            batch = members_list[i : i + batch_size]
-            try:
-                async with db.begin_nested():
-                    for member_data in batch:
-                        raw_aadhaar = str(member_data.get("Aadhaar")).strip() if member_data.get("Aadhaar") else None
-                        aadhaar_encrypted = encrypt_aadhaar(raw_aadhaar) if raw_aadhaar else None
-                        aadhaar_hash = hash_aadhaar(raw_aadhaar, gym_id=str(current_gym.id)) if raw_aadhaar else None
-                        new_member = Member(
-                            gymId=current_gym.id,
-                            Name=member_data.get("Name"),
-                            MembershipReceiptnumber=member_data.get("MembershipReceiptnumber"),
-                            Gender=member_data.get("Gender"),
-                            Age=int(member_data.get("Age")) if member_data.get("Age") else None,
-                            height=float(member_data.get("height")) if member_data.get("height") else None,
-                            weight=int(member_data.get("weight")) if member_data.get("weight") else None,
-                            DateOfJoining=parse_date(member_data.get("DateOfJoining")),
-                            DateOfReJoin=parse_date(member_data.get("DateOfReJoin")),
-                            Billtype=member_data.get("Billtype"),
-                            Address=member_data.get("Address"),
-                            Whatsapp=str(member_data.get("Whatsapp")) if member_data.get("Whatsapp") else None,
-                            PlanPeriod=member_data.get("PlanPeriod"),
-                            PlanType=member_data.get("PlanType"),
-                            MembershipExpiryDate=parse_date(member_data.get("MembershipExpiryDate")),
-                            LastPaymentDate=parse_date(member_data.get("LastPaymentDate")),
-                            NextDuedate=parse_date(member_data.get("NextDuedate")),
-                            LastPaymentAmount=float(member_data.get("LastPaymentAmount")) if member_data.get("LastPaymentAmount") else None,
-                            RenewalReceiptNumber=member_data.get("RenewalReceiptNumber"),
-                            Aadhaar=aadhaar_encrypted,
-                            AadhaarHash=aadhaar_hash,
-                            Remark=member_data.get("Remark"),
-                            Mobile=str(member_data.get("Mobile")) if member_data.get("Mobile") else None,
-                            extraDays=int(member_data.get("extraDays") or 0),
-                            agreeTerms=member_data.get("agreeTerms") in [True, "true", "True", "1", 1],
-                            lastEditedBy=current_gym.username,
-                            editReason='Bulk Import'
-                        )
-                        db.add(new_member)
-                    await db.flush()
-                created_count += len(batch)
-            except Exception as e:
-                logger.error("Bulk member batch %d failed: %s", i // batch_size, type(e).__name__)
-                failed_count += len(batch)
-                continue
-
-        # WA-audit: audit the inline path — previously no audit was logged for ≤100 rows
-        log_audit(db, current_gym.id, "Member", "bulk", "BULK_CREATE",
-                  {"created": created_count, "failed": failed_count, "total": len(members_list)},
-                  current_gym.username, background_tasks=background_tasks)
-        await db.commit()
-        _member_count_cache.clear()
-        _member_list_cache.clear()
-        return {"message": f"Created {created_count} members, {failed_count} failed", "count": created_count, "failed": failed_count}
-
-    # Large imports (>100 rows) — offload to background task
-    job_id = await create_job(db, current_gym.id, "bulk_create_members", total=len(members_list))
     gym_id = current_gym.id
     gym_username = current_gym.username
 
@@ -649,19 +632,35 @@ async def bulk_create_members(
             bg_db.add(new_member)
         await bg_db.flush()
 
+    from core.bulk import bulk_runner
+
+    # Small imports (≤100 rows) — process inline for snappy UX
+    if len(members_list) <= 100:
+        created, failed = await bulk_runner(
+            members_list, _member_batch_fn,
+            gym_id=gym_id, job_label="bulk_create_members",
+            inline=True, db=db
+        )
+        
+        # WA-audit: audit the inline path — previously no audit was logged for ≤100 rows
+        log_audit(db, current_gym.id, "Member", "bulk", "BULK_CREATE",
+                  {"created": created, "failed": failed, "total": len(members_list)},
+                  current_gym.username, background_tasks=background_tasks)
+        await db.commit()
+        await broadcast_member_mutation(str(current_gym.id), db)
+        return {"message": f"Created {created} members, {failed} failed", "count": created, "failed": failed}
+
+    # Large imports (>100 rows) — offload to background task
+    job_id = await create_job(db, current_gym.id, "bulk_create_members", total=len(members_list))
+
     async def _bg_bulk_create_members():
-        from core.bulk import bulk_runner
         await bulk_runner(
             members_list, _member_batch_fn,
             gym_id=gym_id, job_id=job_id, job_label="bulk_create_members",
         )
         # WA-04: invalidate caches after import
-        from routers.dashboard import invalidate_dashboard_stats
-        await invalidate_dashboard_stats(gym_id)
-        from core.subscription import invalidate_plan_limit_cache
-        invalidate_plan_limit_cache(gym_id, "members")
-        _member_count_cache.clear()
-        _member_list_cache.clear()
+        # BUG-14 FIX: single coalesced invalidation
+        await broadcast_member_mutation(str(gym_id))
 
     asyncio.create_task(_bg_bulk_create_members())
     return {"jobId": job_id, "message": f"Import of {len(members_list)} members started in background. Poll GET /api/jobs/{job_id} for status."}
@@ -695,11 +694,8 @@ async def bulk_delete_members(
         log_audit(db, current_gym.id, "Member", "bulk", "DELETE",
                   {"count": result.rowcount, "requestedIds": len(ids)},
                   current_gym.username, background_tasks=background_tasks)
-        from routers.dashboard import invalidate_dashboard_stats
-        await invalidate_dashboard_stats(current_gym.id)
         await db.commit()
-        _member_count_cache.clear()
-        _member_list_cache.clear()
+        await broadcast_member_mutation(str(current_gym.id), db)
         return {"message": f"Deleted {result.rowcount} members", "count": result.rowcount}
     except Exception as e:
         await db.rollback()
@@ -719,19 +715,21 @@ async def bulk_update_members(
     SEC-VULN-02: Uses BulkUpdateRequest typed schema — only allowlisted fields
     can be set. gymId, AadhaarHash, isDeleted, status_computed, branchId are blocked.
     """
+    ids_to_update = [m.id for m in data.members if m.id]
+    if not ids_to_update:
+        return {"message": "Updated 0 members", "count": 0}
+
+    stmt = select(Member).where(Member.id.in_(ids_to_update), Member.gymId == current_gym.id)
+    res = await db.execute(stmt)
+    members_map = {str(m.id): m for m in res.scalars().all()}
+
     updated_count = 0
-
     for member_update in data.members:
-        member_id = member_update.id
-        if not member_id:
+        member_id = str(member_update.id)
+        if not member_id or member_id not in members_map:
             continue
 
-        stmt = select(Member).where(Member.id == member_id, Member.gymId == current_gym.id)
-        res = await db.execute(stmt)
-        member = res.scalars().first()
-        if not member:
-            continue
-
+        member = members_map[member_id]
         update_data = member_update.model_dump(exclude_unset=True, exclude={"id"})
         for key, value in update_data.items():
             if value is not None and hasattr(member, key):
@@ -746,8 +744,7 @@ async def bulk_update_members(
     log_audit(db, current_gym.id, "Member", "bulk", "UPDATE",
               {"count": updated_count}, current_gym.username, background_tasks=background_tasks)
     await db.commit()
-    _member_count_cache.clear()
-    _member_list_cache.clear()
+    await broadcast_member_mutation(str(current_gym.id), db)
     for mu in data.members:
         if mu.id:
             invalidate_member_branch_cache(str(mu.id))
@@ -871,11 +868,8 @@ async def create_member(
     log_audit(db, current_gym.id, "Member", new_member.id, "CREATE",
               {"Name": data.Name, "PlanType": data.PlanType, "PlanPeriod": data.PlanPeriod},
               current_gym.username, background_tasks=background_tasks)
-    from routers.dashboard import invalidate_dashboard_stats
-    await invalidate_dashboard_stats(current_gym.id)
     await db.commit()
-    _member_count_cache.clear()
-    _member_list_cache.clear()
+    await broadcast_member_mutation(str(current_gym.id), db)
 
     response_data = await asyncio.to_thread(map_member_response, new_member)
     return {

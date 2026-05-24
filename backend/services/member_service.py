@@ -114,8 +114,8 @@ async def process_member_creation(
     except IntegrityError as exc:
         raise ValueError(f"Could not create member: {exc.orig}") from exc
 
-    # WA-03: broadcast plan-limit invalidation cross-worker (local drop done above)
-    await broadcast_plan_limit_invalidation(gym_id, "members", db=db)
+    # HIGH-AUDIT: removed broadcast_plan_limit_invalidation from here. 
+    # It is now coalesced with dashboard invalidation in the router (member_mutation).
 
     # 4. Create invoice if payment info provided
     await _apply_member_payment(

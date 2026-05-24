@@ -83,12 +83,7 @@ def _invalidate_user_role_cache_local(user_id: str) -> None:
     invalidate_branch_access_cache(user_id)
 
 
-def _register_caches() -> None:
-    from core.cache import register_user_role_invalidator
-    register_user_role_invalidator(_invalidate_user_role_cache_local)
-
-
-_register_caches()
+# MED-32: Removed _register_caches() and global registry call. cache.py now late-imports _invalidate_user_role_cache_local.
 
 async def get_token(request: Request) -> str:
     """SEC-01: Extract JWT strictly from HttpOnly cookie — no header fallback."""

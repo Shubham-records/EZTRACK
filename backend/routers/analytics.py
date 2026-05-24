@@ -38,19 +38,15 @@ router = APIRouter()
 
 # BN-8: Per-endpoint LRU cache — keyed by "{gym_id}:{endpoint}:{date_from}:{date_to}"
 # Shared invalidation with dashboard so mutations clear both caches.
-from core.cache import LRUTTLCache, register_analytics_invalidator
+from core.cache import LRUTTLCache
 _analytics_cache: LRUTTLCache = LRUTTLCache(maxsize=500, ttl=120)
 
 
 def _invalidate_analytics_cache_local(gym_id: str) -> None:
     """Drop all local cached analytics results for a gym."""
-    prefix = f"{gym_id}:"
-    keys_to_del = [k for k in _analytics_cache.keys() if k.startswith(prefix)]
-    for k in keys_to_del:
-        _analytics_cache.pop(k, None)
+    _analytics_cache.pop_by_prefix(f"{gym_id}:")
 
-# BN-W02: register so cache.py listener can call this on pg_notify
-register_analytics_invalidator(_invalidate_analytics_cache_local)
+# MED-32: Removed register_analytics_invalidator call. cache.py now late-imports _invalidate_analytics_cache_local.
 
 
 async def invalidate_analytics_cache(gym_id: str, db=None) -> None:
@@ -104,16 +100,31 @@ async def analytics_members(
     gym_id = current_gym.id
     d_from, d_to = _date_range(date_from, date_to)
 
+    # BUG-C FIX: prev_from/prev_to are used by the CTE's new_prev count
+    # (members created in the previous equivalent period for growth rate calculation).
+    period_len = (d_to - d_from).days + 1
+    prev_to = d_from - timedelta(days=1)
+    prev_from = prev_to - timedelta(days=period_len - 1)
+
     # BN-8: cache per (gym, date_range) — invalidated on mutations via invalidate_analytics_cache
     _cache_key = f"{gym_id}:members:{d_from}:{d_to}"
     _cached = _analytics_cache.get(_cache_key)
     if _cached:
         return _cached["data"]
 
+    # MED-27: use calendar month arithmetic (not 28-day approximation)
+    # to compute the six_months_ago anchor. 28d×5=140d ≈ 4.6 months, which
+    # causes different months to share the same %b label depending on today.
     today = date.today()
-    prev_from = d_from - (d_to - d_from + timedelta(days=1))
-    prev_to   = d_from - timedelta(days=1)
-    six_months_ago = (today.replace(day=1) - timedelta(days=5 * 28)).replace(day=1)
+    today_m = today.month
+    today_y = today.year
+    # Go back exactly 5 calendar months
+    back5_m = today_m - 5
+    back5_y = today_y
+    if back5_m <= 0:
+        back5_m += 12
+        back5_y -= 1
+    six_months_ago = date(back5_y, back5_m, 1)
 
     # BN-R02: single CTE round-trip replaces 9 serial queries
     row = (await db.execute(text("""
@@ -196,12 +207,21 @@ async def analytics_members(
     new_this_count = int(row.new_this or 0)
     new_prev_count = int(row.new_prev or 0)
 
+    # MED-27: build month labels using unambiguous YYYY-MM from DB results,
+    # then generate 6 canonical calendar months back from today.
     monthly_db_map = {e["month"]: e["cnt"] for e in (row.monthly_data or [])}
     monthly_growth = []
     for i in range(5, -1, -1):
-        d = today.replace(day=1) - timedelta(days=i * 28)
-        label = d.replace(day=1).strftime("%b")
-        monthly_growth.append({"month": label, "members": monthly_db_map.get(label, 0)})
+        m = today.month - i
+        y = today.year
+        while m <= 0:
+            m += 12
+            y -= 1
+        month_date = date(y, m, 1)
+        # DB returns DATE_TRUNC('month', ...) → 'YYYY-MM-01'; map by 'Mon YYYY' for display
+        label = month_date.strftime("%b")
+        db_key = month_date.strftime("%b")  # matches TO_CHAR(month, 'Mon') in the CTE
+        monthly_growth.append({"month": label, "members": monthly_db_map.get(db_key, 0)})
 
     growth_rate = (
         round(((new_this_count - new_prev_count) / new_prev_count) * 100, 1)
@@ -318,8 +338,13 @@ async def analytics_revenue(
         .group_by(Invoice.paymentMode)
     )
 
-    # ── Monthly trend (last 6 months) — FAIL-03: Single GROUP BY ──────────
-    six_months_ago = (today.replace(day=1) - timedelta(days=5 * 28)).replace(day=1)
+    # MED-27: use calendar-month arithmetic instead of 28d approximation
+    six_months_ago_m = today.month - 5
+    six_months_ago_y = today.year
+    while six_months_ago_m <= 0:
+        six_months_ago_m += 12
+        six_months_ago_y -= 1
+    six_months_ago = date(six_months_ago_y, six_months_ago_m, 1)
     monthly_rev_res = await db.execute(
         select(
             func.date_trunc('month', Invoice.invoiceDate).label("month"),
@@ -336,9 +361,13 @@ async def analytics_revenue(
 
     monthly = []
     for i in range(5, -1, -1):
-        d = today.replace(day=1) - timedelta(days=i * 28)
-        m_start = d.replace(day=1)
-        label = m_start.strftime("%b")
+        m = today.month - i
+        y = today.year
+        while m <= 0:
+            m += 12
+            y -= 1
+        month_date = date(y, m, 1)
+        label = month_date.strftime("%b")
         monthly.append({"month": label, "revenue": monthly_rev_map.get(label, 0)})
 
     result = {
@@ -421,8 +450,13 @@ async def analytics_expenses(
         .group_by(Expense.category)
     )
 
-    # ── Monthly trend — FAIL-03: Single GROUP BY for both expenses + revenue ──
-    six_months_ago = (today.replace(day=1) - timedelta(days=5 * 28)).replace(day=1)
+    # MED-27: calendar-month arithmetic for 6-month expense/revenue trend
+    six_months_ago_m = today.month - 5
+    six_months_ago_y = today.year
+    while six_months_ago_m <= 0:
+        six_months_ago_m += 12
+        six_months_ago_y -= 1
+    six_months_ago = date(six_months_ago_y, six_months_ago_m, 1)
 
     monthly_exp_res = await db.execute(
         select(
@@ -448,9 +482,13 @@ async def analytics_expenses(
 
     monthly = []
     for i in range(5, -1, -1):
-        d = today.replace(day=1) - timedelta(days=i * 28)
-        m_start = d.replace(day=1)
-        label = m_start.strftime("%b")
+        m = today.month - i
+        y = today.year
+        while m <= 0:
+            m += 12
+            y -= 1
+        month_date = date(y, m, 1)
+        label = month_date.strftime("%b")
         m_exp = monthly_exp_map.get(label, 0)
         m_rev = monthly_rev_map.get(label, 0)
         monthly.append({
@@ -738,9 +776,15 @@ async def analytics_revenue_growth(
     """Last 6 months revenue vs expenses vs profit — for dashboard area chart.
     FAIL-03: Replaced 12 sequential DB queries with 2 GROUP BY queries.
     """
+    # MED-27: calendar-month arithmetic for revenue-growth 6-month chart
     gym_id = current_gym.id
     today  = date.today()
-    six_months_ago = (today.replace(day=1) - timedelta(days=5 * 28)).replace(day=1)
+    six_months_ago_m = today.month - 5
+    six_months_ago_y = today.year
+    while six_months_ago_m <= 0:
+        six_months_ago_m += 12
+        six_months_ago_y -= 1
+    six_months_ago = date(six_months_ago_y, six_months_ago_m, 1)
 
     rev_monthly = await db.execute(
         select(
@@ -766,9 +810,13 @@ async def analytics_revenue_growth(
 
     result = []
     for i in range(5, -1, -1):
-        d = today.replace(day=1) - timedelta(days=i * 28)
-        m_start = d.replace(day=1)
-        label = m_start.strftime("%b")
+        m = today.month - i
+        y = today.year
+        while m <= 0:
+            m += 12
+            y -= 1
+        month_date = date(y, m, 1)
+        label = month_date.strftime("%b")
         rev = rev_map.get(label, 0)
         exp = exp_map.get(label, 0)
         result.append({

@@ -236,67 +236,11 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
 
     invoices_list = [inv.model_dump(by_alias=True) for inv in data.invoices]
 
-    # Small imports (≤100 rows) — process inline for snappy UX
-    if len(invoices_list) <= 100:
-        created_count = 0
-        failed_count = 0
-        batch_size = 100
-        for i in range(0, len(invoices_list), batch_size):
-            batch = invoices_list[i : i + batch_size]
-            try:
-                async with db.begin_nested():
-                    for invoice_data in batch:
-                        customer_name = invoice_data.get("CustomerName") or invoice_data.get("customerName")
-                        if not customer_name:
-                            continue
-                        total_amount = float(invoice_data.get("Total") or invoice_data.get("total") or 0)
-                        items = invoice_data.get("Items") or invoice_data.get("items")
-                        if not items:
-                            items = [{"description": "Imported Item", "quantity": 1, "rate": total_amount, "amount": total_amount}]
-                        from models import InvoiceLineItem
-                        line_models = [InvoiceLineItem(
-                            description=it.get("description", "Item"),
-                            quantity=it.get("quantity", 1),
-                            rate=it.get("rate", total_amount),
-                            amount=it.get("amount", total_amount)
-                        ) for it in items]
-                        
-                        date_str = invoice_data.get("InvoiceDate") or invoice_data.get("invoiceDate")
-                        status_val = (invoice_data.get("Status") or invoice_data.get("status") or "PAID").upper()
-                        new_invoice = Invoice(
-                            gymId=current_gym.id, customerName=customer_name, lineItems=line_models,
-                            subTotal=total_amount, tax=0, discount=0, total=total_amount, status=status_val,
-                            paymentMode=(invoice_data.get("PaymentMode") or invoice_data.get("paymentMode") or "CASH").upper(),
-                            invoiceDate=date_str or date.today(),
-                            dueDate=invoice_data.get("DueDate") or invoice_data.get("dueDate"),
-                            paidAmount=total_amount if status_val == "PAID" else 0,
-                            lastEditedBy=current_gym.username, editReason='Bulk Import'
-                        )
-                        db.add(new_invoice)
-                        await db.flush()
-                        if new_invoice.paidAmount and new_invoice.paidAmount > 0:
-                            db.add(PaymentEvent(
-                                invoiceId=new_invoice.id,
-                                amount=new_invoice.paidAmount, paymentMode=new_invoice.paymentMode or "CASH",
-                                notes="Bulk import", recordedBy=current_gym.username,
-                            ))
-                    await db.flush()
-                created_count += len(batch)
-            except Exception as e:
-                logger.error("Bulk invoice batch %d failed: %s", i // batch_size, type(e).__name__)
-                failed_count += len(batch)
-                continue
-
-        await db.commit()
-        return {"message": f"Created {created_count} invoices, {failed_count} failed", "count": created_count, "failed": failed_count}
-
-    # Large imports (>100 rows) — offload to background task
-    job_id = await create_job(db, current_gym.id, "bulk_create_invoices", total=len(invoices_list))
     gym_id = current_gym.id
     gym_username = current_gym.username
 
     async def _invoice_batch_fn(bg_db, batch):
-        from models import InvoiceLineItem
+        from models import InvoiceLineItem, PaymentEvent
         for invoice_data in batch:
             customer_name = invoice_data.get("CustomerName") or invoice_data.get("customerName")
             if not customer_name:
@@ -332,8 +276,22 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                 ))
         await bg_db.flush()
 
+    from core.bulk import bulk_runner
+
+    # Small imports (≤100 rows) — process inline for snappy UX
+    if len(invoices_list) <= 100:
+        created, failed = await bulk_runner(
+            invoices_list, _invoice_batch_fn,
+            gym_id=gym_id, job_label="bulk_create_invoices",
+            inline=True, db=db
+        )
+        await db.commit()
+        return {"message": f"Created {created} invoices, {failed} failed", "count": created, "failed": failed}
+
+    # Large imports (>100 rows) — offload to background task
+    job_id = await create_job(db, current_gym.id, "bulk_create_invoices", total=len(invoices_list))
+
     async def _bg_bulk_create_invoices():
-        from core.bulk import bulk_runner
         await bulk_runner(
             invoices_list, _invoice_batch_fn,
             gym_id=gym_id, job_id=job_id, job_label="bulk_create_invoices",

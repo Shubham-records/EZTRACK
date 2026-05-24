@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
-import { getAuthHeaders } from '@/lib/api';
+import { getAuthHeaders, handleUnauthorized } from '@/lib/api';
 import { Menu } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import useIsMobile from "./utils/useIsMobile";
@@ -57,13 +57,6 @@ export default function WebappMain() {
     }
   }, []);
 
-  // Handle 401 Unauthorized - auto logout
-  const handleUnauthorized = () => {
-    console.warn('Session expired. Redirecting to login...');
-    localStorage.removeItem('eztracker_jwt_access_control_token');
-    localStorage.removeItem('eztracker_user_data');
-    window.location.href = '/login';
-  };
 
   function handlenavbarClick(page) {
     setSelectedPage(page);
@@ -188,7 +181,7 @@ export default function WebappMain() {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
 
         if (!jwtToken) {
-          handleUnauthorized();
+          await handleUnauthorized();
           return;
         }
 
@@ -197,7 +190,7 @@ export default function WebappMain() {
         });
 
         if (response.status === 401) {
-          handleUnauthorized();
+          await handleUnauthorized();
           return;
         }
 
@@ -222,7 +215,7 @@ export default function WebappMain() {
         const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
 
         if (!jwtToken) {
-          handleUnauthorized();
+          await handleUnauthorized();
           return;
         }
 
@@ -231,7 +224,7 @@ export default function WebappMain() {
         });
 
         if (response.status === 401) {
-          handleUnauthorized();
+          await handleUnauthorized();
           return;
         }
 

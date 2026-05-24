@@ -95,7 +95,7 @@ async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str
 from core.rate_limit import rate_limit
 
 
-async def _issue_otp(db: AsyncSession, email: str, discard: bool = False) -> str:
+async def _issue_otp(db: AsyncSession, email: str, discard: bool = False, background_tasks: BackgroundTasks = None) -> str:
     """
     Generate, store, and send an OTP for `email`. Returns the lookup token.
     Shared by request_signup_otp and request_otp — callers handle the
@@ -109,9 +109,13 @@ async def _issue_otp(db: AsyncSession, email: str, discard: bool = False) -> str
     from models.auth import OTPStore
 
     otp = str(secrets.randbelow(1000000)).zfill(6)
-    success = await send_otp_email(email, otp)
-    if not success:
-        raise HTTPException(status_code=500, detail="Failed to send OTP.")
+    
+    # BUG-25 FIX: Send OTP async to avoid SMTP latency timing attacks
+    if background_tasks:
+        background_tasks.add_task(send_otp_email, email, otp)
+    else:
+        import asyncio
+        asyncio.create_task(send_otp_email(email, otp))
 
     otp_hash = get_password_hash(otp)
     token_type = "otp_discarded" if discard else "otp"
@@ -522,7 +526,7 @@ async def logout(
 
 @router.post("/request_signup_otp")
 @rate_limit("5/minute")
-async def request_signup_otp(body: RequestOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+async def request_signup_otp(body: RequestOTPRequest, request: Request, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_async_db)):
     # MED-SEC-02: Always call _issue_otp so SMTP latency equalises response time
     # for existing vs new email addresses (prevents timing oracle enumeration).
     # For existing accounts the OTP is written with tokenType="otp_discarded" —
@@ -530,7 +534,7 @@ async def request_signup_otp(body: RequestOTPRequest, request: Request, db: Asyn
     email_result = await db.execute(select(Gym).where(Gym.email == body.email))
     email_exists = email_result.scalars().first() is not None
 
-    otp_token = await _issue_otp(db, body.email, discard=email_exists)
+    otp_token = await _issue_otp(db, body.email, discard=email_exists, background_tasks=background_tasks)
     if email_exists:
         logger.info("Signup OTP requested for existing email (enumeration probe): %s", body.email)
     return {"message": "OTP sent to email.", "otp_token": otp_token}
@@ -617,14 +621,14 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
 
 @router.post("/request_otp")
 @rate_limit("5/minute")
-async def request_otp(body: RequestOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
+async def request_otp(body: RequestOTPRequest, request: Request, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_async_db)):
     # MED-SEC-02 / LOW-D-02: Always call _issue_otp so SMTP latency equalises timing
     # for existing vs non-existing emails — prevents enumeration via response-time diff.
     # For non-existent emails the OTP is discarded (tokenType="otp_discarded") and the
     # returned token is unusable. Response message is always generic.
     result = await db.execute(select(Gym).where(Gym.email == body.email, Gym.isDeleted == False))
     email_exists = result.scalars().first() is not None
-    otp_token = await _issue_otp(db, body.email, discard=not email_exists)
+    otp_token = await _issue_otp(db, body.email, discard=not email_exists, background_tasks=background_tasks)
     return {"message": "If that email exists, an OTP has been sent.", "otp_token": otp_token}
 
 

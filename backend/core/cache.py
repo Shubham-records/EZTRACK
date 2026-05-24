@@ -269,10 +269,11 @@ async def invalidate_expense_cache(gym_id: str, db: AsyncSession | None = None) 
     call the dashboard and analytics invalidators.
     """
     _invalidate_expense_cache_local(gym_id)
-    if _dashboard_cache_invalidator is not None:
-        _dashboard_cache_invalidator(str(gym_id))
-    if _analytics_cache_invalidator is not None:
-        _analytics_cache_invalidator(str(gym_id))
+    # MED-32: Late-import instead of using removed registration globals
+    from routers.dashboard import _invalidate_dashboard_cache
+    _invalidate_dashboard_cache(str(gym_id))
+    from routers.analytics import _invalidate_analytics_cache_local
+    _invalidate_analytics_cache_local(str(gym_id))
     from sqlalchemy import text
     # HIGH-W-01: unified 'gym_changed' channel
     notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
@@ -296,8 +297,9 @@ async def broadcast_user_role_invalidation(user_id: str, db: AsyncSession | None
     from sqlalchemy import text
     # HIGH-W-01: unified 'gym_changed' channel
     notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
-    if _user_role_invalidator is not None:
-        _user_role_invalidator(str(user_id))
+    # MED-32: Late-import instead of using removed registration global
+    from core.dependencies import _invalidate_user_role_cache_local
+    _invalidate_user_role_cache_local(str(user_id))
     try:
         if db is not None:
             await db.execute(notify_sql, {"payload": f"user_role:{user_id}"})

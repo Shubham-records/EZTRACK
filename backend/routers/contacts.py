@@ -13,10 +13,23 @@ router = APIRouter()
 
 
 def map_contact_response(c: ExternalContact):
-    c_dict = c.__dict__.copy()
-    c_dict['_id'] = c.id
-    c_dict.pop('_sa_instance_state', None)
-    return ExternalContactResponse.model_validate(c_dict).model_dump(by_alias=True)
+    # DATA-02: Explicit allowlist — never expose gymId, ORM internals, or future columns
+    # that haven't been reviewed for PII/access. Parity with members.py, proteins.py, invoices.py.
+    # MED-16: replaced __dict__.copy() which would leak any new column automatically.
+    return ExternalContactResponse.model_validate({
+        "id":          c.id,
+        "_id":         c.id,
+        "gymId":       c.gymId,
+        "name":        c.name,
+        "contactType": c.contactType,
+        "phone":       c.phone,
+        "email":       c.email,
+        "company":     c.company,
+        "notes":       c.notes,
+        "isActive":    c.isActive,
+        "createdAt":   c.createdAt,
+        "updatedAt":   c.updatedAt,
+    }).model_dump(by_alias=True)
 
 
 @router.get("")

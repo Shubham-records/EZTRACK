@@ -31,24 +31,36 @@ function storeSessionExp(jwtToken) {
     }
 }
 
+let refreshPromise = null;
+
 async function attemptRefresh() {
-    try {
-        const backendUrl = process.env.NEXT_PUBLIC_API_URL || "";
-        const res = await fetch(`${backendUrl}/api/auth/refresh`, {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-        });
-        if (!res.ok) return false;
-        const data = await res.json();
-        if (data.access_token) {
-            storeSessionExp(data.access_token);
-            return true;
-        }
-        return false;
-    } catch {
-        return false;
+    if (refreshPromise) {
+        return refreshPromise;
     }
+
+    refreshPromise = (async () => {
+        try {
+            const backendUrl = process.env.NEXT_PUBLIC_API_URL || "";
+            const res = await fetch(`${backendUrl}/api/auth/refresh`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+            });
+            if (!res.ok) return false;
+            const data = await res.json();
+            if (data.access_token) {
+                storeSessionExp(data.access_token);
+                return true;
+            }
+            return false;
+        } catch {
+            return false;
+        } finally {
+            refreshPromise = null;
+        }
+    })();
+
+    return refreshPromise;
 }
 
 export default function ProtectedRoute({ children }) {

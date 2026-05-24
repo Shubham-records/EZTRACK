@@ -44,6 +44,11 @@ SENSITIVE_FIELDS = frozenset({
 # SEC-09: lowercase mirror for case-insensitive matching
 _SENSITIVE_LOWER = frozenset(f.lower() for f in SENSITIVE_FIELDS)
 
+# MED-23: Regex for Aadhaar-format sequences in free-text fields.
+# Matches 12 consecutive digits or groups of 4 separated by dashes/spaces: 1234-5678-9012
+import re as _re
+_AADHAAR_RE = _re.compile(r'\b(\d{4}[-\s]?\d{4}[-\s]?\d{4})\b')
+
 
 def log_audit(
     db,
@@ -54,10 +59,12 @@ def log_audit(
     changes: dict,
     user_name: str,
     ip_address: Optional[str] = None,
+    background_tasks: Optional[Any] = None,
 ):
     """
     Push one row to AuditQueue. The audit_worker flushes it to AuditLog.
-    Always uses the queue path — no deployment-coupled branches.
+    If background_tasks is provided, offloads the DB insert to avoid blocking the HTTP thread.
+    Otherwise, runs inline (e.g. for bulk background jobs).
     """
     # SEC-13: Scrub sensitive fields
     safe_changes = _scrub_sensitive(changes)
@@ -66,27 +73,34 @@ def log_audit(
     if ip_address is None:
         ip_address = request_ip_var.get()
 
-    # WA-02/P2-6: Always insert into the persistent queue so the request
-    # transaction and the audit write succeed or fail atomically. The
-    # audit_worker drains the queue into the partitioned AuditLog table.
-    # On Vercel (no long-running worker) entries accumulate until the next
-    # serverless cold-start that processes them — no entries are lost.
     from models import AuditQueue
-    try:
-        queue_entry = AuditQueue(
-            payload={
-                "gymId": gym_id,
-                "entityType": entity_type,
-                "entityId": entity_id,
-                "action": action,
-                "changes": safe_changes,
-                "userName": user_name,
-                "ipAddress": ip_address,
-            }
-        )
-        db.add(queue_entry)
-    except Exception as exc:
-        logger.error(f"Failed to queue audit log: {exc}")
+    payload = {
+        "gymId": gym_id,
+        "entityType": entity_type,
+        "entityId": entity_id,
+        "action": action,
+        "changes": safe_changes,
+        "userName": user_name,
+        "ipAddress": ip_address,
+    }
+
+    if background_tasks is not None:
+        async def _bg_log_audit():
+            from core.database import AsyncSessionLocal
+            try:
+                async with AsyncSessionLocal() as bg_db:
+                    queue_entry = AuditQueue(payload=payload)
+                    bg_db.add(queue_entry)
+                    await bg_db.commit()
+            except Exception as exc:
+                logger.error(f"Failed to background queue audit log: {exc}")
+        background_tasks.add_task(_bg_log_audit)
+    else:
+        try:
+            queue_entry = AuditQueue(payload=payload)
+            db.add(queue_entry)
+        except Exception as exc:
+            logger.error(f"Failed to queue audit log inline: {exc}")
 
 
 # HIGH-W-03: counters exposed via /health and audit_worker_stats()
@@ -119,7 +133,12 @@ async def audit_worker():
         try:
             async with AsyncSessionLocal() as session:
                 # 1. Fetch up to 2000 queue entries FOR UPDATE SKIP LOCKED (BN-5)
-                stmt = select(AuditQueue).with_for_update(skip_locked=True).limit(2000)
+                stmt = (
+                    select(AuditQueue)
+                    .with_for_update(skip_locked=True)
+                    .order_by(AuditQueue.createdAt)  # MED-17: process oldest first; lag metric accurate
+                    .limit(2000)
+                )
                 result = await session.execute(stmt)
                 entries = result.scalars().all()
 
@@ -176,7 +195,18 @@ def _scrub_sensitive(changes: dict) -> dict:
     """Replace values of sensitive fields with '[REDACTED]'.
     WA-2: Also caps the number of keys to 50 to prevent accidental full-snapshot
     serialization (e.g. passing member.__dict__ instead of a diff dict).
+    MED-23: Regex-strips 12-digit sequences (with or without dashes) from all
+    string values so free-text fields like PaymentEvent.notes cannot leak Aadhaar
+    numbers even when the key name is not in SENSITIVE_FIELDS.
     """
+    def _scrub_value(value):
+        """Recursively apply Aadhaar regex to string values."""
+        if isinstance(value, str):
+            return _AADHAAR_RE.sub('[AADHAAR-REDACTED]', value)
+        if isinstance(value, dict):
+            return {k: _scrub_value(v) for k, v in value.items()}
+        return value
+
     if not changes:
         return changes
     scrubbed: dict[str, Any] = {}
@@ -188,7 +218,8 @@ def _scrub_sensitive(changes: dict) -> dict:
             else:
                 scrubbed[key] = "[REDACTED]"
         else:
-            scrubbed[key] = value
+            # MED-23: Apply Aadhaar regex scrub to all non-sensitive string values
+            scrubbed[key] = _scrub_value(value)
     return scrubbed
 
 

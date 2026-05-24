@@ -11,6 +11,9 @@ Changes from v1:
 """
 
 import base64
+from cachetools import TTLCache
+
+_base64_logo_cache = TTLCache(maxsize=100, ttl=3600)  # 1 hour cache
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
@@ -387,13 +390,20 @@ async def get_gym_logo_base64(
 
     signed_url = await async_get_signed_url(branch.logoUrl)
 
+    # Check cache first
+    cached_b64 = _base64_logo_cache.get(branch.logoUrl)
+    if cached_b64:
+        return {"logo": cached_b64}
+
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(signed_url, timeout=10)
             response.raise_for_status()
             b64 = base64.b64encode(response.content).decode("utf-8")
             mime = "image/png"
-            return {"logo": f"data:{mime};base64,{b64}"}
+            result = f"data:{mime};base64,{b64}"
+            _base64_logo_cache[branch.logoUrl] = result
+            return {"logo": result}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Could not fetch logo for PDF: {e}")
 
@@ -430,6 +440,7 @@ async def delete_gym_logo(
     if not branch.logoUrl:
         raise HTTPException(status_code=404, detail="No logo to delete")
     delete_image(branch.logoUrl)
+    _base64_logo_cache.pop(branch.logoUrl, None)
     branch.logoUrl      = None
     await db.commit()
     return {"message": "Logo deleted"}
