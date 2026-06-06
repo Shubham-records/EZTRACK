@@ -50,6 +50,8 @@ CSRF_EXEMPT_PATHS = frozenset({
     "/api/auth/verify_otp",
     "/api/auth/reset_password",
     "/api/auth/reset_password/",
+    "/api/auth/logout",
+    "/api/auth/logout/",
     "/",
     "/health",
     "/health/",

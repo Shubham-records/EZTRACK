@@ -233,6 +233,7 @@ async def login_for_access_token(
     return {
         "message": "Login successful!",
         "session_indicator": session_indicator,
+        "csrf_token": csrf_token,
     }
 
 
@@ -337,6 +338,7 @@ async def staff_login(
         "message": "Login successful!",
         "session_indicator": session_indicator,
         "role": user_role,
+        "csrf_token": csrf_token,
     }
 
 
@@ -484,6 +486,7 @@ async def refresh_access_token(
     return {
         "access_token": ui_token,
         "token_type": "bearer",
+        "csrf_token": csrf_token,
     }
 
 
@@ -769,6 +772,9 @@ async def get_me(
 
     default_branch = next((b for b in branch_list if b["isDefault"]), branch_list[0] if branch_list else None)
 
+    access_token = request.cookies.get("access_token")
+    csrf_token = generate_csrf_token(access_token) if access_token else None
+
     return {
         "id": current_gym.id,
         "username": current_gym.username,
@@ -778,4 +784,5 @@ async def get_me(
         "branches": branch_list,
         "activeBranchId": default_branch["id"] if default_branch else None,
         "isMultiBranch": len(branch_list) > 1 if is_owner else None,
+        "csrf_token": csrf_token,
     }
