@@ -150,28 +150,30 @@ async def get_current_gym(
         )
         gym = SimpleNamespace(**_cached_gym["data"])
     else:
-        # Cache miss: combined set_config + Gym SELECT in a single round-trip.
-        # UUID-TYPE-FIX: asyncpg sends Python str as `text` type, causing
-        # "operator does not exist: uuid = text". Passing uuid.UUID(gymId) makes
-        # asyncpg use the UUID wire type so no ::uuid cast is needed in the SQL
-        # (which would break SQLAlchemy's :param:: parser anyway).
+        # Cache miss: two separate queries.
+        # The combined-query optimization was abandoned because asyncpg's type handling
+        # and SQLAlchemy's text() named-param parser conflict when mixing text and UUID
+        # parameters in a single statement. The gym is cached after the first miss so
+        # the extra round-trip is irrelevant in practice.
         import uuid as _uuid
-        combined = text(
-            "SELECT set_config('app.current_gym_id', :gym_id_str, true),"
-            " g.* FROM \"Gym\" g"
-            " WHERE g.id = :gym_id AND g.\"isDeleted\" = false"
+
+        # 1. Set RLS variable (set_config expects text — plain str is correct here)
+        await db.execute(
+            text("SELECT set_config('app.current_gym_id', :gid, true)"),
+            {"gid": gymId},
         )
-        res = await db.execute(combined, {
-            "gym_id_str": gymId,           # set_config needs text — keep as str
-            "gym_id": _uuid.UUID(gymId),   # WHERE needs UUID — pass as uuid.UUID
-        })
-        # Capture keys before consuming the cursor
-        cols = [k for k in res.keys() if k != "set_config"]
-        gym_row = res.first()
-        if gym_row is None:
+        # 2. Fetch the Gym row — ORM handles UUID type automatically, no casting needed
+        gym_res = await db.execute(
+            select(Gym).where(
+                Gym.id == _uuid.UUID(gymId),
+                Gym.isDeleted == False,
+            )
+        )
+        gym_obj = gym_res.scalars().first()
+        if gym_obj is None:
             raise credentials_exception
-        # Build dict from Gym columns only (set_config column excluded)
-        gym_dict = {k: gym_row[k] for k in cols}
+        # Build a plain dict for the LRU cache, stripping SQLAlchemy internal state
+        gym_dict = {k: v for k, v in gym_obj.__dict__.items() if not k.startswith("_")}
         _gym_cache.set(gymId, {"data": gym_dict})
         gym = SimpleNamespace(**gym_dict)
     if gym is None:
