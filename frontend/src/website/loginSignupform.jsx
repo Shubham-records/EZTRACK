@@ -180,6 +180,9 @@ export function Signupform() {
                     onChange={(event) => setPassword(event.target.value)}
                     className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
                   />
+                  <p className="text-[10px] text-zinc-400 mt-1">
+                    Password must be at least 8 characters long, containing at least one uppercase letter and one digit.
+                  </p>
                 </div>
 
                 <button 
@@ -448,6 +451,9 @@ export function ForgotPassword() {
                     readOnly={isLoading}
                     className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary transition-all"
                   />
+                  <p className="text-[10px] text-zinc-400 mt-1">
+                    Password must be at least 8 characters long, containing at least one uppercase letter and one digit.
+                  </p>
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-zinc-500 uppercase tracking-wider">Confirm Password</label>
