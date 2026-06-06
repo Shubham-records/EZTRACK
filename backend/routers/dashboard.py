@@ -154,7 +154,7 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
     expense_cte = (
         select(
             func.coalesce(func.sum(Expense.amount).filter(Expense.date == today), 0).label("today_expenses"),
-            func.coalesce(func.sum(Expense.amount).filter(Expense.date >= month_start.date()), 0).label("month_expenses")
+            func.coalesce(func.sum(Expense.amount).filter(Expense.date >= month_start), 0).label("month_expenses")
         )
         .where(Expense.gymId == gym_id, Expense.isDeleted == False)
         .cte("expense_stats")
