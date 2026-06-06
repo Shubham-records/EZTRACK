@@ -151,14 +151,20 @@ async def get_current_gym(
         gym = SimpleNamespace(**_cached_gym["data"])
     else:
         # Cache miss: combined set_config + Gym SELECT in a single round-trip.
-        # UUID-CAST-FIX: asyncpg sends Python str as `text` type; PostgreSQL won't
-        # implicitly cast text→uuid, so we cast explicitly with ::uuid.
+        # UUID-TYPE-FIX: asyncpg sends Python str as `text` type, causing
+        # "operator does not exist: uuid = text". Passing uuid.UUID(gymId) makes
+        # asyncpg use the UUID wire type so no ::uuid cast is needed in the SQL
+        # (which would break SQLAlchemy's :param:: parser anyway).
+        import uuid as _uuid
         combined = text(
-            "SELECT set_config('app.current_gym_id', :gym_id, true),"
+            "SELECT set_config('app.current_gym_id', :gym_id_str, true),"
             " g.* FROM \"Gym\" g"
-            " WHERE g.id = :gym_id::uuid AND g.\"isDeleted\" = false"
+            " WHERE g.id = :gym_id AND g.\"isDeleted\" = false"
         )
-        res = await db.execute(combined, {"gym_id": gymId})
+        res = await db.execute(combined, {
+            "gym_id_str": gymId,           # set_config needs text — keep as str
+            "gym_id": _uuid.UUID(gymId),   # WHERE needs UUID — pass as uuid.UUID
+        })
         # Capture keys before consuming the cursor
         cols = [k for k in res.keys() if k != "set_config"]
         gym_row = res.first()
