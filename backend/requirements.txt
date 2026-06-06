@@ -18,3 +18,4 @@ asyncpg
 email-validator
 boto3
 python-dotenv
+cachetools
