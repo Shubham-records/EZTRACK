@@ -194,7 +194,7 @@ class UserBranchAccess(Base):
     user   = relationship("User",   back_populates="branchAccess",
                           foreign_keys="[UserBranchAccess.userId, UserBranchAccess.gymId]")
     branch = relationship("Branch", backref="userAccess")
-    gym    = relationship("Gym")    # RR-3: removed backref="userBranchAccess" — query directly via gymId FK
+    gym    = relationship("Gym", overlaps="branchAccess,user")    # RR-3: removed backref="userBranchAccess" — query directly via gymId FK
 
 
 
