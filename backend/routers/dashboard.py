@@ -26,7 +26,7 @@ from sqlalchemy.future import select
 from sqlalchemy import func, text
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner_or_manager
+from core.dependencies import get_current_gym, require_owner_or_manager, get_branch_filter
 from core.cache import get_async_gym_settings, LRUTTLCache
 from models import (
     Gym, Member, Invoice, ProteinStock, ProteinLot, Expense
@@ -279,6 +279,10 @@ async def get_dashboard_stats(
     """
     Dashboard stats endpoint. Called on page mount and every 60s via setInterval.
     AUDIT-FIX (P1-3): Cached per gym with 60s TTL — reduces DB load by ~95%.
+    NOTE (Issue #5): Stats are gym-wide financial aggregates (total members, total revenue, etc.).
+    They are intentionally NOT branch-filtered: MANAGER role always gets full gym-level stats
+    because splitting financials per branch would require a separate branch-stats endpoint.
+    Cache key = gym_id is correct here — MANAGER and OWNER see the same gym-wide numbers.
     """
     gym_id = current_gym.id
 
@@ -297,11 +301,20 @@ async def get_dashboard_stats(
 async def get_dashboard_alerts(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    branch_filter: list | None = Depends(get_branch_filter),
 ):
-    """Member expiry + low stock + overdue balance alerts."""
+    """Member expiry + low stock + overdue balance alerts.
+
+    Issue #5 FIX: Cache key now includes branch_filter so MANAGER at branch A
+    cannot receive cached alerts that include branch B member names.
+    Member expiry alerts are filtered by branch for MANAGER-level callers.
+    """
     gym_id = str(current_gym.id)
-    cached = _alerts_cache.get(gym_id)
+    # Issue #5: include branch scope in cache key to prevent cross-branch leakage
+    branch_key = ",".join(sorted(str(b) for b in branch_filter)) if branch_filter is not None else "all"
+    alerts_cache_key = f"{gym_id}:{branch_key}"
+    cached = _alerts_cache.get(alerts_cache_key)
     if cached is not None:
         return cached
 
@@ -313,17 +326,25 @@ async def get_dashboard_alerts(
     expiry_range  = (settings.expiryRange or 0) if settings else 0
     grace_period  = (settings.postExpiryGraceDays or 30) if settings else 30
 
-    # 1. Member expiry alerts
+    # 1. Member expiry alerts — filtered by branch for MANAGER callers
     grace_cutoff = today - timedelta(days=grace_period)
     alert_end    = today + timedelta(days=expiry_range)
 
+    from sqlalchemy import or_
     stmt_members = select(Member).where(
         Member.gymId == current_gym.id,
         Member.NextDuedate.isnot(None),
         Member.NextDuedate >= grace_cutoff,
         Member.NextDuedate <= alert_end,
         Member.isDeleted == False,
-    ).order_by(Member.NextDuedate).limit(50)
+    )
+    # Issue #5 FIX: MANAGER sees only their branches' members (branch_filter is a list of branch IDs).
+    # OWNER gets branch_filter=None (unrestricted).
+    if branch_filter is not None:
+        stmt_members = stmt_members.where(
+            or_(Member.branchId.in_(branch_filter), Member.branchId.is_(None))
+        )
+    stmt_members = stmt_members.order_by(Member.NextDuedate).limit(50)
     res_members = await db.execute(stmt_members)
     members = res_members.scalars().all()
 
@@ -337,6 +358,7 @@ async def get_dashboard_alerts(
             continue
 
     # 2. Low stock — SQL aggregate, no Python loop (ARCH-02)
+    # Low stock is not branch-scoped (protein inventory is gym-wide)
     stmt_low_stock = select(
         ProteinStock.id,
         ProteinStock.ProductName,
@@ -368,7 +390,7 @@ async def get_dashboard_alerts(
 
     sort_alerts(alerts)
     response_payload = {"count": len(alerts), "alerts": alerts[:20]}
-    _alerts_cache.set(gym_id, response_payload)
+    _alerts_cache.set(alerts_cache_key, response_payload)
     return response_payload
 
 

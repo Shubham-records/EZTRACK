@@ -1,5 +1,5 @@
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from typing import List, Optional
@@ -29,7 +29,8 @@ async def get_audit_logs(
     limit: int = 100,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner)  # SEC-VULN-04: audit log is owner-only
+    _rbac=Depends(require_owner), # SEC-VULN-04: audit log is owner-only
+    background_tasks: BackgroundTasks = None
 ):
     """
     Get audit logs with optional filtering.
@@ -109,7 +110,8 @@ async def get_price_history(
     protein_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Get price change history for a protein product."""
     # SEC-06: Verify the protein belongs to the requesting gym (IDOR prevention)

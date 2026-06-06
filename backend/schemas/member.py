@@ -103,3 +103,6 @@ class DuplicateSearchRequest(BaseModel):
     Mobile: Optional[str] = None
     Whatsapp: Optional[str] = None
     Aadhaar: Optional[str] = None
+
+class BulkDuplicateCheckRequest(BaseModel):
+    members: List[DuplicateSearchRequest] = Field(..., max_length=500)

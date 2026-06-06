@@ -1,5 +1,5 @@
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, UploadFile, File, Request
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -54,6 +54,7 @@ async def get_expenses(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     branch_filter: list | None = Depends(get_branch_filter),
+    background_tasks: BackgroundTasks = None
 ):
     """ARCH-06: Paginated expenses. max page_size=200. Supports cursor pagination."""
     page_size = max(1, min(page_size, 200))  # SCALE-13: cap at 200
@@ -126,6 +127,7 @@ async def create_expense(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-03: MANAGER+ only
+    background_tasks: BackgroundTasks = None,
 ):
     """Create a new expense record."""
     expense_data = data.model_dump()
@@ -135,7 +137,7 @@ async def create_expense(
     await db.flush()
     log_audit(db, current_gym.id, "Expense", expense.id, "CREATE",
               {"category": expense.category, "amount": expense.amount},
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
     await db.commit()
     await db.refresh(expense)
     await invalidate_expense_cache(current_gym.id)
@@ -150,6 +152,7 @@ async def bulk_create_expenses(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-03: MANAGER+ only
+    background_tasks: BackgroundTasks = None,
 ):
     """Bulk create expenses from import.
     SEC-CRIT-02: Uses BulkExpenseCreate typed schema — no raw dict.
@@ -193,7 +196,8 @@ async def bulk_delete_expenses(
     data: BulkDeleteRequest,   # SW-06: typed, max 500 ids validated by Pydantic
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None,
 ):
     """Bulk delete expenses. SEC-NEW-04: Requires MANAGER+, capped at 500, audit-logged.
     SW-06: Replaced raw dict with BulkDeleteRequest schema — Pydantic validates
@@ -211,7 +215,7 @@ async def bulk_delete_expenses(
         # SEC-NEW-04: Audit log for bulk soft-deletes
         log_audit(db, current_gym.id, "Expense", "bulk", "DELETE",
                   {"ids_count": result.rowcount, "requested_ids": len(ids)},
-                  current_gym.username)
+                  current_gym.username, background_tasks=background_tasks)
         await db.commit()
         await invalidate_expense_cache(current_gym.id)
         return {"message": f"Deleted {result.rowcount} expenses", "count": result.rowcount}
@@ -228,6 +232,7 @@ async def update_expense(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-03: MANAGER+ only
+    background_tasks: BackgroundTasks = None,
 ):
     """Update an expense record."""
     stmt = select(Expense).where(
@@ -248,7 +253,7 @@ async def update_expense(
         setattr(expense, key, value)
     
     log_audit(db, current_gym.id, "Expense", expense.id, "UPDATE",
-              update_data, current_gym.username)
+              update_data, current_gym.username, background_tasks=background_tasks)
     await db.commit()
     await db.refresh(expense)
     await invalidate_expense_cache(current_gym.id)
@@ -260,7 +265,8 @@ async def delete_expense(
     expense_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None,
 ):
     """Delete an expense record."""
     stmt = select(Expense).where(
@@ -276,7 +282,7 @@ async def delete_expense(
     
     log_audit(db, current_gym.id, "Expense", expense.id, "DELETE",
               {"category": expense.category, "amount": expense.amount},
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
     from datetime import datetime, timezone
     expense.isDeleted = True
     expense.deletedAt = datetime.now(timezone.utc)
@@ -293,7 +299,8 @@ async def upload_receipt(
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)  # SEC-VULN-09: restrict receipt uploads
+    _rbac=Depends(require_owner_or_manager), # SEC-VULN-09: restrict receipt uploads
+    background_tasks: BackgroundTasks = None
 ):
     """Upload receipt image for an expense — stored in object storage (not DB)."""
     stmt = select(Expense).where(
@@ -334,7 +341,8 @@ async def upload_receipt(
 async def get_receipt(
     expense_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """
     Get a fresh signed URL for an expense receipt.
@@ -363,7 +371,8 @@ async def get_expense_summary(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """Get expense summary by category.
     BUG-02 fix: parse date strings before comparing with Date column.

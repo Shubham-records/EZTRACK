@@ -229,7 +229,9 @@ async def create_invoice(
 
 @router.post("/bulk-create", status_code=202)
 @rate_limit("5/minute")
-async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
+):
     """SW-06: Bulk create invoices — returns 202 with jobId for large imports."""
     import asyncio
     from core.background import create_job
@@ -739,7 +741,8 @@ async def record_payment(
 async def get_whatsapp_reminder_link(
     pending_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """Generate WhatsApp reminder link."""
     stmt = select(Invoice).options(joinedload(Invoice.member)).where(

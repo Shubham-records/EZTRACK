@@ -40,6 +40,24 @@ import tempfile
 
 logger = logging.getLogger(__name__)
 
+
+class AadhaarDecryptionError(Exception):
+    """
+    SEC-5.3: Raised when Aadhaar ciphertext cannot be decrypted with any available key.
+    Callers must catch this and handle explicitly — never silently swallow it.
+    Possible causes:
+    - Key rotation without migrating ciphertexts and no ENCRYPTION_KEY_PREVIOUS set
+    - Corrupted ciphertext in the DB
+    - Bulk-import stored plaintext instead of ciphertext (historical bug SW-03)
+    """
+
+
+# SEC-5.3: Configurable circuit breaker threshold.
+# If decrypt failures exceed this count, /health returns 503 to trigger alerts.
+AADHAAR_DECRYPT_FAILURE_THRESHOLD = int(
+    os.getenv("AADHAAR_DECRYPT_FAILURE_THRESHOLD", "50")
+)
+
 # SEC-MEDIUM (Issue #30): Multi-process decryption failure counter.
 # Replaced per-process in-memory list [0] with a machine-local file counter using fcntl.
 # This ensures that when running behind Uvicorn/Gunicorn with multiple workers,
@@ -131,9 +149,11 @@ def _hmac_key() -> bytes:
         from core.config import settings
         raw_hex = getattr(settings, "ENCRYPTION_KEY", "")
         if len(raw_hex) < 64:
-            _HMAC_KEY_INSTANCE = bytes.fromhex(raw_hex.ljust(64, "0"))[:32]
-        else:
-            _HMAC_KEY_INSTANCE = hashlib.sha256(bytes.fromhex(raw_hex[:64])).digest()
+            raise RuntimeError(
+                "ENCRYPTION_KEY env var must be set to at least 64 hex characters "
+                "for secure HMAC key derivation."
+            )
+        _HMAC_KEY_INSTANCE = hashlib.sha256(bytes.fromhex(raw_hex[:64])).digest()
     return _HMAC_KEY_INSTANCE
 
 
@@ -166,13 +186,21 @@ def encrypt_aadhaar(plaintext: str) -> str:
 def decrypt_aadhaar(ciphertext: str) -> str:
     """
     Decrypt envelope-encrypted Aadhaar (or fallback to legacy).
+
+    SEC-5.3 FIX: Raises AadhaarDecryptionError on failure instead of returning
+    empty string. Callers MUST catch AadhaarDecryptionError and handle explicitly
+    (e.g. return masked null to the API, log the error, alert ops).
+
+    Silent data loss of a regulated government ID violates fail-loud principles.
+    An empty-string return is indistinguishable from "no Aadhaar stored" at the
+    API layer, hiding key-rotation failures from operators.
     """
     if not ciphertext:
         return ""
     try:
         from cryptography.fernet import Fernet
         f_kek = _fernet()
-        
+
         try:
             if ":" in ciphertext:
                 # Envelope encryption logic
@@ -195,19 +223,22 @@ def decrypt_aadhaar(ciphertext: str) -> str:
                     return f_kek_prev.decrypt(ciphertext.encode()).decode()
             raise
     except Exception as exc:
-        # SEC-MEDIUM: Increment a counter so dashboards/alerts can detect
-        # key-rotation mismatches or bulk-import corruption at scale rather
-        # than silently returning empty strings for every affected member.
+        # SEC-5.3 FIX: Increment failure counter for circuit-breaker monitoring.
         _increment_decrypt_failures()
+        failures = get_decrypt_failures()
         logger.error(
-            "SEC-06: Aadhaar decryption failed (exc_type=%s, total_failures=%d) — "
-            "returning empty string. Possible causes: key rotation, plaintext stored "
-            "by bulk importer (SW-03/SW-04), or corrupted ciphertext. "
-            "Investigate immediately.",
+            "SEC-06: Aadhaar decryption failed (exc_type=%s, total_failures=%d). "
+            "Possible causes: key rotation without migration, plaintext stored by "
+            "bulk importer (SW-03/SW-04), or corrupted ciphertext. "
+            "Investigate immediately. RAISING AadhaarDecryptionError.",
             type(exc).__name__,
-            get_decrypt_failures(),
+            failures,
         )
-        return ""
+        # SEC-5.3: Raise instead of returning "". Callers must handle explicitly.
+        raise AadhaarDecryptionError(
+            f"Aadhaar decryption failed after {failures} total failures. "
+            f"Check ENCRYPTION_KEY / ENCRYPTION_KEY_PREVIOUS configuration."
+        ) from exc
 
 
 def hash_aadhaar(plaintext: str, gym_id: str = "") -> str:

@@ -10,13 +10,13 @@ from datetime import datetime, date, timedelta
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, invalidate_member_branch_cache
 from core.format_utils import parse_date, format_date, safe_orm_to_dict
-from core.cache import get_async_gym_settings, LRUTTLCache
-from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar
+from core.cache import get_async_gym_settings, LRUTTLCache, broadcast_member_mutation
+from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar, AadhaarDecryptionError
 from models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
-from schemas.member import MemberCreate, MemberResponse, MemberUpdate, DuplicateSearchRequest
+from schemas.member import MemberCreate, MemberResponse, MemberUpdate, DuplicateSearchRequest, BulkDuplicateCheckRequest
 from schemas.bulk import BulkDeleteRequest, MemberBulkUpdateItem, BulkUpdateRequest
 from core.audit_utils import log_audit
-from services.member_service import process_member_creation, process_re_admission, process_renew_member
+from services.member_service import process_member_creation, process_re_admission, process_renew_member, calculate_member_status, map_member_response, _apply_member_update
 from core.rate_limit import rate_limit
 from pydantic import field_validator
 
@@ -46,141 +46,12 @@ def _invalidate_member_caches_for_gym(gym_id: str) -> None:
     _member_count_cache.pop(gym_id, None)
 
 
-async def broadcast_member_mutation(gym_id: str, db=None) -> None:
-    """
-    BUG-14 FIX: Coalesce all member-related cache invalidations into a single pg_notify.
-    This triggers the cache.py listener to locally clear:
-    1) Member lists & counts
-    2) Dashboard stats
-    3) Analytics stats
-    4) Plan limit cache
-    """
-    _invalidate_member_caches_for_gym(gym_id)
-    # Also invalidate dashboard locally so the current worker doesn't need to wait for notify
-    from routers.dashboard import _invalidate_dashboard_cache
-    _invalidate_dashboard_cache(gym_id)
-    
-    from sqlalchemy import text as _text
-    from core.database import async_engine
-    _notify_sql = _text("SELECT pg_notify('gym_changed', :payload)")
-    try:
-        if db is not None:
-            await db.execute(_notify_sql, {"payload": f"member_mutation:{gym_id}"})
-        else:
-            async with async_engine.connect() as _conn:
-                await _conn.execute(_notify_sql, {"payload": f"member_mutation:{gym_id}"})
-                await _conn.commit()
-    except Exception as exc:
-        import logging
-        logging.getLogger(__name__).error("Failed to broadcast member_mutation: %s", exc)
 
 
-def calculate_member_status(member: Member, admission_expiry_days: int = 365) -> dict:
-    today = datetime.now().date()
-    status_data = {
-        "computed_status":      member.status_computed or "Inactive",  # SW-08: prefer stored column
-        "is_expired":           False,
-        "days_until_expiry":    None,
-        "admission_expiry_date": None,
-        "is_admission_expired": False,
-    }
 
-    # NextDuedate is a native Date column — no parsing needed
-    if member.NextDuedate:
-        due_date = member.NextDuedate
-        delta = (due_date - today).days
-        status_data["days_until_expiry"] = delta
 
-        # If stored column is missing, fall back to calculation
-        if not member.status_computed:
-            if due_date < today:
-                status_data["computed_status"] = "Expired"
-            else:
-                status_data["computed_status"] = "Active"
 
-        status_data["is_expired"] = (status_data["computed_status"] == "Expired")
 
-        admission_expiry_date = due_date + timedelta(days=admission_expiry_days)
-        status_data["admission_expiry_date"] = format_date(admission_expiry_date)
-        status_data["is_admission_expired"] = today > admission_expiry_date
-
-    return status_data
-
-def map_member_response(member: Member, admission_expiry_days: int = 365, decrypt: bool = True, resolve_image: bool = True):
-    """
-    Map a Member ORM object to a response dict.
-
-    PB-01: When decrypt=False (list views), Aadhaar is NOT decrypted — saves
-    one Fernet decrypt call per member row. At 10K DAU with page_size=50,
-    this eliminates 50 crypto operations per list request. Single-member
-    detail views pass decrypt=True (default) to get the masked XXXX-XXXX-NNNN value.
-
-    AUDIT-FIX (DATA-02): Uses explicit allowlist instead of __dict__.copy()
-    to prevent leaking SQLAlchemy internals and sensitive fields.
-    """
-    # DATA-02: Explicit allowlist — never expose gymId, branchId, or ORM internals
-    _MEMBER_ALLOWED_FIELDS = {
-        'id', 'Name', 'MembershipReceiptnumber', 'Gender', 'Mobile', 'Whatsapp',
-        'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate',
-        'PlanType', 'PlanPeriod',
-        'Address', 'Age', 'height', 'weight', 'EMAILID',
-        'Aadhaar', 'imageUrl', 'hasImage',
-        'RenewalReceiptNumber', 'agreeTerms', 'Remark',
-        'extraDays', 'editReason', 'lastEditedBy',
-        'isDeleted', 'createdAt', 'updatedAt',
-        'ptPlanType', 'ptPlanPeriod', 'ptAmount',
-        'clientNumber',
-    }
-    m_dict = safe_orm_to_dict(member, _MEMBER_ALLOWED_FIELDS)
-
-    # Phone are String(15) in v2 — cast to str for safety
-    for field in ('Mobile', 'Whatsapp'):
-        val = m_dict.get(field)
-        m_dict[field] = str(val) if val is not None else None
-
-    # SEC-05 / SCH-07 / PB-01: Decrypt Fernet ciphertext only for detail views.
-    # List views skip decryption entirely — Aadhaar is not shown in lists anyway.
-    if decrypt:
-        raw_aadhaar = m_dict.get('Aadhaar')
-        if raw_aadhaar:
-            plaintext = decrypt_aadhaar(raw_aadhaar)   # decrypt encrypted DB value
-            m_dict['Aadhaar'] = mask_aadhaar(plaintext)  # mask to XXXX-XXXX-NNNN
-        else:
-            m_dict['Aadhaar'] = None
-    else:
-        # PB-01: Skip decryption in list views — always null in list context
-        m_dict['Aadhaar'] = None
-
-    # Never return the HMAC hash to clients
-    m_dict.pop('AadhaarHash', None)
-
-    m_dict['hasImage'] = bool(getattr(member, 'hasImage', False))
-
-    # Format all date fields as DD/MM/YYYY
-    for field in ('DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate'):
-        m_dict[field] = format_date(getattr(member, field, None))
-
-    status_info = calculate_member_status(member, admission_expiry_days)
-    m_dict.update(status_info)
-    # Keep MembershipStatus as an alias of computed_status for backward-compat with frontend
-    m_dict['MembershipStatus'] = status_info['computed_status']
-
-    if resolve_image:
-        from core.storage import get_signed_url_or_none
-        m_dict['imageUrl'] = get_signed_url_or_none(getattr(member, 'imageUrl', None))
-    # else: caller resolves imageUrl asynchronously (SCALE-8)
-
-    # WA-02 Phase 1: Derive latest payment info from joined data if available
-    # Overrides the potentially stale denormalized columns in the Member object.
-    if hasattr(member, 'latest_invoice_total'):
-        m_dict['LastPaymentAmount'] = getattr(member, 'latest_invoice_total', None)
-        m_dict['LastPaymentDate'] = format_date(getattr(member, 'latest_invoice_date', None))
-    # If not joined (e.g. detail view), we'll keep the current column values for now
-    # or fetch them if null. For Phase 1, we prioritize the joined values.
-
-    # PB-04 FIX: Return raw dict for performance in list views. 
-    # For single detail routes, FastAPI's response_model will handle the final Pydantic validation.
-    return m_dict
 
 @router.get("/generate-client-number")
 async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db), background_tasks: BackgroundTasks = None, _rbac=Depends(require_owner_or_manager)):
@@ -217,6 +88,7 @@ async def get_members(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     branch_filter: list | None = Depends(get_branch_filter),
+    background_tasks: BackgroundTasks = None
 ):
     # ARCH-06: Enforce max page_size=500, no page_size=0 bypass
     page_size = max(1, min(page_size, 500))
@@ -375,6 +247,7 @@ async def export_members(
     db: AsyncSession = Depends(get_async_db),
     page: int = 1,
     page_size: int = 200,
+    background_tasks: BackgroundTasks = None,
 ):
     """
     SEC-MED-01: Paginated PII export for gym owners only.
@@ -422,7 +295,9 @@ async def export_members(
 
 
 @router.post("/search-duplicates")
-async def search_duplicates(data: DuplicateSearchRequest, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def search_duplicates(data: DuplicateSearchRequest, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
+):
     """Search for potential duplicates based on Name, Mobile, Whatsapp, or Aadhaar.
 
     SEC-NEW-09: Returns minimal fields only — {id, Name, masked_phone}.
@@ -473,9 +348,11 @@ async def search_duplicates(data: DuplicateSearchRequest, current_gym: Gym = Dep
     ]
 
 @router.post("/check-duplicates")
-async def check_duplicates(data: dict, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db)):
+async def check_duplicates(data: BulkDuplicateCheckRequest, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
+):
     """Check for duplicate members before import. Uses batched queries instead of N+1."""
-    members_list = data.get("members", [])
+    members_list = [m.model_dump() for m in data.members]
     conflicts = []
     clean = []
 
@@ -879,58 +756,7 @@ async def create_member(
         **response_data
     }
 
-async def _apply_member_update(member: Member, update_data: MemberUpdate, current_gym: Gym, db: AsyncSession):
-    changed = {}
-    date_keys = {'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'LastPaymentDate', 'NextDuedate'}
-    
-    # Exclude unset fields by default, fallback to dict if older Pydantic
-    try:
-        updatable_data = update_data.model_dump(exclude_unset=True)
-    except AttributeError:
-        updatable_data = update_data.dict(exclude_unset=True)
 
-    # Extra safety: remove keys we should never update directly
-    for k in ['id', '_id', 'gymId', 'createdAt', 'updatedAt', 'lastEditedBy', 'tableData', 'isDeleted', 'deletedAt', 'AadhaarHash', 'hasImage', 'imageUrl']:
-        updatable_data.pop(k, None)
-
-    for key, value in updatable_data.items():
-        key = str(key)  # Pyre2: key is `object` from dict — cast to str
-        if hasattr(member, key):
-            try:
-                # WA-02 Phase 1: Block direct updates to denormalized payment fields
-                if key in ['LastPaymentAmount', 'LastPaymentDate', 'RenewalReceiptNumber']:
-                    continue
-
-                # Value coercion
-                if key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber']:
-                    value = int(str(value)) if value is not None and str(value).strip() != '' else None
-                elif key in ['LastPaymentAmount']:
-                    value = float(str(value)) if value is not None and str(value).strip() != '' else None
-                elif key in ['Mobile', 'Whatsapp', 'Aadhaar']:
-                    value = str(value) if value is not None and str(value).strip() != '' else None
-                elif key in ['height']:
-                    value = float(str(value)) if value is not None and str(value).strip() != '' else None
-                elif key in date_keys:
-                    value = parse_date(str(value) if value is not None else None)
-                    
-                old_val = getattr(member, key, None)
-                if old_val != value:
-                    changed[key] = {
-                        "from": str(old_val) if hasattr(old_val, 'isoformat') else old_val,
-                        "to": str(value) if hasattr(value, 'isoformat') else value
-                    }
-                    setattr(member, key, value)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Invalid value for field '{key}': {exc}",
-                ) from exc
-                
-    member.lastEditedBy = current_gym.username
-    member.editReason = updatable_data.get('editReason', update_data.editReason) or 'Update via Web'
-    
-    if changed:
-        log_audit(db, current_gym.id, "Member", member.id, "UPDATE", changed, current_gym.username, background_tasks=background_tasks)
 
 @router.patch("/{id}", response_model=MemberResponse)
 @router.put("/{id}", response_model=MemberResponse)
@@ -949,7 +775,7 @@ async def update_member(
     if not member:
         raise HTTPException(status_code=404, detail="Member not found")
         
-    await _apply_member_update(member, data, current_gym, db)
+    await _apply_member_update(member, data, current_gym, db, background_tasks=background_tasks)
     await db.commit()
     invalidate_member_branch_cache(str(member.id))
     return await asyncio.to_thread(map_member_response, member)
@@ -978,13 +804,20 @@ async def upload_member_image(
 
     image_bytes = await file.read()
 
+    from datetime import datetime, timedelta, timezone
     # Delete old image if exists
-    if getattr(member, 'imageUrl', None):
+    if getattr(member, 'imageStorageKey', None):
+        delete_image(member.imageStorageKey)
+    elif getattr(member, 'imageUrl', None) and not getattr(member, 'imageStorageKey', None):
+        # Legacy fallback
         delete_image(member.imageUrl)
 
     storage_key = await upload_image(image_bytes, folder=StorageFolder.MEMBERS, mime_type=file.content_type)
+    signed_url = get_signed_url(storage_key, expiry_seconds=604800)
     
-    member.imageUrl = storage_key
+    member.imageStorageKey = storage_key
+    member.imageUrl = signed_url
+    member.imageUrlExpiry = datetime.now(timezone.utc) + timedelta(seconds=604800)
     member.hasImage = True
     member.lastEditedBy = current_gym.username
     member.editReason = "Uploaded Profile Photo"
@@ -999,7 +832,8 @@ async def upload_member_image(
 async def get_member_image(
     member_id: str,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """Proxy-stream member profile photo. LOW-SEC-12: avoids signed URL in browser history."""
     from core.storage import download_image
@@ -1009,10 +843,11 @@ async def get_member_image(
     res = await db.execute(stmt)
     member = res.scalars().first()
 
-    if not member or not getattr(member, 'imageUrl', None):
+    storage_key = getattr(member, 'imageStorageKey', None) or getattr(member, 'imageUrl', None)
+    if not member or not storage_key:
         raise HTTPException(status_code=404, detail="Image not found")
 
-    image_bytes, content_type = await download_image(member.imageUrl)
+    image_bytes, content_type = await download_image(storage_key)
     return Response(content=image_bytes, media_type=content_type)
 
 
@@ -1052,6 +887,7 @@ async def get_member_by_client_number(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     branch_filter: list | None = Depends(get_branch_filter),
+    background_tasks: BackgroundTasks = None
 ):
     """Get member details by client number (receipt number)"""
     stmt = select(Member).where(
@@ -1079,6 +915,7 @@ async def get_member_by_id(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     branch_filter: list | None = Depends(get_branch_filter),
+    background_tasks: BackgroundTasks = None
 ):
     """Get a single member by their UUID (used by invoice detail view)"""
     stmt = select(Member).where(

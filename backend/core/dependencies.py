@@ -63,18 +63,12 @@ def invalidate_user_role_cache(user_id: str) -> None:
 
 def invalidate_branch_access_cache(user_id: str) -> None:
     """Call after UserBranchAccess changes so the next request re-reads from DB."""
-    prefix = f"{user_id}:"
-    for k in _branch_access_cache.keys():
-        if k.startswith(prefix):
-            _branch_access_cache.pop(k, None)
+    _branch_access_cache.pop_by_prefix(f"{user_id}:")
 
 
 def invalidate_member_branch_cache(member_id: str) -> None:
     """Call after Member.branchId changes so branch-access checks re-read from DB."""
-    prefix = f"{member_id}:"
-    for k in _member_branch_cache.keys():
-        if k.startswith(prefix):
-            _member_branch_cache.pop(k, None)
+    _member_branch_cache.pop_by_prefix(f"{member_id}:")
 
 
 def _invalidate_user_role_cache_local(user_id: str) -> None:
@@ -395,11 +389,15 @@ async def get_branch_filter(
     """
     from models import UserBranchAccess
 
+    role = payload.get("role")
     user_id = payload.get("userId")
     gym_id = payload.get("sub") or payload.get("gymId")
 
-    if not user_id:
+    if role == "OWNER" or (role is None and not user_id):
         return None  # gym-owner token — all branches
+    
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token: missing user ID for staff")
 
     stmt_user = select(User).where(
         User.id == user_id,

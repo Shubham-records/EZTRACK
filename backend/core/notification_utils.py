@@ -45,13 +45,30 @@ def _send_otp_email_sync(to_email: str, otp: str) -> bool:
 
 async def send_otp_email(to_email: str, otp: str) -> bool:
     if not settings.SMTP_USERNAME or not settings.SMTP_PASSWORD:
-        import logging
-        logging.getLogger(__name__).warning(
-            "SMTP credentials not configured — OTP email to %s was NOT sent. "
-            "Set SMTP_USERNAME and SMTP_PASSWORD environment variables.",
-            to_email,
-        )
-        return True
+        import os
+        env = os.getenv("VERCEL_ENV", os.getenv("ENVIRONMENT", "development")).lower()
+        is_production = env in ("production", "preview")
+        if is_production:
+            # Issue #19 FIX: In production, an unconfigured SMTP means OTP emails
+            # are NOT being delivered. Return False so callers can handle / log the
+            # failure. Silently returning True would allow OTP verification to bypass
+            # email confirmation without the operator knowing.
+            logger.error(
+                "SEC-OTP: SMTP credentials not configured in PRODUCTION (%s). "
+                "OTP email to %s was NOT sent. "
+                "Set SMTP_USERNAME and SMTP_PASSWORD environment variables immediately.",
+                env,
+                to_email,
+            )
+            return False
+        else:
+            # Development / test: log a warning but continue (allows local dev without SMTP)
+            logger.warning(
+                "SMTP credentials not configured — OTP email to %s was NOT sent. "
+                "Set SMTP_USERNAME and SMTP_PASSWORD environment variables.",
+                to_email,
+            )
+            return True
 
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, _send_otp_email_sync, to_email, otp)

@@ -57,6 +57,14 @@ class Member(Base):
                 '"NextDuedate" IS NOT NULL AND "isDeleted" = false'
             ),
         ),
+        # Audit 4.3: Fast nightly sweep for member status
+        Index(
+            "idx_member_status_stale",
+            "NextDuedate",
+            postgresql_where=text(
+                '"isDeleted" = false AND status_computed != \'Expired\''
+            ),
+        ),
         # SCH-01: Scale / Normalization constraints ensuring E.164 format
         # Prevents messy inputs breaking duplicate detection & WhatsApp links
         CheckConstraint(
@@ -115,8 +123,10 @@ class Member(Base):
 
     # Object storage — profile photo URL (Supabase / R2 / S3)
     # FIX: replaced LargeBinary imageData with a URL column
-    imageUrl      = Column(String, nullable=True)   # signed URL generated on demand
-    hasImage      = Column(Boolean, default=False)  # fast flag for list endpoints
+    imageStorageKey = Column(String, nullable=True) # the raw S3/Supabase key
+    imageUrl        = Column(String, nullable=True)   # signed URL generated on demand
+    imageUrlExpiry  = Column(DateTime(timezone=True), nullable=True)
+    hasImage        = Column(Boolean, default=False)  # fast flag for list endpoints
 
     # Multi-branch support
     branchId = Column(UUID(as_uuid=True), ForeignKey("Branch.id"), nullable=True)

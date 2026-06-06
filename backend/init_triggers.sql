@@ -52,19 +52,22 @@ CREATE OR REPLACE FUNCTION refresh_member_status_computed()
 RETURNS void AS $$
 BEGIN
     UPDATE "Member"
-    SET "status_computed" = CASE
-        WHEN "NextDuedate" IS NULL        THEN 'Inactive'
-        WHEN "NextDuedate" >= CURRENT_DATE THEN 'Active'
-        ELSE 'Expired'
-    END
+    SET "status_computed" = 'Expired'
     WHERE "isDeleted" = FALSE
-      AND "status_computed" IS DISTINCT FROM CASE
-        WHEN "NextDuedate" IS NULL        THEN 'Inactive'
-        WHEN "NextDuedate" >= CURRENT_DATE THEN 'Active'
-        ELSE 'Expired'
-    END;
+      AND "status_computed" != 'Expired'
+      AND "NextDuedate" < CURRENT_DATE;
 END;
 $$ LANGUAGE plpgsql;
+
+-- Issue #11 FIX: Partial index for nightly member status sweep.
+-- Without this index, refresh_member_status_computed() does a full table scan
+-- across ALL members. With this index, the UPDATE touches only the small fraction
+-- of rows where status != 'Expired' AND NextDuedate < CURRENT_DATE.
+-- At 5K members with ~5% near-expiry, this reduces the scan from 5K to ~250 rows.
+-- CONCURRENTLY avoids an exclusive lock during normal traffic.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "ix_member_status_sweep"
+ON "Member" ("NextDuedate")
+WHERE "isDeleted" = FALSE AND "status_computed" != 'Expired';
 
 -- To schedule via pg_cron on Supabase (run once in SQL editor after enabling
 -- the pg_cron extension from the Supabase dashboard):
@@ -77,3 +80,4 @@ $$ LANGUAGE plpgsql;
 --
 -- See also: init_cron.sql for the full pg_cron setup script.
 -- ==============================================================================
+

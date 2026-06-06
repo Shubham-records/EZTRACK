@@ -3,6 +3,12 @@
 # the AuditQueue entry (added via log_audit) in the same transaction as the member write.
 # Service methods call db.flush() to get IDs (needed for invoice FK and audit), then return.
 # Callers must call db.commit() — this is documented and all current callers do so.
+
+from fastapi import BackgroundTasks, HTTPException
+from schemas.member import MemberUpdate
+from core.audit_utils import log_audit
+from datetime import timedelta
+
 from typing import Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -10,9 +16,9 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 
-from models import Member, GymSubscription
-from core.format_utils import parse_date
-from core.aadhaar_crypto import encrypt_aadhaar, hash_aadhaar
+from models import Member, GymSubscription, Gym
+from core.format_utils import parse_date, format_date, safe_orm_to_dict
+from core.aadhaar_crypto import encrypt_aadhaar, hash_aadhaar, decrypt_aadhaar, mask_aadhaar, AadhaarDecryptionError
 from services.invoice_service import create_membership_invoice
 
 from core.subscription import check_plan_limit, invalidate_plan_limit_cache, broadcast_plan_limit_invalidation
@@ -261,3 +267,176 @@ async def process_renew_member(
     )
     return member
 
+
+
+def calculate_member_status(member: Member, admission_expiry_days: int = 365) -> dict:
+    today = datetime.now().date()
+    status_data = {
+        "computed_status":      member.status_computed or "Inactive",  # SW-08: prefer stored column
+        "is_expired":           False,
+        "days_until_expiry":    None,
+        "admission_expiry_date": None,
+        "is_admission_expired": False,
+    }
+
+    # NextDuedate is a native Date column — no parsing needed
+    if member.NextDuedate:
+        due_date = member.NextDuedate
+        delta = (due_date - today).days
+        status_data["days_until_expiry"] = delta
+
+        # If stored column is missing, fall back to calculation
+        if not member.status_computed:
+            if due_date < today:
+                status_data["computed_status"] = "Expired"
+            else:
+                status_data["computed_status"] = "Active"
+
+        status_data["is_expired"] = (status_data["computed_status"] == "Expired")
+
+        admission_expiry_date = due_date + timedelta(days=admission_expiry_days)
+        status_data["admission_expiry_date"] = format_date(admission_expiry_date)
+        status_data["is_admission_expired"] = today > admission_expiry_date
+
+    return status_data
+
+def map_member_response(member: Member, admission_expiry_days: int = 365, decrypt: bool = True, resolve_image: bool = True):
+    """
+    Map a Member ORM object to a response dict.
+
+    PB-01: When decrypt=False (list views), Aadhaar is NOT decrypted — saves
+    one Fernet decrypt call per member row. At 10K DAU with page_size=50,
+    this eliminates 50 crypto operations per list request. Single-member
+    detail views pass decrypt=True (default) to get the masked XXXX-XXXX-NNNN value.
+
+    AUDIT-FIX (DATA-02): Uses explicit allowlist instead of __dict__.copy()
+    to prevent leaking SQLAlchemy internals and sensitive fields.
+    """
+    # DATA-02: Explicit allowlist — never expose gymId, branchId, or ORM internals
+    _MEMBER_ALLOWED_FIELDS = {
+        'id', 'Name', 'MembershipReceiptnumber', 'Gender', 'Mobile', 'Whatsapp',
+        'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate',
+        'PlanType', 'PlanPeriod',
+        'Address', 'Age', 'height', 'weight', 'EMAILID',
+        'Aadhaar', 'imageUrl', 'hasImage',
+        'RenewalReceiptNumber', 'agreeTerms', 'Remark',
+        'extraDays', 'editReason', 'lastEditedBy',
+        'isDeleted', 'createdAt', 'updatedAt',
+        'ptPlanType', 'ptPlanPeriod', 'ptAmount',
+        'clientNumber',
+    }
+    m_dict = safe_orm_to_dict(member, _MEMBER_ALLOWED_FIELDS)
+
+    # Phone are String(15) in v2 — cast to str for safety
+    for field in ('Mobile', 'Whatsapp'):
+        val = m_dict.get(field)
+        m_dict[field] = str(val) if val is not None else None
+
+    # SEC-05 / SCH-07 / PB-01: Decrypt Fernet ciphertext only for detail views.
+    # List views skip decryption entirely — Aadhaar is not shown in lists anyway.
+    if decrypt:
+        raw_aadhaar = m_dict.get('Aadhaar')
+        if raw_aadhaar:
+            try:
+                plaintext = decrypt_aadhaar(raw_aadhaar)   # decrypt encrypted DB value
+                m_dict['Aadhaar'] = mask_aadhaar(plaintext)  # mask to XXXX-XXXX-NNNN
+            except AadhaarDecryptionError:
+                # SEC-5.3: Fail-loud: surface error to API caller so operator knows
+                # decryption is broken for this member (key rotation mismatch or corruption).
+                # Do NOT return None/null — that looks identical to "no Aadhaar stored".
+                logger.error(
+                    "SEC-5.3: Aadhaar decryption failed for member — "
+                    "returning error sentinel. Check ENCRYPTION_KEY configuration."
+                )
+                m_dict['Aadhaar'] = "[DECRYPTION_ERROR]"
+        else:
+            m_dict['Aadhaar'] = None
+    else:
+        # PB-01: Skip decryption in list views — always null in list context
+        m_dict['Aadhaar'] = None
+
+    # Never return the HMAC hash to clients
+    m_dict.pop('AadhaarHash', None)
+
+    m_dict['hasImage'] = bool(getattr(member, 'hasImage', False))
+
+    # Format all date fields as DD/MM/YYYY
+    for field in ('DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate'):
+        m_dict[field] = format_date(getattr(member, field, None))
+
+    status_info = calculate_member_status(member, admission_expiry_days)
+    m_dict.update(status_info)
+    # Keep MembershipStatus as an alias of computed_status for backward-compat with frontend
+    m_dict['MembershipStatus'] = status_info['computed_status']
+
+    if resolve_image:
+        # 2.1 Read Path optimization: imageUrl is now a pre-computed signed URL
+        m_dict['imageUrl'] = getattr(member, 'imageUrl', None)
+    # else: caller resolves imageUrl asynchronously (SCALE-8)
+
+    # WA-02 Phase 1: Derive latest payment info from joined data if available
+    # Overrides the potentially stale denormalized columns in the Member object.
+    if hasattr(member, 'latest_invoice_total'):
+        m_dict['LastPaymentAmount'] = getattr(member, 'latest_invoice_total', None)
+        m_dict['LastPaymentDate'] = format_date(getattr(member, 'latest_invoice_date', None))
+    # If not joined (e.g. detail view), we'll keep the current column values for now
+    # or fetch them if null. For Phase 1, we prioritize the joined values.
+
+    # PB-04 FIX: Return raw dict for performance in list views. 
+    # For single detail routes, FastAPI's response_model will handle the final Pydantic validation.
+    return m_dict
+
+async def _apply_member_update(member: Member, update_data: MemberUpdate, current_gym: Gym, db: AsyncSession, background_tasks: BackgroundTasks = None):
+    changed = {}
+    date_keys = {'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'LastPaymentDate', 'NextDuedate'}
+    
+    # Exclude unset fields by default, fallback to dict if older Pydantic
+    try:
+        updatable_data = update_data.model_dump(exclude_unset=True)
+    except AttributeError:
+        updatable_data = update_data.dict(exclude_unset=True)
+
+    # Extra safety: remove keys we should never update directly
+    for k in ['id', '_id', 'gymId', 'createdAt', 'updatedAt', 'lastEditedBy', 'tableData', 'isDeleted', 'deletedAt', 'AadhaarHash', 'hasImage', 'imageUrl']:
+        updatable_data.pop(k, None)
+
+    for key, value in updatable_data.items():
+        key = str(key)  # Pyre2: key is `object` from dict — cast to str
+        if key in ['id', '_id', 'gymId', 'isDeleted', 'deletedAt']:
+            continue
+        if hasattr(member, key):
+            try:
+                # WA-02 Phase 1: Block direct updates to denormalized payment fields
+                if key in ['LastPaymentAmount', 'LastPaymentDate', 'RenewalReceiptNumber']:
+                    continue
+
+                # Value coercion
+                if key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber']:
+                    value = int(str(value)) if value is not None and str(value).strip() != '' else None
+                elif key in ['LastPaymentAmount']:
+                    value = float(str(value)) if value is not None and str(value).strip() != '' else None
+                elif key in ['Mobile', 'Whatsapp', 'Aadhaar']:
+                    value = str(value) if value is not None and str(value).strip() != '' else None
+                elif key in ['height']:
+                    value = float(str(value)) if value is not None and str(value).strip() != '' else None
+                elif key in date_keys:
+                    value = parse_date(str(value) if value is not None else None)
+                    
+                old_val = getattr(member, key, None)
+                if old_val != value:
+                    changed[key] = {
+                        "from": str(old_val) if hasattr(old_val, 'isoformat') else old_val,
+                        "to": str(value) if hasattr(value, 'isoformat') else value
+                    }
+                    setattr(member, key, value)
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Invalid value for field '{key}': {exc}",
+                ) from exc
+                
+    member.lastEditedBy = current_gym.username
+    member.editReason = updatable_data.get('editReason', update_data.editReason) or 'Update via Web'
+    
+    if changed:
+        log_audit(db, current_gym.id, "Member", member.id, "UPDATE", changed, current_gym.username, background_tasks=background_tasks)

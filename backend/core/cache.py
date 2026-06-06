@@ -64,6 +64,24 @@ class LRUTTLCache:
         self.maxsize = maxsize
         self.ttl = ttl
         self._lock = Lock()  # SW-05: protect multi-step check→mutate sequences from GIL preemption
+        self._prefixes: dict = {}
+
+    def _add_prefix(self, key):
+        if not isinstance(key, str) or ':' not in key:
+            return
+        prefix = key.split(':', 1)[0] + ':'
+        if prefix not in self._prefixes:
+            self._prefixes[prefix] = set()
+        self._prefixes[prefix].add(key)
+
+    def _remove_prefix(self, key):
+        if not isinstance(key, str) or ':' not in key:
+            return
+        prefix = key.split(':', 1)[0] + ':'
+        if prefix in self._prefixes:
+            self._prefixes[prefix].discard(key)
+            if not self._prefixes[prefix]:
+                del self._prefixes[prefix]
 
     def get(self, key):
         with self._lock:
@@ -75,34 +93,49 @@ class LRUTTLCache:
                 else:
                     self.cache.pop(key, None)
                     self._timestamps.pop(key, None)
+                    self._remove_prefix(key)
         return None
 
     def set(self, key, value):
         with self._lock:
             if key in self.cache:
                 self.cache.move_to_end(key)
+            else:
+                self._add_prefix(key)
             self.cache[key] = value
             self._timestamps[key] = datetime.now()
             if len(self.cache) > self.maxsize:
                 evicted, _ = self.cache.popitem(last=False)
                 self._timestamps.pop(evicted, None)
+                self._remove_prefix(evicted)
 
     def pop(self, key, default=None):
         with self._lock:
             self._timestamps.pop(key, None)
+            self._remove_prefix(key)
             return self.cache.pop(key, default)
 
     def clear(self):
         with self._lock:
             self.cache.clear()
             self._timestamps.clear()
+            self._prefixes.clear()
 
     def pop_by_prefix(self, prefix: str):
         with self._lock:
-            keys_to_del = [k for k in self.cache.keys() if isinstance(k, str) and k.startswith(prefix)]
-            for k in keys_to_del:
-                self.cache.pop(k, None)
-                self._timestamps.pop(k, None)
+            if prefix in self._prefixes:
+                keys_to_del = list(self._prefixes[prefix])
+                for k in keys_to_del:
+                    if str(k).startswith(prefix):
+                        self.cache.pop(k, None)
+                        self._timestamps.pop(k, None)
+                        self._remove_prefix(k)
+            else:
+                keys_to_del = [k for k in self.cache.keys() if isinstance(k, str) and k.startswith(prefix)]
+                for k in keys_to_del:
+                    self.cache.pop(k, None)
+                    self._timestamps.pop(k, None)
+                    self._remove_prefix(k)
 
     def keys(self):
         with self._lock:
@@ -113,7 +146,11 @@ class LRUTTLCache:
             return list(self.cache.items())
 
     def __len__(self):
-        return len(self.cache)
+        # Issue #22 FIX: acquire lock for consistency with all other read paths.
+        # The GIL prevents crashes on CPython, but holding the lock prevents logical
+        # races (e.g., another thread evicting an entry between __len__ and subsequent use).
+        with self._lock:
+            return len(self.cache)
 
 _settings_cache = LRUTTLCache()
 _lock = Lock()                   # threading.Lock for cache_stats / invalidate_all
@@ -221,26 +258,31 @@ def _invalidate_local(gym_id: str) -> None:
         logger.debug("GymSettings cache invalidated locally for gym %s", gym_id)
 
 
-async def _broadcast_invalidation(gym_id: str, db: AsyncSession | None = None) -> None:
-    """Send a NOTIFY signal to PostgreSQL to invalidate this gym's cache on all workers.
-
-    WA-3: If the caller's db session is provided, reuse it to avoid opening a
-    second connection from the pool purely for pg_notify.
-    HIGH-W-01: Unified channel 'gym_changed' with prefix 'settings:<gym_id>'.
+async def broadcast_gym_changed(event_type: str, payload_str: str, db: AsyncSession | None = None) -> None:
+    """Unified cache invalidation broadcaster using Postgres LISTEN/NOTIFY.
+    All cache syncs use the 'gym_changed' channel.
+    The payload format is '<event_type>:<payload_str>'.
     """
     from sqlalchemy import text
+    from core.database import async_engine
+    
     notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
+    payload = f"{event_type}:{payload_str}"
     try:
         if db is not None:
-            await db.execute(notify_sql, {"payload": f"settings:{gym_id}"})
+            await db.execute(notify_sql, {"payload": payload})
         else:
-            from core.database import async_engine
             async with async_engine.connect() as conn:
-                await conn.execute(notify_sql, {"payload": f"settings:{gym_id}"})
+                await conn.execute(notify_sql, {"payload": payload})
                 await conn.commit()
-        logger.debug("Broadcasted cache invalidation for gym %s", gym_id)
     except Exception as exc:
-        logger.error("Failed to broadcast cache invalidation for gym %s: %s", gym_id, exc)
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.error("Failed to broadcast %s invalidation for %s: %s", event_type, payload_str, exc)
+
+
+async def _broadcast_invalidation(gym_id: str, db: AsyncSession | None = None) -> None:
+    await broadcast_gym_changed("settings", gym_id, db=db)
 
 
 async def invalidate_gym_settings(gym_id: str, db: AsyncSession | None = None) -> None:
@@ -274,19 +316,7 @@ async def invalidate_expense_cache(gym_id: str, db: AsyncSession | None = None) 
     _invalidate_dashboard_cache(str(gym_id))
     from routers.analytics import _invalidate_analytics_cache_local
     _invalidate_analytics_cache_local(str(gym_id))
-    from sqlalchemy import text
-    # HIGH-W-01: unified 'gym_changed' channel
-    notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
-    try:
-        if db is not None:
-            await db.execute(notify_sql, {"payload": f"expenses:{gym_id}"})
-        else:
-            from core.database import async_engine
-            async with async_engine.connect() as conn:
-                await conn.execute(notify_sql, {"payload": f"expenses:{gym_id}"})
-                await conn.commit()
-    except Exception as exc:
-        logger.error("Failed to broadcast expense cache invalidation for gym %s: %s", gym_id, exc)
+    await broadcast_gym_changed("expenses", gym_id, db=db)
 
 
 async def broadcast_user_role_invalidation(user_id: str, db: AsyncSession | None = None) -> None:
@@ -300,16 +330,7 @@ async def broadcast_user_role_invalidation(user_id: str, db: AsyncSession | None
     # MED-32: Late-import instead of using removed registration global
     from core.dependencies import _invalidate_user_role_cache_local
     _invalidate_user_role_cache_local(str(user_id))
-    try:
-        if db is not None:
-            await db.execute(notify_sql, {"payload": f"user_role:{user_id}"})
-        else:
-            from core.database import async_engine
-            async with async_engine.connect() as conn:
-                await conn.execute(notify_sql, {"payload": f"user_role:{user_id}"})
-                await conn.commit()
-    except Exception as exc:
-        logger.error("Failed to broadcast user_role invalidation for user %s: %s", user_id, exc)
+    await broadcast_gym_changed("user_role", user_id, db=db)
 
 
 async def gym_settings_cache_listener():
@@ -331,10 +352,8 @@ async def gym_settings_cache_listener():
             logger.info("Connecting to Postgres for GymSettings cache listener...")
             conn = await asyncpg.connect(dsn, statement_cache_size=0)
             
-            def gym_changed_callback(connection, pid, channel, payload):
-                # HIGH-W-01: unified dispatcher — payload format is '<type>:<sub_payload>'
+            def _execute_invalidation(msg_type, sub_payload):
                 try:
-                    msg_type, _, sub_payload = payload.partition(':')
                     if msg_type == 'settings':
                         logger.info("Refreshed GymSettings for gym %s (notified by other worker)", sub_payload)
                         _invalidate_local(sub_payload)
@@ -383,6 +402,28 @@ async def gym_settings_cache_listener():
                         _invalidate_analytics_cache_local(sub_payload)
                     else:
                         logger.warning("SEC-07: gym_changed unknown msg_type=%r payload=%r", msg_type, payload)
+                except Exception as exc:
+                    logger.error("SEC-07: _execute_invalidation raised: %s", exc)
+
+            _pending_invalidations = {}
+
+            def schedule_invalidation(msg_type, sub_payload):
+                key = (msg_type, sub_payload)
+                if key in _pending_invalidations:
+                    _pending_invalidations[key].cancel()
+                
+                def do_invalidate():
+                    if key in _pending_invalidations:
+                        del _pending_invalidations[key]
+                    _execute_invalidation(msg_type, sub_payload)
+                
+                _pending_invalidations[key] = asyncio.get_running_loop().call_later(0.5, do_invalidate)
+
+            def gym_changed_callback(connection, pid, channel, payload):
+                # HIGH-W-01: unified dispatcher — payload format is '<type>:<sub_payload>'
+                try:
+                    msg_type, _, sub_payload = payload.partition(':')
+                    schedule_invalidation(msg_type, sub_payload)
                 except Exception as exc:
                     logger.error("SEC-07: gym_changed callback raised: %s", exc)
 
@@ -436,3 +477,19 @@ def cache_stats() -> dict:
         "ttlSeconds": TTL_SECONDS,
         "entries": entries,
     }
+
+
+async def broadcast_member_mutation(gym_id: str, db=None) -> None:
+    """
+    BUG-14 FIX: Coalesce all member-related cache invalidations into a single pg_notify.
+    This triggers the cache.py listener to locally clear:
+    1) Member lists & counts
+    2) Dashboard stats
+    3) Analytics stats
+    4) Plan limit cache
+    """
+    _invalidate_member_caches_for_gym(gym_id)
+    # Also invalidate dashboard locally so the current worker doesn't need to wait for notify
+    from routers.dashboard import _invalidate_dashboard_cache
+    _invalidate_dashboard_cache(gym_id)
+    await broadcast_gym_changed("member_mutation", gym_id, db=db)

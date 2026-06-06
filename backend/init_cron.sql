@@ -165,3 +165,37 @@ SELECT cron.schedule(
 -- Verify the jobs were created:
 -- SELECT * FROM cron.job;
 -- ==============================================================================
+
+-- AuditQueue drain trigger for Vercel
+-- Extracts from AuditQueue and inserts to AuditLog every 5 minutes.
+CREATE INDEX IF NOT EXISTS "ix_AuditQueue_createdAt" ON "AuditQueue"("createdAt");
+
+SELECT cron.schedule(
+    'drain-audit-queue',
+    '*/5 * * * *',
+    $$
+    WITH drained AS (
+        DELETE FROM "AuditQueue"
+        WHERE id IN (
+            SELECT id FROM "AuditQueue"
+            ORDER BY "createdAt" ASC
+            LIMIT 2000
+        )
+        RETURNING payload, "createdAt"
+    )
+    INSERT INTO "AuditLog" (
+        "gymId", "entityType", "entityId", "action", 
+        "changes", "userName", "ipAddress", "createdAt"
+    )
+    SELECT 
+        (payload->>'gymId')::uuid,
+        payload->>'entityType',
+        payload->>'entityId',
+        payload->>'action',
+        payload->'changes',
+        payload->>'userName',
+        payload->>'ipAddress',
+        "createdAt"
+    FROM drained;
+    $$
+);

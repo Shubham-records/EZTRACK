@@ -7,7 +7,7 @@ SEC-NEW-02: JWTs now include 'iss' (issuer) and 'aud' (audience) claims.
             jwt.decode() in core/dependencies.py validates these, ensuring
             that tokens from other services using the same secret key are rejected.
 """
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from jose import jwt
 from passlib.context import CryptContext
@@ -85,7 +85,9 @@ def decode_access_token(token: str) -> dict:
             if settings.PREVIOUS_KEY_EXPIRES_AT:
                 try:
                     expires_at = datetime.fromisoformat(settings.PREVIOUS_KEY_EXPIRES_AT)
-                    if datetime.now() > expires_at:
+                    if expires_at.tzinfo is None:
+                        expires_at = expires_at.replace(tzinfo=timezone.utc)
+                    if datetime.now(timezone.utc) > expires_at:
                         raise e # The previous key has expired
                 except ValueError:
                     pass # Keep using it if the string is malformed rather than crashing existing sessions

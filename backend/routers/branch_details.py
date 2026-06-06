@@ -16,7 +16,7 @@ from cachetools import TTLCache
 _base64_logo_cache = TTLCache(maxsize=100, ttl=3600)  # 1 hour cache
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, BackgroundTasks
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -103,6 +103,7 @@ async def get_gym_details(
     include_logo: bool = False,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """Get gym-level details (default branch).
     Pass ?include_logo=true to get a signed logo URL (adds an external IO call).
@@ -118,6 +119,7 @@ async def get_all_branch_details(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     branch_filter: list | None = Depends(get_branch_filter),  # SEC-MEDIUM: restrict STAFF to their branches
+    background_tasks: BackgroundTasks = None
 ):
     """Get all branch details. Pass ?include_logo=true to include signed logo URLs."""
     import asyncio
@@ -142,6 +144,7 @@ async def get_details_for_invoice(
     include_logo: bool = True,   # invoicing always needs the logo for PDF
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """Smart endpoint: branch-specific details if available, else default branch.
     Defaults include_logo=True since this is used for PDF generation.
@@ -169,6 +172,7 @@ async def get_branch_details(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _branch_access=Depends(require_branch_access),
+    background_tasks: BackgroundTasks = None
 ):
     """Get details for a specific branch. Pass ?include_logo=true for a signed URL."""
     stmt = select(Branch).where(
@@ -192,6 +196,7 @@ async def create_branch(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """HIGH-03: Create a new branch, enforcing subscription branch limits."""
     from core.subscription import check_plan_limit, invalidate_plan_limit_cache
@@ -228,7 +233,8 @@ async def update_gym_details(
     data: BranchDetailsUpdate,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)  # SEC-VULN-10: STAFF must not edit gym profile
+    _rbac=Depends(require_owner_or_manager),  # SEC-VULN-10: STAFF must not edit gym profile
+    background_tasks: BackgroundTasks = None
 ):
     """Update gym-level details (default branch)."""
     branch = await _get_default_branch(current_gym.id, db)
@@ -252,6 +258,7 @@ async def update_branch_details(
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),  # SEC-VULN-10
     _branch_access=Depends(require_branch_access),
+    background_tasks: BackgroundTasks = None
 ):
     """Update a specific branch's details."""
     stmt = select(Branch).where(
@@ -282,7 +289,7 @@ async def update_branch_details(
         from core.audit_utils import log_audit
         log_audit(db, current_gym.id, "Branch", branch.id, "DELETE",
                   {"action": "deactivation", "branchName": branch.name},
-                  current_gym.username)
+                  current_gym.username, background_tasks=background_tasks)
 
     await db.commit()
     await db.refresh(branch)
@@ -296,7 +303,8 @@ async def upload_gym_logo(
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)  # SEC-VULN-11: only owner/manager can replace gym logo
+    _rbac=Depends(require_owner_or_manager),  # SEC-VULN-11: only owner/manager can replace gym logo
+    background_tasks: BackgroundTasks = None
 ):
     """
     Upload gym-level logo.
@@ -330,6 +338,7 @@ async def upload_branch_logo(
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),  # SEC-VULN-11
     _branch_access=Depends(require_branch_access),
+    background_tasks: BackgroundTasks = None
 ):
     """Upload logo for a specific branch."""
     stmt = select(Branch).where(
@@ -362,6 +371,7 @@ async def upload_branch_logo(
 async def get_gym_logo_url(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """
     Get a fresh signed URL for the gym logo.
@@ -378,6 +388,7 @@ async def get_gym_logo_url(
 async def get_gym_logo_base64(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """
     Get gym logo as base64 string for PDF embedding.
@@ -414,6 +425,7 @@ async def get_branch_logo_url(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _branch_access=Depends(require_branch_access),
+    background_tasks: BackgroundTasks = None
 ):
     """Get a fresh signed URL for a specific branch logo."""
     stmt = select(Branch).where(
@@ -433,7 +445,8 @@ async def get_branch_logo_url(
 async def delete_gym_logo(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Delete the gym logo from object storage."""
     branch = await _get_default_branch(current_gym.id, db)

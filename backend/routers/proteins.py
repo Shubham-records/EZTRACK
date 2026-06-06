@@ -1,5 +1,5 @@
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request, BackgroundTasks
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -135,7 +135,8 @@ async def get_proteins(
     low_stock_only: Optional[bool] = False,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Get proteins with server-side pagination."""
     # Get gym settings for default threshold
@@ -232,7 +233,8 @@ async def get_proteins(
 async def get_protein_brands(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Get list of unique brands."""
     stmt = select(ProteinStock.Brand).where(
@@ -248,7 +250,8 @@ async def get_protein_brands(
 async def get_low_stock_proteins(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Get proteins below stock threshold."""
     settings = await get_async_gym_settings(current_gym.id, db)
@@ -277,7 +280,8 @@ async def get_low_stock_proteins(
 async def get_protein_summary(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Get protein stock summary statistics.
 
@@ -345,6 +349,7 @@ async def get_protein(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),  # SEC-HIGH: LandingPrice (cost data) must not leak to STAFF
+    background_tasks: BackgroundTasks = None
 ):
     """Get single protein by ID."""
     stmt = select(ProteinStock).where(
@@ -369,7 +374,8 @@ async def create_protein(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)  # SEC-VULN-12: only owner/manager can create protein stock
+    _rbac=Depends(require_owner_or_manager), # SEC-VULN-12: only owner/manager can create protein stock
+    background_tasks: BackgroundTasks = None
 ):
     """Create a new protein stock entry."""
     protein_data = data.model_dump()
@@ -405,7 +411,8 @@ async def bulk_create_proteins(
     data: BulkProteinCreate,
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """SW-06: Bulk create proteins — returns 202 with jobId for large imports."""
     import asyncio
@@ -471,7 +478,8 @@ async def bulk_delete_proteins(
     data: BulkDeleteRequest,   # SW-06: typed, max 500 ids enforced by Pydantic
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """SW-06: Replaced raw dict with BulkDeleteRequest schema.
     Pydantic validates ids is a non-empty list of strings with at most 500 items.
@@ -537,7 +545,7 @@ async def _apply_protein_update(protein: ProteinStock, update_dict: dict, curren
             price_diff[k] = {"from": old_prices.get(k), "to": getattr(protein, k, None)}
     if price_diff:
         log_audit(db, current_gym.id, "ProteinStock", protein.id, "UPDATE",
-                  price_diff, current_gym.username)
+                  price_diff, current_gym.username, background_tasks=background_tasks)
 
 @router.put("/{protein_id}", response_model=ProteinResponse)
 async def update_protein(
@@ -545,7 +553,8 @@ async def update_protein(
     data: ProteinUpdate,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Update a protein stock entry."""
     stmt = select(ProteinStock).where(
@@ -576,7 +585,8 @@ async def delete_protein(
     protein_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Delete a protein stock entry."""
     stmt = select(ProteinStock).where(
@@ -595,7 +605,7 @@ async def delete_protein(
     protein.deletedAt = datetime.now(timezone.utc)
     
     # Audit log
-    log_audit(db, current_gym.id, "ProteinStock", protein_id, "DELETE", None, current_gym.username)
+    log_audit(db, current_gym.id, "ProteinStock", protein_id, "DELETE", None, current_gym.username, background_tasks=background_tasks)
     await db.commit()
     return None
 
@@ -609,7 +619,8 @@ async def upload_protein_image(
     request: Request,
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None
 ):
     """Upload image for a protein product.
     SEC-HIGH-04 & SEC-HIGH-05: Uses object storage with size + magic byte validation.
@@ -644,7 +655,8 @@ async def get_protein_image(
     protein_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Proxy-stream protein product image. LOW-SEC-12: avoids signed URL in browser history."""
     from core.storage import download_image
@@ -668,7 +680,8 @@ async def delete_protein_image(
     protein_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     """Delete image for a protein product."""
     stmt = select(ProteinStock).where(
@@ -700,7 +713,8 @@ async def adjust_protein_stock(
     data: StockAdjustment,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     adjustment = data.adjustment
     reason = data.reason
@@ -746,7 +760,7 @@ async def adjust_protein_stock(
 
     log_audit(db, current_gym.id, "ProteinStock", protein_id, "ADJUST_STOCK",
               {"adjustment": adjustment, "new_qty": new_qty, "reason": reason},
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
 
     await db.commit()
     await db.refresh(protein)
@@ -764,7 +778,8 @@ async def get_protein_lots(
     protein_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     stmt = select(ProteinStock).where(
         ProteinStock.id == protein_id,
@@ -799,7 +814,8 @@ async def create_protein_lot(
     data: ProteinLotCreate,   # SW-07: typed schema replaces raw dict
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     stmt = select(ProteinStock).where(ProteinStock.id == protein_id, ProteinStock.gymId == current_gym.id)
     res = await db.execute(stmt)
@@ -848,7 +864,8 @@ async def update_protein_lot(
     data: ProteinLotUpdate,   # SW-07: typed schema replaces raw dict
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     stmt = select(ProteinLot).where(ProteinLot.id == lot_id, ProteinLot.gymId == current_gym.id)
     res = await db.execute(stmt)
@@ -898,7 +915,8 @@ async def delete_protein_lot(
     lot_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    background_tasks: BackgroundTasks = None
 ):
     stmt = select(ProteinLot).where(ProteinLot.id == lot_id, ProteinLot.gymId == current_gym.id)
     res = await db.execute(stmt)

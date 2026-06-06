@@ -15,7 +15,7 @@ P14: create_staff() now enforces GymSubscription.maxStaff.
 P12: update_staff() syncs UserBranchAccess junction table in addition to branchIds JSON.
 """
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, BackgroundTasks
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -45,19 +45,8 @@ def _invalidate_staff_list_cache_local(gym_id: str) -> None:
 
 async def broadcast_staff_invalidation(gym_id: str, db: AsyncSession | None = None) -> None:
     _invalidate_staff_list_cache_local(gym_id)
-    from sqlalchemy import text
-    notify_sql = text("SELECT pg_notify('gym_changed', :payload)")
-    payload = f"staff:{gym_id}"
-    try:
-        if db is not None:
-            await db.execute(notify_sql, {"payload": payload})
-        else:
-            from core.database import async_engine
-            async with async_engine.connect() as conn:
-                await conn.execute(notify_sql, {"payload": payload})
-                await conn.commit()
-    except Exception as exc:
-        logger.error("Failed to broadcast staff invalidation for gym %s: %s", gym_id, exc)
+    from core.cache import broadcast_gym_changed
+    await broadcast_gym_changed("staff", gym_id, db=db)
 
 
 @router.get("", response_model=List[UserResponse])
@@ -65,7 +54,8 @@ async def broadcast_staff_invalidation(gym_id: str, db: AsyncSession | None = No
 async def get_staff(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),   # SEC-01: MANAGER+ only
+    _rbac=Depends(require_owner_or_manager), # SEC-01: MANAGER+ only
+    background_tasks: BackgroundTasks = None
 ):
     """List all staff members for the gym."""
     gym_id = str(current_gym.id)
@@ -89,7 +79,8 @@ async def create_staff(
     data: UserCreate,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner),   # SEC-01: OWNER only
+    _rbac=Depends(require_owner), # SEC-01: OWNER only
+    background_tasks: BackgroundTasks = None
 ):
     """Create a new staff account. Only gym OWNERs can create staff.
     P14: Enforces GymSubscription.maxStaff limit.
@@ -136,7 +127,7 @@ async def create_staff(
     # Actually, log_audit uses db.add(), which is fully async-compatible in SQLAlchemy since it doesn't await block.
     log_audit(db, current_gym.id, "Staff", new_user.id, "CREATE",
               {"username": new_user.username, "role": new_user.role},
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
 
     await db.commit()
     invalidate_plan_limit_cache(current_gym.id, "staff")
@@ -155,7 +146,8 @@ async def update_staff(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     caller: tuple = Depends(get_caller_role),
-    _rbac=Depends(require_owner_or_manager),   # MANAGER+ for edits
+    _rbac=Depends(require_owner_or_manager), # MANAGER+ for edits
+    background_tasks: BackgroundTasks = None
 ):
     """Update staff member details. MANAGERs and OWNERs only.
 
@@ -246,7 +238,8 @@ async def delete_staff(
     user_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner),   # OWNER only for deletions
+    _rbac=Depends(require_owner), # OWNER only for deletions
+    background_tasks: BackgroundTasks = None
 ):
     """Delete a staff member. Only gym OWNERs can remove staff.
 
@@ -285,7 +278,7 @@ async def delete_staff(
     from core.audit_utils import log_audit
     log_audit(db, current_gym.id, "Staff", user.id, "DELETE",
               {"username": user.username, "role": user.role},
-              current_gym.username)
+              current_gym.username, background_tasks=background_tasks)
 
     await db.commit()
     await broadcast_user_role_invalidation(str(user.id), db=db)

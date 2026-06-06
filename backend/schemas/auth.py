@@ -11,7 +11,6 @@ class LoginRequest(BaseModel):
 class LoginResponse(BaseModel):
     message: str
     session_indicator: str
-    gym_id: str
 
 
 class SignupRequest(BaseModel):

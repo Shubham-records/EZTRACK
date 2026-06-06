@@ -23,14 +23,14 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status, Response
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import update, delete
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym
+from core.dependencies import get_current_gym, get_jwt_payload
 from core.security import verify_password, verify_password_async, create_access_token, get_password_hash, DUMMY_HASH
 from core.csrf import generate_csrf_token
 from core.config import settings
@@ -151,7 +151,6 @@ async def _issue_otp(db: AsyncSession, email: str, discard: bool = False, backgr
 
 @router.post("/login", response_model=LoginResponse)
 @router.post("/login/", response_model=LoginResponse, include_in_schema=False)
-@rate_limit("10/minute")
 async def login_for_access_token(
     body: LoginRequest,
     request: Request,
@@ -159,11 +158,9 @@ async def login_for_access_token(
     db: AsyncSession = Depends(get_async_db),
 ):
     """
-    Authenticate gym owner. Returns short-lived access_token + long-lived refresh_token.
-    ARCH-10: Rate limited to 10 req/min/IP.
-    SEC-V-05: Always runs bcrypt comparison regardless of whether gym exists,
-    to prevent timing-based username enumeration.
-    """
+    from core.rate_limit import check_login_rate_limit
+    check_login_rate_limit(request, body.username)
+    
     stmt = select(Gym).where(Gym.username == body.username, Gym.isDeleted == False)
     result = await db.execute(stmt)
     gym = result.scalars().first()
@@ -185,7 +182,7 @@ async def login_for_access_token(
     await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": str(gym.id)})
 
     # DATA-04: Store gym.id in both 'sub' and 'gymId' for backward compatibility while dropping 'username'
-    access_token = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id)})
+    access_token = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id), "role": "OWNER"})
 
     # Revoke old refresh tokens and issue a new one
     await _revoke_all_refresh_tokens(db, gym.id)
@@ -201,7 +198,7 @@ async def login_for_access_token(
         value=raw_refresh,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="strict",
+        samesite="none",
         max_age=7 * 24 * 60 * 60
     )
     
@@ -211,7 +208,7 @@ async def login_for_access_token(
         value=access_token,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="strict",
+        samesite="none",
         max_age=30 * 60
     )
     
@@ -222,7 +219,7 @@ async def login_for_access_token(
         value=csrf_token,
         httponly=False,  # JavaScript must be able to read this to set the header
         secure=settings.SECURE_COOKIES,
-        samesite="lax",
+        samesite="none",
         max_age=7 * 24 * 60 * 60
     )
     
@@ -235,13 +232,11 @@ async def login_for_access_token(
     return {
         "message": "Login successful!",
         "session_indicator": session_indicator,
-        "gym_id": gym_id,
     }
 
 
 @router.post("/staff-login")
 @router.post("/staff-login/", include_in_schema=False)
-@rate_limit("10/minute")
 async def staff_login(
     body: StaffLoginRequest,
     request: Request,
@@ -252,6 +247,9 @@ async def staff_login(
     SEC-NEW-01: Authenticate staff member. Returns JWT that includes both gymId AND userId.
     SEC-V-05: Always runs bcrypt comparison regardless of whether gym/user exists.
     """
+    from core.rate_limit import check_login_rate_limit
+    check_login_rate_limit(request, body.username)
+    
     stmt = select(Gym).where(Gym.id == body.gym_id, Gym.isDeleted == False)
     result = await db.execute(stmt)
     gym = result.scalars().first()
@@ -286,6 +284,7 @@ async def staff_login(
         "sub": str(gym.id),
         "gymId": str(gym.id),
         "userId": str(user.id),
+        "role": "STAFF",
     })
 
     # Revoke old staff refresh tokens and issue a new one scoped to this user
@@ -304,7 +303,7 @@ async def staff_login(
         value=raw_refresh,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="strict",
+        samesite="none",
         max_age=7 * 24 * 60 * 60
     )
 
@@ -315,7 +314,7 @@ async def staff_login(
         value=access_token,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="strict",
+        samesite="none",
         max_age=30 * 60
     )
 
@@ -326,7 +325,7 @@ async def staff_login(
         value=csrf_token,
         httponly=False,
         secure=settings.SECURE_COOKIES,
-        samesite="lax",
+        samesite="none",
         max_age=7 * 24 * 60 * 60
     )
 
@@ -336,7 +335,6 @@ async def staff_login(
     return {
         "message": "Login successful!",
         "session_indicator": session_indicator,
-        "gym_id": gym_id,
         "role": user_role,
     }
 
@@ -432,6 +430,7 @@ async def refresh_access_token(
                 "sub": str(gym.id),
                 "gymId": str(gym.id),
                 "userId": str(user.id),
+                "role": "STAFF",
             })
             new_refresh_raw = await _create_refresh_token(db, gym.id, user_id=user.id, token_family=rt.tokenFamily)
         else:
@@ -442,7 +441,7 @@ async def refresh_access_token(
                 detail="Account not found. Please log in again.",
             )
     else:
-        new_access = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id)})
+        new_access = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id), "role": "OWNER"})
         new_refresh_raw = await _create_refresh_token(db, gym.id, token_family=rt.tokenFamily)
 
     await db.commit()
@@ -453,7 +452,7 @@ async def refresh_access_token(
         value=new_refresh_raw,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="strict",
+        samesite="none",
         max_age=7 * 24 * 60 * 60
     )
 
@@ -463,7 +462,7 @@ async def refresh_access_token(
         value=new_access,
         httponly=True,
         secure=settings.SECURE_COOKIES,
-        samesite="strict",
+        samesite="none",
         max_age=30 * 60,
     )
 
@@ -474,7 +473,7 @@ async def refresh_access_token(
         value=csrf_token,
         httponly=False,
         secure=settings.SECURE_COOKIES,
-        samesite="lax",
+        samesite="none",
         max_age=7 * 24 * 60 * 60
     )
 
@@ -502,9 +501,9 @@ async def logout(
     token_str = request.cookies.get("refresh_token") or (body.refresh_token if body else None)
     
     # AUDIT-FIX (P1-4): Always clear the cookie
-    response.delete_cookie("refresh_token", secure=settings.SECURE_COOKIES, httponly=True, samesite="lax")
-    response.delete_cookie("access_token", secure=settings.SECURE_COOKIES, httponly=True, samesite="lax")
-    response.delete_cookie("csrf_token", secure=settings.SECURE_COOKIES, httponly=False, samesite="lax")
+    response.delete_cookie("refresh_token", secure=settings.SECURE_COOKIES, httponly=True, samesite="none")
+    response.delete_cookie("access_token", secure=settings.SECURE_COOKIES, httponly=True, samesite="none")
+    response.delete_cookie("csrf_token", secure=settings.SECURE_COOKIES, httponly=False, samesite="none")
     
     if not token_str:
         return {"message": "Logged out successfully"}
@@ -735,20 +734,13 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
 async def get_me(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
+    payload: dict = Depends(get_jwt_payload),
     db: AsyncSession = Depends(get_async_db),
 ):
-    from core.dependencies import get_token
-    from core.security import decode_access_token
-    from jose import JWTError
     from models.auth import UserBranchAccess
 
     # Determine caller role from JWT: staff tokens carry userId, owner tokens do not.
-    try:
-        token = await get_token(request)
-        payload = decode_access_token(token)
-        user_id = payload.get("userId")
-    except (JWTError, Exception):
-        user_id = None
+    user_id = payload.get("userId")
 
     is_owner = user_id is None
 

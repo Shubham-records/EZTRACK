@@ -17,10 +17,15 @@ pool_size = settings.DB_POOL_SIZE
 max_overflow = settings.DB_MAX_OVERFLOW
 
 _workers = int(os.getenv("UVICORN_WORKERS", "1"))
+total_conns = (pool_size + max_overflow) * _workers
 logger.info(
     "DB pool capacity: pool=%d overflow=%d workers=%d → max_client_conns_per_pod=%d",
-    pool_size, max_overflow, _workers, (pool_size + max_overflow) * _workers,
+    pool_size, max_overflow, _workers, total_conns,
 )
+
+pool_threshold = getattr(settings, 'DB_POOL_THRESHOLD', 60)
+if total_conns > pool_threshold:
+    logger.warning("DB pool capacity (%d) exceeds configured threshold (%d) - this may exhaust Supabase connections during peak loads", total_conns, pool_threshold)
 
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
