@@ -213,32 +213,22 @@ async def get_async_gym_settings(gym_id: str, db: AsyncSession):
         settings = settings_res.scalars().first()
 
         if not settings:
-            # Only auto-create for gymIds that belong to an actual non-deleted gym.
-            # Prevents ghost-tenant rows from stale/invalid tokens (VULN-12).
+            # Only auto-create cache entry for gymIds that belong to an actual non-deleted gym (VULN-12).
             gym_check = await db.execute(
                 select(Gym.id).where(Gym.id == gym_id, Gym.isDeleted == False)
             )
             if not gym_check.scalar():
                 return None
 
-            settings = GymSettings(gymId=gym_id)
-            db.add(settings)
+            from schemas.settings import GymSettingsBase
             try:
-                await db.commit()
+                data_snapshot = GymSettingsBase().model_dump()
             except Exception:
-                await db.rollback()
-                retry_stmt = select(GymSettings).where(GymSettings.gymId == gym_id)
-                retry_res = await db.execute(retry_stmt)
-                settings = retry_res.scalars().first()
-                if not settings:
-                    from schemas.settings import GymSettingsBase
-                    try:
-                        defaults = GymSettingsBase().model_dump()
-                    except Exception:
-                        defaults = GymSettingsBase().dict()
-                    settings = GymSettings(gymId=gym_id, **defaults)
+                data_snapshot = GymSettingsBase().dict()
+            data_snapshot['gymId'] = gym_id
+        else:
+            data_snapshot = {c.name: getattr(settings, c.name) for c in settings.__table__.columns}
 
-        data_snapshot = {c.name: getattr(settings, c.name) for c in settings.__table__.columns}
         # Use asyncio.Lock for the cache write to prevent concurrent async mutations (BN-3)
         async with _get_async_settings_lock():
             _settings_cache.set(gym_id, {"data": data_snapshot})

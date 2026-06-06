@@ -22,18 +22,30 @@ async def get_settings(
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),  # AUDIT-FIX (RBAC-05): STAFF should not see financial configs
 ):
-    """Get gym settings. Creates default if not exists."""
+    """Get gym settings. Returns defaults for new gyms without writing to DB (INIT-FIX-01).
+    Auto-creation is handled lazily by the first PUT /settings call to prevent
+    IntegrityError races when concurrent page-load requests all try to INSERT simultaneously.
+    """
     stmt = select(GymSettings).where(GymSettings.gymId == current_gym.id)
     res = await db.execute(stmt)
     settings = res.scalars().first()
-    
+
     if not settings:
-        # Create default settings
-        settings = GymSettings(gymId=current_gym.id)
-        db.add(settings)
-        await db.commit()
-        await db.refresh(settings)
-    
+        # Return in-memory defaults — no DB write on GET (prevents race on first login)
+        from schemas.settings import GymSettingsBase
+        import uuid
+        defaults = GymSettingsBase().model_dump()
+        # Construct a minimal response-compatible object
+        from types import SimpleNamespace
+        fake = SimpleNamespace(
+            id=str(uuid.uuid4()),
+            gymId=str(current_gym.id),
+            createdAt=None,
+            updatedAt=None,
+            **defaults,
+        )
+        return fake
+
     return settings
 
 

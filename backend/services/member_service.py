@@ -336,6 +336,8 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
         'clientNumber',
     }
     m_dict = safe_orm_to_dict(member, _MEMBER_ALLOWED_FIELDS)
+    m_dict['id'] = str(member.id)
+    m_dict['_id'] = str(member.id)
 
     # Phone are String(15) in v2 — cast to str for safety
     for field in ('Mobile', 'Whatsapp'):

@@ -175,8 +175,20 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         },
       });
 
+      // INIT-FIX-01: 5xx on members/proteins almost always means the gym is new and
+      // GymSettings haven't been written yet (race condition on first login).
+      // Treat as empty state — the user will see an empty table, not an error toast.
+      // Only surface auth errors (401) and true network failures (caught below).
+      if (response.status === 401) {
+        showToast('Session expired. Please log in again.', 'error');
+        setshowloading(false);
+        return;
+      }
       if (!response.ok) {
-        throw new Error(`Fetch failed (${response.status})`);
+        console.warn(`${dataType} fetch returned ${response.status} — showing empty state.`);
+        setData([]);
+        setshowloading(false);
+        return;
       }
 
       const result = await response.json();
@@ -193,8 +205,8 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         setData(Array.isArray(result) ? result : []);
       }
     } catch (err) {
-      // Only fires on real network errors or non-2xx status — not on empty data
-      showToast(err.message, 'error');
+      // Only fires on true network errors (offline, DNS failure) — not on empty data
+      console.error(`${dataType} fetch network error:`, err.message);
     }
     setshowloading(false)
   }

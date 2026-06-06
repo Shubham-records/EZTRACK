@@ -39,7 +39,7 @@ async def get_expiring_memberships(
     for m in members:
         exp_date = m.NextDuedate          # Native Date — no parsing
         expiring.append({
-            "id":          m.id,
+            "id":          str(m.id),
             "name":        m.Name,
             "phone":       m.Mobile or m.Whatsapp,
             "expiryDate":  exp_date.strftime("%d/%m/%Y"),
@@ -71,7 +71,7 @@ async def get_low_stock_items(
     low_stock = []
     for p in proteins:
         low_stock.append({
-            "id":           p.id,
+            "id":           str(p.id),
             "productName":  p.ProductName,
             "brand":        p.Brand,
             "currentStock": p.Quantity or 0,
@@ -99,7 +99,7 @@ async def get_overdue_payments(
     pending = res.scalars().all()
 
     return [{
-        "id":         p.id,
+        "id":         str(p.id),
         "entityName": p.customerName,
         "entityType": "member" if p.memberId else "external",
         "phone":      None,

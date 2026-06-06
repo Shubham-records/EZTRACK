@@ -59,8 +59,12 @@ _INVOICE_ALLOWED_FIELDS = {
 }
 
 def map_invoice_response(invoice: Invoice):
-    # SEC-06: Explicit allowlist — never expose gymId, branchId, or future ORM columns
+    # SEC-06: Explicit allowlist — never expose branchId or future ORM columns
+    # We include gymId, id, and memberId explicitly cast to strings to satisfy InvoiceResponse validation.
     i_dict = safe_orm_to_dict(invoice, _INVOICE_ALLOWED_FIELDS)
+    i_dict["id"] = str(invoice.id)
+    i_dict["gymId"] = str(invoice.gymId)
+    i_dict["memberId"] = str(invoice.memberId) if invoice.memberId else None
 
     # P2-1: Dynamically reconstruct standard JSON array for frontend consumption
     line_arr = invoice.lineItems if hasattr(invoice, "lineItems") and invoice.lineItems else []
@@ -535,9 +539,9 @@ def map_invoice_to_pending(invoice: Invoice):
         phone = f"******{raw_phone[-4:]}" if len(raw_phone) >= 4 else raw_phone
 
     return {
-        "_id": invoice.id,
-        "id": invoice.id,
-        "gymId": invoice.gymId,
+        "_id": str(invoice.id),
+        "id": str(invoice.id),
+        "gymId": str(invoice.gymId),
         "entityType": "member" if invoice.memberId else "external",
         "entityName": invoice.customerName or "Unknown",
         "phone": phone,

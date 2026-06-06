@@ -86,9 +86,12 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5, resolve_
         'id', 'Brand', 'ProductName', 'Flavour', 'Weight',
         'Quantity', 'MRPPrice', 'LandingPrice', 'SellingPrice',
         'MarginPrice', 'OfferPrice', 'ProfitAmount', 'StockThreshold',
-        'Remark', 'createdAt', 'updatedAt',
+        'Remark', 'createdAt', 'updatedAt', 'gymId',
     }
     p_dict = safe_orm_to_dict(p, _PROTEIN_ALLOWED_FIELDS)
+    p_dict['id'] = str(p.id)
+    p_dict['_id'] = str(p.id)
+    p_dict['gymId'] = str(p.gymId)
     p_dict['hasImage'] = getattr(p, 'hasImage', False) or False
     
     if resolve_image:
@@ -111,7 +114,7 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5, resolve_
         p_dict['lots'] = []
         for lot in getattr(p, 'lots', []) or []:
             p_dict['lots'].append({
-                'id': lot.id,
+                'id': str(lot.id),
                 'lotNumber': lot.lotNumber,
                 'quantity': lot.quantity,
                 'purchasePrice': lot.purchasePrice,

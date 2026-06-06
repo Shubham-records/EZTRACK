@@ -92,7 +92,11 @@ class CSRFMiddleware(BaseHTTPMiddleware):
 
         # Use exact match — ASGI paths are case-sensitive; .lower() was wrong
         # and would incorrectly exempt mixed-case paths from CSRF checks.
-        path = request.url.path.rstrip("/")
+        # Clean up any duplicate slashes (e.g. "//api/auth/logout" -> "/api/auth/logout")
+        path = request.url.path
+        while "//" in path:
+            path = path.replace("//", "/")
+        path = path.rstrip("/")
         if path in CSRF_EXEMPT_PATHS or f"{path}/" in CSRF_EXEMPT_PATHS:
             return await call_next(request)
 

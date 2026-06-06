@@ -46,9 +46,9 @@ def _to_response(b: Branch, resolved_logo_url: str | None = None) -> dict:
     - `logoUrl` carries the pre-resolved signed URL when provided.
     """
     return {
-        "id": b.id,
-        "gymId": b.gymId,
-        "branchId": b.id,
+        "id": str(b.id),
+        "gymId": str(b.gymId),
+        "branchId": str(b.id),
         "gymName": b.displayName or b.name,
         "phone": b.phone,
         "whatsapp": b.whatsapp,

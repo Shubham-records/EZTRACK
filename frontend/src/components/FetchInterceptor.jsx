@@ -17,7 +17,8 @@ export default function FetchInterceptor() {
     window.__eztrack_fetch_intercepted = true;
 
     const originalFetch = window.fetch;
-    const backendUrl = process.env.NEXT_PUBLIC_API_URL;
+    const rawBackendUrl = process.env.NEXT_PUBLIC_API_URL || '';
+    const backendUrl = rawBackendUrl.endsWith('/') ? rawBackendUrl.slice(0, -1) : rawBackendUrl;
 
     window.fetch = async function (resource, config = {}) {
       // DATA-05 / P1-4: Force cookies on all backend requests

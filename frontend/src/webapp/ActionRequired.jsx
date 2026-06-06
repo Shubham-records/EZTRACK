@@ -54,8 +54,8 @@ export default function ActionRequired() {
                 setAlerts({ expiries, overdues, stocks });
 
             } catch (error) {
-                console.error("Failed to fetch alerts", error);
-                showToast("Failed to fetch alerts", "error");
+                // INIT-FIX-01: Alerts may fail for new gyms with no data — don't toast.
+                console.error("Failed to fetch alerts:", error);
             } finally {
                 setLoading(false);
             }

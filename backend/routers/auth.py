@@ -754,7 +754,7 @@ async def get_me(
     if is_owner:
         stmt = select(Branch).where(Branch.gymId == current_gym.id, Branch.isActive == True)
         result = await db.execute(stmt)
-        branch_list = [{"id": b.id, "name": b.name, "isDefault": b.isDefault}
+        branch_list = [{"id": str(b.id), "name": b.name, "isDefault": b.isDefault}
                        for b in result.scalars().all()]
     else:
         stmt = (
@@ -767,7 +767,7 @@ async def get_me(
             )
         )
         result = await db.execute(stmt)
-        branch_list = [{"id": b.id, "name": b.name, "isDefault": b.isDefault}
+        branch_list = [{"id": str(b.id), "name": b.name, "isDefault": b.isDefault}
                        for b in result.scalars().all()]
 
     default_branch = next((b for b in branch_list if b["isDefault"]), branch_list[0] if branch_list else None)
@@ -776,7 +776,7 @@ async def get_me(
     csrf_token = generate_csrf_token(access_token) if access_token else None
 
     return {
-        "id": current_gym.id,
+        "id": str(current_gym.id),
         "username": current_gym.username,
         "gymname": current_gym.gymname,
         "email": current_gym.email,

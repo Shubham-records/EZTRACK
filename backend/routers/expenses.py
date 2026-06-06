@@ -23,9 +23,9 @@ router = APIRouter()
 def map_expense_response(expense: Expense):
     # DATA-02: Explicit allowlist — never expose ORM internals or unexpected columns
     return ExpenseResponse.model_validate({
-        "id": expense.id,
-        "_id": expense.id,
-        "gymId": expense.gymId,
+        "id": str(expense.id),
+        "_id": str(expense.id),
+        "gymId": str(expense.gymId),
         "category": expense.category,
         "description": expense.description,
         "amount": expense.amount,
@@ -33,7 +33,7 @@ def map_expense_response(expense: Expense):
         "paymentMode": expense.paymentMode,
         "reference": expense.reference,
         "notes": expense.notes,
-        "branchId": expense.branchId,
+        "branchId": str(expense.branchId) if expense.branchId else None,
         "entryType": expense.entryType,
         "createdAt": expense.createdAt,
         "updatedAt": expense.updatedAt,

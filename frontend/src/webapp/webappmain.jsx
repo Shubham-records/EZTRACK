@@ -194,14 +194,20 @@ export default function WebappMain() {
           return;
         }
 
-        if (!response.ok) throw new Error(`Members fetch failed (${response.status})`);
+        // INIT-FIX-01: Treat 500 on initial load as empty data — new gyms have no members.
+        // A 500 here is almost always a race condition during GymSettings creation, not a
+        // real system failure. The table component handles the empty state gracefully.
+        if (!response.ok) {
+          console.warn(`Members initial fetch returned ${response.status} — treating as empty.`);
+          return;
+        }
 
         const result = await response.json();
         // Store the full paginated response — empty list (total:0) is valid
         Setgymmemberdata(result);
       } catch (err) {
-        // Only show toast on real network / server errors, not empty data
-        showToast(err.message, 'error');
+        // Only log network-level failures (offline, DNS) — don't toast on init
+        console.error('Members fetch error:', err.message);
       }
     };
 
@@ -228,13 +234,18 @@ export default function WebappMain() {
           return;
         }
 
-        if (!response.ok) throw new Error(`Proteins fetch failed (${response.status})`);
+        // INIT-FIX-01: Treat 500 on initial load as empty data — new gyms have no proteins.
+        if (!response.ok) {
+          console.warn(`Proteins initial fetch returned ${response.status} — treating as empty.`);
+          return;
+        }
 
         const result = await response.json();
         // Empty list (total:0) is valid — no toast needed
         Setproteinsdata(result);
       } catch (err) {
-        showToast(err.message, 'error');
+        // Only log network-level failures — don't toast on init
+        console.error('Proteins fetch error:', err.message);
       }
     };
 

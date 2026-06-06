@@ -3,6 +3,9 @@
  * Use this instead of raw fetch() for all authenticated API calls
  */
 
+const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || '';
+const baseUrl = rawApiUrl.endsWith('/') ? rawApiUrl.slice(0, -1) : rawApiUrl;
+
 export const getCookie = (name) => {
     const value = `; ${typeof document !== 'undefined' ? document.cookie : ''}`;
     const parts = value.split(`; ${name}=`);
@@ -24,7 +27,6 @@ export const handleUnauthorized = async () => {
     // Without this, the refresh cookie stays alive for 7 days even after a 401
     // (audit issue #10 / §5: refresh-token survival after XSS-triggered 401).
     try {
-        const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
         await fetch(`${baseUrl}/api/auth/logout`, {
             method: 'POST',
             credentials: 'include',
@@ -52,7 +54,6 @@ export const handleUnauthorized = async () => {
 export const apiFetch = async (url, options = {}) => {
     // If the URL is relative, prepend the backend API URL
     // This connects the browser directly to Vercel instead of proxying through Cloudflare (which triggers bot challenges)
-    const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
     const fullUrl = url.startsWith('/') ? `${baseUrl}${url}` : url;
 
     const headers = {
@@ -143,7 +144,6 @@ export const api = {
      * @returns {Promise<{ok, data, status}>}
      */
     uploadFile: async (url, file, fieldName = 'file') => {
-        const baseUrl = process.env.NEXT_PUBLIC_API_URL || '';
         const fullUrl = url.startsWith('/') ? `${baseUrl}${url}` : url;
 
         const formData = new FormData();

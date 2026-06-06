@@ -109,7 +109,7 @@ async def get_all_templates(
 
     return [
         {
-            "id": t.id,
+            "id": str(t.id),
             "templateType": t.templateType,
             "messageTemplate": t.messageTemplate,
             "isActive": t.isActive,
@@ -138,7 +138,7 @@ async def get_template_by_type(
         raise HTTPException(status_code=404, detail=f"Template for '{template_type}' not found")
 
     return {
-        "id": template.id,
+        "id": str(template.id),
         "templateType": template.templateType,
         "messageTemplate": template.messageTemplate,
         "isActive": template.isActive,
@@ -185,7 +185,7 @@ async def update_template(
     await db.refresh(template)
 
     return {
-        "id": template.id,
+        "id": str(template.id),
         "templateType": template.templateType,
         "messageTemplate": template.messageTemplate,
         "isActive": template.isActive,

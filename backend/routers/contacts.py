@@ -17,9 +17,9 @@ def map_contact_response(c: ExternalContact):
     # that haven't been reviewed for PII/access. Parity with members.py, proteins.py, invoices.py.
     # MED-16: replaced __dict__.copy() which would leak any new column automatically.
     return ExternalContactResponse.model_validate({
-        "id":          c.id,
-        "_id":         c.id,
-        "gymId":       c.gymId,
+        "id":          str(c.id),
+        "_id":         str(c.id),
+        "gymId":       str(c.gymId),
         "name":        c.name,
         "contactType": c.contactType,
         "phone":       c.phone,

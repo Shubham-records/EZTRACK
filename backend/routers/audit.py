@@ -86,9 +86,9 @@ async def get_audit_logs(
 
     return [
         {
-            'id': log.id,
+            'id': str(log.id),
             'entityType': log.entityType,
-            'entityId': log.entityId,
+            'entityId': str(log.entityId) if log.entityId else None,
             'action': log.action,
             'changes': log.changes,
             'userName': log.userName,

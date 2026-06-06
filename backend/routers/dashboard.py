@@ -56,19 +56,19 @@ def _expiry_severity_and_message(days_diff: int) -> tuple:
 def make_expiry_alert(member_id: str, member_name: str, days_diff: int) -> dict:
     sev, msg = _expiry_severity_and_message(days_diff)
     return {"type": "expiry", "severity": sev, "title": f"{member_name}: {msg}",
-            "entityId": member_id, "entityType": "member_expiry"}
+            "entityId": str(member_id), "entityType": "member_expiry"}
 
 def make_low_stock_alert(protein_id: str, product_name, brand, quantity: int) -> dict:
     name = product_name or brand or "Unknown"
     return {"type": "low_stock", "severity": _SEVERITY_MEDIUM,
             "title": f"{name} is low ({quantity} remaining)",
-            "entityId": protein_id, "entityType": "protein"}
+            "entityId": str(protein_id), "entityType": "protein"}
 
 def make_overdue_balance_alert(invoice_id: str, customer_name, balance: float) -> dict:
     name = customer_name or "Customer"
     return {"type": "overdue_balance", "severity": _SEVERITY_HIGH,
             "title": f"Overdue ₹{balance:.0f} ({name})",
-            "entityId": invoice_id, "entityType": "pending_balance"}
+            "entityId": str(invoice_id), "entityType": "pending_balance"}
 
 def sort_alerts(alerts: list) -> list:
     alerts.sort(key=lambda x: 0 if x.get("severity") == _SEVERITY_HIGH else 1)
@@ -418,7 +418,7 @@ async def get_recent_activity(
             "title": f"Invoice for {inv.customerName[0]}***" if inv.customerName else "Invoice",
             "amount": float(inv.total or 0),
             "timestamp": inv.createdAt.isoformat() if inv.createdAt else None,
-            "entityId": inv.id,
+            "entityId": str(inv.id),
         })
 
     stmt_mem = select(Member).where(
@@ -436,7 +436,7 @@ async def get_recent_activity(
             # and the denormalized field may expose raw payment data inconsistently.
             # Invoice totals are the authoritative source; use those for amounts.
             "timestamp": m.createdAt.isoformat() if m.createdAt else None,
-            "entityId": m.id,
+            "entityId": str(m.id),
         })
 
     activities.sort(key=lambda x: x.get("timestamp") or "", reverse=True)
@@ -492,7 +492,7 @@ async def get_dashboard_stock_alerts(
         full_name = f"{row.ProductName or row.Brand or 'Unknown'}{flavor}"
         threshold = row.StockThreshold or default_threshold
         low_stock_lots.append({
-            "lotId": row.lotId, "lotNumber": row.lotNumber,
+            "lotId": str(row.lotId), "lotNumber": row.lotNumber,
             "productName": full_name,
             "quantity": row.quantity, "threshold": threshold,
             "sellingPrice": row.sellingPrice or row.proteinSellingPrice or 0,
@@ -523,7 +523,7 @@ async def get_dashboard_stock_alerts(
             flavor    = f" - {row.Flavour}" if row.Flavour else ""
             full_name = f"{row.ProductName or row.Brand or 'Unknown'}{flavor}"
             expiring_lots.append({
-                "lotId": row.lotId, "lotNumber": row.lotNumber,
+                "lotId": str(row.lotId), "lotNumber": row.lotNumber,
                 "productName": full_name,
                 "expiryDate": row.expiryDate.strftime("%d/%m/%Y"),
                 "daysToExpiry": days_to_expiry,

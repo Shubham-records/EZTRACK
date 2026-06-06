@@ -1,20 +1,29 @@
 "use client";
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
 import Toast from '@/components/Toast';
 
 const ToastContext = createContext();
 
 export function ToastProvider({ children }) {
     const [toast, setToast] = useState(null);
+    const timeoutRef = useRef(null);
 
     const showToast = useCallback((message, type = 'info') => {
+        if (timeoutRef.current) {
+            clearTimeout(timeoutRef.current);
+        }
         setToast({ message, type });
-        setTimeout(() => {
+        timeoutRef.current = setTimeout(() => {
             setToast(null);
-        }, 2000); // Auto dismiss after 2 seconds
+            timeoutRef.current = null;
+        }, 10000); // Auto dismiss after 10 seconds
     }, []);
 
     const hideToast = useCallback(() => {
+        if (timeoutRef.current) {
+            clearTimeout(timeoutRef.current);
+            timeoutRef.current = null;
+        }
         setToast(null);
     }, []);
 
