@@ -150,11 +150,13 @@ async def get_current_gym(
         )
         gym = SimpleNamespace(**_cached_gym["data"])
     else:
-        # Cache miss: combined set_config + Gym SELECT in a single round-trip
+        # Cache miss: combined set_config + Gym SELECT in a single round-trip.
+        # UUID-CAST-FIX: asyncpg sends Python str as `text` type; PostgreSQL won't
+        # implicitly cast text→uuid, so we cast explicitly with ::uuid.
         combined = text(
             "SELECT set_config('app.current_gym_id', :gym_id, true),"
             " g.* FROM \"Gym\" g"
-            " WHERE g.id = :gym_id AND g.\"isDeleted\" = false"
+            " WHERE g.id = :gym_id::uuid AND g.\"isDeleted\" = false"
         )
         res = await db.execute(combined, {"gym_id": gymId})
         # Capture keys before consuming the cursor
