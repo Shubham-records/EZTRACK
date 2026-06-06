@@ -66,7 +66,6 @@ class MemberUpdate(MemberBase):
 class MemberResponse(MemberBase):
     id: str
     legacy_id: str = Field(..., alias="_id", serialization_alias="_id")
-    gymId: str
     lastEditedBy: Optional[str] = None
     editReason: Optional[str] = None
     createdAt: datetime

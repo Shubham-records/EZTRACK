@@ -117,8 +117,10 @@ class CSRFMiddleware(BaseHTTPMiddleware):
             expected = generate_csrf_token(access_token)
             valid = secrets.compare_digest(expected, header_token)
         else:
-            # Fallback: plain double-submit comparison (no access token present)
-            valid = secrets.compare_digest(cookie_token, header_token)
+            # SEC-CRIT-2 FIX: Removed insecure fallback.
+            # If a path is not exempt, it MUST have an access token to validate the HMAC CSRF token.
+            # An attacker could bypass CSRF by stripping the access_token and sending their own matched CSRF tokens.
+            valid = False
 
         if not valid:
             logger.warning(

@@ -24,6 +24,7 @@ class AuditQueue(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     payload = Column(JSONB, nullable=False)
     createdAt = Column(DateTime(timezone=True), default=func.now())
+    processingAt = Column(DateTime(timezone=True), nullable=True)
 
 
 

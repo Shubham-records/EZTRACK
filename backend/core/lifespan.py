@@ -15,11 +15,15 @@ async def _audit_watchdog(audit_task_ref: list):
         task = audit_task_ref[0]
         if task is None or task.done():
             try:
-                from models import AuditQueue
-                from sqlalchemy.future import select as sa_select
+                from sqlalchemy import text
                 async with AsyncSessionLocal() as db:
-                    result = await db.execute(sa_select(AuditQueue).limit(1))
-                    pending = result.scalars().first()
+                    result = await db.execute(text("""
+                        SELECT 1 FROM "AuditQueue" 
+                        WHERE "processingAt" IS NULL 
+                           OR "processingAt" < NOW() - INTERVAL '5 minutes' 
+                        LIMIT 1
+                    """))
+                    pending = result.scalar()
                 if pending:
                     logger.warning(
                         "MED-01: audit_worker exited with unprocessed AuditQueue rows — restarting."
@@ -50,6 +54,11 @@ async def _periodic_token_cleanup():
                     text('DELETE FROM "OTPStore" WHERE "expiresAt" < NOW() - INTERVAL \'1 day\'')
                 )
                 await db.commit()
+            
+            # SW-MED-1: Ensure audit partitions are pre-created for the next two months
+            from core.audit_utils import ensure_audit_partitions
+            await ensure_audit_partitions()
+            
             logger.info(
                 "HIGH-13: Token cleanup: deleted %d expired RefreshToken rows, %d OTPStore rows",
                 result_rt.rowcount, result_otp.rowcount,

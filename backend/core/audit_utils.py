@@ -132,15 +132,22 @@ async def audit_worker():
     while True:
         try:
             async with AsyncSessionLocal() as session:
-                # 1. Fetch up to 2000 queue entries FOR UPDATE SKIP LOCKED (BN-5)
-                stmt = (
-                    select(AuditQueue)
-                    .with_for_update(skip_locked=True)
-                    .order_by(AuditQueue.createdAt)  # MED-17: process oldest first; lag metric accurate
-                    .limit(2000)
-                )
+                # 1. Fetch up to 2000 queue entries using atomic claim (BN-HIGH-4)
+                from sqlalchemy import text
+                stmt = text("""
+                    UPDATE "AuditQueue"
+                    SET "processingAt" = NOW()
+                    WHERE id IN (
+                        SELECT id FROM "AuditQueue"
+                        WHERE "processingAt" IS NULL
+                        ORDER BY "createdAt"
+                        LIMIT 2000
+                        FOR UPDATE SKIP LOCKED
+                    )
+                    RETURNING id, payload, "createdAt"
+                """)
                 result = await session.execute(stmt)
-                entries = result.scalars().all()
+                entries = result.all()
 
                 if not entries:
                     _audit_queue_lag_ms = 0.0

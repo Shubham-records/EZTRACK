@@ -488,6 +488,7 @@ async def broadcast_member_mutation(gym_id: str, db=None) -> None:
     3) Analytics stats
     4) Plan limit cache
     """
+    from routers.members import _invalidate_member_caches_for_gym
     _invalidate_member_caches_for_gym(gym_id)
     # Also invalidate dashboard locally so the current worker doesn't need to wait for notify
     from routers.dashboard import _invalidate_dashboard_cache

@@ -450,6 +450,10 @@ EXPENSE_CATEGORIES = [
 
 
 @router.get("/categories")
-async def get_expense_categories():
+@rate_limit("60/minute")
+async def get_expense_categories(
+    request: Request,
+    _rbac=Depends(require_owner_or_manager)
+):
     """Get list of expense categories."""
     return EXPENSE_CATEGORIES

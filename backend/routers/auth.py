@@ -158,6 +158,8 @@ async def login_for_access_token(
     db: AsyncSession = Depends(get_async_db),
 ):
     """
+    Authenticate gym owner and return access/refresh tokens via HttpOnly cookies.
+    """
     from core.rate_limit import check_login_rate_limit
     check_login_rate_limit(request, body.username)
     
@@ -187,7 +189,6 @@ async def login_for_access_token(
     # Revoke old refresh tokens and issue a new one
     await _revoke_all_refresh_tokens(db, gym.id)
     raw_refresh = await _create_refresh_token(db, gym.id)
-    gym_id = gym.id
     await db.commit()
 
     logger.info("Gym '%s' logged in", body.username)

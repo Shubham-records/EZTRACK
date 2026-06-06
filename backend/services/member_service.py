@@ -207,8 +207,18 @@ async def process_re_admission(
     
     raw_aadhaar = str(getattr(data, 'Aadhaar', None) or '').strip() or None
     if raw_aadhaar:
+        new_hash = hash_aadhaar(raw_aadhaar, gym_id=str(member.gymId))
+        if new_hash != member.AadhaarHash:
+            ext_stmt = select(Member).where(
+                Member.gymId == member.gymId,
+                Member.AadhaarHash == new_hash,
+                Member.isDeleted == False,
+            )
+            ext_res = await db.execute(ext_stmt)
+            if ext_res.scalars().first():
+                raise ValueError("A member with this Aadhaar number already exists in this gym.")
         member.Aadhaar = encrypt_aadhaar(raw_aadhaar)
-        member.AadhaarHash = hash_aadhaar(raw_aadhaar, gym_id=str(member.gymId))
+        member.AadhaarHash = new_hash
     member.Remark = data.Remark
     member.Mobile = data.Mobile
     member.extraDays = data.extraDays
@@ -411,11 +421,33 @@ async def _apply_member_update(member: Member, update_data: MemberUpdate, curren
                     continue
 
                 # Value coercion
-                if key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber']:
+                if key == 'Aadhaar':
+                    raw_aadhaar = str(value).strip() if value is not None and str(value).strip() != '' else None
+                    if raw_aadhaar:
+                        new_hash = hash_aadhaar(raw_aadhaar, gym_id=str(current_gym.id))
+                        if new_hash != member.AadhaarHash:
+                            ext_stmt = select(Member).where(
+                                Member.gymId == current_gym.id,
+                                Member.AadhaarHash == new_hash,
+                                Member.isDeleted == False,
+                            )
+                            ext_res = await db.execute(ext_stmt)
+                            if ext_res.scalars().first():
+                                raise ValueError("A member with this Aadhaar number already exists in this gym.")
+                        value = encrypt_aadhaar(raw_aadhaar)
+                        if member.AadhaarHash != new_hash:
+                            changed['AadhaarHash'] = {"from": member.AadhaarHash, "to": new_hash}
+                            member.AadhaarHash = new_hash
+                    else:
+                        value = None
+                        if member.AadhaarHash is not None:
+                            changed['AadhaarHash'] = {"from": member.AadhaarHash, "to": None}
+                            member.AadhaarHash = None
+                elif key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber']:
                     value = int(str(value)) if value is not None and str(value).strip() != '' else None
                 elif key in ['LastPaymentAmount']:
                     value = float(str(value)) if value is not None and str(value).strip() != '' else None
-                elif key in ['Mobile', 'Whatsapp', 'Aadhaar']:
+                elif key in ['Mobile', 'Whatsapp']:
                     value = str(value) if value is not None and str(value).strip() != '' else None
                 elif key in ['height']:
                     value = float(str(value)) if value is not None and str(value).strip() != '' else None
@@ -424,10 +456,12 @@ async def _apply_member_update(member: Member, update_data: MemberUpdate, curren
                     
                 old_val = getattr(member, key, None)
                 if old_val != value:
-                    changed[key] = {
-                        "from": str(old_val) if hasattr(old_val, 'isoformat') else old_val,
-                        "to": str(value) if hasattr(value, 'isoformat') else value
-                    }
+                    # Do not log raw Aadhaar in audit 'changed' dict if it's the encrypted value
+                    if key != 'Aadhaar':
+                        changed[key] = {
+                            "from": str(old_val) if hasattr(old_val, 'isoformat') else old_val,
+                            "to": str(value) if hasattr(value, 'isoformat') else value
+                        }
                     setattr(member, key, value)
             except (ValueError, TypeError) as exc:
                 raise HTTPException(

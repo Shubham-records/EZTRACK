@@ -269,74 +269,11 @@ async def analytics_revenue(
     if _cached:
         return _cached["data"]
 
-    # ── Totals ──────────────────────────────────────────────────────────────
-    totals = await db.execute(
-        select(
-            func.coalesce(func.sum(Invoice.total), 0).label("total"),
-            func.count(Invoice.id).label("tx_count"),
-        )
-        .where(
-            Invoice.gymId == gym_id,
-            Invoice.isDeleted == False,
-            Invoice.invoiceDate >= d_from,
-            Invoice.invoiceDate <= d_to,
-        )
-    )
-    t = totals.first()
-    total_revenue  = float(t.total or 0)
-    tx_count       = int(t.tx_count or 0)
-    avg_tx         = round(total_revenue / tx_count, 2) if tx_count > 0 else 0
-
-    # ── This month vs last month comparison ─────────────────────────────────
-    today      = date.today()
+    # ── Single CTE replaces 6 sequential round-trips ─────────────────────────
+    today = date.today()
     this_start = today.replace(day=1)
     last_start = (this_start - timedelta(days=1)).replace(day=1)
     last_end   = this_start - timedelta(days=1)
-
-    this_month_res = await db.execute(
-        select(func.coalesce(func.sum(Invoice.total), 0))
-        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               Invoice.invoiceDate >= this_start,
-               Invoice.invoiceDate <= today)
-    )
-    last_month_res = await db.execute(
-        select(func.coalesce(func.sum(Invoice.total), 0))
-        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               Invoice.invoiceDate >= last_start,
-               Invoice.invoiceDate <= last_end)
-    )
-    this_month = float(this_month_res.scalar() or 0)
-    last_month = float(last_month_res.scalar() or 0)
-    rev_growth = (
-        round(((this_month - last_month) / last_month) * 100, 1)
-        if last_month > 0 else 0
-    )
-
-    # ── By invoice type ──────────────────────────────────────────────────────
-    by_type = await db.execute(
-        select(
-            Invoice.editReason.label("inv_type"),
-            func.coalesce(func.sum(Invoice.total), 0).label("amount"),
-            func.count(Invoice.id).label("count"),
-        )
-        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               Invoice.invoiceDate >= d_from,
-               Invoice.invoiceDate <= d_to)
-        .group_by(Invoice.editReason)
-    )
-
-    # ── By payment mode ──────────────────────────────────────────────────────
-    by_mode = await db.execute(
-        select(
-            Invoice.paymentMode.label("mode"),
-            func.coalesce(func.sum(Invoice.total), 0).label("amount"),
-            func.count(Invoice.id).label("count"),
-        )
-        .where(Invoice.gymId == gym_id, Invoice.isDeleted == False,
-               Invoice.invoiceDate >= d_from,
-               Invoice.invoiceDate <= d_to)
-        .group_by(Invoice.paymentMode)
-    )
 
     # MED-27: use calendar-month arithmetic instead of 28d approximation
     six_months_ago_m = today.month - 5
@@ -345,19 +282,87 @@ async def analytics_revenue(
         six_months_ago_m += 12
         six_months_ago_y -= 1
     six_months_ago = date(six_months_ago_y, six_months_ago_m, 1)
-    monthly_rev_res = await db.execute(
-        select(
-            func.date_trunc('month', Invoice.invoiceDate).label("month"),
-            func.coalesce(func.sum(Invoice.total), 0).label("revenue"),
+
+    from sqlalchemy import text
+    row = (await db.execute(text("""
+        WITH invoice_base AS (
+            SELECT id, total, "editReason", "paymentMode", DATE("invoiceDate") AS inv_date
+            FROM "Invoice"
+            WHERE "gymId" = :gym_id AND "isDeleted" = false
+        ),
+        totals_cte AS (
+            SELECT
+                COALESCE(SUM(total), 0) AS total_rev,
+                COUNT(id) AS tx_count
+            FROM invoice_base
+            WHERE inv_date >= :d_from AND inv_date <= :d_to
+        ),
+        this_month_cte AS (
+            SELECT COALESCE(SUM(total), 0) AS this_month
+            FROM invoice_base
+            WHERE inv_date >= :this_start AND inv_date <= :today
+        ),
+        last_month_cte AS (
+            SELECT COALESCE(SUM(total), 0) AS last_month
+            FROM invoice_base
+            WHERE inv_date >= :last_start AND inv_date <= :last_end
+        ),
+        by_type_cte AS (
+            SELECT json_agg(json_build_object('inv_type', COALESCE("editReason", 'Other'), 'amount', amount, 'count', cnt)) AS types
+            FROM (
+                SELECT "editReason", COALESCE(SUM(total), 0) AS amount, COUNT(id) AS cnt
+                FROM invoice_base
+                WHERE inv_date >= :d_from AND inv_date <= :d_to
+                GROUP BY 1
+            ) t
+        ),
+        by_mode_cte AS (
+            SELECT json_agg(json_build_object('mode', COALESCE("paymentMode", 'Unknown'), 'amount', amount, 'count', cnt)) AS modes
+            FROM (
+                SELECT "paymentMode", COALESCE(SUM(total), 0) AS amount, COUNT(id) AS cnt
+                FROM invoice_base
+                WHERE inv_date >= :d_from AND inv_date <= :d_to
+                GROUP BY 1
+            ) t
+        ),
+        monthly_cte AS (
+            SELECT json_agg(json_build_object('month', mth, 'revenue', rev)) AS monthly
+            FROM (
+                SELECT to_char(date_trunc('month', inv_date), 'Mon') AS mth,
+                       COALESCE(SUM(total), 0) AS rev
+                FROM invoice_base
+                WHERE inv_date >= :six_months_ago
+                GROUP BY date_trunc('month', inv_date)
+                ORDER BY date_trunc('month', inv_date)
+            ) t
         )
-        .where(
-            Invoice.gymId == gym_id, Invoice.isDeleted == False,
-            Invoice.invoiceDate >= six_months_ago,
-        )
-        .group_by(text("month"))
-        .order_by(text("month"))
-    )
-    monthly_rev_map = {r.month.strftime("%b"): float(r.revenue) for r in monthly_rev_res.all()}
+        SELECT
+            (SELECT total_rev FROM totals_cte) AS total_rev,
+            (SELECT tx_count FROM totals_cte) AS tx_count,
+            (SELECT this_month FROM this_month_cte) AS this_month,
+            (SELECT last_month FROM last_month_cte) AS last_month,
+            (SELECT types FROM by_type_cte) AS types,
+            (SELECT modes FROM by_mode_cte) AS modes,
+            (SELECT monthly FROM monthly_cte) AS monthly
+    """), {
+        "gym_id": gym_id,
+        "d_from": d_from, "d_to": d_to,
+        "this_start": this_start, "today": today,
+        "last_start": last_start, "last_end": last_end,
+        "six_months_ago": six_months_ago
+    })).first()
+
+    total_revenue = float(row.total_rev or 0)
+    tx_count      = int(row.tx_count or 0)
+    avg_tx        = round(total_revenue / tx_count, 2) if tx_count > 0 else 0
+    this_month    = float(row.this_month or 0)
+    last_month    = float(row.last_month or 0)
+    rev_growth    = round(((this_month - last_month) / last_month) * 100, 1) if last_month > 0 else 0
+
+    types_arr = row.types or []
+    modes_arr = row.modes or []
+    monthly_raw = row.monthly or []
+    monthly_rev_map = {m["month"]: float(m["revenue"]) for m in monthly_raw}
 
     monthly = []
     for i in range(5, -1, -1):
@@ -378,12 +383,12 @@ async def analytics_revenue(
         "avgTransaction": avg_tx,
         "transactionCount": tx_count,
         "revenueByType": [
-            {"name": r.inv_type or "Other", "value": round(float(r.amount), 2), "count": r.count}
-            for r in by_type.all()
+            {"name": r.get("inv_type") or "Other", "value": round(float(r.get("amount", 0)), 2), "count": r.get("count", 0)}
+            for r in types_arr
         ],
         "revenueByPayment": [
-            {"name": r.mode or "Unknown", "value": round(float(r.amount), 2), "count": r.count}
-            for r in by_mode.all()
+            {"name": r.get("mode") or "Unknown", "value": round(float(r.get("amount", 0)), 2), "count": r.get("count", 0)}
+            for r in modes_arr
         ],
         "monthlyRevenue": monthly,
     }

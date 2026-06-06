@@ -55,18 +55,35 @@ def _invalidate_member_caches_for_gym(gym_id: str) -> None:
 
 @router.get("/generate-client-number")
 async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db), background_tasks: BackgroundTasks = None, _rbac=Depends(require_owner_or_manager)):
-    """Generate the next available client number.
-    Uses MAX + 1. The previous FOR UPDATE gym lock was removed (2.6 bottleneck fix)
-    because it caused P95 latency spikes at scale.
+    """Generate the next available client number for preview (read-only).
+
+    BN-CRIT-1 FIX: Reads GymMemberCounter.nextSeq instead of MAX+1.
+    The counter is the single source of truth for sequence assignment —
+    only process_member_creation() increments it atomically.
+    This endpoint only peeks at the next value for UI preview; it does NOT
+    claim the number. Two concurrent admissions will both see the same preview
+    value but the actual assignment is collision-free via the UPSERT in
+    process_member_creation.
     """
     try:
-        max_num_stmt = select(func.max(Member.MembershipReceiptnumber)).where(
-            Member.gymId == current_gym.id,
+        from sqlalchemy import text as _t
+        ctr_res = await db.execute(
+            _t('SELECT "nextSeq" FROM "GymMemberCounter" WHERE "gymId" = :gid'),
+            {"gid": current_gym.id},
         )
-        max_res = await db.execute(max_num_stmt)
-        max_number = max_res.scalar()
-        
-        next_number = (max_number or 0) + 1
+        row = ctr_res.first()
+        if row:
+            next_number = row[0]
+        else:
+            # Counter not yet created (gym has no members). Fall back to MAX+1.
+            max_res = await db.execute(
+                select(func.max(Member.MembershipReceiptnumber)).where(
+                    Member.gymId == current_gym.id,
+                )
+            )
+            max_number = max_res.scalar()
+            next_number = (max_number or 0) + 1
+
         return {"clientNumber": next_number}
     except Exception as e:
         logger.error(str(e))
@@ -165,17 +182,23 @@ async def get_members(
         stmt = stmt.where(Member.status_computed == status_filter)
         count_stmt = count_stmt.where(Member.status_computed == status_filter)
 
-    # Cache total count to prevent full table scans on every page (PB-04)
-    # CRIT-03: cache key must include branch_filter so STAFF sees their own count
+    # BN-MED-1 FIX: Only cache total count when there's no search query.
+    # Caching every keystroke pollutes the 500-item LRU cache instantly.
+    # CRIT-03: cache key must include branch_filter so STAFF sees their own count.
     branch_key = ",".join(sorted(str(b) for b in branch_filter)) if branch_filter else "all"
-    cache_key = f"{current_gym.id}:{branch_key}:{search}:{status_filter}"
-    cached_count_entry = _member_count_cache.get(cache_key)
-    if cached_count_entry:
-        total = cached_count_entry["data"]
-    else:
+    cache_key = f"{current_gym.id}:{branch_key}:{status_filter}"
+    
+    if search:
         res_count = await db.execute(count_stmt)
         total = res_count.scalar() or 0
-        _member_count_cache.set(cache_key, {"data": total, "ts": datetime.now()})
+    else:
+        cached_count_entry = _member_count_cache.get(cache_key)
+        if cached_count_entry:
+            total = cached_count_entry["data"]
+        else:
+            res_count = await db.execute(count_stmt)
+            total = res_count.scalar() or 0
+            _member_count_cache.set(cache_key, {"data": total, "ts": datetime.now()})
 
     # HIGH-B-01: Check list-payload cache before running the lateral-join query
     list_cache_key = f"{cache_key}:{page}:{page_size}:{cursor or ''}"
@@ -222,7 +245,16 @@ async def get_members(
     from core.storage import async_get_signed_url_or_none
     member_dicts = [map_member_response(m, admission_expiry_days, decrypt=False, resolve_image=False) for m in members]
     image_keys = [getattr(m, 'imageUrl', None) for m in members]
-    resolved_urls = await asyncio.gather(*[async_get_signed_url_or_none(k) for k in image_keys])
+    # BN-MED-2 FIX: Bound concurrent signed-URL generation with a Semaphore (max 20)
+    # Also skip resolution if image key is empty to avoid useless calls.
+    sem = asyncio.Semaphore(20)
+    async def _resolve_image(k):
+        if not k:
+            return None
+        async with sem:
+            return await async_get_signed_url_or_none(k)
+            
+    resolved_urls = await asyncio.gather(*[_resolve_image(k) for k in image_keys])
     for m_dict, url in zip(member_dicts, resolved_urls):
         m_dict['imageUrl'] = url
 
@@ -539,7 +571,11 @@ async def bulk_create_members(
         # BUG-14 FIX: single coalesced invalidation
         await broadcast_member_mutation(str(gym_id))
 
-    asyncio.create_task(_bg_bulk_create_members())
+    if background_tasks:
+        background_tasks.add_task(_bg_bulk_create_members)
+    else:
+        asyncio.create_task(_bg_bulk_create_members())
+
     return {"jobId": job_id, "message": f"Import of {len(members_list)} members started in background. Poll GET /api/jobs/{job_id} for status."}
 
 
@@ -622,9 +658,6 @@ async def bulk_update_members(
               {"count": updated_count}, current_gym.username, background_tasks=background_tasks)
     await db.commit()
     await broadcast_member_mutation(str(current_gym.id), db)
-    for mu in data.members:
-        if mu.id:
-            invalidate_member_branch_cache(str(mu.id))
     return {"message": f"Updated {updated_count} members", "count": updated_count}
 
 @router.post("/re-admission", status_code=status.HTTP_200_OK)
@@ -661,6 +694,7 @@ async def re_admission(
         await db.rollback()
         raise
 
+    await broadcast_member_mutation(str(current_gym.id), db)
     await db.refresh(member)
     # MED-04: Fernet decrypt + boto3 signing are CPU/IO-bound — run in thread pool
     response_data = await asyncio.to_thread(map_member_response, member)
@@ -705,6 +739,7 @@ async def renew_member(
         await db.rollback()
         raise
 
+    await broadcast_member_mutation(str(current_gym.id), db)
     await db.refresh(member)
     response_data = await asyncio.to_thread(map_member_response, member)
     return {
@@ -778,6 +813,7 @@ async def update_member(
     await _apply_member_update(member, data, current_gym, db, background_tasks=background_tasks)
     await db.commit()
     invalidate_member_branch_cache(str(member.id))
+    await broadcast_member_mutation(str(current_gym.id), db)
     return await asyncio.to_thread(map_member_response, member)
 
 
@@ -833,9 +869,12 @@ async def get_member_image(
     member_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    branch_filter: list | None = Depends(get_branch_filter),
     background_tasks: BackgroundTasks = None
 ):
-    """Proxy-stream member profile photo. LOW-SEC-12: avoids signed URL in browser history."""
+    """Proxy-stream member profile photo. LOW-SEC-12: avoids signed URL in browser history.
+    SEC-HIGH-3: branch_filter enforced — STAFF can only fetch photos of members in their branch.
+    """
     from core.storage import download_image
     from fastapi.responses import Response
 
@@ -843,8 +882,15 @@ async def get_member_image(
     res = await db.execute(stmt)
     member = res.scalars().first()
 
+    if not member:
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    # SEC-HIGH-3: Mirror the same branch-access check used by get_member_by_id
+    if branch_filter is not None and member.branchId not in branch_filter:
+        raise HTTPException(status_code=403, detail="Access to this member is restricted")
+
     storage_key = getattr(member, 'imageStorageKey', None) or getattr(member, 'imageUrl', None)
-    if not member or not storage_key:
+    if not storage_key:
         raise HTTPException(status_code=404, detail="Image not found")
 
     image_bytes, content_type = await download_image(storage_key)
