@@ -28,6 +28,19 @@ function getErrorMessage(err, fallback = "An error occurred.") {
   return err.message || fallback;
 }
 
+function checkPasswordStrength(password) {
+  if (!password || password.length < 8) {
+    return "Password must be at least 8 characters long.";
+  }
+  if (!/[A-Z]/.test(password)) {
+    return "Password must contain at least one uppercase letter.";
+  }
+  if (!/[0-9]/.test(password)) {
+    return "Password must contain at least one digit.";
+  }
+  return null;
+}
+
 export function Signupform() {
   const [GYMNAME, setGYMNAME] = useState("");
   const [EMAILID, setEMAILID] = useState("");
@@ -49,6 +62,11 @@ export function Signupform() {
 
   async function handleRequestSignupOtp(event) {
     event.preventDefault();
+    const passwordError = checkPasswordStrength(password);
+    if (passwordError) {
+      showToast(passwordError, 'error');
+      return;
+    }
     setIsLoading(true);
     try {
       const response = await api.post("/api/auth/request_signup_otp", {
@@ -67,6 +85,11 @@ export function Signupform() {
 
   async function handleVerifySignup(event) {
     event.preventDefault();
+    const passwordError = checkPasswordStrength(password);
+    if (passwordError) {
+      showToast(passwordError, 'error');
+      return;
+    }
     setIsLoading(true);
     try {
       const response = await api.post(
@@ -386,6 +409,11 @@ export function ForgotPassword() {
     event.preventDefault();
     if (password !== confirmPassword) {
       showToast("Passwords do not match. Please try again.", 'error');
+      return;
+    }
+    const passwordError = checkPasswordStrength(password);
+    if (passwordError) {
+      showToast(passwordError, 'error');
       return;
     }
     setIsLoading(true);
