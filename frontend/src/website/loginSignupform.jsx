@@ -12,6 +12,22 @@ const api = axios.create({
   withCredentials: true, // AUDIT-FIX (P1-4): Accept HttpOnly cookie for refresh token
 });
 
+function getErrorMessage(err, fallback = "An error occurred.") {
+  if (err.response && err.response.data && err.response.data.detail) {
+    const detail = err.response.data.detail;
+    if (typeof detail === "string") {
+      return detail;
+    }
+    if (Array.isArray(detail)) {
+      return detail.map(d => d.msg || JSON.stringify(d)).join(", ");
+    }
+    if (typeof detail === "object") {
+      return JSON.stringify(detail);
+    }
+  }
+  return err.message || fallback;
+}
+
 export function Signupform() {
   const [GYMNAME, setGYMNAME] = useState("");
   const [EMAILID, setEMAILID] = useState("");
@@ -43,11 +59,7 @@ export function Signupform() {
       setShowOtpInput(true);
     } catch (err) {
       console.error(err);
-      if (err.response && err.response.data) {
-        showToast(err.response.data.detail || "Failed to send OTP.", 'error');
-      } else {
-        showToast("Failed to send OTP.", 'error');
-      }
+      showToast(getErrorMessage(err, "Failed to send OTP."), 'error');
     } finally {
       setIsLoading(false);
     }
@@ -66,11 +78,7 @@ export function Signupform() {
       router.push("/login");
     } catch (err) {
       console.error(err);
-      if (err.response && err.response.data) {
-        showToast(err.response.data.detail || "Signup failed.", 'error');
-      } else {
-        showToast("Signup failed.", 'error');
-      }
+      showToast(getErrorMessage(err, "Signup failed."), 'error');
     } finally {
       setIsLoading(false);
     }
@@ -237,9 +245,7 @@ export function Loginform() {
       }
     } catch (err) {
       console.error("Login error:", err);
-      if (err.response && err.response.data) {
-        showToast(err.response.data.detail || "Login failed.", 'error');
-      }
+      showToast(getErrorMessage(err, "Login failed."), 'error');
     } finally {
       setIsLoading(false);
     }
@@ -350,11 +356,7 @@ export function ForgotPassword() {
       setShowOtpInput(true);
     } catch (err) {
       console.error(err);
-      if (err.response && err.response.data) {
-        showToast(err.response.data.detail || "Error requesting OTP.", 'error');
-      } else {
-        showToast("Error requesting OTP.", 'error');
-      }
+      showToast(getErrorMessage(err, "Error requesting OTP."), 'error');
     } finally {
       setIsLoading(false);
     }
@@ -371,11 +373,7 @@ export function ForgotPassword() {
       setShowOtpInput(false);
     } catch (err) {
       console.error(err);
-      if (err.response && err.response.data) {
-        showToast(err.response.data.detail || "Error verifying OTP.", 'error');
-      } else {
-        showToast("Error verifying OTP.", 'error');
-      }
+      showToast(getErrorMessage(err, "Error verifying OTP."), 'error');
     } finally {
       setIsLoading(false);
     }
@@ -398,11 +396,7 @@ export function ForgotPassword() {
       router.push("/login");
     } catch (err) {
       console.error(err);
-      if (err.response && err.response.data) {
-        showToast(err.response.data.detail || "Error resetting password.", 'error');
-      } else {
-        showToast("Error resetting password.", 'error');
-      }
+      showToast(getErrorMessage(err, "Error resetting password."), 'error');
     } finally {
       setIsLoading(false);
     }
