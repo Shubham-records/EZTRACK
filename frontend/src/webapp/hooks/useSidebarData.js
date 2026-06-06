@@ -79,7 +79,6 @@ export default function useSidebarData() {
     try {
       const response = await fetch('/api/auth/logout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
       });
       if (response.ok) {
