@@ -131,9 +131,9 @@ class User(Base):
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
     gym  = relationship("Gym")
-    # Branch access managed via UserBranchAccess junction table
     branchAccess = relationship("UserBranchAccess", back_populates="user",
-                                cascade="all, delete-orphan")
+                                cascade="all, delete-orphan",
+                                foreign_keys="[UserBranchAccess.userId, UserBranchAccess.gymId]")
 
     @property
     def branchIds(self):
@@ -191,7 +191,8 @@ class UserBranchAccess(Base):
     grantedAt = Column(DateTime(timezone=True), default=func.now())
     grantedBy = Column(String, nullable=True)  # username of granting OWNER
 
-    user   = relationship("User",   back_populates="branchAccess")
+    user   = relationship("User",   back_populates="branchAccess",
+                          foreign_keys="[UserBranchAccess.userId, UserBranchAccess.gymId]")
     branch = relationship("Branch", backref="userAccess")
     gym    = relationship("Gym")    # RR-3: removed backref="userBranchAccess" — query directly via gymId FK
 
