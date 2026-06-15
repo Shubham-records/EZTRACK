@@ -3,6 +3,7 @@ import { useReactTable, getCoreRowModel, getFilteredRowModel, getSortedRowModel,
 import { rankItem } from '@tanstack/match-sorter-utils'
 import { ChevronDown, ChevronUp, Edit2, Save, X, Trash2, Search, CheckSquare, Square, MinusSquare, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, LayoutGrid, List, Camera, User } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
+import { api } from '@/lib/api';
 
 import ImportDataModal from './components/ImportDataModal';
 import AddMemberModal from './components/AddMemberModal';
@@ -430,17 +431,10 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       ? `/api/members/${itemId}/image`
       : `/api/proteins/${itemId}/image`;
 
-    const formData = new FormData();
-    formData.append('file', file);
-
     try {
-      const token = localStorage.getItem('eztracker_jwt_access_control_token');
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        body: formData,
-      });
+      const res = await api.uploadFile(endpoint, file);
       if (res.ok) {
-        const result = await res.json();
+        const result = res.data;
         showToast('Image uploaded successfully', 'success');
         // Update the local data to reflect the new image
         setData(prev => prev.map(item => {
@@ -450,7 +444,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           return item;
         }));
       } else {
-        const err = await res.json().catch(() => null);
+        const err = res.data;
         showToast(err?.detail || 'Failed to upload image', 'error');
       }
     } catch (err) {

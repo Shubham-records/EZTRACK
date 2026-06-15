@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
-import { getAuthHeaders } from '@/lib/api';
+import { getAuthHeaders, api } from '@/lib/api';
 import { Save, Settings, DollarSign, Bell, Package, FileText, Plus, Trash2, Dumbbell, Pencil, Check, Building2, MessageSquare, Upload, Image as ImageIcon } from 'lucide-react';
 import AddPlanModal from './components/AddPlanModal';
 import ConfirmModal from './components/ConfirmModal';
@@ -206,6 +206,27 @@ export default function AdminSettings() {
         setGymLogoPreview(URL.createObjectURL(file));
     };
 
+    const handleDeleteLogo = async () => {
+        if (gymLogoFile) {
+            setGymLogoFile(null);
+            // Re-fetch details to restore original saved logo if exists
+            fetchGymDetails();
+            showToast('Selection cleared', 'success');
+            return;
+        }
+        try {
+            const res = await api.delete('/api/branch-details/logo');
+            if (res.ok) {
+                setGymLogoPreview(null);
+                showToast('Logo deleted successfully', 'success');
+            } else {
+                showToast('Failed to delete logo', 'error');
+            }
+        } catch (e) {
+            showToast('Failed to delete logo', 'error');
+        }
+    };
+
     const handleSaveGymDetails = async () => {
         setSavingGymDetails(true);
         try {
@@ -219,15 +240,7 @@ export default function AdminSettings() {
 
             // Upload logo if selected
             if (gymLogoFile) {
-                const formData = new FormData();
-                formData.append('file', gymLogoFile);
-                const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                const logoRes = await fetch('/api/branch-details/logo', {
-                    method: 'POST',
-                    headers: {
-                    },
-                    body: formData
-                });
+                const logoRes = await api.uploadFile('/api/branch-details/logo', gymLogoFile);
                 if (!logoRes.ok) throw new Error('Failed to upload logo');
                 setGymLogoFile(null);
             }
@@ -1198,13 +1211,24 @@ export default function AdminSettings() {
                                     <ImageIcon size={40} className="text-zinc-300" />
                                 )}
                             </div>
-                            <label className="cursor-pointer flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm font-medium transition-colors">
-                                <Upload size={16} />
-                                {gymLogoFile ? 'Change Logo' : 'Upload Logo'}
-                                <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleLogoSelect} />
-                            </label>
-                            {gymLogoFile && <span className="text-xs text-primary">{gymLogoFile.name}</span>}
-                        </div>
+                             <div className="flex gap-2">
+                                 <label className="cursor-pointer flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm font-medium transition-colors">
+                                     <Upload size={16} />
+                                     {gymLogoPreview ? 'Change Logo' : 'Upload Logo'}
+                                     <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleLogoSelect} />
+                                 </label>
+                                 {gymLogoPreview && (
+                                     <button
+                                         type="button"
+                                         onClick={handleDeleteLogo}
+                                         className="flex items-center gap-2 px-4 py-2 rounded-lg border border-rose-200 dark:border-rose-800/50 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-rose-600 dark:text-rose-400 text-sm font-medium transition-colors"
+                                     >
+                                         <Trash2 size={16} />
+                                         Delete Logo
+                                     </button>
+                                 )}
+                             </div>
+                         </div>
 
                         {/* Details Fields */}
                         <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
