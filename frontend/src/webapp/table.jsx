@@ -290,25 +290,19 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           ? (dataType === 'member' ? '/api/members' : '/api/proteins')
           : (dataType === 'member' ? `/api/members/${editedMember._id}` : `/api/proteins/${editedMember._id}`);
 
-        const method = isNew ? 'POST' : 'PUT';
-
         // Remove temp _id if creating new
         const bodyData = { ...editedMember };
         if (isNew) delete bodyData._id;
 
-        const response = await fetch(url, {
-          method: method,
-          headers: {
-                        'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(bodyData),
-        });
+        const response = isNew
+          ? await api.post(url, bodyData)
+          : await api.put(url, bodyData);
 
         if (!response.ok) {
           throw new Error('Failed to update data');
         }
 
-        const resultData = await response.json();
+        const resultData = response.data;
         // If it was new, we need to replace the temp row with the real one from server
         const updatedItems = data.map(item => item._id === editedMember._id ?
           (isNew ? (Array.isArray(resultData) ? resultData[0] : resultData) : resultData)

@@ -47,11 +47,10 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
         // Fetch plans
         const fetchPlans = async () => {
             try {
-                const res = await fetch('/api/settings/pricing/member-matrix', { headers: getAuthHeaders() });
+                const res = await api.get('/api/settings/pricing/member-matrix');
                 if (res.ok) {
-                    const data = await res.json();
-                    setPricingMatrix(data);
-                    setPlans(Object.keys(data));
+                    setPricingMatrix(res.data);
+                    setPlans(Object.keys(res.data));
                 }
             } catch (e) {
                 console.error("Failed to fetch plans", e);
@@ -61,10 +60,9 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
         // Fetch next client number
         const fetchClientNumber = async () => {
             try {
-                const res = await fetch('/api/members/generate-client-number', { headers: getAuthHeaders() });
+                const res = await api.get('/api/members/generate-client-number');
                 if (res.ok) {
-                    const data = await res.json();
-                    setFormData(prev => ({ ...prev, MembershipReceiptnumber: data.clientNumber }));
+                    setFormData(prev => ({ ...prev, MembershipReceiptnumber: res.data.clientNumber }));
                 }
             } catch (e) {
                 console.error("Failed to fetch client number", e);
