@@ -345,8 +345,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                                         placeholder={`Amount (Max: ₹${Math.max(0, balance)})`}
                                         value={payAmount}
                                         onChange={e => setPayAmount(e.target.value)}
-                                        className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-primary text-sm"
-                                    />
+                                        className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-primary text-sm" onWheel={(e) => e.target.blur()} />
                                     <select
                                         value={payMode}
                                         onChange={e => setPayMode(e.target.value)}

@@ -329,11 +329,11 @@ export default function Renewal() {
             </div>
             <div>
               <label className={labelStyle}>Extra Days</label>
-              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} />
+              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Receipt No.</label>
-              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Renewal Ref#" className={inputStyle} />
+              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Renewal Ref#" className={inputStyle} onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
@@ -378,8 +378,7 @@ export default function Renewal() {
                     value={formData.extraAmount}
                     onChange={handleInputChange}
                     className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
-                    min="0"
-                  />
+                    min="0" onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
 
@@ -404,8 +403,7 @@ export default function Renewal() {
                       name="paidAmount"
                       value={formData.paidAmount === null ? '' : formData.paidAmount}
                       onChange={handleInputChange}
-                      className={inputStyle}
-                    />
+                      className={inputStyle} onWheel={(e) => e.target.blur()} />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>

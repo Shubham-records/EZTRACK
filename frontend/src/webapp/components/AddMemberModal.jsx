@@ -213,7 +213,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Client No.</label>
-                                <input type="number" name="MembershipReceiptnumber" value={formData.MembershipReceiptnumber} onChange={handleChange} className={inputClass} />
+                                <input type="number" name="MembershipReceiptnumber" value={formData.MembershipReceiptnumber} onChange={handleChange} className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Gender</label>
@@ -225,7 +225,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Age</label>
-                                <input type="number" name="Age" value={formData.Age} onChange={handleChange} min="1" max="120" title="Age must be 1-120" className={inputClass} />
+                                <input type="number" name="Age" value={formData.Age} onChange={handleChange} min="1" max="120" title="Age must be 1-120" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Height</label>
@@ -233,7 +233,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Weight (kg)</label>
-                                <input type="number" name="weight" value={formData.weight} onChange={handleChange} className={inputClass} />
+                                <input type="number" name="weight" value={formData.weight} onChange={handleChange} className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Mobile</label>
@@ -305,11 +305,11 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Amount Paid (₹)</label>
-                                <input type="number" name="LastPaymentAmount" value={formData.LastPaymentAmount} onChange={handleChange} className={inputClass} />
+                                <input type="number" name="LastPaymentAmount" value={formData.LastPaymentAmount} onChange={handleChange} className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Renewal Receipt No.</label>
-                                <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber} onChange={handleChange} className={inputClass} />
+                                <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber} onChange={handleChange} className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                         </div>
                     </div>

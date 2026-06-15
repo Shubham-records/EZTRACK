@@ -85,7 +85,7 @@ export default function ExpenseBilling() {
 
           <div>
             <label className={labelStyle}>Amount (₹) <span className="text-rose-500">*</span></label>
-            <input type="number" name="amount" value={formData.amount} onChange={handleChange} placeholder="Enter amount" className={inputStyle} required min="1" title="Amount must be greater than 0" />
+            <input type="number" name="amount" value={formData.amount} onChange={handleChange} placeholder="Enter amount" className={inputStyle} required min="1" title="Amount must be greater than 0" onWheel={(e) => e.target.blur()} />
           </div>
 
           <div>

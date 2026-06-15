@@ -446,8 +446,7 @@ export default function ProteinBilling() {
                     onChange={(e) => setDiscount(e.target.value)}
                     className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
                     min="0"
-                    placeholder="0"
-                  />
+                    placeholder="0" onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
 
@@ -479,8 +478,7 @@ export default function ProteinBilling() {
                       min="0"
                       max={total}
                       placeholder="0"
-                      disabled={formData.paymentStatus === 'PAID' || formData.paymentStatus === 'UNPAID'}
-                    />
+                      disabled={formData.paymentStatus === 'PAID' || formData.paymentStatus === 'UNPAID'} onWheel={(e) => e.target.blur()} />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">

@@ -176,7 +176,7 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                             <div className="space-y-1">
                                 <label className={labelClass}>Year <span className="text-rose-500">*</span></label>
-                                <input type="number" name="Year" value={formData.Year} onChange={handleChange} required className={inputClass} />
+                                <input type="number" name="Year" value={formData.Year} onChange={handleChange} required className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Month <span className="text-rose-500">*</span></label>
@@ -211,27 +211,27 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                             <div className="space-y-1">
                                 <label className={labelClass}>Quantity <span className="text-rose-500">*</span></label>
-                                <input type="number" name="Quantity" value={formData.Quantity} onChange={handleChange} required min="1" title="Quantity must be at least 1" className={inputClass} />
+                                <input type="number" name="Quantity" value={formData.Quantity} onChange={handleChange} required min="1" title="Quantity must be at least 1" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>MRP (per pcs) <span className="text-rose-500">*</span></label>
-                                <input type="number" name="MRPPrice" value={formData.MRPPrice} onChange={handleChange} required min="0" className={inputClass} />
+                                <input type="number" name="MRPPrice" value={formData.MRPPrice} onChange={handleChange} required min="0" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Landing Price (per pcs) <span className="text-rose-500">*</span></label>
-                                <input type="number" name="LandingPrice" value={formData.LandingPrice} onChange={handleChange} required min="0" className={inputClass} />
+                                <input type="number" name="LandingPrice" value={formData.LandingPrice} onChange={handleChange} required min="0" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Selling Price (per pcs) <span className="text-rose-500">*</span></label>
-                                <input type="number" name="SellingPrice" value={formData.SellingPrice} onChange={handleChange} required min="0" placeholder="Your sale price" className={inputClass} />
+                                <input type="number" name="SellingPrice" value={formData.SellingPrice} onChange={handleChange} required min="0" placeholder="Your sale price" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Total Price (auto)</label>
-                                <input type="number" name="TotalPrice" value={formData.TotalPrice} readOnly placeholder="Qty × Landing" className={readOnlyClass} />
+                                <input type="number" name="TotalPrice" value={formData.TotalPrice} readOnly placeholder="Qty × Landing" className={readOnlyClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Profit ₹ / pcs (auto)</label>
-                                <input type="number" name="ProfitAmount" value={formData.ProfitAmount} readOnly placeholder="Selling − Landing" className={readOnlyClass} />
+                                <input type="number" name="ProfitAmount" value={formData.ProfitAmount} readOnly placeholder="Selling − Landing" className={readOnlyClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Expiry Date <span className="text-rose-500">*</span></label>

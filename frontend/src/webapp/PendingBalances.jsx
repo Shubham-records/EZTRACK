@@ -316,8 +316,7 @@ export default function PendingBalances() {
                                     value={newBalance.amount}
                                     onChange={(e) => setNewBalance(p => ({ ...p, amount: e.target.value }))}
                                     className={inputStyle}
-                                    required
-                                />
+                                    required onWheel={(e) => e.target.blur()} />
                             </div>
                             <div>
                                 <label className={labelStyle}>Due Date</label>
@@ -367,8 +366,7 @@ export default function PendingBalances() {
                                     value={paymentData.amount}
                                     onChange={(e) => setPaymentData(p => ({ ...p, amount: e.target.value }))}
                                     className={inputStyle}
-                                    required
-                                />
+                                    required onWheel={(e) => e.target.blur()} />
                             </div>
                             <div>
                                 <label className={labelStyle}>Payment Mode</label>

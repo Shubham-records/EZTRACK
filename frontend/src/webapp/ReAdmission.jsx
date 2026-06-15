@@ -296,19 +296,19 @@ export default function ReAdmission() {
           <div className="col-span-1 md:col-span-2 grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
               <label className={labelStyle}>Age</label>
-              <input type="number" name="Age" value={formData.Age || ''} onChange={handleInputChange} placeholder="Years" className={inputStyle} />
+              <input type="number" name="Age" value={formData.Age || ''} onChange={handleInputChange} placeholder="Years" className={inputStyle} onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Height (ft)</label>
-              <input type="number" name="height" value={formData.height || ''} onChange={handleInputChange} placeholder="e.g. 5.7" step="0.1" className={inputStyle} />
+              <input type="number" name="height" value={formData.height || ''} onChange={handleInputChange} placeholder="e.g. 5.7" step="0.1" className={inputStyle} onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Weight (kg)</label>
-              <input type="number" name="weight" value={formData.weight || ''} onChange={handleInputChange} placeholder="e.g. 65" className={inputStyle} />
+              <input type="number" name="weight" value={formData.weight || ''} onChange={handleInputChange} placeholder="e.g. 65" className={inputStyle} onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Receipt No.</label>
-              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Ref#" className={inputStyle} />
+              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Ref#" className={inputStyle} onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
@@ -346,7 +346,7 @@ export default function ReAdmission() {
             </div>
             <div>
               <label className={labelStyle}>Extra Days</label>
-              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} />
+              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
@@ -402,8 +402,7 @@ export default function ReAdmission() {
                     onChange={handleInputChange}
                     className={`w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none ${!applyAdmissionFee && 'opacity-50'}`}
                     min="0"
-                    disabled={!applyAdmissionFee}
-                  />
+                    disabled={!applyAdmissionFee} onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
 
@@ -419,8 +418,7 @@ export default function ReAdmission() {
                     value={formData.extraAmount}
                     onChange={handleInputChange}
                     className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
-                    min="0"
-                  />
+                    min="0" onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
 
@@ -445,8 +443,7 @@ export default function ReAdmission() {
                       name="paidAmount"
                       value={formData.paidAmount === null ? '' : formData.paidAmount}
                       onChange={handleInputChange}
-                      className={inputStyle}
-                    />
+                      className={inputStyle} onWheel={(e) => e.target.blur()} />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>

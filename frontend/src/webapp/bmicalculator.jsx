@@ -126,7 +126,7 @@ export default function BmiCalculator() {
                   type="number"
                   value={age}
                   onChange={(e) => setAge(parseInt(e.target.value))}
-                  className="w-full p-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary/20 transition-all font-mono" />
+                  className="w-full p-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary/20 transition-all font-mono" onWheel={(e) => e.target.blur()} />
               </div>
             </div>
 
@@ -139,7 +139,7 @@ export default function BmiCalculator() {
                   type="number"
                   value={height}
                   onChange={(e) => setHeight(parseFloat(e.target.value))}
-                  className="w-full p-3 pl-4 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary/20 transition-all font-mono text-lg" />
+                  className="w-full p-3 pl-4 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary/20 transition-all font-mono text-lg" onWheel={(e) => e.target.blur()} />
                 <div className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-400 font-medium text-sm">
                   {unit === 'metric' ? 'cm' : 'in'}
                 </div>
@@ -155,7 +155,7 @@ export default function BmiCalculator() {
                   type="number"
                   value={weight}
                   onChange={(e) => setWeight(parseFloat(e.target.value))}
-                  className="w-full p-3 pl-4 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary/20 transition-all font-mono text-lg" />
+                  className="w-full p-3 pl-4 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white outline-none focus:ring-2 focus:ring-primary/20 transition-all font-mono text-lg" onWheel={(e) => e.target.blur()} />
                 <div className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-400 font-medium text-sm">
                   {unit === 'metric' ? 'kg' : 'lbs'}
                 </div>

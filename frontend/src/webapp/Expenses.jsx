@@ -360,8 +360,7 @@ export default function Expenses({ initialFilter = '' }) {
                                         value={formData.amount}
                                         onChange={(e) => setFormData(p => ({ ...p, amount: e.target.value }))}
                                         required
-                                        className="w-full mt-1 px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
-                                    />
+                                        className="w-full mt-1 px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700" onWheel={(e) => e.target.blur()} />
                                 </div>
                                 <div>
                                     <label className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Date</label>

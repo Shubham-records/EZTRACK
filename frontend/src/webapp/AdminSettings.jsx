@@ -574,22 +574,22 @@ export default function AdminSettings() {
                         </div>
                         <div>
                             <label className={labelStyle}>Plan Expiry Alert (Days before Due Date)</label>
-                            <input type="number" name="expiryRange" value={settings.expiryRange || 30} onChange={handleChange} className={inputStyle} />
+                            <input type="number" name="expiryRange" value={settings.expiryRange || 30} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                             <p className="text-xs text-zinc-500 mt-1">Days to consider members as "Expiring Soon"</p>
                         </div>
                         <div>
                             <label className={labelStyle}>Plan Expiry Grace (Days after Due Date)</label>
-                            <input type="number" name="postExpiryGraceDays" value={settings.postExpiryGraceDays || 30} onChange={handleChange} className={inputStyle} />
+                            <input type="number" name="postExpiryGraceDays" value={settings.postExpiryGraceDays || 30} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                             <p className="text-xs text-zinc-500 mt-1">Days after expiry to keep in "Expiring Soon"</p>
                         </div>
                         <div>
                             <label className={labelStyle}>Admission Expiry (Days after Due Date)</label>
-                            <input type="number" name="admissionExpiryDays" value={settings.admissionExpiryDays || 365} onChange={handleChange} className={inputStyle} />
+                            <input type="number" name="admissionExpiryDays" value={settings.admissionExpiryDays || 365} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                             <p className="text-xs text-zinc-500 mt-1">Days until admission is revoked</p>
                         </div>
                         <div>
                             <label className={labelStyle}>Readmission Discount (%)</label>
-                            <input type="number" name="readmissionDiscount" value={settings.readmissionDiscount || 50} onChange={handleChange} className={inputStyle} />
+                            <input type="number" name="readmissionDiscount" value={settings.readmissionDiscount || 50} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                             <p className="text-xs text-zinc-500 mt-1">Discount for returning members</p>
                         </div>
                     </div>
@@ -620,7 +620,7 @@ export default function AdminSettings() {
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                 <div>
                                     <label className={labelStyle}>Member GST %</label>
-                                    <input type="number" name="memberGSTPercent" value={settings.memberGSTPercent} onChange={handleChange} className={inputStyle} />
+                                    <input type="number" name="memberGSTPercent" value={settings.memberGSTPercent} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                                 </div>
                                 <div className="space-y-2">
                                     <label className={labelStyle}>Protein GST %</label>
@@ -629,8 +629,7 @@ export default function AdminSettings() {
                                         name="proteinGSTPercent"
                                         value={settings.proteinGSTPercent}
                                         onChange={handleInputChange}
-                                        className={inputStyle}
-                                    />
+                                        className={inputStyle} onWheel={(e) => e.target.blur()} />
                                 </div>
                             </div>
 
@@ -721,8 +720,7 @@ export default function AdminSettings() {
                                                     value={pricingMatrix[plan]?.[period]?.price || ''}
                                                     onChange={(e) => handlePricingChange(plan, period, e.target.value)}
                                                     placeholder="₹"
-                                                    className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none"
-                                                />
+                                                    className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none" onWheel={(e) => e.target.blur()} />
                                             </td>
                                         ))}
                                         <td className="px-4 py-3 text-center">
@@ -837,8 +835,7 @@ export default function AdminSettings() {
                                                     value={ptPricingMatrix[plan]?.[period]?.price || ''}
                                                     onChange={(e) => handlePtPricingChange(plan, period, e.target.value)}
                                                     placeholder="₹"
-                                                    className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none"
-                                                />
+                                                    className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none" onWheel={(e) => e.target.blur()} />
                                             </td>
                                         ))}
                                         <td className="px-4 py-3 text-center">
@@ -917,8 +914,7 @@ export default function AdminSettings() {
                                                 value={proteinDefaults[brand]?.marginValue || ''}
                                                 onChange={(e) => handleProteinDefaultChange(brand, 'marginValue', e.target.value)}
                                                 placeholder={proteinDefaults[brand]?.marginType === 'fixed' ? '₹' : '%'}
-                                                className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none mx-auto block"
-                                            />
+                                                className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none mx-auto block" onWheel={(e) => e.target.blur()} />
                                         </td>
                                         <td className="px-4 py-3">
                                             <input
@@ -926,8 +922,7 @@ export default function AdminSettings() {
                                                 value={proteinDefaults[brand]?.offerDiscount || ''}
                                                 onChange={(e) => handleProteinDefaultChange(brand, 'offerDiscount', e.target.value)}
                                                 placeholder="₹"
-                                                className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none mx-auto block"
-                                            />
+                                                className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none mx-auto block" onWheel={(e) => e.target.blur()} />
                                         </td>
                                     </tr>
                                 ))}
@@ -952,7 +947,7 @@ export default function AdminSettings() {
                         </div>
                         <div>
                             <label className={labelStyle}>Starting Invoice Number</label>
-                            <input type="number" name="invoiceStartNumber" value={settings.invoiceStartNumber} onChange={handleChange} className={inputStyle} />
+                            <input type="number" name="invoiceStartNumber" value={settings.invoiceStartNumber} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                         </div>
                     </div>
 
@@ -961,11 +956,11 @@ export default function AdminSettings() {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className={labelStyle}>Admission Fee (₹)</label>
-                                <input type="number" name="admissionFee" value={settings.admissionFee} onChange={handleChange} className={inputStyle} min="0" />
+                                <input type="number" name="admissionFee" value={settings.admissionFee} onChange={handleChange} className={inputStyle} min="0" onWheel={(e) => e.target.blur()} />
                             </div>
                             <div>
                                 <label className={labelStyle}>Re-Admission Fee (₹)</label>
-                                <input type="number" name="reAdmissionFee" value={settings.reAdmissionFee} onChange={handleChange} className={inputStyle} min="0" />
+                                <input type="number" name="reAdmissionFee" value={settings.reAdmissionFee} onChange={handleChange} className={inputStyle} min="0" onWheel={(e) => e.target.blur()} />
                             </div>
                         </div>
                     </div>
@@ -995,12 +990,12 @@ export default function AdminSettings() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label className={labelStyle}>Low Stock Threshold</label>
-                            <input type="number" name="lowStockThreshold" value={settings.lowStockThreshold} onChange={handleChange} className={inputStyle} />
+                            <input type="number" name="lowStockThreshold" value={settings.lowStockThreshold} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                             <p className="text-xs text-zinc-500 mt-1">Alert when quantity falls below this</p>
                         </div>
                         <div>
                             <label className={labelStyle}>Expiry Warning (Days)</label>
-                            <input type="number" name="expiryWarningDays" value={settings.expiryWarningDays} onChange={handleChange} className={inputStyle} />
+                            <input type="number" name="expiryWarningDays" value={settings.expiryWarningDays} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                             <p className="text-xs text-zinc-500 mt-1">Highlight products expiring within</p>
                         </div>
                     </div>
@@ -1032,7 +1027,7 @@ export default function AdminSettings() {
                         {settings.enableWhatsAppReminders && (
                             <div className="max-w-xs">
                                 <label className={labelStyle}>Reminder Days Before Expiry</label>
-                                <input type="number" name="reminderDaysBefore" value={settings.reminderDaysBefore} onChange={handleChange} className={inputStyle} />
+                                <input type="number" name="reminderDaysBefore" value={settings.reminderDaysBefore} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                                 <p className="text-xs text-zinc-500 mt-1">Show reminder button this many days before expiry</p>
                             </div>
                         )}
