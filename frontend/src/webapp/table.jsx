@@ -452,6 +452,31 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     }
   }, [dataType, showToast]);
 
+  const handleImageDelete = useCallback(async (itemId) => {
+    const endpoint = dataType === 'member'
+      ? `/api/members/${itemId}/image`
+      : `/api/proteins/${itemId}/image`;
+
+    try {
+      const res = await api.delete(endpoint);
+      if (res.status === 204 || res.ok) {
+        showToast('Image deleted successfully', 'success');
+        // Update the local data to reflect that there is no image
+        setData(prev => prev.map(item => {
+          if ((item._id || item.id) === itemId) {
+            return { ...item, imageUrl: null, hasImage: false };
+          }
+          return item;
+        }));
+      } else {
+        const err = res.data;
+        showToast(err?.detail || 'Failed to delete image', 'error');
+      }
+    } catch (err) {
+      showToast('Image deletion failed', 'error');
+    }
+  }, [dataType, showToast]);
+
   const imageInputRef = useRef(null);
 
   const CardDetailsModal = () => {
@@ -514,6 +539,14 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
              >
                <Camera size={16} /> {cardImageUrl ? 'Change Photo' : 'Add Photo'}
              </button>
+             {cardImageUrl && (
+               <button
+                 onClick={() => handleImageDelete(cardId)}
+                 className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-400 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors"
+               >
+                 <Trash2 size={16} /> Remove Photo
+               </button>
+             )}
              <button onClick={() => { handleEdit(selectedCard); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
                <Edit2 size={16} /> Edit
              </button>
