@@ -106,9 +106,9 @@ export default function AdminSettings() {
 
     const fetchSettings = async () => {
         try {
-            const res = await fetch('/api/settings', { headers: getAuthHeaders() });
+            const res = await api.get('/api/settings');
             if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 setSettings(prev => {
                     const next = { ...prev, ...data };
                     setInitialSettings(next);
@@ -124,9 +124,9 @@ export default function AdminSettings() {
 
     const fetchPricingMatrix = async () => {
         try {
-            const res = await fetch('/api/settings/pricing/member-matrix', { headers: getAuthHeaders() });
+            const res = await api.get('/api/settings/pricing/member-matrix');
             if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 setPricingMatrix(data);
                 setInitialPricingMatrix(data);
             }
@@ -137,9 +137,9 @@ export default function AdminSettings() {
 
     const fetchPtPricingMatrix = async () => {
         try {
-            const res = await fetch('/api/settings/pricing/pt-matrix', { headers: getAuthHeaders() });
+            const res = await api.get('/api/settings/pricing/pt-matrix');
             if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 setPtPricingMatrix(data);
                 setInitialPtPricingMatrix(data);
             }
@@ -150,8 +150,8 @@ export default function AdminSettings() {
 
     const fetchTerms = async () => {
         try {
-            const res = await fetch('/api/terms', { headers: getAuthHeaders() });
-            if (res.ok) setTerms(await res.json());
+            const res = await api.get('/api/terms');
+            if (res.ok) setTerms(res.data);
         } catch (e) {
             console.error('Failed to load terms', e);
         }
@@ -164,9 +164,9 @@ export default function AdminSettings() {
     // ---- Gym Details ----
     const fetchGymDetails = async () => {
         try {
-            const res = await fetch('/api/branch-details?include_logo=true', { headers: getAuthHeaders() });
+            const res = await api.get('/api/branch-details?include_logo=true');
             if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 setGymDetails({
                     gymName: data.gymName || '',
                     phone: data.phone || '',
@@ -229,11 +229,7 @@ export default function AdminSettings() {
         setSavingGymDetails(true);
         try {
             // Save details
-            const res = await fetch('/api/branch-details', {
-                method: 'PUT',
-                headers: getAuthHeaders(),
-                body: JSON.stringify(gymDetails)
-            });
+            const res = await api.put('/api/branch-details', gymDetails);
             if (!res.ok) throw new Error('Failed to save');
 
             // Upload logo if selected
@@ -254,9 +250,9 @@ export default function AdminSettings() {
     // ---- WhatsApp Templates ----
     const fetchWaTemplates = async () => {
         try {
-            const res = await fetch('/api/whatsapp-templates', { headers: getAuthHeaders() });
+            const res = await api.get('/api/whatsapp-templates');
             if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 setWaTemplates(data);
                 const active = data.find(t => t.templateType === activeTemplateType);
                 if (active) setEditingTemplate(active.messageTemplate);
@@ -293,11 +289,7 @@ export default function AdminSettings() {
     const handleSaveTemplate = async () => {
         setSavingTemplate(true);
         try {
-            const res = await fetch(`/api/whatsapp-templates/${activeTemplateType}`, {
-                method: 'PUT',
-                headers: getAuthHeaders(),
-                body: JSON.stringify({ messageTemplate: editingTemplate })
-            });
+            const res = await api.put(`/api/whatsapp-templates/${activeTemplateType}`, { messageTemplate: editingTemplate });
             if (res.ok) {
                 showToast('Template saved successfully', 'success');
                 fetchWaTemplates();
@@ -326,11 +318,7 @@ export default function AdminSettings() {
         try {
             // Save Settings (General, GST, Billing, Stock, Notifications)
             if (JSON.stringify(settings) !== JSON.stringify(initialSettings)) {
-                const res = await fetch('/api/settings', {
-                    method: 'PUT',
-                    headers: getAuthHeaders(),
-                    body: JSON.stringify(settings)
-                });
+                const res = await api.put('/api/settings', settings);
                 if (res.ok) {
                     setInitialSettings(settings);
                 } else {
@@ -349,11 +337,7 @@ export default function AdminSettings() {
                     }
                 }
 
-                const res = await fetch('/api/settings/pricing/member-matrix/bulk', {
-                    method: 'POST',
-                    headers: getAuthHeaders(),
-                    body: JSON.stringify({ matrix: data })
-                });
+                const res = await api.post('/api/settings/pricing/member-matrix/bulk', { matrix: data });
                 if (res.ok) {
                     setInitialPricingMatrix(pricingMatrix);
                 } else {
@@ -372,11 +356,7 @@ export default function AdminSettings() {
                     }
                 }
 
-                const res = await fetch('/api/settings/pricing/pt-matrix/bulk', {
-                    method: 'POST',
-                    headers: getAuthHeaders(),
-                    body: JSON.stringify({ matrix: data })
-                });
+                const res = await api.post('/api/settings/pricing/pt-matrix/bulk', { matrix: data });
                 if (res.ok) {
                     setInitialPtPricingMatrix(ptPricingMatrix);
                 } else {
@@ -453,13 +433,10 @@ export default function AdminSettings() {
             return;
         }
         try {
-            const method = isEditingTerm ? 'PUT' : 'POST';
-            const url = isEditingTerm ? `/api/terms/${isEditingTerm}` : '/api/terms';
-            const res = await fetch(url, {
-                method,
-                headers: getAuthHeaders(),
-                body: JSON.stringify({ ...termForm, isActive: true, sortOrder: 0 })
-            });
+            const payload = { ...termForm, isActive: true, sortOrder: 0 };
+            const res = isEditingTerm
+                ? await api.put(`/api/terms/${isEditingTerm}`, payload)
+                : await api.post('/api/terms', payload);
             if (res.ok) {
                 fetchTerms();
                 handleCancelEditTerm();
@@ -479,7 +456,7 @@ export default function AdminSettings() {
             message: 'Are you sure you want to delete this term?',
             action: async () => {
                 try {
-                    const res = await fetch(`/api/terms/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
+                    const res = await api.delete(`/api/terms/${id}`);
                     if (res.ok) {
                         fetchTerms();
                         showToast('Term deleted', 'success');
