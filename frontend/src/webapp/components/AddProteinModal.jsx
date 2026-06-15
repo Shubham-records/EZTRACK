@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Save, Camera } from 'lucide-react';
+import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 
 const inputClass = "w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-primary outline-none transition-all";
@@ -81,30 +82,18 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                 Remark: formData.Remark,
             };
 
-            const response = await fetch('/api/proteins', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify(payload)
-            });
+            const response = await api.post('/api/proteins', payload);
 
             if (!response.ok) {
-                const errorData = await response.json().catch(() => null);
-                throw new Error(errorData?.detail || 'Failed to add supplement');
+                throw new Error(response.data?.detail || 'Failed to add supplement');
             }
 
-            const createdProtein = await response.json();
+            const createdProtein = response.data;
 
             // Upload image if selected
             if (imageFile && createdProtein?.id) {
-                const formData = new FormData();
-                formData.append('file', imageFile);
                 try {
-                    await fetch(`/api/proteins/${createdProtein.id}/image`, {
-                        method: 'POST',
-                        body: formData,
-                    });
+                    await api.uploadFile(`/api/proteins/${createdProtein.id}/image`, imageFile);
                 } catch (imgErr) {
                     console.error('Image upload failed:', imgErr);
                 }

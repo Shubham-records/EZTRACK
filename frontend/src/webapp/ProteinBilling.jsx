@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect } from 'react';
-import { getAuthHeaders } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
 import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
@@ -31,14 +31,13 @@ export default function ProteinBilling() {
     fetchProteins();
     const fetchTermsAndSettings = async () => {
       try {
-        const headers = getAuthHeaders();
         const [settingsRes, termsRes] = await Promise.all([
-          fetch('/api/settings', { headers }),
-          fetch('/api/terms?appliesTo=Protein', { headers })
+          api.get('/api/settings'),
+          api.get('/api/terms?appliesTo=Protein')
         ]);
 
-        if (settingsRes.ok) setGymSettings(await settingsRes.json());
-        if (termsRes.ok) setTermsPoints(await termsRes.json());
+        if (settingsRes.ok) setGymSettings(settingsRes.data);
+        if (termsRes.ok) setTermsPoints(termsRes.data);
       } catch (e) {
         console.error('Failed to fetch settings/terms', e);
       }
@@ -48,10 +47,9 @@ export default function ProteinBilling() {
 
   const fetchProteins = async () => {
     try {
-      const res = await fetch('/api/proteins', { headers: getAuthHeaders() });
+      const res = await api.get('/api/proteins');
       if (res.ok) {
-        const data = await res.json();
-        setProteins(data);
+        setProteins(res.data);
       }
     } catch (e) {
       console.error('Failed to fetch proteins', e);
@@ -156,25 +154,18 @@ export default function ProteinBilling() {
         termsAndConditions: termsPoints
       };
 
-      const res = await fetch('/api/invoices', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(invoiceData)
-      });
+      const res = await api.post('/api/invoices', invoiceData);
 
-      const resData = await res.json();
+      const resData = res.data;
 
       if (res.ok) {
         for (const item of selectedItems) {
-          await fetch(`/api/proteins/${item.id}/adjust-stock?adjustment=-${item.quantity}`, {
-            method: 'POST',
-            headers: getAuthHeaders()
-          });
+          await api.post(`/api/proteins/${item.id}/adjust-stock?adjustment=-${item.quantity}`);
         }
 
         return resData;
       } else {
-        throw new Error(resData.error || 'Failed to create invoice');
+        throw new Error(resData?.error || 'Failed to create invoice');
       }
     } catch (error) {
       showToast(error.message, 'error');

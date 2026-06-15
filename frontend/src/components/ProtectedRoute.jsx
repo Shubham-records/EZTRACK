@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { getCookie } from "@/lib/api";
 
 // SEC-01: stores only the exp timestamp (ms) — NOT the full JWT — so XSS cannot
 // pivot via localStorage. All other components only check key presence.
@@ -41,10 +42,15 @@ async function attemptRefresh() {
     refreshPromise = (async () => {
         try {
             const backendUrl = process.env.NEXT_PUBLIC_API_URL || "";
+            const csrfToken = getCookie("csrf_token");
+            const headers = { "Content-Type": "application/json" };
+            if (csrfToken) {
+                headers["X-CSRF-Token"] = csrfToken;
+            }
             const res = await fetch(`${backendUrl}/api/auth/refresh`, {
                 method: "POST",
                 credentials: "include",
-                headers: { "Content-Type": "application/json" },
+                headers,
             });
             if (!res.ok) return false;
             const data = await res.json();

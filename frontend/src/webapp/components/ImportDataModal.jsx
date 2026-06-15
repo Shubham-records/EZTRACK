@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { Upload, FileSpreadsheet, X, Download, CheckCircle, Loader2 } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import ConflictResolution from './ConflictResolution';
+import { api } from '@/lib/api';
 
 const CONFIGS = {
   expense: {
@@ -106,32 +107,20 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
 
   const bulkCreate = async (records) => {
     if (!records || records.length === 0) return 0;
-    const response = await fetch(cfg.endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [cfg.bodyKey]: records }),
-    });
+    const response = await api.post(cfg.endpoint, { [cfg.bodyKey]: records });
     if (!response.ok) {
-      const err = await response.json();
-      throw new Error(`Failed to import ${cfg.title}: ` + (err.detail || err.message || 'Unknown error'));
+      throw new Error(`Failed to import ${cfg.title}: ` + (response.data?.detail || response.data?.message || 'Unknown error'));
     }
-    const result = await response.json();
-    return result.count !== undefined ? result.count : records.length;
+    return response.data.count !== undefined ? response.data.count : records.length;
   };
 
   const bulkUpdate = async (members) => {
     if (!members || members.length === 0) return 0;
-    const response = await fetch(cfg.updateEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ members }),
-    });
+    const response = await api.post(cfg.updateEndpoint, { members });
     if (!response.ok) {
-      const err = await response.json();
-      throw new Error('Failed to update members: ' + (err.message || 'Unknown error'));
+      throw new Error('Failed to update members: ' + (response.data?.message || 'Unknown error'));
     }
-    const result = await response.json();
-    return result.count;
+    return response.data.count;
   };
 
   const finishImport = (count) => {
@@ -157,13 +146,9 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
       }
 
       if (cfg.hasConflictCheck) {
-        const checkRes = await fetch(cfg.duplicateEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ members: jsonData }),
-        });
+        const checkRes = await api.post(cfg.duplicateEndpoint, { members: jsonData });
         if (!checkRes.ok) throw new Error('Failed to check duplicates');
-        const { conflicts: found, clean } = await checkRes.json();
+        const { conflicts: found, clean } = checkRes.data;
 
         if (found && found.length > 0) {
           setConflicts(found);

@@ -362,17 +362,11 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
             ? `/api/members/bulk-delete`
             : `/api/proteins/bulk-delete`;
 
-          const response = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ ids: selectedIds })
-          });
+          const response = await api.post(url, { ids: selectedIds });
 
           if (!response.ok) throw new Error("Failed to delete items");
 
-          const result = await response.json();
+          const result = response.data;
           showToast(`Successfully deleted ${result.count} items`, 'success');
           setRowSelection({});
           // Re-fetch current page to sync totals
@@ -397,11 +391,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
             ? `/api/members/${_id}`
             : `/api/proteins/${_id}`
 
-          const response = await fetch(url, {
-            method: 'DELETE',
-            headers: {
-            },
-          })
+          const response = await api.delete(url);
 
           if (!response.ok) {
             throw new Error('Failed to delete data')

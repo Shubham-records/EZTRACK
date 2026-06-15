@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { addMonths, addYears, addDays, subDays, format, parse, parseISO } from 'date-fns';
 import { useToast } from "@/context/ToastContext";
+import { api } from '@/lib/api';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
 import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
 import {
@@ -45,10 +46,8 @@ export default function Renewal() {
       }
 
       try {
-        const resTerms = await fetch('/api/terms?appliesTo=Renewal', {
-          headers: {}
-        });
-        if (resTerms.ok) setTermsPoints(await resTerms.json());
+        const resTerms = await api.get('/api/terms?appliesTo=Renewal');
+        if (resTerms.ok) setTermsPoints(resTerms.data);
       } catch (e) {
         console.error('Failed to load terms', e);
       }
@@ -80,9 +79,7 @@ export default function Renewal() {
   const fetchClientData = async () => {
     try {
 
-      const response = await fetch(`/api/members/client/${clientNumber}`, {
-        headers: {}
-      });
+      const response = await api.get(`/api/members/client/${clientNumber}`);
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -96,9 +93,9 @@ export default function Renewal() {
           });
           throw new Error('Client not found');
         }
-        throw new Error(`HTTP error! status: ${response.status}`);
+        throw new Error(`Failed to fetch client: ${response.status}`);
       }
-      const data = await response.json();
+      const data = response.data;
       showToast('Client found', 'success');
       const lastExp = data.NextDuedate ? format(new Date(data.NextDuedate), 'yyyy-MM-dd') : '';
       setFormData(prev => ({
@@ -202,14 +199,10 @@ export default function Renewal() {
         termsAndConditions: termsPoints
       };
 
-      const response = await fetch('/api/members/renewal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+      const response = await api.post('/api/members/renewal', payload);
 
-      const responseData = await response.json();
-      if (!response.ok) throw new Error(responseData.detail || responseData.error || `HTTP error! status: ${response.status}`);
+      const responseData = response.data;
+      if (!response.ok) throw new Error(responseData?.detail || responseData?.error || `Failed to save renewal`);
 
       return responseData;
     } catch (error) {

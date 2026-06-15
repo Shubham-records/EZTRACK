@@ -734,10 +734,7 @@ export default function AdminSettings() {
                                                         message: `Delete plan "${plan}"? This will hide it from future selections.`,
                                                         action: async () => {
                                                             try {
-                                                                const res = await fetch(`/api/settings/pricing/member-matrix/${encodeURIComponent(plan)}`, {
-                                                                    method: 'DELETE',
-                                                                    headers: getAuthHeaders()
-                                                                });
+                                                                const res = await api.delete(`/api/settings/pricing/member-matrix/${encodeURIComponent(plan)}`);
                                                                 if (res.ok) {
                                                                     setPricingMatrix(prev => {
                                                                         const next = { ...prev };
@@ -853,10 +850,7 @@ export default function AdminSettings() {
                                                         message: `Delete PT plan "${plan}"?`,
                                                         action: async () => {
                                                             try {
-                                                                const res = await fetch(`/api/settings/pricing/pt-matrix/${encodeURIComponent(plan)}`, {
-                                                                    method: 'DELETE',
-                                                                    headers: getAuthHeaders()
-                                                                });
+                                                                const res = await api.delete(`/api/settings/pricing/pt-matrix/${encodeURIComponent(plan)}`);
                                                                 if (res.ok) {
                                                                     setPtPricingMatrix(prev => {
                                                                         const next = { ...prev };

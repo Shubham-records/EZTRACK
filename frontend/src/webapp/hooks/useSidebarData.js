@@ -27,6 +27,10 @@ const STAFF_ITEM = {
 
 // WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout
 // logic between WebappSidebar and MobileSidebar.
+import { api } from '@/lib/api';
+
+// WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout
+// logic between WebappSidebar and MobileSidebar.
 export default function useSidebarData() {
   const { showToast } = useToast();
   const [userRole, setUserRole]   = useState(null);
@@ -38,10 +42,9 @@ export default function useSidebarData() {
       try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         if (!token) return;
-        const res = await fetch('/api/auth/me', { credentials: 'include' });
+        const res = await api.get('/api/auth/me');
         if (res.ok) {
-          const user = await res.json();
-          setUserRole(user.role);
+          setUserRole(res.data.role);
         }
       } catch (e) {
         console.error('Failed to fetch user role', e);
@@ -52,12 +55,9 @@ export default function useSidebarData() {
       try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         if (!token) return;
-        const res = await fetch('/api/branch-details?include_logo=true', {
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-        });
+        const res = await api.get('/api/branch-details?include_logo=true');
         if (res.ok) {
-          const data = await res.json();
+          const data = res.data;
           setGymInfo({ gymName: data.gymName || 'EZTRACK', slogan: data.slogan || '' });
           if (data.hasLogo && data.logoUrl) setGymLogoUrl(data.logoUrl);
         }
@@ -77,10 +77,7 @@ export default function useSidebarData() {
 
   const handleLogout = async () => {
     try {
-      const response = await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-      });
+      const response = await api.post('/api/auth/logout');
       if (response.ok) {
         localStorage.removeItem('eztracker_jwt_access_control_token');
         window.location.href = '/login';

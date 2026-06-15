@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
-import { getAuthHeaders } from '@/lib/api';
+import { api } from '@/lib/api';
 import { Search, Filter, DollarSign, Phone, MessageCircle, Plus, X } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -45,9 +45,9 @@ export default function PendingBalances() {
                 url += `?status_filter=${filter}`;
             }
 
-            const res = await fetch(url, { headers: getAuthHeaders() });
+            const res = await api.get(url);
             if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 // Empty array = no pending balances, which is fine — show nothing
                 setBalances(data);
             } else if (res.status !== 404) {
@@ -64,9 +64,9 @@ export default function PendingBalances() {
 
     const fetchSummary = async () => {
         try {
-            const res = await fetch('/api/invoices/pending/summary', { headers: getAuthHeaders() });
+            const res = await api.get('/api/invoices/pending/summary');
             if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 setSummary(data);
             }
         } catch (e) {
@@ -77,13 +77,9 @@ export default function PendingBalances() {
     const handleAddBalance = async (e) => {
         e.preventDefault();
         try {
-            const res = await fetch('/api/invoices/pending', {
-                method: 'POST',
-                headers: getAuthHeaders(),
-                body: JSON.stringify({
-                    ...newBalance,
-                    amount: parseFloat(newBalance.amount)
-                })
+            const res = await api.post('/api/invoices/pending', {
+                ...newBalance,
+                amount: parseFloat(newBalance.amount)
             });
             if (res.ok) {
                 showToast('Pending balance added', 'success');
@@ -100,14 +96,10 @@ export default function PendingBalances() {
     const handlePayment = async (e) => {
         e.preventDefault();
         try {
-            const res = await fetch(`/api/invoices/pending/${showPayModal.id}/pay`, {
-                method: 'POST',
-                headers: getAuthHeaders(),
-                body: JSON.stringify({
-                    ...paymentData,
-                    amount: parseFloat(paymentData.amount),
-                    date: format(new Date(), 'yyyy-MM-dd')
-                })
+            const res = await api.post(`/api/invoices/pending/${showPayModal.id}/pay`, {
+                ...paymentData,
+                amount: parseFloat(paymentData.amount),
+                date: format(new Date(), 'yyyy-MM-dd')
             });
             if (res.ok) {
                 showToast('Payment recorded', 'success');
@@ -123,9 +115,9 @@ export default function PendingBalances() {
 
     const sendWhatsAppReminder = async (balance) => {
         try {
-            const res = await fetch(`/api/invoices/pending/${balance.id}/whatsapp-link`, { headers: getAuthHeaders() });
+            const res = await api.get(`/api/invoices/pending/${balance.id}/whatsapp-link`);
             if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 window.open(data.link, '_blank');
             } else {
                 showToast('No phone number available', 'error');

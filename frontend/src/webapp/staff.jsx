@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
 import { User, Shield, Trash2, Plus, Loader2 } from 'lucide-react';
+import { api } from '@/lib/api';
 
 export default function StaffComponent() {
     const { showToast } = useToast();
@@ -16,14 +17,9 @@ export default function StaffComponent() {
 
     const fetchStaff = async () => {
         try {
-            const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-
-            const response = await fetch('/api/staff', {
-                headers: {
-                }
-            });
+            const response = await api.get('/api/staff');
             if (response.ok) {
-                const data = await response.json();
+                const data = response.data;
                 setStaff(data);
             }
         } catch (error) {
@@ -37,15 +33,7 @@ export default function StaffComponent() {
         e.preventDefault();
         setIsSubmitting(true);
         try {
-            const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
-
-            const response = await fetch('/api/staff', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify(newStaff)
-            });
+            const response = await api.post('/api/staff', newStaff);
 
             if (response.ok) {
                 fetchStaff();

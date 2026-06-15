@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { getAuthHeaders } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import { inputStyle, labelStyle, selectStyle } from './utils/formHelpers';
 
@@ -26,10 +26,9 @@ export default function ExpenseBilling() {
 
   const fetchExpenses = async () => {
     try {
-      const res = await fetch('/api/expenses', { headers: getAuthHeaders() });
+      const res = await api.get('/api/expenses');
       if (res.ok) {
-        const data = await res.json();
-        setExpenses(data.slice(0, 10));
+        setExpenses(res.data.slice(0, 10));
       }
     } catch (e) {
       console.error('Failed to fetch expenses', e);
@@ -45,13 +44,9 @@ export default function ExpenseBilling() {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch('/api/expenses', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          ...formData,
-          amount: parseFloat(formData.amount)
-        })
+      const res = await api.post('/api/expenses', {
+        ...formData,
+        amount: parseFloat(formData.amount)
       });
 
       if (res.ok) {

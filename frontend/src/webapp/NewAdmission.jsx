@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { useToast } from "@/context/ToastContext";
+import { api } from '@/lib/api';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
 import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
 import {
@@ -128,14 +129,14 @@ export default function NewAdmission() {
       }
 
       try {
-        const resTerms = await fetch('/api/terms?appliesTo=Admission', { headers: {} });
-        if (resTerms.ok) setTermsPoints(await resTerms.json());
+        const resTerms = await api.get('/api/terms?appliesTo=Admission');
+        if (resTerms.ok) setTermsPoints(resTerms.data);
       } catch (e) { console.error('Failed to load terms', e); }
 
       try {
-        const resBd = await fetch('/api/branch-details', { headers: {} });
+        const resBd = await api.get('/api/branch-details');
         if (resBd.ok) {
-          const bdData = await resBd.json();
+          const bdData = resBd.data;
           if (bdData.phoneCountryCode) setCountryCode(bdData.phoneCountryCode);
         }
       } catch (e) { console.error('Failed to load branch details', e); }
@@ -162,9 +163,9 @@ export default function NewAdmission() {
   useEffect(() => {
     const fetchClientNumber = async () => {
       try {
-        const response = await fetch('/api/members/generate-client-number', { headers: {} });
-        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-        const data = await response.json();
+        const response = await api.get('/api/members/generate-client-number');
+        if (!response.ok) throw new Error(`Failed to generate client number`);
+        const data = response.data;
         setClientNumber(data.clientNumber);
         setFormData(prev => ({ ...prev, MembershipReceiptnumber: data.clientNumber }));
       } catch (error) {
@@ -235,14 +236,10 @@ export default function NewAdmission() {
       }
       validateContactFields(formData);
 
-      const response = await fetch('/api/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, Billtype: 'Admission', LastPaymentDate: formData.DateOfJoining }),
-      });
+      const response = await api.post('/api/members', { ...formData, Billtype: 'Admission', LastPaymentDate: formData.DateOfJoining });
 
-      const responseData = await response.json();
-      if (!response.ok) throw new Error(responseData.error || `HTTP error! status: ${response.status}`);
+      const responseData = response.data;
+      if (!response.ok) throw new Error(responseData?.error || `Failed to save admission`);
 
       try {
         const branchDetails = await fetchBranchDetailsForInvoice();
@@ -272,13 +269,9 @@ export default function NewAdmission() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      const dupRes = await fetch('/api/members/search-duplicates', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ Name: formData.Name, Mobile: formData.Mobile, Whatsapp: formData.Whatsapp, Aadhaar: formData.Aadhaar }),
-      });
+      const dupRes = await api.post('/api/members/search-duplicates', { Name: formData.Name, Mobile: formData.Mobile, Whatsapp: formData.Whatsapp, Aadhaar: formData.Aadhaar });
       if (dupRes.ok) {
-        const potentialDuplicates = await dupRes.json();
+        const potentialDuplicates = dupRes.data;
         if (potentialDuplicates.length > 0) {
           setDuplicates(potentialDuplicates);
           setShowDuplicateModal(true);

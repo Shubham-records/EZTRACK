@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect, useCallback } from 'react';
-import { getAuthHeaders } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import {
     FileText, Search, Trash2, FileSpreadsheet, X,
@@ -60,11 +60,8 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
         const fetchMember = async () => {
             setLoadingMember(true);
             try {
-                const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                const res = await fetch(`/api/members/${invoice.memberId}`, {
-                    headers: {}
-                });
-                if (res.ok) setMember(await res.json());
+                const res = await api.get(`/api/members/${invoice.memberId}`);
+                if (res.ok) setMember(res.data);
             } catch { }
             setLoadingMember(false);
         };
@@ -111,12 +108,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
 
         setIsPaying(true);
         try {
-            const token = localStorage.getItem('eztracker_jwt_access_control_token');
-            const res = await fetch(`/api/invoices/${invoice.id}/pay`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ amount: Number(payAmount), paymentMode: payMode })
-            });
+            const res = await api.post(`/api/invoices/${invoice.id}/pay`, { amount: Number(payAmount), paymentMode: payMode });
             if (res.ok) {
                 showToast('Payment logged successfully', 'success');
                 onRefresh && onRefresh();
@@ -473,26 +465,23 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
 
     const fetchDetailsForPDF = async () => {
         try {
-            const token = localStorage.getItem('eztracker_jwt_access_control_token');
-            const headers = {};
-
             const [branchRes, settingsRes, termsRes, logoRes] = await Promise.all([
-                fetch('/api/branch-details', { headers }),
-                fetch('/api/settings', { headers }),
-                fetch('/api/terms', { headers }),
-                fetch('/api/branch-details/logo/base64', { headers })
+                api.get('/api/branch-details'),
+                api.get('/api/settings'),
+                api.get('/api/terms'),
+                api.get('/api/branch-details/logo/base64')
             ]);
 
             if (branchRes.ok) {
-                const branchData = await branchRes.json();
+                const branchData = branchRes.data;
                 if (logoRes.ok) {
-                    const logoData = await logoRes.json();
+                    const logoData = logoRes.data;
                     branchData.logoBase64 = logoData.logo;
                 }
                 setBranchDetails(branchData);
             }
-            if (settingsRes.ok) setGymSettings(await settingsRes.json());
-            if (termsRes.ok) setTermsPoints(await termsRes.json());
+            if (settingsRes.ok) setGymSettings(settingsRes.data);
+            if (termsRes.ok) setTermsPoints(termsRes.data);
         } catch (error) {
             console.error('Failed to fetch PDF details', error);
         }
@@ -523,11 +512,9 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
     const fetchInvoices = async (page = 1, currentData = []) => {
         try {
             const pageSize = 100;
-            const res = await fetch(`/api/invoices?page=${page}&page_size=${pageSize}`, {
-                headers: getAuthHeaders()
-            });
+            const res = await api.get(`/api/invoices?page=${page}&page_size=${pageSize}`);
             if (res.ok) {
-                const result = await res.json();
+                const result = res.data;
                 const newData = Array.isArray(result) ? result : (result.data || []);
                 const allData = [...currentData, ...newData];
                 setInvoices(allData);
@@ -549,7 +536,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
             message: 'Delete this invoice? This action cannot be undone.',
             action: async () => {
                 try {
-                    const res = await fetch(`/api/invoices/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
+                    const res = await api.delete(`/api/invoices/${id}`);
                     if (res.ok) {
                         setInvoices(prev => prev.filter(i => i.id !== id));
                         if (selectedInvoice?.id === id) setSelectedInvoice(null);
@@ -568,8 +555,8 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
             message: `Delete ${selectedIds.length} invoices?`,
             action: async () => {
                 try {
-                    const res = await fetch('/api/invoices/bulk-delete', { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ ids: selectedIds }) });
-                    const data = await res.json();
+                    const res = await api.post('/api/invoices/bulk-delete', { ids: selectedIds });
+                    const data = res.data;
                     if (res.ok) {
                         setInvoices(prev => prev.filter(i => !selectedIds.includes(i.id)));
                         setSelectedIds([]);

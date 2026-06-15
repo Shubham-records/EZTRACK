@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { useToast } from "@/context/ToastContext";
+import { api } from '@/lib/api';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
 import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
 import {
@@ -59,10 +60,8 @@ export default function ReAdmission() {
       }
 
       try {
-        const resTerms = await fetch('/api/terms?appliesTo=Re-Admission', {
-          headers: {}
-        });
-        if (resTerms.ok) setTermsPoints(await resTerms.json());
+        const resTerms = await api.get('/api/terms?appliesTo=Re-Admission');
+        if (resTerms.ok) setTermsPoints(resTerms.data);
       } catch (e) { console.error('Failed to load terms', e); }
     };
     init();
@@ -92,9 +91,7 @@ export default function ReAdmission() {
   const fetchClientData = async () => {
     try {
 
-      const response = await fetch(`/api/members/client/${clientNumber}`, {
-        headers: {}
-      });
+      const response = await api.get(`/api/members/client/${clientNumber}`);
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -110,9 +107,9 @@ export default function ReAdmission() {
           });
           throw new Error('Client not found');
         }
-        throw new Error(`HTTP error! status: ${response.status}`);
+        throw new Error(`Failed to fetch client: ${response.status}`);
       }
-      const data = await response.json();
+      const data = response.data;
       showToast('Client found', 'success');
 
       let admissionActive = false;
@@ -213,14 +210,10 @@ export default function ReAdmission() {
     try {
       validateContactFields(formData);
 
-      const response = await fetch('/api/members/re-admission', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin })
-      });
+      const response = await api.post('/api/members/re-admission', { ...formData, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin });
 
-      const responseData = await response.json();
-      if (!response.ok) throw new Error(responseData.error || `HTTP error! status: ${response.status}`);
+      const responseData = response.data;
+      if (!response.ok) throw new Error(responseData?.error || `Failed to save readmission`);
 
       return responseData;
     } catch (error) {

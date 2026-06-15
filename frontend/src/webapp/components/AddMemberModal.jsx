@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Save, Camera } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
-import { getAuthHeaders } from '@/lib/api';
+import { getAuthHeaders, api } from '@/lib/api';
 
 const inputClass = "w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-primary outline-none transition-all";
 const labelClass = "text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider";
@@ -115,28 +115,18 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
         e.preventDefault();
         setLoading(true);
         try {
-            const response = await fetch('/api/members', {
-                method: 'POST',
-                headers: getAuthHeaders(),
-                body: JSON.stringify(formData)
-            });
+            const response = await api.post('/api/members', formData);
 
             if (!response.ok) {
-                const err = await response.json().catch(() => null);
-                throw new Error(err?.detail || 'Failed to add member');
+                throw new Error(response.data?.detail || 'Failed to add member');
             }
 
-            const createdMember = await response.json();
+            const createdMember = response.data;
 
             // Upload image if selected
             if (imageFile && createdMember?.id) {
-                const formData = new FormData();
-                formData.append('file', imageFile);
                 try {
-                    await fetch(`/api/members/${createdMember.id}/image`, {
-                        method: 'POST',
-                        body: formData,
-                    });
+                    await api.uploadFile(`/api/members/${createdMember.id}/image`, imageFile);
                 } catch (imgErr) {
                     console.error('Image upload failed:', imgErr);
                 }
