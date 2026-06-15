@@ -1,5 +1,5 @@
 from pydantic import Field
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional
 from datetime import datetime
 
@@ -27,9 +27,9 @@ class ExternalContactUpdate(BaseModel):
     isActive: Optional[bool] = None
 
 class ExternalContactResponse(ExternalContactBase):
-    id: str
+    id: UUIDStr
     legacy_id: str = Field(..., alias="_id", serialization_alias="_id")
-    gymId: str
+    gymId: UUIDStr
     createdAt: datetime
     updatedAt: datetime
 

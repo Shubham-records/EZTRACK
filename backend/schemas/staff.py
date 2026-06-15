@@ -1,5 +1,5 @@
 from pydantic import field_validator
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import List, Optional, Literal
 from datetime import datetime
 from core.validators import validate_password
@@ -44,8 +44,8 @@ class UserUpdate(BaseModel):
 
 
 class UserResponse(UserBase):
-    id: str
-    gymId: str
+    id: UUIDStr
+    gymId: UUIDStr
     createdAt: datetime
     # password is never returned
 

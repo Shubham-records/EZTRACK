@@ -1,5 +1,5 @@
 from pydantic import Field, field_validator
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional, List, Any
 from core.format_utils import normalize_phone
 from datetime import datetime, date
@@ -64,7 +64,7 @@ class MemberUpdate(MemberBase):
     editReason: Optional[str] = None
 
 class MemberResponse(MemberBase):
-    id: str
+    id: UUIDStr
     legacy_id: str = Field(..., alias="_id", serialization_alias="_id")
     lastEditedBy: Optional[str] = None
     editReason: Optional[str] = None

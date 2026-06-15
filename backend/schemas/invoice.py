@@ -1,5 +1,5 @@
 from pydantic import Field
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import List, Optional, Any
 from datetime import datetime, date
 
@@ -32,8 +32,8 @@ class InvoiceCreate(InvoiceBase):
     paidAmount: Optional[float] = None
 
 class InvoiceResponse(InvoiceBase):
-    id: str
-    gymId: str
+    id: UUIDStr
+    gymId: UUIDStr
     createdAt: datetime
     updatedAt: datetime
     lastEditedBy: Optional[str] = None

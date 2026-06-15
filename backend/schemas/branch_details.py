@@ -1,4 +1,4 @@
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional
 
 
@@ -32,8 +32,8 @@ class BranchDetailsUpdate(BaseModel):
 
 
 class BranchDetailsResponse(BaseModel):
-    id: str
-    gymId: str
+    id: UUIDStr
+    gymId: UUIDStr
     branchId: Optional[str] = None
     gymName: Optional[str] = None
     phone: Optional[str] = None

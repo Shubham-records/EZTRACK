@@ -1,5 +1,5 @@
 from pydantic import Field
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional
 from datetime import datetime
 from typing import List
@@ -90,9 +90,9 @@ class BulkProteinCreate(BaseModel):
 
 
 class ProteinResponse(ProteinBase):
-    id: str
+    id: UUIDStr
     legacy_id: str = Field(..., alias="_id", serialization_alias="_id")
-    gymId: str
+    gymId: UUIDStr
     createdAt: datetime
     updatedAt: datetime
 

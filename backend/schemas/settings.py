@@ -1,4 +1,4 @@
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional
 from datetime import datetime
 
@@ -53,8 +53,8 @@ class GymSettingsUpdate(GymSettingsBase):
 
 
 class GymSettingsResponse(GymSettingsBase):
-    id: str
-    gymId: str
+    id: UUIDStr
+    gymId: UUIDStr
     createdAt: datetime
     updatedAt: datetime
 

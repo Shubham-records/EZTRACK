@@ -1,4 +1,4 @@
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import List, Optional
 from datetime import datetime
 
@@ -15,8 +15,8 @@ class TermsUpdate(BaseModel):
     isActive: Optional[bool] = None
 
 class TermsResponse(BaseModel):
-    id: str
-    gymId: str
+    id: UUIDStr
+    gymId: UUIDStr
     text: str
     appliesTo: List[str]
     sortOrder: int
