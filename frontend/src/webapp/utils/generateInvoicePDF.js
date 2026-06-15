@@ -387,25 +387,6 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
             });
             termsY += 2; // Extra space between terms
         });
-    } else if (gymSettings?.showTermsOnInvoice && gymSettings?.invoiceTermsText) {
-        if (termsY > 255) {
-            doc.addPage();
-            termsY = 20;
-        }
-
-        doc.setDrawColor(200);
-        doc.line(14, termsY - 4, pageWidth - 14, termsY - 4);
-
-        doc.setFont(undefined, 'bold');
-        doc.setFontSize(9);
-        doc.text('Terms & Conditions:', 14, termsY);
-        doc.setFont(undefined, 'normal');
-        doc.setFontSize(7);
-        doc.setTextColor(100);
-
-        termsY += 5;
-        const splitText = doc.splitTextToSize(gymSettings.invoiceTermsText, pageWidth - 28);
-        doc.text(splitText, 14, termsY);
     }
 
     // ──────────────── FOOTER ────────────────

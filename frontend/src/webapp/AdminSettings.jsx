@@ -37,8 +37,6 @@ export default function AdminSettings() {
         receiptPrefix: 'RCP-',
         invoiceStartNumber: 1,
         showLogoOnInvoice: true,
-        showTermsOnInvoice: true,
-        invoiceTermsText: '',
         // Stock
         lowStockThreshold: 5,
         expiryWarningDays: 30,
@@ -1015,34 +1013,7 @@ export default function AdminSettings() {
                                 Show logo on invoices
                             </label>
                         </div>
-                        <div className="flex items-center gap-3">
-                            <input
-                                type="checkbox"
-                                id="showTermsOnInvoice"
-                                name="showTermsOnInvoice"
-                                checked={settings.showTermsOnInvoice}
-                                onChange={handleChange}
-                                className="w-4 h-4 text-primary rounded focus:ring-primary"
-                            />
-                            <label htmlFor="showTermsOnInvoice" className="text-sm text-zinc-700 dark:text-zinc-300">
-                                Show terms & conditions on invoices
-                            </label>
-                        </div>
                     </div>
-
-                    {settings.showTermsOnInvoice && (
-                        <div className="mt-4">
-                            <label className={labelStyle}>Invoice Terms & Conditions</label>
-                            <textarea
-                                name="invoiceTermsText"
-                                value={settings.invoiceTermsText || ''}
-                                onChange={handleChange}
-                                rows={4}
-                                placeholder="Enter terms and conditions to display on invoices..."
-                                className={inputStyle}
-                            />
-                        </div>
-                    )}
                 </div>
             )}
 

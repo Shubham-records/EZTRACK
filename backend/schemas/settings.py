@@ -24,8 +24,6 @@ class GymSettingsBase(BaseModel):
     receiptPrefix: Optional[str] = "RCP-"
     invoiceStartNumber: Optional[int] = 1
     showLogoOnInvoice: Optional[bool] = True
-    showTermsOnInvoice: Optional[bool] = True
-    invoiceTermsText: Optional[str] = None
     
     # Stock
     lowStockThreshold: Optional[int] = 5

@@ -40,8 +40,6 @@ class GymSettings(Base):
     receiptPrefix      = Column(String, default="RCP-")
     invoiceStartNumber = Column(Integer, default=1)
     showLogoOnInvoice  = Column(Boolean, default=True)
-    showTermsOnInvoice = Column(Boolean, default=True)
-    invoiceTermsText   = Column(Text, nullable=True)
 
     # Stock
     lowStockThreshold   = Column(Integer, default=5)
