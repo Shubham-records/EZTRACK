@@ -95,7 +95,7 @@ export const apiFetch = async (url, options = {}) => {
         if (contentType && contentType.includes('application/json')) {
             data = await response.json();
             if (data && data.csrf_token) {
-                document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=604800; SameSite=Lax; Secure`;
+                document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=21600; SameSite=Lax; Secure`;
             }
         } else {
             data = await response.text();

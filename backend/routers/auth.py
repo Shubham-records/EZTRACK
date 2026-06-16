@@ -221,7 +221,7 @@ async def login_for_access_token(
         httponly=False,  # JavaScript must be able to read this to set the header
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
     
     # SEC-LOW-01: session_indicator is a neutered JWT used ONLY for frontend session
@@ -328,7 +328,7 @@ async def staff_login(
         httponly=False,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
 
     # SEC-LOW-01: session_indicator is a neutered JWT for frontend session expiry detection only.
@@ -477,7 +477,7 @@ async def refresh_access_token(
         httponly=False,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
 
     # DATA-05: Neutered UI token

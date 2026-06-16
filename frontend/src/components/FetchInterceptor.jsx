@@ -66,7 +66,7 @@ export default function FetchInterceptor() {
           const clone = response.clone();
           const data = await clone.json();
           if (data && data.csrf_token) {
-            document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=604800; SameSite=Lax; Secure`;
+            document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=21600; SameSite=Lax; Secure`;
           }
         }
       } catch (e) {
