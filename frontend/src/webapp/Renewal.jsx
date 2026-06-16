@@ -149,9 +149,18 @@ export default function Renewal() {
       case 'Quaterly': expiryDate = subDays(addMonths(renewalDate, 3), 1); break;
       case 'HalfYearly': expiryDate = subDays(addMonths(renewalDate, 6), 1); break;
       case 'Yearly': expiryDate = subDays(addYears(renewalDate, 1), 1); break;
+      case 'Daily': expiryDate = renewalDate; break;
     }
     if (formData.extraDays) expiryDate = addDays(expiryDate, parseInt(formData.extraDays));
-    setFormData(prev => ({ ...prev, MembershipExpiryDate: format(expiryDate, 'yyyy-MM-dd'), NextDuedate: format(addDays(expiryDate, 1), 'yyyy-MM-dd') }));
+
+    const isDaily = formData.PlanPeriod === 'Daily';
+    const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
+
+    setFormData(prev => ({
+      ...prev,
+      MembershipExpiryDate: format(expiryDate, 'yyyy-MM-dd'),
+      NextDuedate: format(nextDueDate, 'yyyy-MM-dd')
+    }));
   };
 
   useEffect(() => {

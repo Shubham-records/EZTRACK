@@ -197,12 +197,17 @@ export default function NewAdmission() {
       case 'Quaterly': expiryDate = subDays(addMonths(joinDate, 3), 1); break;
       case 'HalfYearly': expiryDate = subDays(addMonths(joinDate, 6), 1); break;
       case 'Yearly': expiryDate = subDays(addYears(joinDate, 1), 1); break;
+      case 'Daily': expiryDate = joinDate; break;
     }
     if (formData.extraDays) expiryDate = addDays(expiryDate, parseInt(formData.extraDays));
+
+    const isDaily = formData.PlanPeriod === 'Daily';
+    const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
+
     setFormData(prev => ({
       ...prev,
       MembershipExpiryDate: format(expiryDate, 'yyyy-MM-dd'),
-      NextDuedate: format(addDays(expiryDate, 1), 'yyyy-MM-dd'),
+      NextDuedate: format(nextDueDate, 'yyyy-MM-dd'),
     }));
   };
 

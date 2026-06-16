@@ -83,13 +83,25 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
             const months = periodMap[formData.PlanPeriod];
             if (months) {
                 const joinDate = new Date(formData.DateOfJoining);
+                const expiryDate = new Date(joinDate);
+                expiryDate.setMonth(expiryDate.getMonth() + months);
+                expiryDate.setDate(expiryDate.getDate() - 1);
+                const expiryDateStr = expiryDate.toISOString().split('T')[0];
+                setFormData(prev => ({
+                    ...prev,
+                    MembershipExpiryDate: expiryDateStr,
+                    NextDuedate: expiryDateStr
+                }));
+            } else if (formData.PlanPeriod === 'Daily') {
+                const joinDate = new Date(formData.DateOfJoining);
+                const expiryDateStr = joinDate.toISOString().split('T')[0];
                 const dueDate = new Date(joinDate);
-                dueDate.setMonth(dueDate.getMonth() + months);
+                dueDate.setDate(dueDate.getDate() + 1);
                 const dueDateStr = dueDate.toISOString().split('T')[0];
                 setFormData(prev => ({
                     ...prev,
-                    NextDuedate: dueDateStr,
-                    MembershipExpiryDate: dueDateStr
+                    MembershipExpiryDate: expiryDateStr,
+                    NextDuedate: dueDateStr
                 }));
             }
         }
