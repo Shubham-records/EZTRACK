@@ -27,7 +27,7 @@ class MemberBase(BaseModel):
     Aadhaar: Optional[str] = None # ORM is string (Fernet), we receive raw string initially
     Remark: Optional[str] = None
     Mobile: Optional[str] = None
-    extraDays: Optional[str] = "0"
+    extraDays: Optional[int] = 0
     agreeTerms: Optional[bool] = False
     
     # Billing fields (not stored in Member table, but used for Invoice)
@@ -39,6 +39,16 @@ class MemberBase(BaseModel):
     ptPlanType: Optional[str] = None
     ptPlanPeriod: Optional[str] = None
     ptAmount: Optional[float] = 0.0
+
+    @field_validator("extraDays", mode="before")
+    @classmethod
+    def validate_extra_days(cls, v: Any) -> Optional[int]:
+        if v is None or str(v).strip() == "":
+            return 0
+        try:
+            return int(float(str(v).strip()))
+        except (ValueError, TypeError):
+            return 0
 
     @field_validator("Whatsapp", "Mobile", mode="before")
     @classmethod

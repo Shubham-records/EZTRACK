@@ -445,7 +445,7 @@ async def _apply_member_update(member: Member, update_data: MemberUpdate, curren
                         if member.AadhaarHash is not None:
                             changed['AadhaarHash'] = {"from": member.AadhaarHash, "to": None}
                             member.AadhaarHash = None
-                elif key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber']:
+                elif key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber', 'extraDays']:
                     value = int(str(value)) if value is not None and str(value).strip() != '' else None
                 elif key in ['LastPaymentAmount']:
                     value = float(str(value)) if value is not None and str(value).strip() != '' else None
