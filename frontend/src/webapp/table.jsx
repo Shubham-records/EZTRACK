@@ -544,7 +544,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
   };
 
   return (
-    <div className="p-6 rounded-lg bg-surface-light dark:bg-surface-dark w-full shadow-soft border border-zinc-200 dark:border-zinc-800">
+    <div className="p-6 rounded-lg bg-surface-light dark:bg-surface-dark w-full shadow-soft border border-zinc-200 dark:border-zinc-800 flex flex-col h-[calc(100vh-100px)]">
       {/* Blink keyframe injected inline */}
       <style>{`
         @keyframes rowBlink {
@@ -739,7 +739,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       <CardDetailsModal />
 
       {effectiveViewMode === 'card' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pb-4 overflow-y-auto stitch-scrollbar max-h-[75vh]">
+        <div className="flex-1 min-h-0 overflow-y-auto pb-4 stitch-scrollbar grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {table.getRowModel().rows.map(row => {
             const rowId = row.original._id || row.original.id;
             const isHighlighted = blinkingId && rowId === blinkingId;
@@ -782,7 +782,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           })}
         </div>
       ) : (
-        <div className="overflow-x-auto stitch-scrollbar" style={{ height: "75vh" }}>
+        <div className="flex-1 min-h-0 overflow-auto stitch-scrollbar">
           <table className="w-full border-collapse">
             <thead className="bg-zinc-50 dark:bg-zinc-900 sticky top-0 z-10 shadow-sm">
               {table.getHeaderGroups().map(headerGroup => (
