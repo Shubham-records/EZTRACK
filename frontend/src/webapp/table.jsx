@@ -499,46 +499,46 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           )}
 
           <div className="p-4 overflow-y-auto stitch-scrollbar flex-1 space-y-4">
-             {allColumns.map(col => (
-               <div key={col} className="flex flex-col border-b border-zinc-100 dark:border-zinc-800/50 pb-2 last:border-0 last:pb-0">
-                 <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">{col}</span>
-                 <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{selectedCard[col] || '-'}</span>
-               </div>
-             ))}
+            {allColumns.map(col => (
+              <div key={col} className="flex flex-col border-b border-zinc-100 dark:border-zinc-800/50 pb-2 last:border-0 last:pb-0">
+                <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">{col}</span>
+                <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{selectedCard[col] || '-'}</span>
+              </div>
+            ))}
           </div>
           <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2 bg-zinc-50 dark:bg-zinc-900/50">
-             {/* Image upload button */}
-             <input
-               ref={imageInputRef}
-               type="file"
-               accept="image/jpeg,image/png,image/webp"
-               className="hidden"
-               onChange={(e) => {
-                 const file = e.target.files?.[0];
-                 if (file) handleImageUpload(cardId, file);
-                 e.target.value = '';
-               }}
-             />
-             <button
-               onClick={() => imageInputRef.current?.click()}
-               className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-teal-400 text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-900/20 transition-colors"
-             >
-               <Camera size={16} /> {cardImageUrl ? 'Change Photo' : 'Add Photo'}
-             </button>
-             {cardImageUrl && (
-               <button
-                 onClick={() => handleImageDelete(cardId)}
-                 className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-400 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors"
-               >
-                 <Trash2 size={16} /> Remove Photo
-               </button>
-             )}
-             <button onClick={() => { handleEdit(selectedCard); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
-               <Edit2 size={16} /> Edit
-             </button>
-             <button onClick={() => { handleDelete(selectedCard._id || selectedCard.id); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-500 text-rose-500 hover:bg-rose-500/10 transition-colors">
-               <Trash2 size={16} /> Delete
-             </button>
+            {/* Image upload button */}
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleImageUpload(cardId, file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              onClick={() => imageInputRef.current?.click()}
+              className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-teal-400 text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-900/20 transition-colors"
+            >
+              <Camera size={16} /> {cardImageUrl ? 'Change Photo' : 'Add Photo'}
+            </button>
+            {cardImageUrl && (
+              <button
+                onClick={() => handleImageDelete(cardId)}
+                className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-400 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors"
+              >
+                <Trash2 size={16} /> Remove Photo
+              </button>
+            )}
+            <button onClick={() => { handleEdit(selectedCard); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
+              <Edit2 size={16} /> Edit
+            </button>
+            <button onClick={() => { handleDelete(selectedCard._id || selectedCard.id); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-500 text-rose-500 hover:bg-rose-500/10 transition-colors">
+              <Trash2 size={16} /> Delete
+            </button>
           </div>
         </div>
       </div>
@@ -747,7 +747,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
             const isHighlighted = blinkingId && rowId === blinkingId;
             const cardName = row.original.Name || row.original.ProductName || row.original[allColumns[0]] || 'Unknown';
             const cardImgUrl = row.original.imageUrl;
-            
+
             const getStatusBadgeClass = (status) => {
               const s = (status || '').toLowerCase();
               if (s.includes('active')) {
@@ -766,6 +766,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
               <div
                 key={row.id}
                 onClick={() => setSelectedCardId(rowId)}
+                style={{ height: "10rem" }}
                 className={`cursor-pointer flex flex-row p-4 rounded-xl border gap-4 transition-all duration-200 items-start ${isHighlighted ? 'row-blink' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800/80 shadow-sm hover:shadow-md hover:border-primary/40'}`}
               >
                 {/* Left side: Large square image or avatar */}
