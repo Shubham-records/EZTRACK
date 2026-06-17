@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef, useContext, useCallback } from 'react'
-import { useReactTable, getCoreRowModel, getFilteredRowModel, getSortedRowModel, flexRender, createColumnHelper, } from '@tanstack/react-table';
+import { useReactTable, getCoreRowModel, getFilteredRowModel, getSortedRowModel, createColumnHelper, } from '@tanstack/react-table';
 import { rankItem } from '@tanstack/match-sorter-utils'
-import { ChevronDown, ChevronUp, Edit2, Save, X, Trash2, Search, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, LayoutGrid, List, Camera, Phone, Calendar, Hash } from 'lucide-react';
+import { Edit2, Save, X, Trash2, Search, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Camera, Phone, Calendar, Hash } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 
@@ -72,19 +72,56 @@ function IndeterminateCheckbox({
 export default function TableComponent({ gymmemberdata, allColumns, onUpdateData, dataType, onNavigate, initialFilter = '', highlightId = '' }) {
   const { showToast } = useToast();
   const { isMobile, isLoading } = useIsMobile();
-  const [viewMode, setViewMode] = useState(null) // null means auto, explicit 'table' or 'card'
-
-  const effectiveViewMode = viewMode || (isMobile ? 'card' : 'table');
+  const effectiveViewMode = 'card';
 
   const [data, setData] = useState(gymmemberdata?.data || gymmemberdata || [])
   const [globalFilter, setGlobalFilter] = useState(initialFilter)
   const [rowSelection, setRowSelection] = useState({})
-  const [visibleColumns, setVisibleColumns] = useState(allColumns)
-  const [isColumnSelectorOpen, setIsColumnSelectorOpen] = useState(false)
   const [isImportModalOpen, setIsImportModalOpen] = useState(false)
   const [showloading, setshowloading] = useState(false)
   const [columnFilters, setColumnFilters] = useState([])
   const [isFilterOpen, setIsFilterOpen] = useState(false)
+  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false)
+
+  const memberSearchFields = useMemo(() => [
+    { id: 'Name', label: 'Name' },
+    { id: 'Mobile', label: 'Phone Number' },
+    { id: 'Whatsapp', label: 'WhatsApp' },
+    { id: 'Address', label: 'Address' },
+    { id: 'Aadhaar', label: 'Aadhaar' },
+    { id: 'Remark', label: 'Remark' }
+  ], []);
+
+  const proteinSearchFields = useMemo(() => [
+    { id: 'ProductName', label: 'Product Name' },
+    { id: 'Brand', label: 'Brand' },
+    { id: 'Flavour', label: 'Flavour' },
+    { id: 'Remark', label: 'Remark' }
+  ], []);
+
+  const uniquePlanTypes = useMemo(() => {
+    return Array.from(new Set(data.map(item => item.PlanType).filter(Boolean))).sort();
+  }, [data]);
+
+  const uniquePlanPeriods = useMemo(() => {
+    return Array.from(new Set(data.map(item => item.PlanPeriod).filter(Boolean))).sort();
+  }, [data]);
+
+  const uniqueYears = useMemo(() => {
+    return Array.from(new Set(data.map(item => item.Year).filter(Boolean))).map(String).sort();
+  }, [data]);
+
+  const uniqueMonths = useMemo(() => {
+    return Array.from(new Set(data.map(item => item.Month).filter(Boolean))).sort();
+  }, [data]);
+
+  const uniqueBrands = useMemo(() => {
+    return Array.from(new Set(data.map(item => item.Brand).filter(Boolean))).sort();
+  }, [data]);
+
+  const uniqueWeights = useMemo(() => {
+    return Array.from(new Set(data.map(item => item.Weight).filter(Boolean))).sort();
+  }, [data]);
   const [isAddMemberModalOpen, setIsAddMemberModalOpen] = useState(false)
   const [isAddProteinModalOpen, setIsAddProteinModalOpen] = useState(false)
   const [confirmModal, setConfirmModal] = useState({ isOpen: false, action: null, title: '', message: '' })
@@ -239,7 +276,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     state: {
       globalFilter,
       rowSelection,
-      columnVisibility: Object.fromEntries(allColumns.map(col => [col, visibleColumns.includes(col)])),
       columnFilters,
     },
     manualPagination: true, // Server-side pagination
@@ -262,12 +298,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     return itemRank.passed
   }
 
-  function toggleColumnVisibility(column) {
-    setVisibleColumns(prev =>
-      prev.includes(column)
-        ? prev.filter(col => col !== column)
-        : [...prev, column])
-  }
+
 
   function handleEdit(member) {
     setEditingId(member._id)
@@ -473,7 +504,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
     return (
       <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => setSelectedCardId(null)}>
-        <div className="bg-white dark:bg-zinc-900 rounded-xl max-w-lg w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="bg-white dark:bg-zinc-900 rounded-xl w-full max-w-[95%] md:max-w-[80%] h-[90vh] max-h-[90vh] overflow-hidden flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
           <div className="flex justify-between items-center p-4 border-b border-zinc-200 dark:border-zinc-800">
             <div className="flex items-center gap-3">
               <Avatar src={cardImageUrl} name={cardName} size={44} />
@@ -486,25 +517,29 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
             </button>
           </div>
 
-          {/* Large image preview */}
-          {cardImageUrl && (
-            <div className="px-4 pt-4">
-              <img
-                src={cardImageUrl}
-                alt={cardName}
-                className="w-full max-h-56 object-contain rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800"
-                loading="lazy"
-              />
+          <div className="p-6 overflow-y-auto stitch-scrollbar flex-1 flex flex-col lg:flex-row gap-6">
+            {/* Details Fields Grid */}
+            <div className="flex-grow grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 auto-rows-max">
+              {allColumns.map(col => (
+                <div key={col} className="flex flex-col border-b border-zinc-100 dark:border-zinc-800/50 pb-2 last:border-0 last:pb-0">
+                  <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">{col}</span>
+                  <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{selectedCard[col] || '-'}</span>
+                </div>
+              ))}
             </div>
-          )}
 
-          <div className="p-4 overflow-y-auto stitch-scrollbar flex-1 space-y-4">
-            {allColumns.map(col => (
-              <div key={col} className="flex flex-col border-b border-zinc-100 dark:border-zinc-800/50 pb-2 last:border-0 last:pb-0">
-                <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">{col}</span>
-                <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{selectedCard[col] || '-'}</span>
+            {/* Passport Photo Preview on the right (Wikipedia style layout) */}
+            {cardImageUrl && (
+              <div className="w-full lg:w-44 shrink-0 flex flex-col items-center justify-start border border-zinc-200 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-800/20 p-4 rounded-xl h-fit">
+                <img
+                  src={cardImageUrl}
+                  alt={cardName}
+                  className="w-28 h-36 rounded-md object-cover border-2 border-primary/30"
+                  loading="lazy"
+                />
+                <span className="text-[10px] text-zinc-400 font-medium mt-2">Uploaded Photo</span>
               </div>
-            ))}
+            )}
           </div>
           <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2 bg-zinc-50 dark:bg-zinc-900/50">
             {/* Image upload button */}
@@ -560,43 +595,8 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       `}</style>
       <div className="mb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-zinc-50 dark:bg-zinc-900 p-4 rounded-xl border border-zinc-200 dark:border-zinc-800">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
-          {/* Columns Selector */}
-          <div className="relative">
-            <button
-              onClick={() => setIsColumnSelectorOpen(!isColumnSelectorOpen)}
-              className="w-full sm:w-auto flex items-center justify-between gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 border bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 focus:ring-2 focus:ring-offset-2 focus:ring-primary">
-              <span>Columns</span>
-              <ChevronDown size={14} className={`transition-transform duration-200 ${isColumnSelectorOpen ? 'rotate-180' : ''}`} />
-            </button>
-            {isColumnSelectorOpen && (
-              <div
-                className="absolute left-0 mt-2 p-4 w-max max-h-[80vh] overflow-y-auto grid gap-x-8 gap-y-1 rounded-xl shadow-2xl z-50 border bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700"
-                style={{ gridTemplateColumns: 'repeat(3, auto)' }}
-              >
-                <label className="flex items-center gap-2 px-3 py-2 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer col-span-3 border-b border-zinc-100 dark:border-zinc-800 pb-2 mb-1">
-                  <input
-                    type="checkbox"
-                    checked={visibleColumns.length === allColumns.length}
-                    onChange={() => setVisibleColumns(visibleColumns.length === allColumns.length ? [] : [...allColumns])}
-                    className="rounded border-zinc-300 text-primary focus:ring-primary w-4 h-4 flex-shrink-0" />
-                  <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100 whitespace-nowrap">Select All</span>
-                </label>
-                {allColumns.map(column => (
-                  <label key={column} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={visibleColumns.includes(column)}
-                      onChange={() => toggleColumnVisibility(column)}
-                      className="rounded border-zinc-300 text-primary focus:ring-primary w-4 h-4 flex-shrink-0" />
-                    <span className="text-sm text-zinc-700 dark:text-zinc-300 whitespace-nowrap">{column}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-
           {/* Search Bar */}
-          <div className="relative flex-grow min-w-[200px] w-full group">
+          <div className="relative flex-grow min-w-[250px] w-full group">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
               <Search className="h-4 w-4 text-zinc-400 group-focus-within:text-primary transition-colors" />
             </div>
@@ -604,31 +604,46 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
               type="text"
               placeholder="Search..."
               value={globalFilter ?? ''}
-              onChange={e => handleSearchChange(e.target.value)}
+              onChange={e => {
+                const val = e.target.value;
+                handleSearchChange(val);
+                setIsSearchDropdownOpen(!!val);
+              }}
+              onFocus={() => setIsSearchDropdownOpen(!!globalFilter)}
+              onBlur={() => setTimeout(() => setIsSearchDropdownOpen(false), 200)}
               className="block w-full pl-10 pr-3 py-2.5 text-sm rounded-lg border focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-white placeholder-zinc-400" />
+            
+            {/* Search Dropdown */}
+            {isSearchDropdownOpen && globalFilter && (
+              <div className="absolute top-full left-0 mt-1 w-full bg-white dark:bg-zinc-900 rounded-lg shadow-xl border border-zinc-200 dark:border-zinc-700 overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-100">
+                {(dataType === 'member' ? memberSearchFields : proteinSearchFields).map(field => (
+                  <button
+                    key={field.id}
+                    type="button"
+                    onClick={() => {
+                      const query = globalFilter;
+                      setColumnFilters(prev => [
+                        ...prev.filter(f => f.id !== field.id),
+                        { id: field.id, value: query }
+                      ]);
+                      setGlobalFilter('');
+                      setSearchQuery('');
+                      setIsSearchDropdownOpen(false);
+                      fetchDATA(1, query);
+                    }}
+                    className="w-full text-left px-4 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm text-zinc-700 dark:text-zinc-300 flex items-center gap-2 border-b border-zinc-100 dark:border-zinc-800 last:border-0"
+                  >
+                    <span>Search <span className="font-bold text-zinc-950 dark:text-white">{field.label}</span> for:</span>
+                    <span className="font-semibold italic text-primary">"{globalFilter}"</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
-          {/* View Toggle */}
-          <div className="flex bg-zinc-100 dark:bg-zinc-800 p-1 rounded-lg border border-zinc-200 dark:border-zinc-700 mr-2">
-            <button
-              onClick={() => setViewMode('card')}
-              className={`p-1.5 rounded-md transition-all ${effectiveViewMode === 'card' ? 'bg-white dark:bg-zinc-600 shadow-sm text-primary' : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'}`}
-              title="Card View"
-            >
-              <LayoutGrid size={16} />
-            </button>
-            <button
-              onClick={() => setViewMode('table')}
-              className={`p-1.5 rounded-md transition-all ${effectiveViewMode === 'table' ? 'bg-white dark:bg-zinc-600 shadow-sm text-primary' : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'}`}
-              title="Table View"
-            >
-              <List size={16} />
-            </button>
-          </div>
-
           <button
             onClick={() => fetchDATA()}
             disabled={showloading}
@@ -655,7 +670,12 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           </button>
 
           <button
-            onClick={clearAllFilters}
+            onClick={() => {
+              setColumnFilters([]);
+              setSearchQuery('');
+              setGlobalFilter('');
+              fetchDATA(1, '');
+            }}
             className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 border bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300">
             Clear Filters
           </button>
@@ -676,34 +696,100 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         </div>
       </div>
 
+      {/* Active Filter Tags */}
+      {columnFilters.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 mb-4 bg-zinc-50 dark:bg-zinc-900/30 p-2.5 rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800">
+          <span className="text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mr-1">Active Filters:</span>
+          {columnFilters.map(filter => {
+            const fieldLabel = dataType === 'member'
+              ? (memberSearchFields.find(f => f.id === filter.id)?.label || filter.id)
+              : (proteinSearchFields.find(f => f.id === filter.id)?.label || filter.id);
+            return (
+              <span key={filter.id} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/20">
+                <span className="opacity-75">{fieldLabel}:</span>
+                <span className="font-bold">{filter.value}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setColumnFilters(prev => prev.filter(f => f.id !== filter.id));
+                    const isSearchField = (dataType === 'member' ? memberSearchFields : proteinSearchFields).some(sf => sf.id === filter.id);
+                    if (isSearchField) {
+                      setSearchQuery('');
+                      setGlobalFilter('');
+                      fetchDATA(1, '');
+                    }
+                  }}
+                  className="p-0.5 hover:bg-primary/20 rounded-full transition-colors cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setColumnFilters([]);
+              setSearchQuery('');
+              setGlobalFilter('');
+              fetchDATA(1, '');
+            }}
+            className="text-xs text-rose-500 hover:text-rose-600 font-bold ml-2 transition-colors cursor-pointer"
+          >
+            Clear All
+          </button>
+        </div>
+      )}
+
       {/* Advanced Filters Section */}
       {isFilterOpen && (
-        <div className="mb-6 p-4 bg-zinc-50 dark:bg-zinc-900/50 rounded-xl border border-zinc-200 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 transition-all">
-          {allColumns.map(col => (
-            visibleColumns.includes(col) && (
-              <div key={col} className="space-y-1">
-                <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">{col}</label>
-                <input
-                  type="text"
-                  placeholder={`Filter ${col}...`}
-                  value={(columnFilters.find(f => f.id === col)?.value || '')}
+        <div className="mb-6 p-4 bg-zinc-50 dark:bg-zinc-900/50 rounded-xl border border-zinc-200 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 transition-all animate-in slide-in-from-top-2 duration-200">
+          {(dataType === 'member' ? [
+            { id: 'Gender', label: 'Gender', options: ['All', 'Male', 'Female', 'Other'] },
+            { id: 'Billtype', label: 'Bill Type', options: ['All', 'Admission', 'Re-Admission', 'Renewal'] },
+            { id: 'PlanType', label: 'Plan Type', options: ['All', ...uniquePlanTypes] },
+            { id: 'PlanPeriod', label: 'Plan Period', options: ['All', ...uniquePlanPeriods] },
+            { id: 'computed_status', label: 'Status', options: ['All', 'Active', 'Expired', 'Inactive'] },
+          ] : [
+            { id: 'Year', label: 'Year', options: ['All', ...uniqueYears] },
+            { id: 'Month', label: 'Month', options: ['All', ...uniqueMonths] },
+            { id: 'Brand', label: 'Brand', options: ['All', ...uniqueBrands] },
+            { id: 'Weight', label: 'Weight', options: ['All', ...uniqueWeights] },
+          ]).map(filter => {
+            const currentValue = columnFilters.find(f => f.id === filter.id)?.value || 'All';
+            return (
+              <div key={filter.id} className="space-y-1">
+                <label className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">{filter.label}</label>
+                <select
+                  value={currentValue}
                   onChange={e => {
                     const val = e.target.value;
                     setColumnFilters(old => {
-                      const newFilters = old.filter(f => f.id !== col);
-                      if (val) newFilters.push({ id: col, value: val });
+                      const newFilters = old.filter(f => f.id !== filter.id);
+                      if (val && val !== 'All') {
+                        newFilters.push({ id: filter.id, value: val });
+                      }
                       return newFilters;
                     });
                   }}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white focus:ring-1 focus:ring-primary outline-none"
-                />
+                >
+                  {filter.options.map(opt => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
               </div>
-            )
-          ))}
+            );
+          })}
           <div className="col-span-full flex justify-end mt-2">
             <button
-              onClick={() => setColumnFilters([])}
-              className="text-sm text-zinc-500 hover:text-rose-500 transition-colors flex items-center gap-1">
+              onClick={() => {
+                setColumnFilters([]);
+                setSearchQuery('');
+                setGlobalFilter('');
+                fetchDATA(1, '');
+              }}
+              className="text-sm text-zinc-500 hover:text-rose-500 transition-colors flex items-center gap-1 font-semibold cursor-pointer">
               <RefreshCcw size={14} /> Reset Filters
             </button>
           </div>
@@ -740,246 +826,123 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
       <CardDetailsModal />
 
-      {effectiveViewMode === 'card' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto pb-4 stitch-scrollbar grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {table.getRowModel().rows.map(row => {
-            const rowId = row.original._id || row.original.id;
-            const isHighlighted = blinkingId && rowId === blinkingId;
-            const cardName = row.original.Name || row.original.ProductName || row.original[allColumns[0]] || 'Unknown';
-            const cardImgUrl = row.original.imageUrl;
+      <div className="flex-1 min-h-0 overflow-y-auto pb-4 stitch-scrollbar grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {table.getRowModel().rows.map(row => {
+          const rowId = row.original._id || row.original.id;
+          const isHighlighted = blinkingId && rowId === blinkingId;
+          const cardName = row.original.Name || row.original.ProductName || row.original[allColumns[0]] || 'Unknown';
+          const cardImgUrl = row.original.imageUrl;
 
-            const getStatusBadgeClass = (status) => {
-              const s = (status || '').toLowerCase();
-              if (s.includes('active')) {
-                return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60';
-              }
-              if (s.includes('expired') || s.includes('unpaid') || s.includes('overdue')) {
-                return 'bg-rose-50 text-rose-700 dark:bg-rose-900/20 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60';
-              }
-              if (s.includes('pending') || s.includes('partial')) {
-                return 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400 border border-amber-200 dark:border-amber-800/60';
-              }
-              return 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700';
-            };
+          const getStatusBadgeClass = (status) => {
+            const s = (status || '').toLowerCase();
+            if (s.includes('active')) {
+              return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60';
+            }
+            if (s.includes('expired') || s.includes('unpaid') || s.includes('overdue')) {
+              return 'bg-rose-50 text-rose-700 dark:bg-rose-900/20 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60';
+            }
+            if (s.includes('pending') || s.includes('partial')) {
+              return 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400 border border-amber-200 dark:border-amber-800/60';
+            }
+            return 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700';
+          };
 
-            return (
-              <div
-                key={row.id}
-                onClick={() => setSelectedCardId(rowId)}
-                style={{ height: "10rem" }}
-                className={`cursor-pointer flex flex-row p-4 rounded-xl border gap-4 transition-all duration-200 items-start ${isHighlighted ? 'row-blink' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800/80 shadow-sm hover:shadow-md hover:border-primary/40'}`}
-              >
-                {/* Left side: Large square image or avatar */}
-                <div className="flex-shrink-0">
-                  <Avatar
-                    src={cardImgUrl}
-                    name={cardName}
-                    size={88}
-                    roundedClass="rounded-lg"
-                    className="border border-zinc-200 dark:border-zinc-700 shadow-sm"
-                  />
-                </div>
-
-                {/* Right side: details */}
-                <div className="flex-grow min-w-0 flex flex-col gap-1">
-                  {/* Name and Checkbox row */}
-                  <div className="flex justify-between items-start">
-                    <h3 className="font-bold text-base text-zinc-900 dark:text-zinc-100 truncate leading-snug">
-                      {cardName}
-                    </h3>
-                    <div className="flex-shrink-0 ml-2" onClick={e => e.stopPropagation()}>
-                      <IndeterminateCheckbox
-                        {...{
-                          checked: row.getIsSelected(),
-                          disabled: !row.getCanSelect(),
-                          indeterminate: row.getCanSelect() && row.getIsSelected() ? false : undefined,
-                          onChange: row.getToggleSelectedHandler(),
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  {dataType === 'member' ? (
-                    <>
-                      {/* Membership ID */}
-                      {row.original.MembershipReceiptnumber && (
-                        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                          <Hash size={13} className="text-zinc-400 flex-shrink-0" />
-                          <span className="truncate">ID: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.MembershipReceiptnumber}</span></span>
-                        </div>
-                      )}
-
-                      {/* Mobile */}
-                      {row.original.Mobile && (
-                        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                          <Phone size={13} className="text-zinc-400 flex-shrink-0" />
-                          <span className="truncate">Mobile: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.Mobile}</span></span>
-                        </div>
-                      )}
-
-                      {/* Whatsapp */}
-                      {row.original.Whatsapp && (
-                        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                          <span className="text-green-500 font-bold flex-shrink-0 text-[10px] tracking-tight border border-green-500 rounded px-0.5 leading-none">WA</span>
-                          <span className="truncate">WhatsApp: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.Whatsapp}</span></span>
-                        </div>
-                      )}
-
-                      {/* Next Due Date */}
-                      {row.original.NextDuedate && (
-                        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                          <Calendar size={13} className="text-zinc-400 flex-shrink-0" />
-                          <span className="truncate">Due: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.NextDuedate}</span></span>
-                        </div>
-                      )}
-
-                      {/* Status chip */}
-                      {row.original.computed_status && (
-                        <div className="mt-1 flex">
-                          <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${getStatusBadgeClass(row.original.computed_status)}`}>
-                            {row.original.computed_status}
-                          </span>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    /* Fallback for Protein or other dataTypes */
-                    <div className="space-y-0.5 mt-0.5">
-                      {visibleColumns.filter(col => col !== 'Name' && col !== 'ProductName').slice(0, 4).map(col => (
-                        <div key={col} className="flex justify-between items-center text-xs gap-2">
-                          <span className="text-zinc-500 dark:text-zinc-400 font-medium capitalize flex-shrink-0 truncate max-w-[80px]" title={col}>{col}:</span>
-                          <span className="text-zinc-800 dark:text-zinc-200 truncate font-semibold" title={row.original[col]}>{row.original[col] || '-'}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+          return (
+            <div
+              key={row.id}
+              onClick={() => setSelectedCardId(rowId)}
+              style={{ height: "10rem" }}
+              className={`cursor-pointer flex flex-row p-4 rounded-xl border gap-4 transition-all duration-200 items-start ${isHighlighted ? 'row-blink' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800/80 shadow-sm hover:shadow-md hover:border-primary/40'}`}
+            >
+              {/* Left side: Large square image or avatar */}
+              <div className="flex-shrink-0">
+                <Avatar
+                  src={cardImgUrl}
+                  name={cardName}
+                  size={88}
+                  roundedClass="rounded-lg"
+                  className="border border-zinc-200 dark:border-zinc-700 shadow-sm"
+                />
               </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="flex-1 min-h-0 overflow-auto stitch-scrollbar">
-          <table className="w-full border-collapse">
-            <thead className="bg-zinc-50 dark:bg-zinc-900 sticky top-0 z-10 shadow-sm">
-              {table.getHeaderGroups().map(headerGroup => (
-                <tr key={headerGroup.id} className="border-b border-zinc-200 dark:border-zinc-800">
-                  {headerGroup.headers.map(header => {
-                    return (
-                      <th key={header.id} className="px-4 py-3 text-left bg-zinc-50 dark:bg-zinc-900">
-                        {header.isPlaceholder ? null : (
-                          <div className="flex items-center">
-                            <button
-                              className="font-bold text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex cursor-pointer hover:text-primary transition-colors"
-                              onClick={header.column.getToggleSortingHandler()}>
-                              {flexRender(header.column.columnDef.header, header.getContext())}
-                              {{
-                                asc: <ChevronUp className="inline ml-1 w-4 h-4" />,
-                                desc: <ChevronDown className="inline ml-1 w-4 h-4" />,
-                              }[header.column.getIsSorted()] ?? null}
-                            </button>
-                          </div>
-                        )}
-                      </th>
-                    );
-                  })}
-                  <th className="px-4 py-3 text-left font-bold text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-900">Actions</th>
-                </tr>
-              ))}
-            </thead>
-            {dataType !== "member" && (
-              <thead className="bg-zinc-100 dark:bg-zinc-800 sticky top-[45px] z-[9] font-semibold text-zinc-700 dark:text-zinc-300">
-                <tr>
-                  <th className="px-4 py-2 text-left"></th>{/* checkbox */}
-                  <th className="px-4 py-2 text-left"></th>{/* Year */}
-                  <th className="px-4 py-2 text-left"></th>{/* Month */}
-                  <th className="px-4 py-2 text-left"></th>{/* Brand */}
-                  <th className="px-4 py-2 text-left"></th>{/* ProductName */}
-                  <th className="px-4 py-2 text-left"></th>{/* Flavour */}
-                  <th className="px-4 py-2 text-left"></th>{/* Weight */}
-                  <th className="px-4 py-2 text-left">
-                    {table.getRowModel().rows.reduce((sum, row) => sum + parseInt(row.original.Quantity || 0), 0)}
-                  </th>
-                  <th className="px-4 py-2 text-left">
-                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.MRPPrice || 0), 0).toFixed(0)}
-                  </th>
-                  <th className="px-4 py-2 text-left">
-                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.LandingPrice || 0), 0).toFixed(0)}
-                  </th>
-                  <th className="px-4 py-2 text-left">
-                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.SellingPrice || 0), 0).toFixed(0)}
-                  </th>
-                  <th className="px-4 py-2 text-left">
-                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.TotalPrice || 0), 0).toFixed(0)}
-                  </th>
-                  <th className="px-4 py-2 text-left">
-                    {table.getRowModel().rows.reduce((sum, row) => sum + parseFloat(row.original.ProfitAmount || 0), 0).toFixed(0)}
-                  </th>
-                  <th className="px-4 py-2 text-left"></th>{/* ExpiryDate */}
-                  <th className="px-4 py-2 text-left"></th>{/* Remark */}
-                  <th className="px-4 py-2 text-left"></th>{/* Actions */}
-                </tr>
-              </thead>
-            )}
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {table.getRowModel().rows.map(row => {
-                // Match by UUID (_id / id) — guaranteed unique, no false positives on duplicate names
-                const rowId = row.original._id || row.original.id;
-                const isHighlighted = blinkingId && rowId === blinkingId;
-                return (
-                  <tr
-                    key={row.id}
-                    ref={isHighlighted ? blinkRowRef : null}
-                    className={`hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors ${isHighlighted ? 'row-blink' : ''}`}
-                  >
-                    {row.getVisibleCells().map(cell => {
-                      return (
-                        <td key={cell.id} className="px-4 py-3 text-sm text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
-                          {editingId === row.original._id ? (
-                            <input
-                              type="text"
-                              name={cell.column.id}
-                              value={editedMember?.[cell.column.id] ?? ''}
-                              onChange={handleChange}
-                              className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 w-full focus:ring-1 focus:ring-primary outline-none" />
-                          ) : (
-                            flexRender(cell.column.columnDef.cell, cell.getContext())
-                          )}
-                        </td>
-                      );
-                    })}
-                    <td className="px-4 py-3 relative z-0">
-                      {editingId === row.original._id ? (
-                        <div className="flex space-x-2">
-                          <button onClick={handleSave} className="text-emerald-600 hover:text-emerald-700 p-1 hover:bg-emerald-50 rounded transition-colors">
-                            <Save size={16} />
-                          </button>
-                          <button onClick={handleCancel} className="text-rose-500 hover:text-rose-600 p-1 hover:bg-rose-50 rounded transition-colors">
-                            <X size={16} />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex space-x-2">
-                          <button
-                            onClick={() => handleEdit(row.original)}
-                            className="text-zinc-400 hover:text-primary p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors">
-                            <Edit2 size={16} />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(row.original._id)}
-                            className="text-zinc-400 hover:text-rose-500 p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded transition-colors">
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+
+              {/* Right side: details */}
+              <div className="flex-grow min-w-0 flex flex-col gap-1">
+                {/* Name and Checkbox row */}
+                <div className="flex justify-between items-start">
+                  <h3 className="font-bold text-base text-zinc-900 dark:text-zinc-100 truncate leading-snug">
+                    {cardName}
+                  </h3>
+                  <div className="flex-shrink-0 ml-2" onClick={e => e.stopPropagation()}>
+                    <IndeterminateCheckbox
+                      {...{
+                        checked: row.getIsSelected(),
+                        disabled: !row.getCanSelect(),
+                        indeterminate: row.getCanSelect() && row.getIsSelected() ? false : undefined,
+                        onChange: row.getToggleSelectedHandler(),
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {dataType === 'member' ? (
+                  <>
+                    {/* Membership ID */}
+                    {row.original.MembershipReceiptnumber && (
+                      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                        <Hash size={13} className="text-zinc-400 flex-shrink-0" />
+                        <span className="truncate">ID: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.MembershipReceiptnumber}</span></span>
+                      </div>
+                    )}
+
+                    {/* Mobile */}
+                    {row.original.Mobile && (
+                      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                        <Phone size={13} className="text-zinc-400 flex-shrink-0" />
+                        <span className="truncate">Mobile: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.Mobile}</span></span>
+                      </div>
+                    )}
+
+                    {/* Whatsapp */}
+                    {row.original.Whatsapp && (
+                      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                        <span className="text-green-500 font-bold flex-shrink-0 text-[10px] tracking-tight border border-green-500 rounded px-0.5 leading-none">WA</span>
+                        <span className="truncate">WhatsApp: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.Whatsapp}</span></span>
+                      </div>
+                    )}
+
+                    {/* Next Due Date */}
+                    {row.original.NextDuedate && (
+                      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                        <Calendar size={13} className="text-zinc-400 flex-shrink-0" />
+                        <span className="truncate">Due: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.NextDuedate}</span></span>
+                      </div>
+                    )}
+
+                    {/* Status chip */}
+                    {row.original.computed_status && (
+                      <div className="mt-1 flex">
+                        <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${getStatusBadgeClass(row.original.computed_status)}`}>
+                          {row.original.computed_status}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  /* Fallback for Protein or other dataTypes */
+                  <div className="space-y-0.5 mt-0.5">
+                    {allColumns.filter(col => col !== 'Name' && col !== 'ProductName').slice(0, 4).map(col => (
+                      <div key={col} className="flex justify-between items-center text-xs gap-2">
+                        <span className="text-zinc-500 dark:text-zinc-400 font-medium capitalize flex-shrink-0 truncate max-w-[80px]" title={col}>{col}:</span>
+                        <span className="text-zinc-800 dark:text-zinc-200 truncate font-semibold" title={row.original[col]}>{row.original[col] || '-'}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
 
       {/* Pagination Controls — Server-Side */}
       <div className="flex items-center justify-between px-4 py-3 border-t border-zinc-200 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-900/50">
