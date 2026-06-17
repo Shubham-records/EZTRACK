@@ -144,19 +144,56 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Brand <span className="text-rose-500">*</span></label>
-                                    <input name="Brand" value={formData.Brand} onChange={handleChange} required className={inputClass} />
+                                    <input
+                                        name="Brand"
+                                        value={formData.Brand}
+                                        onChange={handleChange}
+                                        required
+                                        maxLength="50"
+                                        pattern="^[A-Za-z0-9\s\.\-\(\)]+$"
+                                        title="Brand name must contain only letters, numbers, spaces, dots, hyphens, and parentheses"
+                                        className={inputClass}
+                                    />
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Product Name <span className="text-rose-500">*</span></label>
-                                    <input name="ProductName" value={formData.ProductName} onChange={handleChange} required className={inputClass} />
+                                    <input
+                                        name="ProductName"
+                                        value={formData.ProductName}
+                                        onChange={handleChange}
+                                        required
+                                        maxLength="60"
+                                        pattern="^[A-Za-z0-9\s\.\-\(\)]+$"
+                                        title="Product name must contain only letters, numbers, spaces, dots, hyphens, and parentheses"
+                                        className={inputClass}
+                                    />
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Flavour <span className="text-rose-500">*</span></label>
-                                    <input name="Flavour" value={formData.Flavour} onChange={handleChange} required className={inputClass} />
+                                    <input
+                                        name="Flavour"
+                                        value={formData.Flavour}
+                                        onChange={handleChange}
+                                        required
+                                        maxLength="40"
+                                        pattern="^[A-Za-z0-9\s\.\-\(\)]+$"
+                                        title="Flavour must contain only letters, numbers, spaces, dots, hyphens, and parentheses"
+                                        className={inputClass}
+                                    />
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Weight <span className="text-rose-500">*</span></label>
-                                    <input name="Weight" value={formData.Weight} onChange={handleChange} required placeholder="e.g. 1kg, 5lbs" className={inputClass} />
+                                    <input
+                                        name="Weight"
+                                        value={formData.Weight}
+                                        onChange={handleChange}
+                                        required
+                                        placeholder="e.g. 1kg, 5lbs"
+                                        maxLength="15"
+                                        pattern="^[A-Za-z0-9\s\.\-\/]+$"
+                                        title="Weight must contain only letters, numbers, spaces, dots, hyphens, and slashes"
+                                        className={inputClass}
+                                    />
                                 </div>
                             </div>
 
@@ -214,19 +251,19 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                             <div className="space-y-1">
                                 <label className={labelClass}>Quantity <span className="text-rose-500">*</span></label>
-                                <input type="number" name="Quantity" value={formData.Quantity} onChange={handleChange} required min="1" title="Quantity must be at least 1" className={inputClass} onWheel={(e) => e.target.blur()} />
+                                <input type="number" name="Quantity" value={formData.Quantity} onChange={handleChange} required min="1" max="99999" title="Quantity must be between 1 and 99999" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>MRP (per pcs) <span className="text-rose-500">*</span></label>
-                                <input type="number" name="MRPPrice" value={formData.MRPPrice} onChange={handleChange} required min="0" className={inputClass} onWheel={(e) => e.target.blur()} />
+                                <input type="number" name="MRPPrice" value={formData.MRPPrice} onChange={handleChange} required min="0" max="99999999" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Landing Price (per pcs) <span className="text-rose-500">*</span></label>
-                                <input type="number" name="LandingPrice" value={formData.LandingPrice} onChange={handleChange} required min="0" className={inputClass} onWheel={(e) => e.target.blur()} />
+                                <input type="number" name="LandingPrice" value={formData.LandingPrice} onChange={handleChange} required min="0" max="99999999" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Selling Price (per pcs) <span className="text-rose-500">*</span></label>
-                                <input type="number" name="SellingPrice" value={formData.SellingPrice} onChange={handleChange} required min="0" placeholder="Your sale price" className={inputClass} onWheel={(e) => e.target.blur()} />
+                                <input type="number" name="SellingPrice" value={formData.SellingPrice} onChange={handleChange} required min="0" max="99999999" placeholder="Your sale price" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Total Price (auto)</label>
@@ -248,7 +285,7 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                         <h3 className="text-sm font-semibold text-primary uppercase tracking-wider mb-3 border-b border-zinc-100 dark:border-zinc-800 pb-2">Additional</h3>
                         <div className="space-y-1">
                             <label className={labelClass}>Remark</label>
-                            <textarea name="Remark" value={formData.Remark} onChange={handleChange} rows={2} className={inputClass} />
+                            <textarea name="Remark" value={formData.Remark} onChange={handleChange} rows={2} maxLength="200" className={inputClass} />
                         </div>
                     </div>
 

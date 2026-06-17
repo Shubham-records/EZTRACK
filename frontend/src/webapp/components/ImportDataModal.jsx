@@ -142,11 +142,139 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
 
       if (jsonData.length === 0) {
         showToast('File is empty', 'error');
+        setIsUploading(false);
+        return;
+      }
+
+      // Sanitize data
+      const sanitizedData = jsonData.map((row) => {
+        const cleaned = {};
+        for (const [key, value] of Object.entries(row)) {
+          let val = value;
+          if (typeof val === 'string') {
+            val = val.trim();
+          }
+          
+          if (dataType === 'member') {
+            if (key === 'Name') {
+              val = String(val).slice(0, 50);
+            } else if (key === 'Mobile' || key === 'Whatsapp') {
+              val = String(val).replace(/\D/g, '').slice(0, 10);
+            } else if (key === 'Aadhaar') {
+              val = String(val).replace(/\D/g, '').slice(0, 12);
+            } else if (key === 'Age') {
+              const parsed = parseInt(String(val).replace(/\D/g, ''), 10);
+              val = isNaN(parsed) ? null : Math.min(parsed, 120);
+            } else if (key === 'Address') {
+              val = String(val).slice(0, 150);
+            } else if (key === 'Remark') {
+              val = String(val).slice(0, 200);
+            } else if (key === 'height') {
+              const parsed = parseFloat(val);
+              val = isNaN(parsed) ? null : parsed;
+            } else if (key === 'weight') {
+              const parsed = parseFloat(val);
+              val = isNaN(parsed) ? null : parsed;
+            }
+          } else if (dataType === 'protein') {
+            if (key === 'Brand') {
+              val = String(val).slice(0, 50);
+            } else if (key === 'ProductName') {
+              val = String(val).slice(0, 60);
+            } else if (key === 'Flavour') {
+              val = String(val).slice(0, 40);
+            } else if (key === 'Weight') {
+              val = String(val).slice(0, 15);
+            } else if (key === 'Remark') {
+              val = String(val).slice(0, 200);
+            } else if (['Quantity', 'MRPPrice', 'LandingPrice', 'SellingPrice'].includes(key)) {
+              const parsed = parseFloat(val);
+              val = isNaN(parsed) ? 0 : parsed;
+            }
+          } else if (dataType === 'expense') {
+            if (key === 'Description') {
+              val = String(val).slice(0, 200);
+            } else if (key === 'Notes') {
+              val = String(val).slice(0, 200);
+            } else if (key === 'Category' || key === 'PaymentMode') {
+              val = String(val).slice(0, 50);
+            } else if (key === 'Amount') {
+              const parsed = parseFloat(val);
+              val = isNaN(parsed) ? 0 : parsed;
+            }
+          } else if (dataType === 'invoice') {
+            if (key === 'CustomerName') {
+              val = String(val).slice(0, 50);
+            } else if (key === 'PaymentMode') {
+              val = String(val).slice(0, 50);
+            } else if (key === 'Total') {
+              const parsed = parseFloat(val);
+              val = isNaN(parsed) ? 0 : parsed;
+            }
+          }
+          cleaned[key] = val;
+        }
+        return cleaned;
+      });
+
+      // Validate required fields and formats
+      const validRecords = [];
+      const validationErrors = [];
+
+      sanitizedData.forEach((row, idx) => {
+        const rowNum = idx + 2; // header is row 1
+        const errors = [];
+
+        if (dataType === 'member') {
+          if (!row.Name || !String(row.Name).trim()) {
+            errors.push(`Row ${rowNum}: Name is required.`);
+          }
+          if (row.Mobile && !/^\d{10}$/.test(row.Mobile)) {
+            errors.push(`Row ${rowNum}: Mobile must be exactly 10 digits.`);
+          }
+          if (row.Whatsapp && !/^\d{10}$/.test(row.Whatsapp)) {
+            errors.push(`Row ${rowNum}: Whatsapp must be exactly 10 digits.`);
+          }
+          if (row.Aadhaar && !/^\d{12}$/.test(row.Aadhaar)) {
+            errors.push(`Row ${rowNum}: Aadhaar must be exactly 12 digits.`);
+          }
+          if (!row.DateOfJoining) {
+            errors.push(`Row ${rowNum}: DateOfJoining is required.`);
+          }
+        } else if (dataType === 'protein') {
+          if (!row.Brand) errors.push(`Row ${rowNum}: Brand is required.`);
+          if (!row.ProductName) errors.push(`Row ${rowNum}: Product Name is required.`);
+          if (!row.Flavour) errors.push(`Row ${rowNum}: Flavour is required.`);
+          if (!row.Weight) errors.push(`Row ${rowNum}: Weight is required.`);
+          if (!row.ExpiryDate) errors.push(`Row ${rowNum}: Expiry Date is required.`);
+          if (row.Quantity === undefined || row.Quantity === null || row.Quantity < 1) {
+            errors.push(`Row ${rowNum}: Quantity must be at least 1.`);
+          }
+        } else if (dataType === 'expense') {
+          if (!row.Date) errors.push(`Row ${rowNum}: Date is required.`);
+          if (!row.Description) errors.push(`Row ${rowNum}: Description is required.`);
+          if (row.Amount === undefined || row.Amount === null) errors.push(`Row ${rowNum}: Amount is required.`);
+        } else if (dataType === 'invoice') {
+          if (!row.InvoiceDate) errors.push(`Row ${rowNum}: Invoice Date is required.`);
+          if (!row.CustomerName) errors.push(`Row ${rowNum}: Customer Name is required.`);
+          if (row.Total === undefined || row.Total === null) errors.push(`Row ${rowNum}: Total amount is required.`);
+        }
+
+        if (errors.length > 0) {
+          validationErrors.push(...errors);
+        } else {
+          validRecords.push(row);
+        }
+      });
+
+      if (validationErrors.length > 0) {
+        showToast(`Validation warnings:\n${validationErrors.slice(0, 3).join('\n')}${validationErrors.length > 3 ? `\n...and ${validationErrors.length - 3} more errors` : ''}`, 'error');
+        setIsUploading(false);
         return;
       }
 
       if (cfg.hasConflictCheck) {
-        const checkRes = await api.post(cfg.duplicateEndpoint, { members: jsonData });
+        const checkRes = await api.post(cfg.duplicateEndpoint, { members: validRecords });
         if (!checkRes.ok) throw new Error('Failed to check duplicates');
         const { conflicts: found, clean } = checkRes.data;
 
@@ -158,7 +286,7 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
           finishImport(count);
         }
       } else {
-        const count = await bulkCreate(jsonData);
+        const count = await bulkCreate(validRecords);
         finishImport(count);
       }
     } catch (error) {

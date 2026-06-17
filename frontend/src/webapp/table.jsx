@@ -497,14 +497,52 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
   const imageInputRef = useRef(null);
 
   const CardDetailsModal = () => {
+  const COLUMN_CONSTRAINTS = {
+    Name: { maxLength: 50, pattern: "^[A-Za-z\\s]{2,50}$", title: "Name must be 2-50 letters" },
+    customerName: { maxLength: 50, pattern: "^[A-Za-z\\s]{2,50}$", title: "Name must be 2-50 letters" },
+    ProductName: { maxLength: 60, pattern: "^[A-Za-z0-9\\s\\.\\-\\(\\)]+$", title: "Alphanumeric and standard marks only" },
+    Brand: { maxLength: 50, pattern: "^[A-Za-z0-9\\s\\.\\-\\(\\)]+$", title: "Alphanumeric and standard marks only" },
+    Flavour: { maxLength: 40, pattern: "^[A-Za-z0-9\\s\\.\\-\\(\\)]+$", title: "Alphanumeric and standard marks only" },
+    Weight: { maxLength: 15, pattern: "^[A-Za-z0-9\\s\\.\\-\\/]+$", title: "Valid weight format (e.g. 1kg, 5lbs)" },
+    Mobile: { maxLength: 10, pattern: "[0-9]{10}", title: "Must be exactly 10 digits" },
+    Whatsapp: { maxLength: 10, pattern: "[0-9]{10}", title: "Must be exactly 10 digits" },
+    customerWhatsapp: { maxLength: 10, pattern: "[0-9]{10}", title: "Must be exactly 10 digits" },
+    Aadhaar: { maxLength: 12, pattern: "[0-9]{12}", title: "Must be exactly 12 digits" },
+    Age: { maxLength: 3, pattern: "[0-9]{1,3}", min: 1, max: 120, type: "number" },
+    height: { maxLength: 4, pattern: "^[0-9](\\.[0-9]{1,2})?$", title: "Must be numeric (e.g. 5.8)" },
+    weight: { maxLength: 5, min: 1, max: 500, type: "number" },
+    Quantity: { maxLength: 5, min: 1, type: "number" },
+    MRPPrice: { maxLength: 10, min: 0, type: "number" },
+    LandingPrice: { maxLength: 10, min: 0, type: "number" },
+    SellingPrice: { maxLength: 10, min: 0, type: "number" },
+    LastPaymentAmount: { maxLength: 10, min: 0, type: "number" },
+    paidAmount: { maxLength: 10, min: 0, type: "number" },
+    discount: { maxLength: 10, min: 0, type: "number" },
+    admissionPrice: { maxLength: 8, min: 0, type: "number" },
+    extraAmount: { maxLength: 8, min: 0, type: "number" },
+    extraDays: { maxLength: 4, type: "number" },
+    Address: { maxLength: 150 },
+    remarks: { maxLength: 200 },
+    Remark: { maxLength: 200 },
+    notes: { maxLength: 200 },
+    reference: { maxLength: 50 }
+  };
+
+  const CardDetailsModal = () => {
     if (!selectedCard) return null;
     const cardImageUrl = selectedCard.imageUrl;
     const cardName = selectedCard.Name || selectedCard.ProductName || 'Details';
     const cardId = selectedCard._id || selectedCard.id;
+    const isEditing = editingId === cardId;
+
+    const handleSubmitLocal = (e) => {
+      e.preventDefault();
+      handleSave();
+    };
 
     return (
-      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => setSelectedCardId(null)}>
-        <div className="bg-white dark:bg-zinc-900 rounded-xl w-full max-w-[95%] md:max-w-[80%] h-[90vh] max-h-[90vh] overflow-hidden flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
+      <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => { if (!isEditing) setSelectedCardId(null); }}>
+        <form onSubmit={handleSubmitLocal} className="bg-white dark:bg-zinc-900 rounded-xl w-full max-w-[95%] md:max-w-[80%] h-[90vh] max-h-[90vh] overflow-hidden flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
           <div className="flex justify-between items-center p-4 border-b border-zinc-200 dark:border-zinc-800">
             <div className="flex items-center gap-3">
               <Avatar src={cardImageUrl} name={cardName} size={44} />
@@ -512,7 +550,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
                 {cardName}
               </h3>
             </div>
-            <button onClick={() => setSelectedCardId(null)} className="text-zinc-500 hover:text-rose-500 transition-colors">
+            <button type="button" onClick={() => { if (isEditing) handleCancel(); setSelectedCardId(null); }} className="text-zinc-500 hover:text-rose-500 transition-colors">
               <X size={20} />
             </button>
           </div>
@@ -520,12 +558,32 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           <div className="p-6 overflow-y-auto stitch-scrollbar flex-1 flex flex-col lg:flex-row gap-6">
             {/* Details Fields Grid */}
             <div className="flex-grow grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 auto-rows-max">
-              {allColumns.map(col => (
-                <div key={col} className="flex flex-col border-b border-zinc-100 dark:border-zinc-800/50 pb-2 last:border-0 last:pb-0">
-                  <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">{col}</span>
-                  <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{selectedCard[col] || '-'}</span>
-                </div>
-              ))}
+              {allColumns.map(col => {
+                const isReadOnlyField = ['_id', 'id', 'computed_status', 'days_until_expiry', 'is_expired', 'is_admission_expired', 'MembershipStatus', 'createdAt', 'updatedAt'].includes(col);
+                const constraints = COLUMN_CONSTRAINTS[col] || {};
+
+                return (
+                  <div key={col} className="flex flex-col border-b border-zinc-100 dark:border-zinc-800/50 pb-2 last:border-0 last:pb-0">
+                    <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">{col}</span>
+                    {isEditing && !isReadOnlyField ? (
+                      <input
+                        type={constraints.type || "text"}
+                        name={col}
+                        value={editedMember?.[col] ?? ''}
+                        onChange={handleChange}
+                        maxLength={constraints.maxLength}
+                        pattern={constraints.pattern}
+                        title={constraints.title}
+                        min={constraints.min}
+                        max={constraints.max}
+                        className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 w-full focus:ring-1 focus:ring-primary outline-none mt-1 text-sm text-zinc-900 dark:text-zinc-100"
+                      />
+                    ) : (
+                      <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{selectedCard[col] || '-'}</span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             {/* Passport Photo Preview on the right (Wikipedia style layout) */}
@@ -542,40 +600,55 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
             )}
           </div>
           <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2 bg-zinc-50 dark:bg-zinc-900/50">
-            {/* Image upload button */}
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) handleImageUpload(cardId, file);
-                e.target.value = '';
-              }}
-            />
-            <button
-              onClick={() => imageInputRef.current?.click()}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-teal-400 text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-900/20 transition-colors"
-            >
-              <Camera size={16} /> {cardImageUrl ? 'Change Photo' : 'Add Photo'}
-            </button>
-            {cardImageUrl && (
-              <button
-                onClick={() => handleImageDelete(cardId)}
-                className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-400 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors"
-              >
-                <Trash2 size={16} /> Remove Photo
-              </button>
+            {isEditing ? (
+              <>
+                <button type="submit" className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-primary text-white hover:bg-teal-700 transition-colors">
+                  <Save size={16} /> Save
+                </button>
+                <button type="button" onClick={handleCancel} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+                  <X size={16} /> Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                {/* Image upload button */}
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) handleImageUpload(cardId, file);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-teal-400 text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-900/20 transition-colors"
+                >
+                  <Camera size={16} /> {cardImageUrl ? 'Change Photo' : 'Add Photo'}
+                </button>
+                {cardImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleImageDelete(cardId)}
+                    className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-400 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors"
+                  >
+                    <Trash2 size={16} /> Remove Photo
+                  </button>
+                )}
+                <button type="button" onClick={() => handleEdit(selectedCard)} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
+                  <Edit2 size={16} /> Edit
+                </button>
+                <button type="button" onClick={() => { handleDelete(selectedCard._id || selectedCard.id); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-500 text-rose-500 hover:bg-rose-500/10 transition-colors">
+                  <Trash2 size={16} /> Delete
+                </button>
+              </>
             )}
-            <button onClick={() => { handleEdit(selectedCard); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
-              <Edit2 size={16} /> Edit
-            </button>
-            <button onClick={() => { handleDelete(selectedCard._id || selectedCard.id); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-500 text-rose-500 hover:bg-rose-500/10 transition-colors">
-              <Trash2 size={16} /> Delete
-            </button>
           </div>
-        </div>
+        </form>
       </div>
     );
   };
@@ -611,6 +684,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
               }}
               onFocus={() => setIsSearchDropdownOpen(!!globalFilter)}
               onBlur={() => setTimeout(() => setIsSearchDropdownOpen(false), 200)}
+              maxLength="100"
               className="block w-full pl-10 pr-3 py-2.5 text-sm rounded-lg border focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-white placeholder-zinc-400" />
             
             {/* Search Dropdown */}

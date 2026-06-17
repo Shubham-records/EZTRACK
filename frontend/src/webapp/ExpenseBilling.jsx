@@ -85,7 +85,7 @@ export default function ExpenseBilling() {
 
           <div>
             <label className={labelStyle}>Amount (₹) <span className="text-rose-500">*</span></label>
-            <input type="number" name="amount" value={formData.amount} onChange={handleChange} placeholder="Enter amount" className={inputStyle} required min="1" title="Amount must be greater than 0" onWheel={(e) => e.target.blur()} />
+            <input type="number" name="amount" value={formData.amount} onChange={handleChange} placeholder="Enter amount" className={inputStyle} required min="1" max="99999999" title="Amount must be greater than 0" onWheel={(e) => e.target.blur()} />
           </div>
 
           <div>
@@ -105,12 +105,12 @@ export default function ExpenseBilling() {
 
           <div>
             <label className={labelStyle}>Reference / Invoice No</label>
-            <input type="text" name="reference" value={formData.reference} onChange={handleChange} placeholder="Optional reference" className={inputStyle} />
+            <input type="text" name="reference" value={formData.reference} onChange={handleChange} placeholder="Optional reference" className={inputStyle} maxLength="50" />
           </div>
 
           <div>
             <label className={labelStyle}>Notes</label>
-            <textarea name="notes" value={formData.notes} onChange={handleChange} placeholder="Additional notes..." className={inputStyle} rows={2} />
+            <textarea name="notes" value={formData.notes} onChange={handleChange} placeholder="Additional notes..." className={inputStyle} rows={2} maxLength="200" />
           </div>
 
           <button type="submit" disabled={loading} className="w-full bg-rose-500 hover:bg-rose-600 text-white font-bold py-4 rounded-xl shadow-lg shadow-rose-500/20 transition-all transform hover:-translate-y-0.5 disabled:opacity-50">

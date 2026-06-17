@@ -323,7 +323,7 @@ export default function NewAdmission() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="col-span-1 md:col-span-2">
             <label className={labelStyle}>Full Name <span className="text-rose-500">*</span></label>
-            <input type="text" name="Name" value={formData.Name} onChange={handleInputChange} placeholder="John Doe" className={inputStyle} required pattern="[A-Za-z\s]{2,}" title="Name must contain at least 2 letters (letters and spaces only)" />
+            <input type="text" name="Name" value={formData.Name} onChange={handleInputChange} placeholder="John Doe" className={inputStyle} required pattern="^[A-Za-z\s]{2,50}$" title="Name must contain between 2 and 50 letters (letters and spaces only)" maxLength="50" />
           </div>
 
           <div>
@@ -343,17 +343,17 @@ export default function NewAdmission() {
             </div>
             <div>
               <label className={labelStyle}>Height (ft)</label>
-              <input type="number" name="height" value={formData.height || ''} onChange={handleInputChange} className={inputStyle} required onWheel={(e) => e.target.blur()} />
+              <input type="number" step="0.1" name="height" value={formData.height || ''} onChange={handleInputChange} className={inputStyle} required min="1" max="10" onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Weight (kg)</label>
-              <input type="number" name="weight" value={formData.weight || ''} onChange={handleInputChange} className={inputStyle} required onWheel={(e) => e.target.blur()} />
+              <input type="number" name="weight" value={formData.weight || ''} onChange={handleInputChange} className={inputStyle} required min="1" max="500" onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
           <div className="col-span-1 md:col-span-2">
             <label className={labelStyle}>Address</label>
-            <textarea name="Address" value={formData.Address} onChange={handleInputChange} placeholder="Enter address..." className={inputStyle} rows="2" required></textarea>
+            <textarea name="Address" value={formData.Address} onChange={handleInputChange} placeholder="Enter address..." className={inputStyle} rows="2" maxLength="150" required></textarea>
           </div>
 
           <div>
@@ -376,7 +376,7 @@ export default function NewAdmission() {
           </div>
           <div>
             <label className={labelStyle}>Remark</label>
-            <input type="text" name="Remark" value={formData.Remark} onChange={handleInputChange} className={inputStyle} />
+            <input type="text" name="Remark" value={formData.Remark} onChange={handleInputChange} className={inputStyle} maxLength="200" />
           </div>
 
           <div>
@@ -407,7 +407,7 @@ export default function NewAdmission() {
             </div>
             <div>
               <label className={labelStyle}>Extra Days</label>
-              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
+              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} min="0" max="365" onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
@@ -438,14 +438,14 @@ export default function NewAdmission() {
                     <span className="text-xs text-zinc-500">Apply</span>
                   </div>
                   <span className="text-zinc-400 text-xs mr-2">Editable</span>
-                  <input type="number" name="admissionPrice" value={formData.admissionPrice} onChange={handleInputChange} className={`w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none ${!applyAdmissionFee && 'opacity-50'}`} min="0" disabled={!applyAdmissionFee} onWheel={(e) => e.target.blur()} />
+                  <input type="number" name="admissionPrice" value={formData.admissionPrice} onChange={handleInputChange} className={`w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none ${!applyAdmissionFee && 'opacity-50'}`} min="0" max="99999999" disabled={!applyAdmissionFee} onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
               <div className="flex justify-between items-center group">
                 <span className="text-zinc-600 dark:text-zinc-400">Extra Charges</span>
                 <div className="flex items-center gap-2">
                   <span className="text-zinc-400 text-xs mr-2">Editable</span>
-                  <input type="number" name="extraAmount" value={formData.extraAmount} onChange={handleInputChange} className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none" min="0" onWheel={(e) => e.target.blur()} />
+                  <input type="number" name="extraAmount" value={formData.extraAmount} onChange={handleInputChange} className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none" min="0" max="99999999" onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
               {formData.ptPlanType && formData.ptAmount > 0 && (
@@ -462,7 +462,7 @@ export default function NewAdmission() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Paid Amount</label>
-                    <input type="number" name="paidAmount" value={formData.paidAmount === null ? '' : formData.paidAmount} onChange={handleInputChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
+                    <input type="number" name="paidAmount" value={formData.paidAmount === null ? '' : formData.paidAmount} onChange={handleInputChange} className={inputStyle} min="0" max="99999999" onWheel={(e) => e.target.blur()} />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>

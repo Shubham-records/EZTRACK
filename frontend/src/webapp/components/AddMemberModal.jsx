@@ -175,11 +175,11 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                             <div className="flex-1 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                                 <div className="space-y-1">
                                     <label className={labelClass}>Name <span className="text-rose-500">*</span></label>
-                                    <input name="Name" value={formData.Name} onChange={handleChange} required pattern="[A-Za-z\s]{2,}" title="Name must be at least 2 letters" className={inputClass} />
+                                    <input name="Name" value={formData.Name} onChange={handleChange} required pattern="[A-Za-z\s]{2,50}" title="Name must contain only letters and spaces (2-50 characters)" maxLength="50" className={inputClass} />
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Client No.</label>
-                                    <input type="number" name="MembershipReceiptnumber" value={formData.MembershipReceiptnumber} onChange={handleChange} className={inputClass} onWheel={(e) => e.target.blur()} />
+                                    <input type="text" name="MembershipReceiptnumber" value={formData.MembershipReceiptnumber} onChange={handleChange} pattern="[0-9]{1,10}" title="Client number must be a number up to 10 digits" maxLength="10" className={inputClass} />
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Gender</label>
@@ -191,15 +191,15 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Age</label>
-                                    <input type="number" name="Age" value={formData.Age} onChange={formData.Age ? handleChange : (e) => setFormData(prev => ({ ...prev, Age: e.target.value ? parseInt(e.target.value) : '' }))} min="1" max="120" title="Age must be 1-120" className={inputClass} onWheel={(e) => e.target.blur()} />
+                                    <input type="number" name="Age" value={formData.Age} onChange={formData.Age ? handleChange : (e) => setFormData(prev => ({ ...prev, Age: e.target.value ? parseInt(e.target.value) : '' }))} min="1" max="120" maxLength="3" title="Age must be 1-120" className={inputClass} onWheel={(e) => e.target.blur()} />
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Height</label>
-                                    <input name="height" value={formData.height} onChange={handleChange} placeholder="e.g. 5.8" className={inputClass} />
+                                    <input name="height" value={formData.height} onChange={handleChange} placeholder="e.g. 5.8" pattern="^[0-9](\.[0-9]{1,2})?$" title="Height must be numeric (e.g. 5.8)" maxLength="4" className={inputClass} />
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Weight (kg)</label>
-                                    <input type="number" name="weight" value={formData.weight} onChange={handleChange} className={inputClass} onWheel={(e) => e.target.blur()} />
+                                    <input type="number" name="weight" value={formData.weight} onChange={handleChange} min="1" max="500" title="Weight must be a number between 1 and 500" className={inputClass} onWheel={(e) => e.target.blur()} />
                                 </div>
                                 <div className="space-y-1">
                                     <label className={labelClass}>Mobile</label>
@@ -215,7 +215,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                                 </div>
                                 <div className="space-y-1 md:col-span-2 lg:col-span-3">
                                     <label className={labelClass}>Address</label>
-                                    <input name="Address" value={formData.Address} onChange={handleChange} className={inputClass} />
+                                    <input name="Address" value={formData.Address} onChange={handleChange} maxLength="150" className={inputClass} />
                                 </div>
                             </div>
 
@@ -318,11 +318,11 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Amount Paid (₹)</label>
-                                <input type="number" name="LastPaymentAmount" value={formData.LastPaymentAmount} onChange={handleChange} className={inputClass} onWheel={(e) => e.target.blur()} />
+                                <input type="number" name="LastPaymentAmount" value={formData.LastPaymentAmount} onChange={handleChange} min="0" max="999999" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
                                 <label className={labelClass}>Renewal Receipt No.</label>
-                                <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber} onChange={handleChange} className={inputClass} onWheel={(e) => e.target.blur()} />
+                                <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber} onChange={handleChange} min="0" max="999999999" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                         </div>
                     </div>
@@ -333,7 +333,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div className="space-y-1">
                                 <label className={labelClass}>Remark</label>
-                                <textarea name="Remark" value={formData.Remark} onChange={handleChange} rows={2} className={inputClass} />
+                                <textarea name="Remark" value={formData.Remark} onChange={handleChange} rows={2} maxLength="200" className={inputClass} />
                             </div>
                         </div>
                     </div>

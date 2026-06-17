@@ -287,7 +287,7 @@ export default function Renewal() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="col-span-1 md:col-span-2">
             <label className={labelStyle}>Search Client</label>
-            <input type="text" value={clientNumber} onChange={(e) => setClientNumber(e.target.value)} onBlur={fetchClientData} placeholder="Enter Client ID to search" className={inputStyle} />
+            <input type="text" value={clientNumber} onChange={(e) => setClientNumber(e.target.value)} onBlur={fetchClientData} placeholder="Enter Client ID to search" className={inputStyle} maxLength="10" />
           </div>
 
           <div>
@@ -338,11 +338,11 @@ export default function Renewal() {
             </div>
             <div>
               <label className={labelStyle}>Extra Days</label>
-              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
+              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} min="0" max="365" onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Receipt No.</label>
-              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Renewal Ref#" className={inputStyle} onWheel={(e) => e.target.blur()} />
+              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Renewal Ref#" className={inputStyle} min="0" max="9999999999" onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
@@ -387,7 +387,9 @@ export default function Renewal() {
                     value={formData.extraAmount}
                     onChange={handleInputChange}
                     className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
-                    min="0" onWheel={(e) => e.target.blur()} />
+                    min="0"
+                    max="99999999"
+                    onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
 
@@ -412,7 +414,10 @@ export default function Renewal() {
                       name="paidAmount"
                       value={formData.paidAmount === null ? '' : formData.paidAmount}
                       onChange={handleInputChange}
-                      className={inputStyle} onWheel={(e) => e.target.blur()} />
+                      className={inputStyle}
+                      min="0"
+                      max="99999999"
+                      onWheel={(e) => e.target.blur()} />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>

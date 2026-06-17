@@ -269,11 +269,11 @@ export default function ProteinBilling() {
               <div className="grid grid-cols-1 md:grid-cols-2 mb-6 gap-6">
                 <div>
                   <label className={labelStyle}>Customer Name <span className="text-rose-500">*</span></label>
-                  <input type="text" name="customerName" value={formData.customerName} onChange={handleChange} placeholder="Customer name" className={inputStyle} required pattern="[A-Za-z\s]{2,}" title="Name must contain at least 2 letters" />
+                  <input type="text" name="customerName" value={formData.customerName} onChange={handleChange} placeholder="Customer name" className={inputStyle} required pattern="^[A-Za-z\s]{2,50}$" title="Name must contain between 2 and 50 letters" maxLength="50" />
                 </div>
                 <div>
                   <label className={labelStyle}>WhatsApp Number</label>
-                  <input type="tel" name="customerWhatsapp" value={formData.customerWhatsapp} onChange={handleChange} placeholder="WhatsApp number" className={inputStyle} pattern="[0-9]{10}" title="WhatsApp must be exactly 10 digits" maxLength="10" />
+                  <input type="tel" name="customerWhatsapp" value={formData.customerWhatsapp || ''} onChange={handleChange} placeholder="WhatsApp number" className={inputStyle} pattern="[0-9]{10}" title="WhatsApp must be exactly 10 digits" maxLength="10" />
                 </div>
               </div>
               <label className={labelStyle}>Search & Select Product</label>
@@ -283,6 +283,7 @@ export default function ProteinBilling() {
                   value={searchQuery}
                   onChange={(e) => { setSearchQuery(e.target.value); setIsDropdownOpen(true); }}
                   onFocus={() => setIsDropdownOpen(true)}
+                  maxLength="100"
                   placeholder="🔍 Search by product name, brand, flavour, weight..."
                   className={inputStyle}
                 />
@@ -446,6 +447,7 @@ export default function ProteinBilling() {
                     onChange={(e) => setDiscount(e.target.value)}
                     className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
                     min="0"
+                    max="99999999"
                     placeholder="0" onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
@@ -476,7 +478,7 @@ export default function ProteinBilling() {
                       onChange={handleChange}
                       className={inputStyle}
                       min="0"
-                      max={total}
+                      max={total || 99999999}
                       placeholder="0"
                       disabled={formData.paymentStatus === 'PAID' || formData.paymentStatus === 'UNPAID'} onWheel={(e) => e.target.blur()} />
                   </div>
@@ -493,7 +495,7 @@ export default function ProteinBilling() {
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Remarks</label>
-                    <input type="text" name="remarks" value={formData.remarks} onChange={handleChange} placeholder="Optional" className={inputStyle} />
+                    <input type="text" name="remarks" value={formData.remarks} onChange={handleChange} placeholder="Optional" className={inputStyle} maxLength="200" />
                   </div>
                 </div>
 
