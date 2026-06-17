@@ -69,7 +69,7 @@ function IndeterminateCheckbox({
   )
 }
 
-export default function TableComponent({ gymmemberdata, allColumns, onUpdateData, dataType, onNavigate, initialFilter = '', highlightId = '' }) {
+export default function TableComponent({ gymmemberdata, allColumns, onUpdateData, dataType, initialFilter = '', highlightId = '' }) {
   const { showToast } = useToast();
   const { isMobile, isLoading } = useIsMobile();
   const effectiveViewMode = 'card';
@@ -496,7 +496,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
   const imageInputRef = useRef(null);
 
-  const CardDetailsModal = () => {
   const COLUMN_CONSTRAINTS = {
     Name: { maxLength: 50, pattern: "^[A-Za-z\\s]{2,50}$", title: "Name must be 2-50 letters" },
     customerName: { maxLength: 50, pattern: "^[A-Za-z\\s]{2,50}$", title: "Name must be 2-50 letters" },
@@ -686,7 +685,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
               onBlur={() => setTimeout(() => setIsSearchDropdownOpen(false), 200)}
               maxLength="100"
               className="block w-full pl-10 pr-3 py-2.5 text-sm rounded-lg border focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-white placeholder-zinc-400" />
-            
+
             {/* Search Dropdown */}
             {isSearchDropdownOpen && globalFilter && (
               <div className="absolute top-full left-0 mt-1 w-full bg-white dark:bg-zinc-900 rounded-lg shadow-xl border border-zinc-200 dark:border-zinc-700 overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-100">
