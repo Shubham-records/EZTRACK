@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef, useContext, useCallback } from 'react'
 import { useReactTable, getCoreRowModel, getFilteredRowModel, getSortedRowModel, flexRender, createColumnHelper, } from '@tanstack/react-table';
 import { rankItem } from '@tanstack/match-sorter-utils'
-import { ChevronDown, ChevronUp, Edit2, Save, X, Trash2, Search, CheckSquare, Square, MinusSquare, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, LayoutGrid, List, Camera, User } from 'lucide-react';
+import { ChevronDown, ChevronUp, Edit2, Save, X, Trash2, Search, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, LayoutGrid, List, Camera, Phone, Calendar, Hash } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 
@@ -19,7 +19,7 @@ function getCachedImage(url) {
 }
 
 // ── Reusable avatar component ────────────────────────────────────────────────
-function Avatar({ src, name, size = 40, className = '' }) {
+function Avatar({ src, name, size = 40, className = '', roundedClass = 'rounded-xl' }) {
   const [failed, setFailed] = useState(false);
   const initials = (name || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
@@ -29,7 +29,7 @@ function Avatar({ src, name, size = 40, className = '' }) {
         src={src}
         alt={name || 'Image'}
         onError={() => setFailed(true)}
-        className={`rounded-xl object-cover flex-shrink-0 ${className}`}
+        className={`${roundedClass} object-cover flex-shrink-0 ${className}`}
         style={{ width: size, height: size }}
         loading="lazy"
       />
@@ -38,7 +38,7 @@ function Avatar({ src, name, size = 40, className = '' }) {
 
   return (
     <div
-      className={`rounded-xl bg-gradient-to-br from-primary/20 to-teal-500/20 flex items-center justify-center flex-shrink-0 ${className}`}
+      className={`${roundedClass} bg-gradient-to-br from-primary/20 to-teal-500/20 flex items-center justify-center flex-shrink-0 ${className}`}
       style={{ width: size, height: size }}
     >
       <span className="text-xs font-bold text-primary select-none" style={{ fontSize: size * 0.32 }}>{initials}</span>
@@ -741,43 +741,117 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       <CardDetailsModal />
 
       {effectiveViewMode === 'card' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto pb-4 stitch-scrollbar grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="flex-1 min-h-0 overflow-y-auto pb-4 stitch-scrollbar grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {table.getRowModel().rows.map(row => {
             const rowId = row.original._id || row.original.id;
             const isHighlighted = blinkingId && rowId === blinkingId;
             const cardName = row.original.Name || row.original.ProductName || row.original[allColumns[0]] || 'Unknown';
             const cardImgUrl = row.original.imageUrl;
+            
+            const getStatusBadgeClass = (status) => {
+              const s = (status || '').toLowerCase();
+              if (s.includes('active')) {
+                return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60';
+              }
+              if (s.includes('expired') || s.includes('unpaid') || s.includes('overdue')) {
+                return 'bg-rose-50 text-rose-700 dark:bg-rose-900/20 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60';
+              }
+              if (s.includes('pending') || s.includes('partial')) {
+                return 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400 border border-amber-200 dark:border-amber-800/60';
+              }
+              return 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700';
+            };
+
             return (
               <div
                 key={row.id}
                 onClick={() => setSelectedCardId(rowId)}
-                className={`cursor-pointer flex flex-col p-5 rounded-2xl border transition-all duration-200 ${isHighlighted ? 'row-blink' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800/80 shadow-sm hover:shadow-md hover:border-primary/40'}`}
+                className={`cursor-pointer flex flex-row p-4 rounded-xl border gap-4 transition-all duration-200 items-start ${isHighlighted ? 'row-blink' : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800/80 shadow-sm hover:shadow-md hover:border-primary/40'}`}
               >
-                <div className="flex justify-between items-start mb-3">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <Avatar src={cardImgUrl} name={cardName} size={40} />
-                    <span className="font-bold text-lg text-zinc-900 dark:text-zinc-100 truncate leading-tight">
-                      {cardName}
-                    </span>
-                  </div>
-                  <div className="flex-shrink-0 pt-0.5 ml-2" onClick={e => e.stopPropagation()}>
-                    <IndeterminateCheckbox
-                      {...{
-                        checked: row.getIsSelected(),
-                        disabled: !row.getCanSelect(),
-                        indeterminate: row.getCanSelect() && row.getIsSelected() ? false : undefined,
-                        onChange: row.getToggleSelectedHandler(),
-                      }}
-                    />
-                  </div>
+                {/* Left side: Large square image or avatar */}
+                <div className="flex-shrink-0">
+                  <Avatar
+                    src={cardImgUrl}
+                    name={cardName}
+                    size={88}
+                    roundedClass="rounded-lg"
+                    className="border border-zinc-200 dark:border-zinc-700 shadow-sm"
+                  />
                 </div>
-                <div className="flex-1 space-y-2 mt-1">
-                  {visibleColumns.filter(col => col !== 'Name' && col !== 'ProductName').slice(0, 4).map(col => (
-                    <div key={col} className="flex justify-between items-center text-sm gap-2">
-                      <span className="text-zinc-500 dark:text-zinc-400 font-medium capitalize flex-shrink-0" title={col}>{col}:</span>
-                      <span className="text-zinc-800 dark:text-zinc-200 truncate font-semibold" title={row.original[col]}>{row.original[col] || '-'}</span>
+
+                {/* Right side: details */}
+                <div className="flex-grow min-w-0 flex flex-col gap-1">
+                  {/* Name and Checkbox row */}
+                  <div className="flex justify-between items-start">
+                    <h3 className="font-bold text-base text-zinc-900 dark:text-zinc-100 truncate leading-snug">
+                      {cardName}
+                    </h3>
+                    <div className="flex-shrink-0 ml-2" onClick={e => e.stopPropagation()}>
+                      <IndeterminateCheckbox
+                        {...{
+                          checked: row.getIsSelected(),
+                          disabled: !row.getCanSelect(),
+                          indeterminate: row.getCanSelect() && row.getIsSelected() ? false : undefined,
+                          onChange: row.getToggleSelectedHandler(),
+                        }}
+                      />
                     </div>
-                  ))}
+                  </div>
+
+                  {dataType === 'member' ? (
+                    <>
+                      {/* Membership ID */}
+                      {row.original.MembershipReceiptnumber && (
+                        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                          <Hash size={13} className="text-zinc-400 flex-shrink-0" />
+                          <span className="truncate">ID: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.MembershipReceiptnumber}</span></span>
+                        </div>
+                      )}
+
+                      {/* Mobile */}
+                      {row.original.Mobile && (
+                        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                          <Phone size={13} className="text-zinc-400 flex-shrink-0" />
+                          <span className="truncate">Mobile: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.Mobile}</span></span>
+                        </div>
+                      )}
+
+                      {/* Whatsapp */}
+                      {row.original.Whatsapp && (
+                        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                          <span className="text-green-500 font-bold flex-shrink-0 text-[10px] tracking-tight border border-green-500 rounded px-0.5 leading-none">WA</span>
+                          <span className="truncate">WhatsApp: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.Whatsapp}</span></span>
+                        </div>
+                      )}
+
+                      {/* Next Due Date */}
+                      {row.original.NextDuedate && (
+                        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                          <Calendar size={13} className="text-zinc-400 flex-shrink-0" />
+                          <span className="truncate">Due: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.NextDuedate}</span></span>
+                        </div>
+                      )}
+
+                      {/* Status chip */}
+                      {row.original.computed_status && (
+                        <div className="mt-1 flex">
+                          <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${getStatusBadgeClass(row.original.computed_status)}`}>
+                            {row.original.computed_status}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    /* Fallback for Protein or other dataTypes */
+                    <div className="space-y-0.5 mt-0.5">
+                      {visibleColumns.filter(col => col !== 'Name' && col !== 'ProductName').slice(0, 4).map(col => (
+                        <div key={col} className="flex justify-between items-center text-xs gap-2">
+                          <span className="text-zinc-500 dark:text-zinc-400 font-medium capitalize flex-shrink-0 truncate max-w-[80px]" title={col}>{col}:</span>
+                          <span className="text-zinc-800 dark:text-zinc-200 truncate font-semibold" title={row.original[col]}>{row.original[col] || '-'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             );
