@@ -509,9 +509,10 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
     }, [highlightInvoiceId, loading, invoices]);
 
     const fetchInvoices = async (page = 1, currentData = []) => {
+        const pageNum = (typeof page === 'number' && !isNaN(page)) ? page : 1;
         try {
             const pageSize = 100;
-            const res = await api.get(`/api/invoices?page=${page}&page_size=${pageSize}`);
+            const res = await api.get(`/api/invoices?page=${pageNum}&page_size=${pageSize}`);
             if (res.ok) {
                 const result = res.data;
                 const newData = Array.isArray(result) ? result : (result.data || []);
@@ -755,7 +756,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                 )}
             </div>
 
-            <ImportDataModal isOpen={showImportModal} onClose={() => setShowImportModal(false)} onSuccess={fetchInvoices} dataType="invoice" />
+            <ImportDataModal isOpen={showImportModal} onClose={() => setShowImportModal(false)} onSuccess={() => fetchInvoices()} dataType="invoice" />
 
             {selectedInvoice && (
                 <InvoiceDetailModal

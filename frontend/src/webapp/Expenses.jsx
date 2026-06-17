@@ -45,9 +45,10 @@ export default function Expenses({ initialFilter = '' }) {
     }, []);
 
     const fetchExpenses = async (page = 1, currentData = []) => {
+        const pageNum = (typeof page === 'number' && !isNaN(page)) ? page : 1;
         try {
             const pageSize = 100;
-            const res = await api.get(`/api/expenses?page=${page}&page_size=${pageSize}`);
+            const res = await api.get(`/api/expenses?page=${pageNum}&page_size=${pageSize}`);
             if (res.ok) {
                 const result = res.data;
                 const newData = Array.isArray(result) ? result : (result.data || []);
@@ -420,7 +421,7 @@ export default function Expenses({ initialFilter = '' }) {
             <ImportDataModal
                 isOpen={showImportModal}
                 onClose={() => setShowImportModal(false)}
-                onSuccess={fetchExpenses}
+                onSuccess={() => fetchExpenses()}
                 dataType="expense"
             />
 

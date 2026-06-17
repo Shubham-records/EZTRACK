@@ -158,6 +158,8 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     )], [])
 
   async function fetchDATA(page = currentPage, search = searchQuery, pageSizeOverride = null) {
+    const pageNum = (typeof page === 'number' || (typeof page === 'string' && !isNaN(Number(page)))) ? Number(page) : currentPage;
+    const searchVal = typeof search === 'string' ? search : searchQuery;
     setshowloading(true)
     try {
       const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token');
@@ -166,8 +168,8 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         : `/api/proteins`;
 
       const params = new URLSearchParams();
-      if (search) params.set('search', search);
-      params.set('page', page.toString());
+      if (searchVal) params.set('search', searchVal);
+      params.set('page', pageNum.toString());
       params.set('page_size', (pageSizeOverride || serverPageSize).toString());
 
       const response = await fetch(`${baseUrl}?${params}`, {
@@ -628,7 +630,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           </div>
 
           <button
-            onClick={fetchDATA}
+            onClick={() => fetchDATA()}
             disabled={showloading}
             className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 border bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300">
             <span className={showloading ? 'animate-spin' : ''}>
@@ -711,19 +713,19 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       <ImportDataModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
-        onSuccess={fetchDATA}
+        onSuccess={() => fetchDATA()}
         dataType={dataType}
       />
 
       <AddMemberModal
         isOpen={isAddMemberModalOpen}
         onClose={() => setIsAddMemberModalOpen(false)}
-        onSuccess={fetchDATA}
+        onSuccess={() => fetchDATA()}
       />
       <AddProteinModal
         isOpen={isAddProteinModalOpen}
         onClose={() => setIsAddProteinModalOpen(false)}
-        onSuccess={fetchDATA}
+        onSuccess={() => fetchDATA()}
       />
 
       <ConfirmModal
