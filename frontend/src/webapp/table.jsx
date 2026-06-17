@@ -144,6 +144,33 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     return selectedCardId ? data.find(item => (item._id || item.id) === selectedCardId) : null;
   }, [selectedCardId, data]);
 
+  const [detailedCard, setDetailedCard] = useState(null);
+
+  useEffect(() => {
+    if (!selectedCardId) {
+      setDetailedCard(null);
+      return;
+    }
+
+    const basicCard = data.find(item => (item._id || item.id) === selectedCardId);
+    setDetailedCard(basicCard);
+
+    const fetchFullDetails = async () => {
+      try {
+        const endpoint = dataType === 'member'
+          ? `/api/members/${selectedCardId}`
+          : `/api/proteins/${selectedCardId}`;
+        const res = await api.get(endpoint);
+        if (res.ok) {
+          setDetailedCard(res.data);
+        }
+      } catch (err) {
+        console.error("Error fetching full details:", err);
+      }
+    };
+    fetchFullDetails();
+  }, [selectedCardId, data, dataType]);
+
   // Trigger blink when highlightId changes (UUID = exact single row)
   useEffect(() => {
     if (!highlightId) return;
@@ -529,9 +556,10 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
   const CardDetailsModal = () => {
     if (!selectedCard) return null;
-    const cardImageUrl = selectedCard.imageUrl;
-    const cardName = selectedCard.Name || selectedCard.ProductName || 'Details';
-    const cardId = selectedCard._id || selectedCard.id;
+    const activeCard = (detailedCard && (detailedCard._id || detailedCard.id) === selectedCardId) ? detailedCard : selectedCard;
+    const cardImageUrl = activeCard.imageUrl;
+    const cardName = activeCard.Name || activeCard.ProductName || 'Details';
+    const cardId = activeCard._id || activeCard.id;
     const isEditing = editingId === cardId;
 
     const handleSubmitLocal = (e) => {
@@ -578,7 +606,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
                         className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 w-full focus:ring-1 focus:ring-primary outline-none mt-1 text-sm text-zinc-900 dark:text-zinc-100"
                       />
                     ) : (
-                      <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{selectedCard[col] || '-'}</span>
+                      <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{activeCard[col] || '-'}</span>
                     )}
                   </div>
                 );
@@ -638,10 +666,10 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
                     <Trash2 size={16} /> Remove Photo
                   </button>
                 )}
-                <button type="button" onClick={() => handleEdit(selectedCard)} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
+                <button type="button" onClick={() => handleEdit(activeCard)} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
                   <Edit2 size={16} /> Edit
                 </button>
-                <button type="button" onClick={() => { handleDelete(selectedCard._id || selectedCard.id); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-500 text-rose-500 hover:bg-rose-500/10 transition-colors">
+                <button type="button" onClick={() => { handleDelete(activeCard._id || activeCard.id); setSelectedCardId(null); }} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-500 text-rose-500 hover:bg-rose-500/10 transition-colors">
                   <Trash2 size={16} /> Delete
                 </button>
               </>

@@ -333,7 +333,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
         'extraDays', 'editReason', 'lastEditedBy',
         'isDeleted', 'createdAt', 'updatedAt',
         'ptPlanType', 'ptPlanPeriod', 'ptAmount',
-        'clientNumber',
+        'clientNumber', 'Billtype',
     }
     m_dict = safe_orm_to_dict(member, _MEMBER_ALLOWED_FIELDS)
     m_dict['id'] = str(member.id)
