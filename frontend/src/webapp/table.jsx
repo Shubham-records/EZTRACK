@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef, useContext, useCallback } from 'react'
 import { useReactTable, getCoreRowModel, getFilteredRowModel, getSortedRowModel, createColumnHelper, } from '@tanstack/react-table';
 import { rankItem } from '@tanstack/match-sorter-utils'
-import { Edit2, Save, X, Trash2, Search, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Camera, Phone, Calendar, Hash } from 'lucide-react';
+import { Edit2, Save, X, Trash2, Search, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Camera } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 
@@ -596,7 +596,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       <div className="mb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-zinc-50 dark:bg-zinc-900 p-4 rounded-xl border border-zinc-200 dark:border-zinc-800">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
           {/* Search Bar */}
-          <div className="relative flex-grow min-w-[250px] w-full group">
+          <div className="relative flex-grow min-w-[320px] md:min-w-[380px] w-full group">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
               <Search className="h-4 w-4 text-zinc-400 group-focus-within:text-primary transition-colors" />
             </div>
@@ -652,6 +652,16 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
               {showloading ? '⟳' : '↻'}
             </span>
             <span>{showloading ? 'Loading...' : 'Refresh'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const anySelected = table.getIsAllRowsSelected() || table.getIsSomeRowsSelected();
+              table.toggleAllRowsSelected(!anySelected);
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 border bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300">
+            <span>{table.getIsAllRowsSelected() || table.getIsSomeRowsSelected() ? 'Deselect All' : 'Select All'}</span>
           </button>
 
           {Object.keys(rowSelection).length > 0 && (
@@ -888,32 +898,28 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
                   <>
                     {/* Membership ID */}
                     {row.original.MembershipReceiptnumber && (
-                      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                        <Hash size={13} className="text-zinc-400 flex-shrink-0" />
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
                         <span className="truncate">ID: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.MembershipReceiptnumber}</span></span>
                       </div>
                     )}
 
                     {/* Mobile */}
                     {row.original.Mobile && (
-                      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                        <Phone size={13} className="text-zinc-400 flex-shrink-0" />
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
                         <span className="truncate">Mobile: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.Mobile}</span></span>
                       </div>
                     )}
 
                     {/* Whatsapp */}
                     {row.original.Whatsapp && (
-                      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                        <span className="text-green-500 font-bold flex-shrink-0 text-[10px] tracking-tight border border-green-500 rounded px-0.5 leading-none">WA</span>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
                         <span className="truncate">WhatsApp: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.Whatsapp}</span></span>
                       </div>
                     )}
 
                     {/* Next Due Date */}
                     {row.original.NextDuedate && (
-                      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                        <Calendar size={13} className="text-zinc-400 flex-shrink-0" />
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
                         <span className="truncate">Due: <span className="font-semibold text-zinc-800 dark:text-zinc-200">{row.original.NextDuedate}</span></span>
                       </div>
                     )}
