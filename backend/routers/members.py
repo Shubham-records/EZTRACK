@@ -244,13 +244,15 @@ async def get_members(
     import asyncio
     from core.storage import async_get_signed_url_or_none
     member_dicts = [map_member_response(m, admission_expiry_days, decrypt=False, resolve_image=False) for m in members]
-    image_keys = [getattr(m, 'imageUrl', None) for m in members]
+    image_keys = [getattr(m, 'imageStorageKey', None) or getattr(m, 'imageUrl', None) for m in members]
     # BN-MED-2 FIX: Bound concurrent signed-URL generation with a Semaphore (max 20)
     # Also skip resolution if image key is empty to avoid useless calls.
     sem = asyncio.Semaphore(20)
     async def _resolve_image(k):
         if not k:
             return None
+        if k.startswith("http://") or k.startswith("https://"):
+            return k
         async with sem:
             return await async_get_signed_url_or_none(k)
             

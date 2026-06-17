@@ -3,11 +3,35 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, ChevronRight, LogOut, X } from 'lucide-react';
 import useSidebarData from './hooks/useSidebarData';
 
-export default function MobileSidebar({ isOpen, onClose, clickedBUTTON }) {
+export default function MobileSidebar({ isOpen, onClose, selectedPage, clickedBUTTON }) {
   const { userRole, gymInfo, gymLogoUrl, sidebarItems, handleLogout } = useSidebarData();
   const [selectedItem, setSelectedItem] = useState('Dashboard');
   const [openDropdown, setOpenDropdown] = useState(null);
   const panelRef = useRef(null);
+
+  // Synchronize sidebar selection with selectedPage
+  useEffect(() => {
+    if (!selectedPage || !sidebarItems) return;
+
+    // Find if the selectedPage matches any main item name
+    const mainItem = sidebarItems.find(item => item.name === selectedPage);
+    if (mainItem && mainItem.dropdownItems.length === 0) {
+      setSelectedItem(selectedPage);
+      return;
+    }
+
+    // Otherwise, check if it matches a dropdown item of any main item
+    for (const item of sidebarItems) {
+      for (const dropItem of item.dropdownItems) {
+        const dropValue = dropItem.replace(/\s+/g, '');
+        if (dropValue === selectedPage) {
+          setSelectedItem(`${item.name} - ${dropItem}`);
+          setOpenDropdown(item.name);
+          return;
+        }
+      }
+    }
+  }, [selectedPage, sidebarItems]);
 
   // Lock body scroll when sidebar is open
   useEffect(() => {

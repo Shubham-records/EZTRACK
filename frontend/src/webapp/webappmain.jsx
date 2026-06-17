@@ -24,7 +24,13 @@ import SearchResultsPage from './SearchResults';
 
 export default function WebappMain() {
   const { isMobile, isLoading: isDeviceLoading } = useIsMobile();
-  const [selectedPage, setSelectedPage] = useState("Dashboard");
+  const [selectedPage, setSelectedPage] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('page') || "Dashboard";
+    }
+    return "Dashboard";
+  });
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [highlightId, setHighlightId] = useState('');
   const [highlightInvoiceId, setHighlightInvoiceId] = useState('');
@@ -41,15 +47,21 @@ export default function WebappMain() {
 
   const { showToast } = useToast();
 
-  // On mount, check URL query params and sessionStorage for invoice redirect
+  // Keep URL query parameter in sync with selectedPage
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const pageParm = params.get('page');
-    if (pageParm) {
-      setSelectedPage(pageParm);
-      // Clean up URL without reload
-      window.history.replaceState({}, '', window.location.pathname);
+    if (selectedPage === "Dashboard") {
+      params.delete('page');
+    } else {
+      params.set('page', selectedPage);
     }
+    const newSearch = params.toString();
+    const newUrl = window.location.pathname + (newSearch ? `?${newSearch}` : '');
+    window.history.replaceState({}, '', newUrl);
+  }, [selectedPage]);
+
+  // On mount, check sessionStorage for invoice redirect
+  useEffect(() => {
     const storedInvoiceId = sessionStorage.getItem('highlightInvoiceId');
     if (storedInvoiceId) {
       setHighlightInvoiceId(storedInvoiceId);
@@ -307,7 +319,7 @@ export default function WebappMain() {
       {/* Desktop Sidebar — only loaded on desktop */}
       {!isMobile && !isDeviceLoading && (
         <Suspense fallback={<div className="w-64 flex-shrink-0 bg-surface-light dark:bg-surface-dark" />}>
-          <WebappSidebar clickedBUTTON={handlenavbarClick} />
+          <WebappSidebar selectedPage={selectedPage} clickedBUTTON={handlenavbarClick} />
         </Suspense>
       )}
 
@@ -317,6 +329,7 @@ export default function WebappMain() {
           <MobileSidebar
             isOpen={isMobileSidebarOpen}
             onClose={() => setIsMobileSidebarOpen(false)}
+            selectedPage={selectedPage}
             clickedBUTTON={handlenavbarClick}
           />
         </Suspense>
