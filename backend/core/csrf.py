@@ -126,7 +126,12 @@ class CSRFMiddleware(BaseHTTPMiddleware):
             # SEC-CRIT-2 FIX: Removed insecure fallback.
             # If a path is not exempt, it MUST have an access token to validate the HMAC CSRF token.
             # An attacker could bypass CSRF by stripping the access_token and sending their own matched CSRF tokens.
-            valid = False
+            # EXCEPTION: For the refresh token endpoint, the access token is expected to be expired/missing.
+            # We fallback to standard double-submit verification (comparing cookie and header) for this path.
+            if path == "/api/auth/refresh":
+                valid = cookie_token and secrets.compare_digest(cookie_token, header_token)
+            else:
+                valid = False
 
         if not valid:
             logger.warning(
