@@ -854,7 +854,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
       {/* Advanced Filters Section */}
       {isFilterOpen && (
-        <div className="mb-6 p-4 bg-zinc-50 dark:bg-zinc-900/50 rounded-xl border border-zinc-200 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 transition-all animate-in slide-in-from-top-2 duration-200">
+        <div className="mb-6 p-4 bg-zinc-50 dark:bg-zinc-900/50 rounded-xl border border-zinc-200 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 transition-all animate-in slide-in-from-top-2 duration-200">
           {(dataType === 'member' ? [
             { id: 'Gender', label: 'Gender', options: ['All', 'Male', 'Female', 'Other'] },
             { id: 'Billtype', label: 'Bill Type', options: ['All', 'Admission', 'Re-Admission', 'Renewal'] },
