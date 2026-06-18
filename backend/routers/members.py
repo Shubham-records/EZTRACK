@@ -529,7 +529,6 @@ async def bulk_create_members(
                 Whatsapp=str(member_data.get("Whatsapp")) if member_data.get("Whatsapp") else None,
                 PlanPeriod=member_data.get("PlanPeriod"),
                 PlanType=member_data.get("PlanType"),
-                MembershipExpiryDate=parse_date(member_data.get("MembershipExpiryDate")),
                 NextDuedate=parse_date(member_data.get("NextDuedate")),
                 Aadhaar=aadhaar_encrypted,
                 AadhaarHash=aadhaar_hash,

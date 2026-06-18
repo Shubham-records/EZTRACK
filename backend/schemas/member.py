@@ -18,8 +18,6 @@ class MemberBase(BaseModel):
     Address: Optional[str] = None
     Whatsapp: Optional[str] = None 
     PlanPeriod: Optional[str] = None
-    PlanType: Optional[str] = None
-    MembershipExpiryDate: Optional[str] = None
     LastPaymentDate: Optional[str] = None
     NextDuedate: Optional[str] = None
     LastPaymentAmount: Optional[float] = None  # SCH-NEW-02: was int — truncated decimal/GST amounts

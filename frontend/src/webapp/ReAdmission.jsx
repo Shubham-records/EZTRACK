@@ -142,6 +142,7 @@ export default function ReAdmission() {
   };
 
   const updateExpiryDate = () => {
+    if (!gymSettings) return;
     const joinDate = parse(formData.DateOfReJoin, 'yyyy-MM-dd', new Date());
     let expiryDate = joinDate;
 
@@ -158,9 +159,15 @@ export default function ReAdmission() {
     const isDaily = formData.PlanPeriod === 'Daily';
     const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
 
+    let admissionExpiryDate = '';
+    if (!isDaily) {
+      const days = parseInt(gymSettings.admissionExpiryDays, 10);
+      admissionExpiryDate = format(addDays(nextDueDate, days), 'yyyy-MM-dd');
+    }
+
     setFormData(prev => ({
       ...prev,
-      MembershipExpiryDate: format(expiryDate, 'yyyy-MM-dd'),
+      MembershipExpiryDate: admissionExpiryDate,
       NextDuedate: format(nextDueDate, 'yyyy-MM-dd')
     }));
   };
@@ -184,8 +191,8 @@ export default function ReAdmission() {
   }, [clientNumber]);
 
   useEffect(() => {
-    if (formData.PlanPeriod && formData.DateOfReJoin) updateExpiryDate();
-  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.extraDays]);
+    if (formData.PlanPeriod && formData.DateOfReJoin && gymSettings) updateExpiryDate();
+  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.extraDays, gymSettings]);
 
   const buildReAdmissionInvoiceData = (responseData) => ({
     ...formData,
@@ -345,7 +352,7 @@ export default function ReAdmission() {
               <input type="date" name="DateOfReJoin" value={formData.DateOfReJoin} onChange={handleInputChange} className={inputStyle} required />
             </div>
             <div>
-              <label className={labelStyle}>Expiry Date</label>
+              <label className={labelStyle}>Admission Expiry Date</label>
               <input type="date" name="MembershipExpiryDate" value={formData.MembershipExpiryDate} readOnly className={`${inputStyle} bg-zinc-50 dark:bg-zinc-900 cursor-not-allowed`} />
             </div>
             <div>

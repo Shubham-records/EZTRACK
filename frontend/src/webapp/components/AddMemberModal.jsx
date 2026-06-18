@@ -37,9 +37,22 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
     const [formData, setFormData] = useState(getInitialFormData());
     const [plans, setPlans] = useState([]);
     const [pricingMatrix, setPricingMatrix] = useState({});
+    const [admissionExpiryDays, setAdmissionExpiryDays] = useState(null);
 
     useEffect(() => {
         if (!isOpen) return;
+
+        // Fetch settings
+        const fetchSettings = async () => {
+            try {
+                const res = await api.get('/api/settings');
+                if (res.ok && res.data && res.data.admissionExpiryDays !== undefined) {
+                    setAdmissionExpiryDays(parseInt(res.data.admissionExpiryDays, 10));
+                }
+            } catch (e) {
+                console.error("Failed to fetch settings", e);
+            }
+        };
 
         // Fetch plans
         const fetchPlans = async () => {
@@ -68,11 +81,12 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
 
         fetchPlans();
         fetchClientNumber();
+        fetchSettings();
     }, [isOpen]);
 
-    // Auto-calculate NextDuedate and MembershipExpiryDate from PlanPeriod
+    // Auto-calculate NextDuedate and MembershipExpiryDate (Admission Expiry) from PlanPeriod
     useEffect(() => {
-        if (formData.PlanPeriod && formData.DateOfJoining) {
+        if (formData.PlanPeriod && formData.DateOfJoining && admissionExpiryDays !== null) {
             const periodMap = {
                 'Monthly': 1, 'Quarterly': 3, 'Half Yearly': 6, 'Yearly': 12,
                 '1 Month': 1, '3 Months': 3, '6 Months': 6, '12 Months': 12,
@@ -84,25 +98,30 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                 expiryDate.setMonth(expiryDate.getMonth() + months);
                 expiryDate.setDate(expiryDate.getDate() - 1);
                 const expiryDateStr = expiryDate.toISOString().split('T')[0];
+                
+                const dueDateObj = new Date(expiryDateStr);
+                const admissionExpiry = new Date(dueDateObj);
+                admissionExpiry.setDate(admissionExpiry.getDate() + admissionExpiryDays);
+                const admissionExpiryStr = admissionExpiry.toISOString().split('T')[0];
+
                 setFormData(prev => ({
                     ...prev,
-                    MembershipExpiryDate: expiryDateStr,
+                    MembershipExpiryDate: admissionExpiryStr,
                     NextDuedate: expiryDateStr
                 }));
             } else if (formData.PlanPeriod === 'Daily') {
                 const joinDate = new Date(formData.DateOfJoining);
-                const expiryDateStr = joinDate.toISOString().split('T')[0];
                 const dueDate = new Date(joinDate);
                 dueDate.setDate(dueDate.getDate() + 1);
                 const dueDateStr = dueDate.toISOString().split('T')[0];
                 setFormData(prev => ({
                     ...prev,
-                    MembershipExpiryDate: expiryDateStr,
+                    MembershipExpiryDate: '',
                     NextDuedate: dueDateStr
                 }));
             }
         }
-    }, [formData.PlanPeriod, formData.DateOfJoining]);
+    }, [formData.PlanPeriod, formData.DateOfJoining, admissionExpiryDays]);
 
 
 
@@ -293,7 +312,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                                 <input type="date" name="NextDuedate" value={formData.NextDuedate} onChange={handleChange} className={inputClass} />
                             </div>
                             <div className="space-y-1">
-                                <label className={labelClass}>Membership Expiry Date</label>
+                                <label className={labelClass}>Admission Expiry Date</label>
                                 <input type="date" name="MembershipExpiryDate" value={formData.MembershipExpiryDate} onChange={handleChange} className={inputClass} />
                             </div>
                         </div>

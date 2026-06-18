@@ -23,7 +23,6 @@ class Member(Base):
         # SCH-04: Composite index for status-based dashboard/list queries
         Index("idx_member_gym_status_computed", "gymId", "status_computed",
               postgresql_where=text('"isDeleted" = false')),
-        Index("ix_member_gym_expiry",  "gymId", "MembershipExpiryDate"),
         Index("ix_member_gym_nextdue", "gymId", "NextDuedate"),
         # PERF-2: GIN trigram indexes for ILIKE search (requires: CREATE EXTENSION pg_trgm)
         Index("ix_member_name_trgm", "Name", postgresql_using="gin",
@@ -115,7 +114,6 @@ class Member(Base):
     PlanPeriod = Column(String, nullable=True)
     PlanType   = Column(String, nullable=True)
 
-    MembershipExpiryDate = Column(Date, nullable=True)
     NextDuedate          = Column(Date, nullable=True)
     Remark               = Column(String, nullable=True)
     extraDays            = Column(Integer, nullable=True, default=0)

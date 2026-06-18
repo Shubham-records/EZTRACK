@@ -21,12 +21,51 @@ export const getAuthHeaders = () => {
     };
 };
 
+const CACHED_GET_URLS = [
+    '/api/settings',
+    '/api/settings/pricing/member-matrix',
+    '/api/settings/pricing/pt-matrix',
+    '/api/terms',
+    '/api/branch-details?include_logo=true',
+    '/api/whatsapp-templates'
+];
+
+const isCacheableUrl = (url, method) => {
+    if (method.toUpperCase() !== 'GET') return false;
+    return CACHED_GET_URLS.some(cachedUrl => {
+        const cleanUrl = url.split('?')[0];
+        const cleanCached = cachedUrl.split('?')[0];
+        return cleanUrl.endsWith(cleanCached);
+    });
+};
+
+const getCacheKey = (url) => {
+    return `ezt_cache_${url}`;
+};
+
+export const clearSettingsCache = () => {
+    if (typeof window === 'undefined') return;
+    try {
+        const keysToRemove = [];
+        for (let i = 0; i < sessionStorage.length; i++) {
+            const key = sessionStorage.key(i);
+            if (key && key.startsWith('ezt_cache_')) {
+                keysToRemove.push(key);
+            }
+        }
+        keysToRemove.forEach(key => sessionStorage.removeItem(key));
+    } catch (e) {
+        console.error('Failed to clear settings cache', e);
+    }
+};
+
 export const handleUnauthorized = async () => {
     console.warn('Session expired or unauthorized. Logging out...');
     // Revoke the HttpOnly refresh-token cookie server-side before redirecting.
     // Without this, the refresh cookie stays alive for 7 days even after a 401
     // (audit issue #10 / §5: refresh-token survival after XSS-triggered 401).
     try {
+        clearSettingsCache();
         await fetch(`${baseUrl}/api/auth/logout`, {
             method: 'POST',
             credentials: 'include',
@@ -70,6 +109,25 @@ export const apiFetch = async (url, options = {}) => {
         }
     }
 
+    // Cache hit logic
+    const isCacheable = isCacheableUrl(fullUrl, method);
+    if (isCacheable && typeof window !== 'undefined') {
+        const cacheKey = getCacheKey(fullUrl);
+        try {
+            const cachedVal = sessionStorage.getItem(cacheKey);
+            if (cachedVal) {
+                const parsed = JSON.parse(cachedVal);
+                return {
+                    ok: true,
+                    data: parsed,
+                    status: 200,
+                };
+            }
+        } catch (e) {
+            console.error('Failed to read from cache', e);
+        }
+    }
+
     try {
         const response = await fetch(fullUrl, {
             ...options,
@@ -99,6 +157,20 @@ export const apiFetch = async (url, options = {}) => {
             }
         } else {
             data = await response.text();
+        }
+
+        // Cache store logic and cache clear logic
+        if (response.ok) {
+            if (isCacheable && typeof window !== 'undefined') {
+                const cacheKey = getCacheKey(fullUrl);
+                try {
+                    sessionStorage.setItem(cacheKey, JSON.stringify(data));
+                } catch (e) {
+                    console.error('Failed to write to cache', e);
+                }
+            } else if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+                clearSettingsCache();
+            }
         }
 
         return {
@@ -177,6 +249,10 @@ export const api = {
                 data = await response.json();
             } else {
                 data = await response.text();
+            }
+
+            if (response.ok) {
+                clearSettingsCache();
             }
 
             return { ok: response.ok, data, status: response.status };

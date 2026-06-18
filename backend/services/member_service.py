@@ -96,7 +96,6 @@ async def process_member_creation(
         Whatsapp=data.Whatsapp,
         PlanPeriod=data.PlanPeriod,
         PlanType=data.PlanType,
-        MembershipExpiryDate=parse_date(data.MembershipExpiryDate),
         NextDuedate=parse_date(data.NextDuedate),
         # WA-02 Phase 1: Terminating writes to denormalized fields (LastPaymentAmount, Date, Receipt)
         # These will henceforth be derived from the Invoice system for consistency.
@@ -198,7 +197,6 @@ async def process_re_admission(
     member.Whatsapp = data.Whatsapp
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
-    member.MembershipExpiryDate = parse_date(data.MembershipExpiryDate)
     member.NextDuedate = parse_date(data.NextDuedate)
     # WA-02 Phase 1: Stopped writes to Member.LastPayment*
     # member.LastPaymentDate = parse_date(data.LastPaymentDate)
@@ -257,7 +255,6 @@ async def process_renew_member(
     # Update renewal details
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
-    member.MembershipExpiryDate = parse_date(data.MembershipExpiryDate)
     member.NextDuedate = parse_date(data.NextDuedate)
     # WA-02 Phase 1: Stopped writes to Member.LastPayment*
     # member.LastPaymentDate = parse_date(data.LastPaymentDate)
@@ -325,7 +322,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     # DATA-02: Explicit allowlist — never expose gymId, branchId, or ORM internals
     _MEMBER_ALLOWED_FIELDS = {
         'id', 'Name', 'MembershipReceiptnumber', 'Gender', 'Mobile', 'Whatsapp',
-        'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate',
+        'DateOfJoining', 'DateOfReJoin', 'NextDuedate',
         'PlanType', 'PlanPeriod',
         'Address', 'Age', 'height', 'weight', 'EMAILID',
         'Aadhaar', 'imageUrl', 'hasImage',
@@ -373,7 +370,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     m_dict['hasImage'] = bool(getattr(member, 'hasImage', False))
 
     # Format all date fields as DD/MM/YYYY
-    for field in ('DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate'):
+    for field in ('DateOfJoining', 'DateOfReJoin', 'NextDuedate'):
         m_dict[field] = format_date(getattr(member, field, None))
 
     status_info = calculate_member_status(member, admission_expiry_days)
@@ -400,7 +397,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
 
 async def _apply_member_update(member: Member, update_data: MemberUpdate, current_gym: Gym, db: AsyncSession, background_tasks: BackgroundTasks = None):
     changed = {}
-    date_keys = {'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'LastPaymentDate', 'NextDuedate'}
+    date_keys = {'DateOfJoining', 'DateOfReJoin', 'LastPaymentDate', 'NextDuedate'}
     
     # Exclude unset fields by default, fallback to dict if older Pydantic
     try:

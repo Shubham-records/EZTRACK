@@ -31,13 +31,13 @@ const CONFIGS = {
     templateHeaders: [
       'Name', 'MembershipReceiptnumber', 'Gender', 'Age', 'height', 'weight',
       'DateOfJoining', 'DateOfReJoin', 'Billtype', 'Address', 'Mobile', 'Whatsapp',
-      'PlanPeriod', 'PlanType', 'MembershipExpiryDate', 'LastPaymentDate', 'NextDuedate',
+      'PlanPeriod', 'PlanType', 'AdmissionExpiryDate', 'LastPaymentDate', 'NextDuedate',
       'LastPaymentAmount', 'RenewalReceiptNumber', 'Aadhaar', 'Remark', 'extraDays',
     ],
     templateRow: [
       'John Doe', '1', 'Male', '25', '5.8', '70',
       '2024-01-01', '', 'Admission', '123 Main St', '9876543210', '9876543210',
-      'Monthly', 'Strength', '2024-02-01', '2024-01-01', '2024-02-01',
+      'Monthly', 'Strength', '2025-02-01', '2024-01-01', '2024-02-01',
       '1500', '', '123456789012', 'New member', '0',
     ],
     fileName: 'Member_Import_Template.xlsx',
@@ -155,24 +155,29 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
             val = val.trim();
           }
           
+          let mappedKey = key;
+          if (dataType === 'member' && key === 'AdmissionExpiryDate') {
+            mappedKey = 'MembershipExpiryDate';
+          }
+          
           if (dataType === 'member') {
-            if (key === 'Name') {
+            if (mappedKey === 'Name') {
               val = String(val).slice(0, 50);
-            } else if (key === 'Mobile' || key === 'Whatsapp') {
+            } else if (mappedKey === 'Mobile' || mappedKey === 'Whatsapp') {
               val = String(val).replace(/\D/g, '').slice(0, 10);
-            } else if (key === 'Aadhaar') {
+            } else if (mappedKey === 'Aadhaar') {
               val = String(val).replace(/\D/g, '').slice(0, 12);
-            } else if (key === 'Age') {
+            } else if (mappedKey === 'Age') {
               const parsed = parseInt(String(val).replace(/\D/g, ''), 10);
               val = isNaN(parsed) ? null : Math.min(parsed, 120);
-            } else if (key === 'Address') {
+            } else if (mappedKey === 'Address') {
               val = String(val).slice(0, 150);
-            } else if (key === 'Remark') {
+            } else if (mappedKey === 'Remark') {
               val = String(val).slice(0, 200);
-            } else if (key === 'height') {
+            } else if (mappedKey === 'height') {
               const parsed = parseFloat(val);
               val = isNaN(parsed) ? null : parsed;
-            } else if (key === 'weight') {
+            } else if (mappedKey === 'weight') {
               const parsed = parseFloat(val);
               val = isNaN(parsed) ? null : parsed;
             }
@@ -212,7 +217,7 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
               val = isNaN(parsed) ? 0 : parsed;
             }
           }
-          cleaned[key] = val;
+          cleaned[mappedKey] = val;
         }
         return cleaned;
       });

@@ -27,7 +27,7 @@ const STAFF_ITEM = {
 
 // WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout
 // logic between WebappSidebar and MobileSidebar.
-import { api } from '@/lib/api';
+import { api, clearSettingsCache } from '@/lib/api';
 
 // WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout
 // logic between WebappSidebar and MobileSidebar.
@@ -77,6 +77,7 @@ export default function useSidebarData() {
 
   const handleLogout = async () => {
     try {
+      clearSettingsCache();
       const response = await api.post('/api/auth/logout');
       if (response.ok) {
         localStorage.removeItem('eztracker_jwt_access_control_token');

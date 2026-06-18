@@ -141,7 +141,7 @@ export default function Renewal() {
   }, [clientNumber]);
 
   const updateExpiryDate = () => {
-    if (!formData.DateOfRenewal) return;
+    if (!formData.DateOfRenewal || !gymSettings) return;
     const renewalDate = parse(formData.DateOfRenewal, 'yyyy-MM-dd', new Date());
     let expiryDate = renewalDate;
     switch (formData.PlanPeriod) {
@@ -156,16 +156,22 @@ export default function Renewal() {
     const isDaily = formData.PlanPeriod === 'Daily';
     const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
 
+    let admissionExpiryDate = '';
+    if (!isDaily) {
+      const days = parseInt(gymSettings.admissionExpiryDays, 10);
+      admissionExpiryDate = format(addDays(nextDueDate, days), 'yyyy-MM-dd');
+    }
+
     setFormData(prev => ({
       ...prev,
-      MembershipExpiryDate: format(expiryDate, 'yyyy-MM-dd'),
+      MembershipExpiryDate: admissionExpiryDate,
       NextDuedate: format(nextDueDate, 'yyyy-MM-dd')
     }));
   };
 
   useEffect(() => {
-    if (formData.PlanPeriod && formData.DateOfRenewal) updateExpiryDate();
-  }, [formData.PlanPeriod, formData.DateOfRenewal, formData.extraDays]);
+    if (formData.PlanPeriod && formData.DateOfRenewal && gymSettings) updateExpiryDate();
+  }, [formData.PlanPeriod, formData.DateOfRenewal, formData.extraDays, gymSettings]);
 
   const buildRenewalInvoiceData = (responseData) => ({
     ...formData,
@@ -328,7 +334,7 @@ export default function Renewal() {
               <input type="date" name="DateOfRenewal" value={formData.DateOfRenewal} onChange={handleInputChange} className={inputStyle} required />
             </div>
             <div>
-              <label className={labelStyle}>New Expiry</label>
+              <label className={labelStyle}>Admission Expiry</label>
               <input
                 type="text"
                 value={formData.MembershipExpiryDate ? format(parseISO(formData.MembershipExpiryDate), dateFormat) : ''}
