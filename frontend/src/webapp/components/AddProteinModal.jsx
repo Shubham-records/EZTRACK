@@ -118,7 +118,7 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 overflow-y-auto">
             <div className="bg-white dark:bg-zinc-900 rounded-xl shadow-xl w-full max-w-[95%] md:max-w-[80%] max-h-[90vh] overflow-y-auto stitch-scrollbar flex flex-col">
                 <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex justify-between items-center sticky top-0 bg-white dark:bg-zinc-900 z-10">
-                    <h2 className="text-xl font-bold text-zinc-900 dark:text-white">Add New Supplement</h2>
+                    <h2 className="text-xl font-bold text-zinc-900 dark:text-white">Add Supplement</h2>
                     <button onClick={onClose} className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-full transition-colors">
                         <X size={20} className="text-zinc-500" />
                     </button>

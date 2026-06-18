@@ -22,13 +22,10 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
         weight: '',
         DateOfJoining: new Date().toISOString().split('T')[0],
         DateOfReJoin: '',
-        Billtype: '',
         PlanPeriod: '',
         PlanType: '',
         LastPaymentDate: new Date().toISOString().split('T')[0],
         NextDuedate: '',
-        LastPaymentAmount: '',
-        RenewalReceiptNumber: '',
         MembershipExpiryDate: '',
         Aadhaar: '',
         Address: '',
@@ -107,15 +104,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
         }
     }, [formData.PlanPeriod, formData.DateOfJoining]);
 
-    // Auto-set price from plan matrix
-    useEffect(() => {
-        if (formData.PlanType && formData.PlanPeriod && pricingMatrix[formData.PlanType]) {
-            const priceConfig = pricingMatrix[formData.PlanType][formData.PlanPeriod];
-            if (priceConfig && priceConfig.price) {
-                setFormData(prev => ({ ...prev, LastPaymentAmount: priceConfig.price }));
-            }
-        }
-    }, [formData.PlanType, formData.PlanPeriod]);
+
 
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -161,7 +150,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 overflow-y-auto">
             <div className="bg-white dark:bg-zinc-900 rounded-xl shadow-xl w-full max-w-[95%] md:max-w-[80%] max-h-[90vh] overflow-y-auto stitch-scrollbar flex flex-col">
                 <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 flex justify-between items-center sticky top-0 bg-white dark:bg-zinc-900 z-10">
-                    <h2 className="text-xl font-bold text-zinc-900 dark:text-white">Add New Member</h2>
+                    <h2 className="text-xl font-bold text-zinc-900 dark:text-white">Add Member</h2>
                     <button onClick={onClose} className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-full transition-colors">
                         <X size={20} className="text-zinc-500" />
                     </button>
@@ -276,15 +265,6 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                                 <input type="date" name="DateOfJoining" value={formData.DateOfJoining} onChange={handleChange} className={inputClass} />
                             </div>
                             <div className="space-y-1">
-                                <label className={labelClass}>Bill Type</label>
-                                <select name="Billtype" value={formData.Billtype} onChange={handleChange} className={inputClass}>
-                                    <option value="">Select</option>
-                                    <option value="Admission">Admission</option>
-                                    <option value="Re-Admission">Re-Admission</option>
-                                    <option value="Renewal">Renewal</option>
-                                </select>
-                            </div>
-                            <div className="space-y-1">
                                 <label className={labelClass}>Plan Type</label>
                                 <select name="PlanType" value={formData.PlanType} onChange={handleChange} className={inputClass}>
                                     <option value="" disabled hidden>Select Plan</option>
@@ -315,14 +295,6 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                             <div className="space-y-1">
                                 <label className={labelClass}>Membership Expiry Date</label>
                                 <input type="date" name="MembershipExpiryDate" value={formData.MembershipExpiryDate} onChange={handleChange} className={inputClass} />
-                            </div>
-                            <div className="space-y-1">
-                                <label className={labelClass}>Amount Paid (₹)</label>
-                                <input type="number" name="LastPaymentAmount" value={formData.LastPaymentAmount} onChange={handleChange} min="0" max="999999" className={inputClass} onWheel={(e) => e.target.blur()} />
-                            </div>
-                            <div className="space-y-1">
-                                <label className={labelClass}>Renewal Receipt No.</label>
-                                <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber} onChange={handleChange} min="0" max="999999999" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                         </div>
                     </div>
