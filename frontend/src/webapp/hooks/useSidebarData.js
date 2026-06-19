@@ -7,16 +7,16 @@ import {
 } from 'lucide-react';
 
 const BASE_ITEMS = [
-  { name: 'Dashboard',  icon: LayoutDashboard, dropdownItems: [] },
-  { name: 'Analytics',  icon: BarChart2,        dropdownItems: [] },
-  { name: 'Billing',    label: 'Registration',  icon: UserCheck, dropdownItems: [] },
-  { name: 'AllMember',  label: 'Members',       icon: Users,     dropdownItems: [] },
-  { name: 'Protein',    label: 'Supplements',   icon: Package,   dropdownItems: [] },
-  { name: 'Finance',    icon: DollarSign,       dropdownItems: ['Invoices', 'Expenses'] },
-  { name: 'Bmi',        label: 'diet',          icon: Utensils,  dropdownItems: [] },
-  { name: 'Attendance', icon: Calendar,         dropdownItems: ['Attendance data', 'Add face'] },
-  { name: 'Settings',   icon: Settings,         dropdownItems: [] },
-  { name: 'AuditLogs',  icon: History,          dropdownItems: [] },
+  { name: 'Dashboard', icon: LayoutDashboard, dropdownItems: [] },
+  { name: 'Analytics', icon: BarChart2, dropdownItems: [] },
+  { name: 'Billing', label: 'Billing', icon: UserCheck, dropdownItems: [] },
+  { name: 'AllMember', label: 'Members', icon: Users, dropdownItems: [] },
+  { name: 'Protein', label: 'Supplements', icon: Package, dropdownItems: [] },
+  { name: 'Finance', icon: DollarSign, dropdownItems: ['Invoices', 'Expenses'] },
+  { name: 'Bmi', label: 'diet', icon: Utensils, dropdownItems: [] },
+  { name: 'Attendance', icon: Calendar, dropdownItems: ['Attendance data', 'Add face'] },
+  { name: 'Settings', icon: Settings, dropdownItems: [] },
+  { name: 'AuditLogs', icon: History, dropdownItems: [] },
 ];
 
 const STAFF_ITEM = {
@@ -33,8 +33,8 @@ import { api, clearSettingsCache } from '@/lib/api';
 // logic between WebappSidebar and MobileSidebar.
 export default function useSidebarData() {
   const { showToast } = useToast();
-  const [userRole, setUserRole]   = useState(null);
-  const [gymInfo, setGymInfo]     = useState({ gymName: 'EZTRACK', slogan: '' });
+  const [userRole, setUserRole] = useState(null);
+  const [gymInfo, setGymInfo] = useState({ gymName: 'EZTRACK', slogan: '' });
   const [gymLogoUrl, setGymLogoUrl] = useState(null);
 
   useEffect(() => {
