@@ -27,7 +27,7 @@ const STAFF_ITEM = {
 
 // WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout
 // logic between WebappSidebar and MobileSidebar.
-import { api, clearSettingsCache } from '@/lib/api';
+import { api, clearSettingsCache, handleUnauthorized } from '@/lib/api';
 
 // WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout
 // logic between WebappSidebar and MobileSidebar.
@@ -76,18 +76,7 @@ export default function useSidebarData() {
       : BASE_ITEMS;
 
   const handleLogout = async () => {
-    try {
-      clearSettingsCache();
-      const response = await api.post('/api/auth/logout');
-      if (response.ok) {
-        localStorage.removeItem('eztracker_jwt_access_control_token');
-        window.location.href = '/login';
-      } else {
-        showToast('Failed to log out. Please try again.', 'error');
-      }
-    } catch {
-      showToast('An error occurred while logging out. Please try again.', 'error');
-    }
+    await handleUnauthorized();
   };
 
   return { userRole, gymInfo, gymLogoUrl, sidebarItems, handleLogout };
