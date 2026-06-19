@@ -227,7 +227,10 @@ async def create_invoice(
               {"customerName": data.customerName, "total": new_invoice.total, "status": data.status},
               current_gym.username, background_tasks=background_tasks)
     await db.commit()
-    await db.refresh(new_invoice)
+    # Eagerly load lineItems to prevent lazy-loading MissingGreenlet errors
+    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == new_invoice.id)
+    res = await db.execute(stmt)
+    new_invoice = res.scalars().first()
     return map_invoice_response(new_invoice)
 
 
@@ -360,7 +363,7 @@ async def get_invoice(
     background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager)
 ):
-    stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
+    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
     res = await db.execute(stmt)
     invoice = res.scalars().first()
     if not invoice:
@@ -416,7 +419,9 @@ async def update_invoice(
     invoice.editReason = data.editReason or 'Invoice Updated'
     
     await db.commit()
-    await db.refresh(invoice)
+    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice.id)
+    res = await db.execute(stmt)
+    invoice = res.scalars().first()
     return map_invoice_response(invoice)
 
 
@@ -519,6 +524,10 @@ async def pay_invoice(
     await db.commit()
     from routers.dashboard import invalidate_dashboard_stats
     await invalidate_dashboard_stats(current_gym.id)
+    
+    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice.id)
+    res = await db.execute(stmt)
+    invoice = res.scalars().first()
     return map_invoice_response(invoice)
 
 
