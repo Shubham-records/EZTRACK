@@ -182,16 +182,16 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                                     />
                                 </div>
                                 <div className="space-y-1">
-                                    <label className={labelClass}>Weight <span className="text-rose-500">*</span></label>
+                                    <label className={labelClass}>Weight (kg) <span className="text-rose-500">*</span></label>
                                     <input
                                         name="Weight"
                                         value={formData.Weight}
                                         onChange={handleChange}
                                         required
-                                        placeholder="e.g. 1kg, 5lbs"
+                                        placeholder="e.g. 1, 2.27, 5"
                                         maxLength="15"
-                                        pattern="^[A-Za-z0-9\s\.\-\/]+$"
-                                        title="Weight must contain only letters, numbers, spaces, dots, hyphens, and slashes"
+                                        pattern="^[0-9]+(\.[0-9]+)?$"
+                                        title="Weight must be a positive number (in kg)"
                                         className={inputClass}
                                     />
                                 </div>
@@ -266,7 +266,7 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
                                 <input type="number" name="SellingPrice" value={formData.SellingPrice} onChange={handleChange} required min="0" max="99999999" placeholder="Your sale price" className={inputClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">
-                                <label className={labelClass}>Total Price (auto)</label>
+                                <label className={labelClass}>Total Landing Price (auto)</label>
                                 <input type="number" name="TotalPrice" value={formData.TotalPrice} readOnly placeholder="Qty × Landing" className={readOnlyClass} onWheel={(e) => e.target.blur()} />
                             </div>
                             <div className="space-y-1">

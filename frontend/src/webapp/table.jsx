@@ -216,8 +216,14 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     },
     ...allColumns.map(col =>
       columnHelper.accessor(col, {
-        header: col,
-        cell: info => info.getValue(),
+        header: col === 'Weight' ? 'Weight (kg)' : col,
+        cell: info => {
+          const val = info.getValue();
+          if (col === 'Weight' && val) {
+            return /^\d+(\.\d+)?$/.test(String(val)) ? `${val} kg` : val;
+          }
+          return val;
+        },
       })
     )], [])
 
@@ -529,7 +535,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     ProductName: { maxLength: 60, pattern: "^[A-Za-z0-9\\s\\.\\-\\(\\)]+$", title: "Alphanumeric and standard marks only" },
     Brand: { maxLength: 50, pattern: "^[A-Za-z0-9\\s\\.\\-\\(\\)]+$", title: "Alphanumeric and standard marks only" },
     Flavour: { maxLength: 40, pattern: "^[A-Za-z0-9\\s\\.\\-\\(\\)]+$", title: "Alphanumeric and standard marks only" },
-    Weight: { maxLength: 15, pattern: "^[A-Za-z0-9\\s\\.\\-\\/]+$", title: "Valid weight format (e.g. 1kg, 5lbs)" },
+    Weight: { maxLength: 15, pattern: "^[0-9]+(\\.[0-9]+)?$", title: "Weight must be a positive number (in kg)" },
     Mobile: { maxLength: 10, pattern: "[0-9]{10}", title: "Must be exactly 10 digits" },
     Whatsapp: { maxLength: 10, pattern: "[0-9]{10}", title: "Must be exactly 10 digits" },
     customerWhatsapp: { maxLength: 10, pattern: "[0-9]{10}", title: "Must be exactly 10 digits" },
@@ -591,7 +597,9 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
                 return (
                   <div key={col} className="flex flex-col border-b border-zinc-100 dark:border-zinc-800/50 pb-2 last:border-0 last:pb-0">
-                    <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">{col}</span>
+                    <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                      {col === 'Weight' ? 'Weight (kg)' : col}
+                    </span>
                     {isEditing && !isReadOnlyField ? (
                       <input
                         type={constraints.type || "text"}
@@ -606,7 +614,13 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
                         className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 w-full focus:ring-1 focus:ring-primary outline-none mt-1 text-sm text-zinc-900 dark:text-zinc-100"
                       />
                     ) : (
-                      <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">{activeCard[col] || '-'}</span>
+                      <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100 break-words mt-1">
+                        {col === 'Weight' && activeCard[col] ? (
+                          /^\d+(\.\d+)?$/.test(String(activeCard[col])) ? `${activeCard[col]} kg` : activeCard[col]
+                        ) : (
+                          activeCard[col] || '-'
+                        )}
+                      </span>
                     )}
                   </div>
                 );

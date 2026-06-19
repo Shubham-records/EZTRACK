@@ -54,7 +54,7 @@ const CONFIGS = {
       'Quantity', 'MRPPrice', 'LandingPrice', 'SellingPrice', 'ExpiryDate', 'Remark',
     ],
     templateRow: [
-      '2024', 'January', 'Optimum Nutrition', 'Gold Standard Whey', 'Double Rich Chocolate', '2lbs',
+      '2024', 'January', 'Optimum Nutrition', 'Gold Standard Whey', 'Double Rich Chocolate', '2',
       '10', '3500', '3000', '3200', '2025-06-30', 'Stock refill',
     ],
     fileName: 'Protein_Import_Template.xlsx',

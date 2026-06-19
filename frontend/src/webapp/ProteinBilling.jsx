@@ -141,7 +141,7 @@ export default function ProteinBilling() {
         customerWhatsapp: formData.customerWhatsapp,
         invoiceType: 'Protein',
         items: selectedItems.map(i => ({
-          description: `${i.brand} - ${i.productName}${i.flavour ? ' (' + i.flavour + ')' : ''}${i.weight ? ' - ' + i.weight : ''}`,
+          description: `${i.brand} - ${i.productName}${i.flavour ? ' (' + i.flavour + ')' : ''}${i.weight ? ' - ' + (/^\d+(\.\d+)?$/.test(i.weight) ? `${i.weight} kg` : i.weight) : ''}`,
           quantity: i.quantity,
           rate: i.price,
           amount: i.price * i.quantity
@@ -322,7 +322,7 @@ export default function ProteinBilling() {
                             <div className="flex items-center gap-2 mt-0.5">
                               <span className="text-xs text-zinc-500">{p.Brand}</span>
                               {p.Flavour && <span className="text-xs text-zinc-400">• {p.Flavour}</span>}
-                              {p.Weight && <span className="text-xs text-zinc-400">• {p.Weight}</span>}
+                              {p.Weight && <span className="text-xs text-zinc-400">• {/^\d+(\.\d+)?$/.test(p.Weight) ? `${p.Weight} kg` : p.Weight}</span>}
                             </div>
                           </div>
                           <div className="text-right flex-shrink-0">
@@ -363,7 +363,7 @@ export default function ProteinBilling() {
                           <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                             <span className="text-xs text-zinc-500 bg-zinc-100 dark:bg-zinc-600/50 px-1.5 py-0.5 rounded">{item.brand}</span>
                             {item.flavour && <span className="text-xs text-zinc-500 bg-zinc-100 dark:bg-zinc-600/50 px-1.5 py-0.5 rounded">{item.flavour}</span>}
-                            {item.weight && <span className="text-xs text-zinc-500 bg-zinc-100 dark:bg-zinc-600/50 px-1.5 py-0.5 rounded">{item.weight}</span>}
+                            {item.weight && <span className="text-xs text-zinc-500 bg-zinc-100 dark:bg-zinc-600/50 px-1.5 py-0.5 rounded">{/^\d+(\.\d+)?$/.test(item.weight) ? `${item.weight} kg` : item.weight}</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
@@ -398,7 +398,7 @@ export default function ProteinBilling() {
                     { label: 'Product', value: specProduct.ProductName },
                     { label: 'Brand', value: specProduct.Brand },
                     { label: 'Flavour', value: specProduct.Flavour || '—' },
-                    { label: 'Weight', value: specProduct.Weight || '—' },
+                    { label: 'Weight', value: specProduct.Weight ? (/^\d+(\.\d+)?$/.test(specProduct.Weight) ? `${specProduct.Weight} kg` : specProduct.Weight) : '—' },
                     { label: 'MRP', value: specProduct.MRPPrice ? `₹${parseFloat(specProduct.MRPPrice).toLocaleString()}` : '—' },
                     { label: 'Selling Price', value: `₹${getProductPrice(specProduct).toLocaleString()}`, highlight: true },
                     { label: 'Stock', value: specProduct.Quantity || specProduct.AvailableStock || '—' },
