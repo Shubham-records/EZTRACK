@@ -224,7 +224,7 @@ export default function ReAdmission() {
       const response = await api.post('/api/members/re-admission', { ...formData, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin });
 
       const responseData = response.data;
-      if (!response.ok) throw new Error(responseData?.error || `Failed to save readmission`);
+      if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save readmission`));
 
       return responseData;
     } catch (error) {

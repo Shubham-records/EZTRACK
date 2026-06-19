@@ -136,7 +136,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
             const response = await api.post('/api/members', formData);
 
             if (!response.ok) {
-                throw new Error(response.data?.detail || 'Failed to add member');
+                throw new Error(api.extractErrorMessage(response.data, 'Failed to add member'));
             }
 
             const createdMember = response.data;

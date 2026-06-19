@@ -217,7 +217,7 @@ export default function Renewal() {
       const response = await api.post('/api/members/renewal', payload);
 
       const responseData = response.data;
-      if (!response.ok) throw new Error(responseData?.detail || responseData?.error || `Failed to save renewal`);
+      if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save renewal`));
 
       return responseData;
     } catch (error) {

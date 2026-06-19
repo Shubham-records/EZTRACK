@@ -87,9 +87,11 @@ export default function PendingBalances() {
                 setNewBalance({ entityType: 'member', entityName: '', phone: '', amount: '', dueDate: format(new Date(), 'yyyy-MM-dd'), notes: '' });
                 fetchBalances();
                 fetchSummary();
+            } else {
+                throw new Error(api.extractErrorMessage(res.data, 'Failed to add pending balance'));
             }
         } catch (e) {
-            showToast('Failed to add pending balance', 'error');
+            showToast(e.message, 'error');
         }
     };
 
@@ -107,9 +109,11 @@ export default function PendingBalances() {
                 setPaymentData({ amount: '', paymentMode: 'cash', notes: '' });
                 fetchBalances();
                 fetchSummary();
+            } else {
+                throw new Error(api.extractErrorMessage(res.data, 'Failed to record payment'));
             }
         } catch (e) {
-            showToast('Failed to record payment', 'error');
+            showToast(e.message, 'error');
         }
     };
 

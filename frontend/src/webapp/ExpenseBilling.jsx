@@ -54,7 +54,7 @@ export default function ExpenseBilling() {
         setFormData({ category: '', amount: '', date: format(new Date(), 'yyyy-MM-dd'), paymentMode: 'cash', reference: '', notes: '' });
         fetchExpenses();
       } else {
-        throw new Error('Failed to record expense');
+        throw new Error(api.extractErrorMessage(res.data, 'Failed to record expense'));
       }
     } catch (error) {
       showToast(error.message, 'error');

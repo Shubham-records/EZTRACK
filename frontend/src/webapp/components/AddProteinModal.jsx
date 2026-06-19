@@ -85,7 +85,7 @@ export default function AddProteinModal({ isOpen, onClose, onSuccess }) {
             const response = await api.post('/api/proteins', payload);
 
             if (!response.ok) {
-                throw new Error(response.data?.detail || 'Failed to add supplement');
+                throw new Error(api.extractErrorMessage(response.data, 'Failed to add supplement'));
             }
 
             const createdProtein = response.data;

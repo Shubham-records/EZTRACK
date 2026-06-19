@@ -260,6 +260,21 @@ export const apiFetch = async (url, options = {}) => {
     }
 };
 
+export const extractErrorMessage = (responseData, defaultMessage = 'An error occurred') => {
+    if (!responseData) return defaultMessage;
+    if (typeof responseData === 'string') return responseData;
+    if (typeof responseData.detail === 'string') {
+        return responseData.detail;
+    }
+    if (Array.isArray(responseData.detail)) {
+        return responseData.detail.map(err => {
+            const field = err.loc && err.loc.length > 1 ? err.loc.slice(1).join('.') : '';
+            return `${field ? field + ': ' : ''}${err.msg}`;
+        }).join(', ');
+    }
+    return responseData.message || responseData.error || (typeof responseData.detail === 'object' ? JSON.stringify(responseData.detail) : responseData.detail) || defaultMessage;
+};
+
 /**
  * Convenience methods
  */
@@ -277,6 +292,8 @@ export const api = {
     }),
 
     delete: (url) => apiFetch(url, { method: 'DELETE' }),
+
+    extractErrorMessage,
 
     /**
      * Upload a file via multipart/form-data.

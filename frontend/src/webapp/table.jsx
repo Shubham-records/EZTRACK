@@ -365,7 +365,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           : await api.put(url, bodyData);
 
         if (!response.ok) {
-          throw new Error('Failed to update data');
+          throw new Error(api.extractErrorMessage(response.data, 'Failed to update data'));
         }
 
         const resultData = response.data;
@@ -424,7 +424,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
           const response = await api.post(url, { ids: selectedIds });
 
-          if (!response.ok) throw new Error("Failed to delete items");
+          if (!response.ok) throw new Error(api.extractErrorMessage(response.data, "Failed to delete items"));
 
           const result = response.data;
           showToast(`Successfully deleted ${result.count} items`, 'success');
@@ -454,7 +454,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
           const response = await api.delete(url);
 
           if (!response.ok) {
-            throw new Error('Failed to delete data')
+            throw new Error(api.extractErrorMessage(response.data, 'Failed to delete data'));
           }
 
           showToast(`${dataType} deleted successfully`, 'success');

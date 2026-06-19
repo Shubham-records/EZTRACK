@@ -251,7 +251,7 @@ export default function NewAdmission() {
       const response = await api.post('/api/members', { ...formData, Billtype: 'Admission', LastPaymentDate: formData.DateOfJoining });
 
       const responseData = response.data;
-      if (!response.ok) throw new Error(responseData?.error || `Failed to save admission`);
+      if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save admission`));
 
       try {
         const branchDetails = await fetchBranchDetailsForInvoice();

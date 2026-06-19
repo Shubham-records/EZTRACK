@@ -165,7 +165,7 @@ export default function ProteinBilling() {
 
         return resData;
       } else {
-        throw new Error(resData?.error || 'Failed to create invoice');
+        throw new Error(api.extractErrorMessage(resData, 'Failed to create invoice'));
       }
     } catch (error) {
       showToast(error.message, 'error');

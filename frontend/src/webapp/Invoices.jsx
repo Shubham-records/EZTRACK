@@ -113,9 +113,9 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                 showToast('Payment logged successfully', 'success');
                 onRefresh && onRefresh();
             } else {
-                showToast('Failed to log payment', 'error');
+                showToast(api.extractErrorMessage(res.data, 'Failed to log payment'), 'error');
             }
-        } catch { showToast('Network error', 'error'); }
+        } catch (err) { showToast(err.message || 'Network error', 'error'); }
         setIsPaying(false);
     };
 
@@ -541,8 +541,10 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                         setInvoices(prev => prev.filter(i => i.id !== id));
                         if (selectedInvoice?.id === id) setSelectedInvoice(null);
                         showToast('Invoice deleted', 'success');
+                    } else {
+                        throw new Error(api.extractErrorMessage(res.data, 'Failed to delete'));
                     }
-                } catch { showToast('Failed to delete', 'error'); }
+                } catch (err) { showToast(err.message || 'Failed to delete', 'error'); }
             }
         });
     };
@@ -561,8 +563,10 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                         setInvoices(prev => prev.filter(i => !selectedIds.includes(i.id)));
                         setSelectedIds([]);
                         showToast(`Deleted ${data.count} invoices`, 'success');
+                    } else {
+                        throw new Error(api.extractErrorMessage(res.data, 'Failed to bulk delete'));
                     }
-                } catch { showToast('Failed to bulk delete', 'error'); }
+                } catch (err) { showToast(err.message || 'Failed to bulk delete', 'error'); }
             }
         });
     };

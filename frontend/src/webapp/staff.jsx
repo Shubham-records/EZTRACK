@@ -41,7 +41,7 @@ export default function StaffComponent() {
                 setNewStaff({ username: '', password: '', role: 'STAFF' });
                 showToast("Staff added successfully", 'success');
             } else {
-                showToast("Failed to add staff", 'error');
+                showToast(api.extractErrorMessage(response.data, "Failed to add staff"), 'error');
             }
         } catch (error) {
             showToast(error.message, 'error');

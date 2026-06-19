@@ -109,7 +109,7 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
     if (!records || records.length === 0) return 0;
     const response = await api.post(cfg.endpoint, { [cfg.bodyKey]: records });
     if (!response.ok) {
-      throw new Error(`Failed to import ${cfg.title}: ` + (response.data?.detail || response.data?.message || 'Unknown error'));
+      throw new Error(`Failed to import ${cfg.title}: ` + api.extractErrorMessage(response.data));
     }
     return response.data.count !== undefined ? response.data.count : records.length;
   };
@@ -118,7 +118,7 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
     if (!members || members.length === 0) return 0;
     const response = await api.post(cfg.updateEndpoint, { members });
     if (!response.ok) {
-      throw new Error('Failed to update members: ' + (response.data?.message || 'Unknown error'));
+      throw new Error('Failed to update members: ' + api.extractErrorMessage(response.data));
     }
     return response.data.count;
   };
