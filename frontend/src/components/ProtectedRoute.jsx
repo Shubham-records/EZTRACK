@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { getCookie } from "@/lib/api";
+import { getCookie, attemptRefresh } from "@/lib/api";
 
 // SEC-01: stores only the exp timestamp (ms) — NOT the full JWT — so XSS cannot
 // pivot via localStorage. All other components only check key presence.
@@ -20,56 +20,6 @@ function getStoredExpMs() {
 
 function isSessionValid() {
     return getStoredExpMs() > Date.now() + 30_000;
-}
-
-function storeSessionExp(jwtToken) {
-    // Extract only the exp claim and persist as an integer string.
-    try {
-        const payload = JSON.parse(atob(jwtToken.split(".")[1]));
-        localStorage.setItem(TOKEN_KEY, String((payload.exp || 0) * 1000));
-    } catch {
-        localStorage.removeItem(TOKEN_KEY);
-    }
-}
-
-let refreshPromise = null;
-
-async function attemptRefresh() {
-    if (refreshPromise) {
-        return refreshPromise;
-    }
-
-    refreshPromise = (async () => {
-        try {
-            const backendUrl = process.env.NEXT_PUBLIC_API_URL || "";
-            const csrfToken = getCookie("csrf_token");
-            const headers = { "Content-Type": "application/json" };
-            if (csrfToken) {
-                headers["X-CSRF-Token"] = csrfToken;
-            }
-            const res = await fetch(`${backendUrl}/api/auth/refresh`, {
-                method: "POST",
-                credentials: "include",
-                headers,
-            });
-            if (!res.ok) return false;
-            const data = await res.json();
-            if (data.csrf_token) {
-                document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=21600; SameSite=Lax; Secure`;
-            }
-            if (data.access_token) {
-                storeSessionExp(data.access_token);
-                return true;
-            }
-            return false;
-        } catch {
-            return false;
-        } finally {
-            refreshPromise = null;
-        }
-    })();
-
-    return refreshPromise;
 }
 
 export default function ProtectedRoute({ children }) {

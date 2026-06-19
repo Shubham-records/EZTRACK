@@ -80,6 +80,51 @@ export const handleUnauthorized = async () => {
     window.location.href = '/login';
 };
 
+let refreshPromise = null;
+
+export const attemptRefresh = async () => {
+    if (refreshPromise) {
+        return refreshPromise;
+    }
+
+    refreshPromise = (async () => {
+        try {
+            const csrfToken = getCookie("csrf_token");
+            const headers = { "Content-Type": "application/json" };
+            if (csrfToken) {
+                headers["X-CSRF-Token"] = csrfToken;
+            }
+            const res = await fetch(`${baseUrl}/api/auth/refresh`, {
+                method: "POST",
+                credentials: "include",
+                headers,
+            });
+            if (!res.ok) return false;
+            const data = await res.json();
+            if (data.csrf_token) {
+                document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=21600; SameSite=Lax; Secure`;
+            }
+            if (data.access_token) {
+                try {
+                    const payload = JSON.parse(atob(data.access_token.split(".")[1]));
+                    localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
+                } catch (e) {
+                    localStorage.removeItem('eztracker_jwt_access_control_token');
+                }
+                return true;
+            }
+            return false;
+        } catch (e) {
+            console.error('Refresh failed:', e);
+            return false;
+        } finally {
+            refreshPromise = null;
+        }
+    })();
+
+    return refreshPromise;
+};
+
 /**
  * Wrapper around fetch that automatically handles:
  * - Adding auth headers
@@ -129,16 +174,42 @@ export const apiFetch = async (url, options = {}) => {
     }
 
     try {
-        const response = await fetch(fullUrl, {
+        let response = await fetch(fullUrl, {
             ...options,
             headers,
             credentials: 'include', // AUDIT-FIX (DATA-05/P1-4): Send cookies for refresh/logout
         });
 
-        // Handle 401 Unauthorized - auto logout
+        // Handle 401 Unauthorized - attempt to refresh token and retry
         if (response.status === 401) {
-            handleUnauthorized();
-            return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+            // Prevent infinite loop if refresh endpoint returns 401
+            if (url.includes('/api/auth/refresh')) {
+                handleUnauthorized();
+                return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+            }
+
+            const refreshed = await attemptRefresh();
+            if (refreshed) {
+                const newCsrfToken = getCookie('csrf_token');
+                if (newCsrfToken && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+                    headers['X-CSRF-Token'] = newCsrfToken;
+                }
+                
+                const retryResponse = await fetch(fullUrl, {
+                    ...options,
+                    headers,
+                    credentials: 'include',
+                });
+                
+                if (retryResponse.status === 401) {
+                    handleUnauthorized();
+                    return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+                }
+                response = retryResponse;
+            } else {
+                handleUnauthorized();
+                return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+            }
         }
 
         // Handle 307 redirect (trailing slash issue)

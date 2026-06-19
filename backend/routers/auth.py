@@ -41,7 +41,7 @@ from routers.whatsapp_templates import DEFAULT_TEMPLATES
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-REFRESH_TOKEN_EXPIRE_DAYS = 7
+REFRESH_TOKEN_EXPIRE_HOURS = 6
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ async def _create_refresh_token(
     If None, a new family is created (fresh login).
     """
     raw = secrets.token_urlsafe(48)
-    expires = datetime.now(tz=timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    expires = datetime.now(tz=timezone.utc) + timedelta(hours=REFRESH_TOKEN_EXPIRE_HOURS)
 
     rt = RefreshToken(
         gymId=gym_id,
@@ -200,7 +200,7 @@ async def login_for_access_token(
         httponly=True,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
     
     # DATA-05: Move access token to HttpOnly cookie for XSS protection
@@ -306,7 +306,7 @@ async def staff_login(
         httponly=True,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
 
     # HIGH-SEC-09: access_token cookie was missing from staff_login — staff could not
@@ -456,7 +456,7 @@ async def refresh_access_token(
         httponly=True,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
 
     # Update the access_token HttpOnly cookie with the new access token
