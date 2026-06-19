@@ -75,9 +75,9 @@ def log_audit(
 
     from models import AuditQueue
     payload = {
-        "gymId": gym_id,
+        "gymId": str(gym_id) if gym_id else None,
         "entityType": entity_type,
-        "entityId": entity_id,
+        "entityId": str(entity_id) if entity_id else None,
         "action": action,
         "changes": safe_changes,
         "userName": user_name,
@@ -207,26 +207,32 @@ def _scrub_sensitive(changes: dict) -> dict:
     numbers even when the key name is not in SENSITIVE_FIELDS.
     """
     def _scrub_value(value):
-        """Recursively apply Aadhaar regex to string values."""
+        """Recursively apply Aadhaar regex to string values and serialize UUIDs."""
+        import uuid
+        if isinstance(value, uuid.UUID):
+            return str(value)
         if isinstance(value, str):
             return _AADHAAR_RE.sub('[AADHAAR-REDACTED]', value)
         if isinstance(value, dict):
             return {k: _scrub_value(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [_scrub_value(item) for item in value]
         return value
 
     if not changes:
         return changes
     scrubbed: dict[str, Any] = {}
     for key, value in list(changes.items())[:50]:   # WA-2: cap to 50 fields
-        if (isinstance(key, str) and key.lower() in _SENSITIVE_LOWER) or key in SENSITIVE_FIELDS:
+        safe_key = str(key)
+        if (isinstance(safe_key, str) and safe_key.lower() in _SENSITIVE_LOWER) or safe_key in SENSITIVE_FIELDS:
             # Redact at both the scalar and diff-format levels
             if isinstance(value, dict) and ("from" in value or "to" in value):
-                scrubbed[key] = {"from": "[REDACTED]", "to": "[REDACTED]"}
+                scrubbed[safe_key] = {"from": "[REDACTED]", "to": "[REDACTED]"}
             else:
-                scrubbed[key] = "[REDACTED]"
+                scrubbed[safe_key] = "[REDACTED]"
         else:
             # MED-23: Apply Aadhaar regex scrub to all non-sensitive string values
-            scrubbed[key] = _scrub_value(value)
+            scrubbed[safe_key] = _scrub_value(value)
     return scrubbed
 
 
