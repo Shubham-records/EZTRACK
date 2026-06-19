@@ -6,6 +6,7 @@ import Image from "next/image";
 import img from "@/assets/img.png";
 import axios from "axios";
 import { useToast } from "@/context/ToastContext";
+import { attemptRefresh } from "@/lib/api";
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL,
@@ -239,10 +240,22 @@ export function Loginform() {
   const { showToast } = useToast();
 
   React.useEffect(() => {
-    const token = localStorage.getItem('eztracker_jwt_access_control_token');
-    if (token) {
-      router.push("/webapp");
-    }
+    const checkSession = async () => {
+      const token = localStorage.getItem('eztracker_jwt_access_control_token');
+      if (token) {
+        router.push("/webapp");
+        return;
+      }
+      try {
+        const refreshed = await attemptRefresh();
+        if (refreshed) {
+          router.push("/webapp");
+        }
+      } catch (err) {
+        console.error("Silent login check failed:", err);
+      }
+    };
+    checkSession();
   }, [router]);
 
   async function handlelogin(event) {

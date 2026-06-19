@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { getCookie, attemptRefresh } from "@/lib/api";
+import { getCookie, attemptRefresh, handleUnauthorized } from "@/lib/api";
 
 // SEC-01: stores only the exp timestamp (ms) — NOT the full JWT — so XSS cannot
 // pivot via localStorage. All other components only check key presence.
@@ -32,8 +32,7 @@ export default function ProtectedRoute({ children }) {
         if (!isSessionValid()) {
             const refreshed = await attemptRefresh();
             if (!refreshed) {
-                localStorage.removeItem(TOKEN_KEY);
-                router.push("/login");
+                handleUnauthorized();
                 return;
             }
         } else {
