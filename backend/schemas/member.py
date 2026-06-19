@@ -59,6 +59,13 @@ class MemberBase(BaseModel):
             return None
         return normalized
 
+    @field_validator("Aadhaar", mode="before")
+    @classmethod
+    def validate_aadhaar(cls, v: Any) -> Optional[str]:
+        if v is None or str(v).strip() == "":
+            return None
+        return str(v).strip()
+
 class MemberCreate(MemberBase):
     paymentMode: Optional[str] = "CASH"
     paidAmount: Optional[float] = None

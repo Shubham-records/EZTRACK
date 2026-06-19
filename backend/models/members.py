@@ -18,6 +18,9 @@ class Member(Base):
     __tablename__ = "Member"
     __table_args__ = (
         Index("ix_member_gym_id",      "gymId"),
+        # Enforce unique Aadhaar numbers among active members (via partial index on AadhaarHash)
+        Index("uq_member_aadhaar_hash", "AadhaarHash", unique=True,
+              postgresql_where=text('"AadhaarHash" IS NOT NULL AND "isDeleted" = false')),
         # SCH-01: Unique to prevent duplicate receipt numbers per gym (enforces CRIT-02 at DB level)
         Index("ix_member_gym_receipt", "gymId", "MembershipReceiptnumber", unique=True),
         # SCH-04: Composite index for status-based dashboard/list queries

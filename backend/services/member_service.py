@@ -117,6 +117,9 @@ async def process_member_creation(
         await db.flush()  # Provide ID for invoice FK
         invalidate_plan_limit_cache(gym_id, "members")
     except IntegrityError as exc:
+        orig_msg = str(exc.orig)
+        if "uq_member_aadhaar_hash" in orig_msg:
+            raise ValueError("A member with this Aadhaar number already exists in this gym.") from exc
         raise ValueError(f"Could not create member: {exc.orig}") from exc
 
     # HIGH-AUDIT: removed broadcast_plan_limit_invalidation from here. 
