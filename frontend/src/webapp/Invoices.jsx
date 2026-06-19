@@ -390,7 +390,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                         }}
                         className="flex-1 flex items-center justify-center gap-2 py-2.5 border-2 border-primary text-primary font-bold rounded-xl hover:bg-primary/5 transition-colors text-sm"
                     >
-                        <Download size={16} /> Download PDF
+                        <Download size={16} /> Bill
                     </button>
                     <button
                         onClick={() => {
@@ -424,7 +424,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                             onClick={() => { onNavigateToMember(invoice, invType); onClose(); }}
                             className="flex-1 flex items-center justify-center gap-2 py-2.5 border-2 border-zinc-300 dark:border-zinc-600 text-zinc-700 dark:text-zinc-300 font-bold rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors text-sm"
                         >
-                            <ArrowRight size={16} /> View Member
+                            <ArrowRight size={16} /> View
                         </button>
                     )}
                     <button
@@ -458,7 +458,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
     const itemsPerPage = 30;
 
     useEffect(() => {
-        fetchInvoices(); 
+        fetchInvoices();
         fetchDetailsForPDF();
     }, []);
 
@@ -518,7 +518,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                 const newData = Array.isArray(result) ? result : (result.data || []);
                 const allData = [...currentData, ...newData];
                 setInvoices(allData);
-                
+
                 // If we got a full page, fetch the next one recursively to populate the local filterable list
                 if (newData.length === pageSize) {
                     setTimeout(() => fetchInvoices(page + 1, allData), 100);

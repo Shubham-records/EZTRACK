@@ -35,7 +35,7 @@ async def create_membership_invoice(
     # Add items
     if base_plan_price > 0:
         items.append({
-            "description": f"{invoice_type} - {plan_type} ({plan_period})",
+            "description": f"{plan_type}",
             "quantity": 1,
             "rate": base_plan_price,
             "amount": base_plan_price
