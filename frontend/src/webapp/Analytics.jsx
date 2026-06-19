@@ -31,8 +31,8 @@ function prevMonthRange() {
     const end = new Date(d); end.setDate(0); // last day of prev month
     const start = new Date(end); start.setDate(1);
     return {
-        start: start.toISOString().split('T')[0],
-        end: end.toISOString().split('T')[0],
+        date_from: start.toISOString().split('T')[0],
+        date_to: end.toISOString().split('T')[0],
     };
 }
 
