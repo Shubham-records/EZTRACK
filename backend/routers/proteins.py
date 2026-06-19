@@ -71,8 +71,8 @@ def calculate_profit_amount(selling_price, landing_price) -> float:
 def recalculate_computed_fields(protein):
     """Always recalculate ProfitAmount after any edit. TotalPrice is computed in response."""
     try:
-        landing = protein.LandingPrice or 0
-        selling = float(protein.SellingPrice) if protein.SellingPrice else 0
+        landing = float(protein.LandingPrice) if protein.LandingPrice else 0.0
+        selling = float(protein.SellingPrice) if protein.SellingPrice else 0.0
         protein.ProfitAmount = round(selling - landing, 2)
     except (ValueError, TypeError):
         pass
@@ -99,8 +99,8 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5, resolve_
 
     # Always recompute TotalPrice and ProfitAmount dynamically
     qty = p.Quantity or 0
-    landing = p.LandingPrice or 0
-    selling = float(p.SellingPrice) if p.SellingPrice else 0
+    landing = float(p.LandingPrice) if p.LandingPrice else 0.0
+    selling = float(p.SellingPrice) if p.SellingPrice else 0.0
     p_dict['TotalPrice'] = round(qty * landing, 2)
     p_dict['ProfitAmount'] = round(selling - landing, 2)
 
