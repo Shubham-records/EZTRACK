@@ -86,7 +86,7 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5, resolve_
         'id', 'Brand', 'ProductName', 'Flavour', 'Weight',
         'Quantity', 'MRPPrice', 'LandingPrice', 'SellingPrice',
         'MarginPrice', 'OfferPrice', 'ProfitAmount', 'StockThreshold',
-        'Remark', 'createdAt', 'updatedAt', 'gymId',
+        'Remark', 'createdAt', 'updatedAt', 'gymId', 'Year', 'Month',
     }
     p_dict = safe_orm_to_dict(p, _PROTEIN_ALLOWED_FIELDS)
     p_dict['id'] = str(p.id)
@@ -435,6 +435,7 @@ async def bulk_create_proteins(
                 selling = calculate_selling_price(landing, margin, offer)
             protein = ProteinStock(
                 gymId=gym_id,
+                Year=stock_data.Year, Month=stock_data.Month,
                 Brand=stock_data.Brand, ProductName=stock_data.ProductName,
                 Flavour=stock_data.Flavour, Weight=str(stock_data.Weight or ""),
                 Quantity=int(stock_data.Quantity or 0), MRPPrice=float(stock_data.MRPPrice or 0),
@@ -518,7 +519,7 @@ async def _apply_protein_update(protein: ProteinStock, update_dict: dict, curren
     
     # MED-29: Explicit allowlist at the persistence boundary.
     _PROTEIN_UPDATE_ALLOWLIST = frozenset({
-        "Brand", "ProductName", "Flavour", "Weight", "Quantity", "MRPPrice",
+        "Year", "Month", "Brand", "ProductName", "Flavour", "Weight", "Quantity", "MRPPrice",
         "LandingPrice", "Remark", "SellingPrice", "ProfitAmount", "ExpiryDate",
         "MarginPrice", "OfferPrice", "StockThreshold"
     })

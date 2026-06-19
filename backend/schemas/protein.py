@@ -6,6 +6,8 @@ from typing import List
 
 
 class ProteinBase(BaseModel):
+    Year: Optional[str] = None
+    Month: Optional[str] = None
     Brand: Optional[str] = None
     ProductName: Optional[str] = None
     Flavour: Optional[str] = None
@@ -32,6 +34,8 @@ class ProteinCreate(ProteinBase):
 
 
 class ProteinUpdate(BaseModel):
+    Year: Optional[str] = None
+    Month: Optional[str] = None
     Brand: Optional[str] = None
     ProductName: Optional[str] = None
     Flavour: Optional[str] = None
@@ -53,6 +57,8 @@ class ProteinInlineUpdate(BaseModel):
     Only explicitly listed fields can be updated — prevents mass assignment via raw dict.
     """
     id: Optional[str] = None    # accepted for convenience, not applied to model
+    Year: Optional[str] = None
+    Month: Optional[str] = None
     Brand: Optional[str] = None
     ProductName: Optional[str] = None
     Flavour: Optional[str] = None
@@ -70,6 +76,8 @@ class ProteinInlineUpdate(BaseModel):
 
 class BulkProteinItem(BaseModel):
     """SEC-CRIT-02: Typed schema for one protein row in bulk-create."""
+    Year: Optional[str] = None
+    Month: Optional[str] = None
     Brand: Optional[str] = None
     ProductName: Optional[str] = None
     Flavour: Optional[str] = None

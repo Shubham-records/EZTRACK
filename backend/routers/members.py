@@ -9,7 +9,7 @@ from datetime import datetime, date, timedelta
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, invalidate_member_branch_cache
-from core.format_utils import parse_date, format_date, safe_orm_to_dict
+from core.format_utils import parse_date, format_date, safe_orm_to_dict, normalize_phone
 from core.cache import get_async_gym_settings, LRUTTLCache, broadcast_member_mutation
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar, AadhaarDecryptionError
 from models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
@@ -526,14 +526,14 @@ async def bulk_create_members(
                 DateOfReJoin=parse_date(member_data.get("DateOfReJoin")),
                 Billtype=member_data.get("Billtype"),
                 Address=member_data.get("Address"),
-                Whatsapp=str(member_data.get("Whatsapp")) if member_data.get("Whatsapp") else None,
+                Whatsapp=normalize_phone(str(member_data.get("Whatsapp"))) if member_data.get("Whatsapp") else None,
                 PlanPeriod=member_data.get("PlanPeriod"),
                 PlanType=member_data.get("PlanType"),
                 NextDuedate=parse_date(member_data.get("NextDuedate")),
                 Aadhaar=aadhaar_encrypted,
                 AadhaarHash=aadhaar_hash,
                 Remark=member_data.get("Remark"),
-                Mobile=str(member_data.get("Mobile")) if member_data.get("Mobile") else None,
+                Mobile=normalize_phone(str(member_data.get("Mobile"))) if member_data.get("Mobile") else None,
                 extraDays=int(member_data.get("extraDays") or 0),
                 agreeTerms=member_data.get("agreeTerms") in [True, "true", "True", "1", 1],
                 lastEditedBy=gym_username,
@@ -649,6 +649,8 @@ async def bulk_update_members(
             if value is not None and hasattr(member, key):
                 old_val = getattr(member, key, None)
                 if old_val != value:
+                    if key in ['Mobile', 'Whatsapp']:
+                        value = normalize_phone(str(value))
                     setattr(member, key, value)
 
         member.lastEditedBy = current_gym.username

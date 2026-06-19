@@ -23,10 +23,8 @@ class ProteinStock(Base):
     id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
-    # SCH-NEW-01: Year and Month string columns REMOVED.
-    # Previously: Year = Column(String), Month = Column(String, e.g. "March")
-    # Problems: string-sorted, locale-dependent, duplicate of lot-level purchaseDate.
-    # Fix: use ProteinLot.purchaseDate (Date column) for all month/year grouping.
+    Year        = Column(String, nullable=True)
+    Month       = Column(String, nullable=True)
     Brand       = Column(String, nullable=True)
     ProductName = Column(String, nullable=True)
     Flavour     = Column(String, nullable=True)
