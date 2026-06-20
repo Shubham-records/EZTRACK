@@ -72,17 +72,20 @@ async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db
             {"gid": current_gym.id},
         )
         row = ctr_res.first()
-        if row:
-            next_number = row[0]
-        else:
-            # Counter not yet created (gym has no members). Fall back to MAX+1.
-            max_res = await db.execute(
-                select(func.max(Member.MembershipReceiptnumber)).where(
-                    Member.gymId == current_gym.id,
-                )
+        
+        max_res = await db.execute(
+            select(func.max(Member.MembershipReceiptnumber)).where(
+                Member.gymId == current_gym.id,
             )
-            max_number = max_res.scalar()
-            next_number = (max_number or 0) + 1
+        )
+        max_number = max_res.scalar() or 0
+        
+        if row:
+            # If the counter is lagging behind the actual max number in the database,
+            # we preview the actual max + 1.
+            next_number = max(row[0], max_number + 1)
+        else:
+            next_number = max_number + 1
 
         return {"clientNumber": next_number}
     except Exception as e:
@@ -101,6 +104,7 @@ async def get_members(
     page_size: int = 30,
     search: str = "",
     status_filter: str = "",
+    show_deleted: bool = False,
     cursor: Optional[str] = None, # PB-04: Keyset pagination cursor (createdAt ISO string)
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
@@ -120,7 +124,7 @@ async def get_members(
     # Base query for data (PB-04: optimized keyset order)
     stmt = select(Member).where(
         Member.gymId == current_gym.id,
-        Member.isDeleted == False
+        Member.isDeleted == show_deleted
     )
 
     # SEC-02: Filter by allowed branches for STAFF (None = all branches for OWNER/MANAGER)
@@ -155,7 +159,7 @@ async def get_members(
     # Base query for count
     count_stmt = select(func.count(Member.id)).where(
         Member.gymId == current_gym.id,
-        Member.isDeleted == False
+        Member.isDeleted == show_deleted
     )
     # SEC-02: Apply same branch filter to count
     if branch_filter is not None:

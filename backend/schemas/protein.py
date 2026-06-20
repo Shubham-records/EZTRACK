@@ -110,6 +110,10 @@ class ProteinResponse(ProteinBase):
     hasImage: Optional[bool] = False
     imageUrl: Optional[str] = None
     lots: Optional[List[dict]] = []
+    isDeleted: Optional[bool] = False
+    status: Optional[str] = None
+    qty_limit: Optional[str] = None
+    expiry_limit: Optional[str] = None
 
     class Config:
         from_attributes = True

@@ -64,14 +64,23 @@ async def process_member_creation(
     # increments GymMemberCounter.nextSeq and returns the assigned number; no advisory
     # lock needed. For re-admission/renewal callers the caller may supply a specific
     # receipt number; this path is only taken for new admissions (MembershipReceiptnumber=None).
+    #
+    # We dynamically align with MAX("MembershipReceiptnumber") + 2 (so RETURNING yields MAX+1)
+    # to handle any lagging state (e.g. following imports or manual number edits).
     if not getattr(data, 'MembershipReceiptnumber', None):
         from sqlalchemy import text as _t
         ctr_res = await db.execute(
             _t("""
                 INSERT INTO "GymMemberCounter" ("gymId", "nextSeq")
-                VALUES (:gid, 2)
+                VALUES (
+                    :gid,
+                    COALESCE((SELECT MAX("MembershipReceiptnumber") FROM "Member" WHERE "gymId" = :gid), 0) + 2
+                )
                 ON CONFLICT ("gymId") DO UPDATE
-                    SET "nextSeq" = "GymMemberCounter"."nextSeq" + 1
+                    SET "nextSeq" = GREATEST(
+                        "GymMemberCounter"."nextSeq" + 1,
+                        COALESCE((SELECT MAX("MembershipReceiptnumber") FROM "Member" WHERE "gymId" = :gid), 0) + 2
+                    )
                 RETURNING "nextSeq" - 1
             """),
             {"gid": gym_id},
@@ -307,6 +316,10 @@ def calculate_member_status(member: Member, admission_expiry_days: int = 365) ->
         admission_expiry_date = due_date + timedelta(days=admission_expiry_days)
         status_data["admission_expiry_date"] = format_date(admission_expiry_date)
         status_data["is_admission_expired"] = today > admission_expiry_date
+
+    # If the member is soft-deleted/archived, override status to "Archived"
+    if member.isDeleted:
+        status_data["computed_status"] = "Archived"
 
     return status_data
 

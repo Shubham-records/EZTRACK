@@ -227,6 +227,37 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       })
     )], [])
 
+  // Trigger a server refetch when the status filter is switched to/from "Archived"
+  // or when low quantity/expiry filters are changed.
+  const serverFilters = useMemo(() => {
+    const statusFilterId = dataType === 'member' ? 'computed_status' : 'status';
+    const statusVal = columnFilters.find(f => f.id === statusFilterId)?.value || 'All';
+    const qtyVal = columnFilters.find(f => f.id === 'qty_limit')?.value || 'All';
+    const expiryVal = columnFilters.find(f => f.id === 'expiry_limit')?.value || 'All';
+    return { statusVal, qtyVal, expiryVal };
+  }, [columnFilters, dataType]);
+
+  const prevServerFiltersRef = useRef(serverFilters);
+
+  useEffect(() => {
+    const prev = prevServerFiltersRef.current;
+    prevServerFiltersRef.current = serverFilters;
+
+    const statusChanged = serverFilters.statusVal !== prev.statusVal;
+    const qtyChanged = serverFilters.qtyVal !== prev.qtyVal;
+    const expiryChanged = serverFilters.expiryVal !== prev.expiryVal;
+
+    const shouldRefetch = 
+      (statusChanged && (serverFilters.statusVal === 'Archived' || prev.statusVal === 'Archived')) ||
+      qtyChanged ||
+      expiryChanged;
+
+    if (shouldRefetch) {
+      setCurrentPage(1);
+      fetchDATA(1, searchQuery);
+    }
+  }, [serverFilters, searchQuery]);
+
   async function fetchDATA(page = currentPage, search = searchQuery, pageSizeOverride = null) {
     const pageNum = (typeof page === 'number' || (typeof page === 'string' && !isNaN(Number(page)))) ? Number(page) : currentPage;
     const searchVal = typeof search === 'string' ? search : searchQuery;
@@ -241,6 +272,23 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       if (searchVal) params.set('search', searchVal);
       params.set('page', pageNum.toString());
       params.set('page_size', (pageSizeOverride || serverPageSize).toString());
+
+      // Pass query parameters to backend dynamically
+      const statusFilterId = dataType === 'member' ? 'computed_status' : 'status';
+      const statusVal = columnFilters.find(f => f.id === statusFilterId)?.value;
+      if (statusVal === 'Archived') {
+        params.set('show_deleted', 'true');
+      }
+
+      const qtyVal = columnFilters.find(f => f.id === 'qty_limit')?.value;
+      if (qtyVal === '5 or less') {
+        params.set('qty_five_or_less', 'true');
+      }
+
+      const expiryVal = columnFilters.find(f => f.id === 'expiry_limit')?.value;
+      if (expiryVal === 'Expiring in 2 months') {
+        params.set('expiring_soon', 'true');
+      }
 
       const response = await fetch(`${baseUrl}?${params}`, {
         headers: {
@@ -874,12 +922,15 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
             { id: 'Billtype', label: 'Bill Type', options: ['All', 'Admission', 'Re-Admission', 'Renewal'] },
             { id: 'PlanType', label: 'Plan Type', options: ['All', ...uniquePlanTypes] },
             { id: 'PlanPeriod', label: 'Plan Period', options: ['All', ...uniquePlanPeriods] },
-            { id: 'computed_status', label: 'Status', options: ['All', 'Active', 'Expired', 'Inactive'] },
+            { id: 'computed_status', label: 'Status', options: ['All', 'Active', 'Expired', 'Inactive', 'Archived'] },
           ] : [
             { id: 'Year', label: 'Year', options: ['All', ...uniqueYears] },
             { id: 'Month', label: 'Month', options: ['All', ...uniqueMonths] },
             { id: 'Brand', label: 'Brand', options: ['All', ...uniqueBrands] },
             { id: 'Weight', label: 'Weight', options: ['All', ...uniqueWeights] },
+            { id: 'status', label: 'Status', options: ['All', 'Active', 'Archived'] },
+            { id: 'qty_limit', label: 'Quantity', options: ['All', '5 or less'] },
+            { id: 'expiry_limit', label: 'Expiry', options: ['All', 'Expiring in 2 months'] },
           ]).map(filter => {
             const currentValue = columnFilters.find(f => f.id === filter.id)?.value || 'All';
             return (
@@ -1051,6 +1102,13 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
                 ) : (
                   /* Fallback for Protein or other dataTypes */
                   <div className="space-y-0.5 mt-0.5">
+                    {row.original.isDeleted && (
+                      <div className="mb-1 flex">
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-rose-50 text-rose-700 dark:bg-rose-900/20 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60">
+                          Archived
+                        </span>
+                      </div>
+                    )}
                     {allColumns.filter(col => col !== 'Name' && col !== 'ProductName').slice(0, 4).map(col => (
                       <div key={col} className="flex justify-between items-center text-xs gap-2">
                         <span className="text-zinc-500 dark:text-zinc-400 font-medium capitalize flex-shrink-0 truncate max-w-[80px]" title={col}>{col}:</span>

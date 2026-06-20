@@ -87,12 +87,25 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5, resolve_
         'Quantity', 'MRPPrice', 'LandingPrice', 'SellingPrice',
         'MarginPrice', 'OfferPrice', 'ProfitAmount', 'StockThreshold',
         'Remark', 'createdAt', 'updatedAt', 'gymId', 'Year', 'Month',
+        'isDeleted',
     }
     p_dict = safe_orm_to_dict(p, _PROTEIN_ALLOWED_FIELDS)
     p_dict['id'] = str(p.id)
     p_dict['_id'] = str(p.id)
     p_dict['gymId'] = str(p.gymId)
     p_dict['hasImage'] = getattr(p, 'hasImage', False) or False
+    p_dict['isDeleted'] = bool(p.isDeleted)
+    p_dict['status'] = 'Archived' if p.isDeleted else 'Active'
+    p_dict['qty_limit'] = '5 or less' if (p.Quantity or 0) <= 5 else 'All'
+    
+    if p.ExpiryDate:
+        from datetime import date, timedelta
+        expiry_date = p.ExpiryDate
+        today = date.today()
+        two_months_later = today + timedelta(days=60)
+        p_dict['expiry_limit'] = 'Expiring in 2 months' if (expiry_date >= today and expiry_date <= two_months_later) else 'All'
+    else:
+        p_dict['expiry_limit'] = 'All'
     
     if resolve_image:
         p_dict['imageUrl'] = get_signed_url_or_none(getattr(p, 'imageUrl', None))
@@ -136,6 +149,9 @@ async def get_proteins(
     search: str = "",
     brand: Optional[str] = None,
     low_stock_only: Optional[bool] = False,
+    qty_five_or_less: bool = False,
+    expiring_soon: bool = False,
+    show_deleted: bool = False,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager),
@@ -148,7 +164,7 @@ async def get_proteins(
     
     query = select(ProteinStock).where(
         ProteinStock.gymId == current_gym.id,
-        ProteinStock.isDeleted == False
+        ProteinStock.isDeleted == show_deleted
     )
     
     if brand:
@@ -171,6 +187,15 @@ async def get_proteins(
     
     if low_stock_only:
         query = query.where(ProteinStock.Quantity < ProteinStock.StockThreshold)
+
+    if qty_five_or_less:
+        query = query.where(ProteinStock.Quantity <= 5)
+
+    if expiring_soon:
+        from datetime import date, timedelta
+        today = date.today()
+        two_months_later = today + timedelta(days=60)
+        query = query.where(ProteinStock.ExpiryDate >= today, ProteinStock.ExpiryDate <= two_months_later)
     
     # Issue-16: build a separate count expression with the same WHERE conditions
     # instead of wrapping the data-shaped query as a subquery.  The subquery form
@@ -178,7 +203,7 @@ async def get_proteins(
     from sqlalchemy import func
     count_query = select(func.count(ProteinStock.id)).where(
         ProteinStock.gymId == current_gym.id,
-        ProteinStock.isDeleted == False,
+        ProteinStock.isDeleted == show_deleted,
     )
     if brand:
         count_query = count_query.where(ProteinStock.Brand == brand)
@@ -192,6 +217,13 @@ async def get_proteins(
         )
     if low_stock_only:
         count_query = count_query.where(ProteinStock.Quantity < ProteinStock.StockThreshold)
+    if qty_five_or_less:
+        count_query = count_query.where(ProteinStock.Quantity <= 5)
+    if expiring_soon:
+        from datetime import date, timedelta
+        today = date.today()
+        two_months_later = today + timedelta(days=60)
+        count_query = count_query.where(ProteinStock.ExpiryDate >= today, ProteinStock.ExpiryDate <= two_months_later)
     total_res = await db.execute(count_query)
     total = total_res.scalar() or 0
     
