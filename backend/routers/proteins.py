@@ -780,19 +780,53 @@ async def adjust_protein_stock(
     if new_qty < 0:
         raise HTTPException(status_code=400, detail="Stock cannot be negative")
     
-    # Create an adjustment lot
-    lot = ProteinLot(
-        gymId=current_gym.id,
-        proteinId=protein.id,
-        lotNumber=f"ADJ-{reason or 'Manual'}",
-        quantity=adjustment,
-        purchasePrice=protein.LandingPrice,
-        sellingPrice=protein.SellingPrice,
-        expiryDate=protein.ExpiryDate
-    )
-    db.add(lot)
-    await db.flush()
-    await _resync_protein_quantity(db, protein.id, delta=adjustment)
+    # Handle stock adjustment by adding/deducting lot quantities
+    if adjustment > 0:
+        # Create a new purchase lot
+        lot = ProteinLot(
+            gymId=current_gym.id,
+            proteinId=protein.id,
+            lotNumber=f"ADJ-{reason or 'Manual'}",
+            quantity=adjustment,
+            purchasePrice=protein.LandingPrice,
+            sellingPrice=protein.SellingPrice,
+            expiryDate=protein.ExpiryDate
+        )
+        db.add(lot)
+        await db.flush()
+        await _resync_protein_quantity(db, protein.id)
+    else:
+        # Deduct from existing lots (FIFO)
+        lots_res = await db.execute(
+            select(ProteinLot).where(
+                ProteinLot.proteinId == protein.id,
+                ProteinLot.gymId == current_gym.id,
+                ProteinLot.isDeleted == False,
+                ProteinLot.quantity > 0
+            ).order_by(ProteinLot.createdAt.asc())
+        )
+        lots = lots_res.scalars().all()
+        
+        qty_to_deduct = abs(adjustment)
+        for lot in lots:
+            if qty_to_deduct <= 0:
+                break
+            if lot.quantity >= qty_to_deduct:
+                lot.quantity -= qty_to_deduct
+                qty_to_deduct = 0
+            else:
+                qty_to_deduct -= lot.quantity
+                lot.quantity = 0
+            db.add(lot)
+            
+        await db.flush()
+        
+        # If no lots or not enough lot quantities exist, deduct directly from parent Quantity
+        if qty_to_deduct > 0:
+            protein.Quantity = max(0, (protein.Quantity or 0) - qty_to_deduct)
+            db.add(protein)
+        else:
+            await _resync_protein_quantity(db, protein.id)
 
     log_audit(db, current_gym.id, "ProteinStock", protein_id, "ADJUST_STOCK",
               {"adjustment": adjustment, "new_qty": new_qty, "reason": reason},

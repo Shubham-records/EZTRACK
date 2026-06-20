@@ -13,6 +13,7 @@ import {
 
 export default function Renewal() {
   const { showToast } = useToast();
+  const [loading, setLoading] = useState(false);
   const [clientNumber, setClientNumber] = useState('');
   const [formData, setFormData] = useState({
     Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
@@ -197,6 +198,7 @@ export default function Renewal() {
 
   const submitRenewal = async (e) => {
     if (e) e.preventDefault();
+    setLoading(true);
     try {
 
       if (!formData.MembershipReceiptnumber) throw new Error('Please search for a client first.');
@@ -222,11 +224,13 @@ export default function Renewal() {
       return responseData;
     } catch (error) {
       showToast(error.message, 'error');
+      setLoading(false);
       return null;
     }
   };
 
   const handleSubmit = async (e) => {
+    if (e) e.preventDefault();
     const inv = await submitRenewal(e);
     if (inv) {
       try {
@@ -275,12 +279,20 @@ export default function Renewal() {
       } catch (err) {
         console.error(err);
         showToast('Failed to generate PDF for sharing', 'error');
+      } finally {
+        setLoading(false);
       }
     }
   };
 
   return (
-    <div className="bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+    <div className="relative bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+      {loading && (
+        <div className="absolute inset-0 bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm z-[999] flex flex-col items-center justify-center rounded-xl">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary mb-3"></div>
+          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Processing renewal...</span>
+        </div>
+      )}
       <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
         <div className="flex justify-between items-center border-b border-zinc-100 dark:border-zinc-800 pb-4 mb-6">
           <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">Renewal</h1>
@@ -470,11 +482,11 @@ export default function Renewal() {
         )}
 
         <div className="flex gap-3 mt-4">
-          <button type="submit" onClick={handleSubmit} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5">
-            Save Renewal
+          <button type="submit" onClick={handleSubmit} disabled={loading} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5 disabled:opacity-50">
+            {loading ? 'Saving...' : 'Save Renewal'}
           </button>
-          <button type="button" onClick={handleSaveAndShare} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2">
-            <span className="text-lg">💬</span> Save & Share via WhatsApp
+          <button type="button" onClick={handleSaveAndShare} disabled={loading} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50">
+            <span className="text-lg">💬</span> {loading ? 'Saving...' : 'Save & Share via WhatsApp'}
           </button>
         </div>
       </form>
