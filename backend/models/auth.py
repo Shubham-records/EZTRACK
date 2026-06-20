@@ -133,6 +133,7 @@ class User(Base):
     gym  = relationship("Gym")
     branchAccess = relationship("UserBranchAccess", back_populates="user",
                                 cascade="all, delete-orphan",
+                                lazy="selectin",
                                 foreign_keys="[UserBranchAccess.userId, UserBranchAccess.gymId]")
 
     @property
