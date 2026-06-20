@@ -165,7 +165,10 @@ export default function ProteinBilling() {
 
       if (res.ok) {
         for (const item of selectedItems) {
-          await api.post(`/api/proteins/${item.id}/adjust-stock?adjustment=-${item.quantity}`);
+          await api.post(`/api/proteins/${item.id}/adjust-stock`, {
+            adjustment: -item.quantity,
+            reason: 'Sale'
+          });
         }
 
         return resData;
@@ -406,7 +409,6 @@ export default function ProteinBilling() {
                     { label: 'Weight', value: specProduct.Weight ? (/^\d+(\.\d+)?$/.test(specProduct.Weight) ? `${specProduct.Weight} kg` : specProduct.Weight) : '—' },
                     { label: 'MRP', value: specProduct.MRPPrice ? `₹${parseFloat(specProduct.MRPPrice).toLocaleString()}` : '—' },
                     { label: 'Selling Price', value: `₹${getProductPrice(specProduct).toLocaleString()}`, highlight: true },
-                    { label: 'Stock', value: specProduct.Quantity || specProduct.AvailableStock || '—' },
                   ].map((row, i) => (
                     <div key={i} className="flex justify-between items-center py-1 border-b border-zinc-100 dark:border-zinc-700/50 last:border-b-0">
                       <span className="text-xs text-zinc-500 font-medium">{row.label}</span>
