@@ -47,9 +47,14 @@ export default function ProteinBilling() {
 
   const fetchProteins = async () => {
     try {
-      const res = await api.get('/api/proteins');
+      const res = await api.get('/api/proteins?page_size=1000');
       if (res.ok) {
-        setProteins(res.data);
+        const rawData = res.data;
+        if (rawData && Array.isArray(rawData.data)) {
+          setProteins(rawData.data);
+        } else {
+          setProteins(Array.isArray(rawData) ? rawData : []);
+        }
       }
     } catch (e) {
       console.error('Failed to fetch proteins', e);

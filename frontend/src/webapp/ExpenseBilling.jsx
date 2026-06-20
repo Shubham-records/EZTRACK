@@ -28,7 +28,9 @@ export default function ExpenseBilling() {
     try {
       const res = await api.get('/api/expenses');
       if (res.ok) {
-        setExpenses(res.data.slice(0, 10));
+        const rawData = res.data;
+        const list = Array.isArray(rawData) ? rawData : (rawData && Array.isArray(rawData.data) ? rawData.data : []);
+        setExpenses(list.slice(0, 10));
       }
     } catch (e) {
       console.error('Failed to fetch expenses', e);
