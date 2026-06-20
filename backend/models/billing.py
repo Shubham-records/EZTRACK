@@ -43,6 +43,7 @@ class Invoice(Base):
 
     memberId     = Column(UUID(as_uuid=True), ForeignKey("Member.id"), nullable=True)
     customerName = Column(String, nullable=True)
+    customerPhone = Column(String, nullable=True)
 
     # SCH-06: Date (not DateTime) — business date; use createdAt for the audit timestamp
     invoiceDate = Column(Date, default=func.current_date())

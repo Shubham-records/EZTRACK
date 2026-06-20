@@ -14,6 +14,7 @@ class InvoiceItem(BaseModel):
 class InvoiceBase(BaseModel):
     memberId: Optional[str] = None
     customerName: Optional[str] = None
+    customerPhone: Optional[str] = None
     # SCH-06: invoiceDate is a Date — use date.today() as default, not datetime.now()
     invoiceDate: Optional[date] = None
     dueDate: Optional[date] = None

@@ -29,6 +29,8 @@ class BranchDetailsUpdate(BaseModel):
     state: Optional[str] = None
     pincode: Optional[str] = None
     phoneCountryCode: Optional[str] = None
+    isActive: Optional[bool] = None
+
 
 
 class BranchDetailsResponse(BaseModel):

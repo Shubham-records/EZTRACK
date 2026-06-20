@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
 import { getAuthHeaders, api } from '@/lib/api';
-import { Save, Settings, DollarSign, Bell, Package, FileText, Plus, Trash2, Dumbbell, Pencil, Check, Building2, MessageSquare, Upload, Image as ImageIcon } from 'lucide-react';
+import { Save, Settings, DollarSign, Bell, Package, FileText, Plus, Trash2, Dumbbell, Pencil, Check, Building2, MessageSquare, Upload, Image as ImageIcon, ArrowLeft } from 'lucide-react';
 import AddPlanModal from './components/AddPlanModal';
 import ConfirmModal from './components/ConfirmModal';
 
@@ -75,6 +75,20 @@ export default function AdminSettings() {
     const [gymLogoFile, setGymLogoFile] = useState(null);
     const [savingGymDetails, setSavingGymDetails] = useState(false);
 
+    // Branch Management
+    const [branches, setBranches] = useState([]);
+    const [selectedBranch, setSelectedBranch] = useState(null);
+    const [isAddingBranch, setIsAddingBranch] = useState(false);
+    const [branchForm, setBranchForm] = useState({
+        gymName: '', phone: '', whatsapp: '', email: '',
+        slogan: '', website: '', address: '', city: '', state: '', pincode: '',
+        phoneCountryCode: '+91', isActive: true
+    });
+    const [branchLogoPreview, setBranchLogoPreview] = useState(null);
+    const [branchLogoFile, setBranchLogoFile] = useState(null);
+    const [savingBranch, setSavingBranch] = useState(false);
+
+
     // WhatsApp Templates
     const [waTemplates, setWaTemplates] = useState([]);
     const [activeTemplateType, setActiveTemplateType] = useState('Admission');
@@ -83,7 +97,7 @@ export default function AdminSettings() {
     const [templatePreview, setTemplatePreview] = useState('');
 
     const tabs = [
-        { id: 'gymDetails', label: 'Gym Details', icon: Building2 },
+        { id: 'gymDetails', label: 'Branch Details', icon: Building2 },
         { id: 'general', label: 'General', icon: Settings },
         { id: 'gst', label: 'GST & Tax', icon: FileText },
         { id: 'pricing', label: 'Member Pricing', icon: DollarSign },
@@ -101,6 +115,7 @@ export default function AdminSettings() {
         fetchPtPricingMatrix();
         fetchTerms();
         fetchGymDetails();
+        fetchBranches();
         fetchWaTemplates();
     }, []);
 
@@ -244,6 +259,146 @@ export default function AdminSettings() {
             showToast(e.message || 'Failed to save gym details', 'error');
         } finally {
             setSavingGymDetails(false);
+        }
+    };
+
+    // ---- Branch Details / Management ----
+    const fetchBranches = async () => {
+        try {
+            const res = await api.get('/api/branch-details/all?include_logo=true');
+            if (res.ok) {
+                setBranches(res.data || []);
+            }
+        } catch (e) {
+            console.error('Failed to load branches', e);
+        }
+    };
+
+    const handleEditBranch = (branch) => {
+        setSelectedBranch(branch);
+        setIsAddingBranch(false);
+        setBranchForm({
+            gymName: branch.gymName || '',
+            phone: branch.phone || '',
+            whatsapp: branch.whatsapp || '',
+            email: branch.email || '',
+            slogan: branch.slogan || '',
+            website: branch.website || '',
+            address: branch.address || '',
+            city: branch.city || '',
+            state: branch.state || '',
+            pincode: branch.pincode || '',
+            phoneCountryCode: branch.phoneCountryCode || '+91',
+            isActive: branch.isActive !== false
+        });
+        setBranchLogoPreview(branch.logoUrl || null);
+        setBranchLogoFile(null);
+    };
+
+    const handleAddBranchClick = () => {
+        setSelectedBranch(null);
+        setIsAddingBranch(true);
+        setBranchForm({
+            gymName: '',
+            phone: '',
+            whatsapp: '',
+            email: '',
+            slogan: '',
+            website: '',
+            address: '',
+            city: '',
+            state: '',
+            pincode: '',
+            phoneCountryCode: '+91',
+            isActive: true
+        });
+        setBranchLogoPreview(null);
+        setBranchLogoFile(null);
+    };
+
+    const handleBranchFormChange = (e) => {
+        const { name, value, type, checked } = e.target;
+        setBranchForm(prev => ({
+            ...prev,
+            [name]: type === 'checkbox' ? checked : value
+        }));
+    };
+
+    const handleBranchLogoSelect = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+            showToast('Only PNG, JPEG, or WebP images are allowed', 'error');
+            return;
+        }
+        setBranchLogoFile(file);
+        setBranchLogoPreview(URL.createObjectURL(file));
+    };
+
+    const handleDeleteBranchLogo = async () => {
+        if (branchLogoFile) {
+            setBranchLogoFile(null);
+            setBranchLogoPreview(selectedBranch?.logoUrl || null);
+            showToast('Selection cleared', 'success');
+            return;
+        }
+        if (!selectedBranch) {
+            setBranchLogoPreview(null);
+            return;
+        }
+        try {
+            const url = selectedBranch.isDefault
+                ? '/api/branch-details/logo'
+                : `/api/branch-details/branch/${selectedBranch.id}/logo`;
+            const res = await api.delete(url);
+            if (res.ok) {
+                setBranchLogoPreview(null);
+                showToast('Logo deleted successfully', 'success');
+                fetchBranches();
+            } else {
+                showToast('Failed to delete logo', 'error');
+            }
+        } catch (e) {
+            showToast('Failed to delete logo', 'error');
+        }
+    };
+
+    const handleSaveBranch = async () => {
+        if (!branchForm.gymName) {
+            showToast('Branch name is required', 'error');
+            return;
+        }
+        setSavingBranch(true);
+        try {
+            let branchId = selectedBranch?.id;
+            if (selectedBranch) {
+                const url = selectedBranch.isDefault
+                    ? '/api/branch-details'
+                    : `/api/branch-details/branch/${selectedBranch.id}`;
+                const res = await api.put(url, branchForm);
+                if (!res.ok) throw new Error('Failed to update branch details');
+            } else {
+                const res = await api.post('/api/branch-details/branch', branchForm);
+                if (!res.ok) throw new Error('Failed to create branch');
+                branchId = res.data.id;
+            }
+
+            if (branchLogoFile && branchId) {
+                const uploadUrl = (selectedBranch?.isDefault || (!selectedBranch && branches.length === 0))
+                    ? '/api/branch-details/logo'
+                    : `/api/branch-details/branch/${branchId}/logo`;
+                const logoRes = await api.uploadFile(uploadUrl, branchLogoFile);
+                if (!logoRes.ok) throw new Error('Failed to upload branch logo');
+            }
+
+            showToast(selectedBranch ? 'Branch details updated successfully' : 'Branch created successfully', 'success');
+            setSelectedBranch(null);
+            setIsAddingBranch(false);
+            fetchBranches();
+        } catch (e) {
+            showToast(e.message || 'Failed to save branch details', 'error');
+        } finally {
+            setSavingBranch(false);
         }
     };
 
@@ -1133,95 +1288,217 @@ export default function AdminSettings() {
                 </div>
             )}
 
-            {/* Gym Details Tab */}
+            {/* Branch Details / Management Tab */}
             {activeTab === 'gymDetails' && (
-                <div className={cardStyle}>
-                    <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-4">Gym / Business Details</h2>
-                    <p className="text-sm text-zinc-500 mb-6">These details appear on invoices, receipts, and WhatsApp messages.</p>
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                        {/* Logo Section */}
-                        <div className="flex flex-col items-center gap-4">
-                            <div className="w-32 h-32 rounded-xl border-2 border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-center overflow-hidden bg-zinc-50 dark:bg-zinc-800">
-                                {gymLogoPreview ? (
-                                    <img src={gymLogoPreview} alt="Logo" className="w-full h-full object-contain" />
-                                ) : (
-                                    <ImageIcon size={40} className="text-zinc-300" />
-                                )}
+                <div className="space-y-6">
+                    {(!selectedBranch && !isAddingBranch) ? (
+                        <div className={cardStyle}>
+                            <div className="flex items-center justify-between mb-6">
+                                <div>
+                                    <h2 className="text-lg font-bold text-zinc-900 dark:text-white">Branch Details</h2>
+                                    <p className="text-sm text-zinc-500">Manage your gym locations, contact details, addresses, and logos.</p>
+                                </div>
+                                <button
+                                    onClick={handleAddBranchClick}
+                                    className="flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg text-white bg-primary hover:bg-teal-700 shadow-md transition-colors"
+                                >
+                                    <Plus size={16} /> Add Branch
+                                </button>
                             </div>
-                             <div className="flex gap-2">
-                                 <label className="cursor-pointer flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm font-medium transition-colors">
-                                     <Upload size={16} />
-                                     {gymLogoPreview ? 'Change Logo' : 'Upload Logo'}
-                                     <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleLogoSelect} />
-                                 </label>
-                                 {gymLogoPreview && (
-                                     <button
-                                         type="button"
-                                         onClick={handleDeleteLogo}
-                                         className="flex items-center gap-2 px-4 py-2 rounded-lg border border-rose-200 dark:border-rose-800/50 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-rose-600 dark:text-rose-400 text-sm font-medium transition-colors"
-                                     >
-                                         <Trash2 size={16} />
-                                         Delete Logo
-                                     </button>
-                                 )}
-                             </div>
-                         </div>
 
-                        {/* Details Fields */}
-                        <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                                <label className={labelStyle}>Gym Name <span className="text-rose-500">*</span></label>
-                                <input name="gymName" value={gymDetails.gymName} onChange={handleGymDetailsChange} className={inputStyle} placeholder="Your gym name" />
-                            </div>
-                            <div>
-                                <label className={labelStyle}>Phone Country Code</label>
-                                <input name="phoneCountryCode" value={gymDetails.phoneCountryCode} onChange={handleGymDetailsChange} className={inputStyle} placeholder="+91" />
-                                <p className="text-xs text-zinc-400 mt-1">Auto-applied to phone/WhatsApp fields in billing forms</p>
-                            </div>
-                            <div>
-                                <label className={labelStyle}>Phone</label>
-                                <input name="phone" value={gymDetails.phone} onChange={handleGymDetailsChange} className={inputStyle} placeholder="Phone number" />
-                            </div>
-                            <div>
-                                <label className={labelStyle}>WhatsApp</label>
-                                <input name="whatsapp" value={gymDetails.whatsapp} onChange={handleGymDetailsChange} className={inputStyle} placeholder="WhatsApp number" />
-                            </div>
-                            <div>
-                                <label className={labelStyle}>Email</label>
-                                <input name="email" value={gymDetails.email} onChange={handleGymDetailsChange} className={inputStyle} placeholder="Email address" />
-                            </div>
-                            <div>
-                                <label className={labelStyle}>Slogan / Tagline</label>
-                                <input name="slogan" value={gymDetails.slogan} onChange={handleGymDetailsChange} className={inputStyle} placeholder="e.g. Train Hard, Stay Fit" />
-                            </div>
-                            <div>
-                                <label className={labelStyle}>Website</label>
-                                <input name="website" value={gymDetails.website} onChange={handleGymDetailsChange} className={inputStyle} placeholder="https://" />
-                            </div>
-                            <div className="md:col-span-2">
-                                <label className={labelStyle}>Address</label>
-                                <input name="address" value={gymDetails.address} onChange={handleGymDetailsChange} className={inputStyle} placeholder="Full address" />
-                            </div>
-                            <div>
-                                <label className={labelStyle}>City</label>
-                                <input name="city" value={gymDetails.city} onChange={handleGymDetailsChange} className={inputStyle} placeholder="City" />
-                            </div>
-                            <div>
-                                <label className={labelStyle}>State</label>
-                                <input name="state" value={gymDetails.state} onChange={handleGymDetailsChange} className={inputStyle} placeholder="State" />
-                            </div>
-                            <div>
-                                <label className={labelStyle}>Pincode</label>
-                                <input name="pincode" value={gymDetails.pincode} onChange={handleGymDetailsChange} className={inputStyle} placeholder="Pincode" />
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                {branches.map((branch) => (
+                                    <div
+                                        key={branch.id}
+                                        className="bg-white dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded-xl p-5 hover:shadow-md transition-all flex flex-col justify-between"
+                                    >
+                                        <div>
+                                            <div className="flex items-start gap-4 mb-4">
+                                                <div className="w-16 h-16 rounded-lg border border-zinc-200 dark:border-zinc-700 flex items-center justify-center overflow-hidden bg-zinc-50 dark:bg-zinc-800 shrink-0">
+                                                    {branch.logoUrl ? (
+                                                        <img src={branch.logoUrl} alt="Logo" className="w-full h-full object-contain" />
+                                                    ) : (
+                                                        <Building2 size={24} className="text-zinc-400" />
+                                                    )}
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <h3 className="font-bold text-zinc-900 dark:text-white truncate">{branch.gymName}</h3>
+                                                    {branch.slogan && <p className="text-xs text-zinc-400 italic truncate mb-1">{branch.slogan}</p>}
+                                                    <div className="flex flex-wrap gap-1.5 mt-1">
+                                                        {branch.isDefault && (
+                                                            <span className="px-2 py-0.5 text-[9px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300 rounded-md uppercase tracking-wider">
+                                                                Default
+                                                            </span>
+                                                        )}
+                                                        <span className={`px-2 py-0.5 text-[9px] font-bold rounded-md uppercase tracking-wider ${branch.isActive !== false ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-zinc-100 text-zinc-800 dark:bg-zinc-700 dark:text-zinc-300'}`}>
+                                                            {branch.isActive !== false ? 'Active' : 'Inactive'}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div className="space-y-2 text-xs text-zinc-600 dark:text-zinc-300 border-t border-zinc-100 dark:border-zinc-700/50 pt-3">
+                                                {branch.phone && (
+                                                    <p className="flex items-center gap-2">
+                                                        <span className="font-semibold text-zinc-400">Ph:</span> {branch.phoneCountryCode || '+91'} {branch.phone}
+                                                    </p>
+                                                )}
+                                                {branch.whatsapp && (
+                                                    <p className="flex items-center gap-2">
+                                                        <span className="font-semibold text-zinc-400">WA:</span> {branch.phoneCountryCode || '+91'} {branch.whatsapp}
+                                                    </p>
+                                                )}
+                                                {branch.email && (
+                                                    <p className="flex items-center gap-2">
+                                                        <span className="font-semibold text-zinc-400">Email:</span> {branch.email}
+                                                    </p>
+                                                )}
+                                                {(branch.address || branch.city) && (
+                                                    <p className="line-clamp-2 mt-1 text-zinc-500">
+                                                        {[branch.address, branch.city, branch.state, branch.pincode].filter(Boolean).join(', ')}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            onClick={() => handleEditBranch(branch)}
+                                            className="w-full mt-4 flex items-center justify-center gap-1.5 py-2 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-700/50 text-zinc-700 dark:text-zinc-300 text-sm font-semibold rounded-lg transition-colors"
+                                        >
+                                            <Pencil size={14} /> Edit Details
+                                        </button>
+                                    </div>
+                                ))}
                             </div>
                         </div>
-                    </div>
-                    <div className="flex justify-end mt-6">
-                        <button onClick={handleSaveGymDetails} disabled={savingGymDetails} className="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg text-white bg-primary hover:bg-teal-700 shadow-md transition-all disabled:opacity-50">
-                            <Save size={16} />
-                            {savingGymDetails ? 'Saving...' : 'Save Gym Details'}
-                        </button>
-                    </div>
+                    ) : (
+                        <div className={cardStyle}>
+                            <div className="flex items-center gap-3 mb-6">
+                                <button
+                                    onClick={() => { setSelectedBranch(null); setIsAddingBranch(false); }}
+                                    className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400 transition-colors"
+                                >
+                                    <ArrowLeft size={16} />
+                                </button>
+                                <div>
+                                    <h2 className="text-lg font-bold text-zinc-900 dark:text-white">
+                                        {isAddingBranch ? 'Add New Branch' : `Edit Branch: ${selectedBranch?.gymName}`}
+                                    </h2>
+                                    <p className="text-sm text-zinc-500">These details appear on invoices, receipts, and WhatsApp messages for this location.</p>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                                {/* Logo Section */}
+                                <div className="flex flex-col items-center gap-4">
+                                    <div className="w-32 h-32 rounded-xl border-2 border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-center overflow-hidden bg-zinc-50 dark:bg-zinc-800">
+                                        {branchLogoPreview ? (
+                                            <img src={branchLogoPreview} alt="Logo" className="w-full h-full object-contain" />
+                                        ) : (
+                                            <ImageIcon size={40} className="text-zinc-300" />
+                                        )}
+                                    </div>
+                                    <div className="flex gap-2">
+                                        <label className="cursor-pointer flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm font-medium transition-colors">
+                                            <Upload size={16} />
+                                            {branchLogoPreview ? 'Change Logo' : 'Upload Logo'}
+                                            <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleBranchLogoSelect} />
+                                        </label>
+                                        {branchLogoPreview && (
+                                            <button
+                                                type="button"
+                                                onClick={handleDeleteBranchLogo}
+                                                className="flex items-center gap-2 px-4 py-2 rounded-lg border border-rose-200 dark:border-rose-800/50 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-rose-600 dark:text-rose-400 text-sm font-medium transition-colors"
+                                            >
+                                                <Trash2 size={16} />
+                                                Delete Logo
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* Details Fields */}
+                                <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label className={labelStyle}>Branch / Gym Name <span className="text-rose-500">*</span></label>
+                                        <input name="gymName" value={branchForm.gymName} onChange={handleBranchFormChange} className={inputStyle} placeholder="Branch name" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>Phone Country Code</label>
+                                        <input name="phoneCountryCode" value={branchForm.phoneCountryCode} onChange={handleBranchFormChange} className={inputStyle} placeholder="+91" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>Phone</label>
+                                        <input name="phone" value={branchForm.phone} onChange={handleBranchFormChange} className={inputStyle} placeholder="Phone number" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>WhatsApp</label>
+                                        <input name="whatsapp" value={branchForm.whatsapp} onChange={handleBranchFormChange} className={inputStyle} placeholder="WhatsApp number" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>Email</label>
+                                        <input name="email" value={branchForm.email} onChange={handleBranchFormChange} className={inputStyle} placeholder="Email address" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>Slogan / Tagline</label>
+                                        <input name="slogan" value={branchForm.slogan} onChange={handleBranchFormChange} className={inputStyle} placeholder="e.g. Train Hard, Stay Fit" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>Website</label>
+                                        <input name="website" value={branchForm.website} onChange={handleBranchFormChange} className={inputStyle} placeholder="https://" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>Status</label>
+                                        <select
+                                            name="isActive"
+                                            value={branchForm.isActive ? 'true' : 'false'}
+                                            onChange={(e) => setBranchForm(prev => ({ ...prev, isActive: e.target.value === 'true' }))}
+                                            disabled={selectedBranch?.isDefault}
+                                            className={inputStyle}
+                                        >
+                                            <option value="true">Active</option>
+                                            <option value="false">Inactive / Deactivated</option>
+                                        </select>
+                                        {selectedBranch?.isDefault && (
+                                            <p className="text-xs text-zinc-400 mt-1">Default branch cannot be deactivated.</p>
+                                        )}
+                                    </div>
+                                    <div className="md:col-span-2">
+                                        <label className={labelStyle}>Address</label>
+                                        <input name="address" value={branchForm.address} onChange={handleBranchFormChange} className={inputStyle} placeholder="Full address" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>City</label>
+                                        <input name="city" value={branchForm.city} onChange={handleBranchFormChange} className={inputStyle} placeholder="City" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>State</label>
+                                        <input name="state" value={branchForm.state} onChange={handleBranchFormChange} className={inputStyle} placeholder="State" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>Pincode</label>
+                                        <input name="pincode" value={branchForm.pincode} onChange={handleBranchFormChange} className={inputStyle} placeholder="Pincode" />
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="flex justify-end gap-3 mt-6">
+                                <button
+                                    onClick={() => { setSelectedBranch(null); setIsAddingBranch(false); }}
+                                    className="px-5 py-2.5 text-sm font-semibold rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={handleSaveBranch}
+                                    disabled={savingBranch}
+                                    className="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg text-white bg-primary hover:bg-teal-700 shadow-md transition-all disabled:opacity-50"
+                                >
+                                    <Save size={16} />
+                                    {savingBranch ? 'Saving...' : 'Save Branch Details'}
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 

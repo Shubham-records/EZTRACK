@@ -144,6 +144,7 @@ export default function ProteinBilling() {
       const invoiceData = {
         customerName: formData.customerName,
         customerWhatsapp: formData.customerWhatsapp,
+        customerPhone: formData.customerWhatsapp,
         invoiceType: 'Protein',
         items: selectedItems.map(i => ({
           description: `${i.brand} - ${i.productName}${i.flavour ? ' (' + i.flavour + ')' : ''}${i.weight ? ' - ' + (/^\d+(\.\d+)?$/.test(i.weight) ? `${i.weight} kg` : i.weight) : ''}`,

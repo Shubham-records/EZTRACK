@@ -457,3 +457,31 @@ async def delete_gym_logo(
     branch.logoUrl      = None
     await db.commit()
     return {"message": "Logo deleted"}
+
+
+@router.delete("/branch/{branch_id}/logo")
+async def delete_branch_logo(
+    branch_id: str,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
+    _branch_access=Depends(require_branch_access),
+    background_tasks: BackgroundTasks = None
+):
+    """Delete a specific branch's logo from object storage."""
+    stmt = select(Branch).where(
+        Branch.gymId == current_gym.id,
+        Branch.id == branch_id,
+    )
+    res = await db.execute(stmt)
+    branch = res.scalars().first()
+    if not branch:
+        raise HTTPException(status_code=404, detail="Branch not found")
+    if not branch.logoUrl:
+        raise HTTPException(status_code=404, detail="No logo to delete")
+    delete_image(branch.logoUrl)
+    _base64_logo_cache.pop(branch.logoUrl, None)
+    branch.logoUrl      = None
+    await db.commit()
+    return {"message": "Branch logo deleted"}
+

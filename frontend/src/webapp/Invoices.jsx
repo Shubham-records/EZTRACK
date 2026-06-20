@@ -47,7 +47,7 @@ function Field({ icon, label, value, mono = false, highlight = false }) {
 }
 
 // ─── Invoice Detail Modal ───────────────────────────────────────────────────
-function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh }) {
+function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, branchDetails, gymSettings, termsPoints }) {
     const { showToast } = useToast();
     const [member, setMember] = useState(null);
     const [loadingMember, setLoadingMember] = useState(false);
@@ -378,8 +378,8 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                                 const doc = generateInvoicePDF({
                                     ...invoice,
                                     customerName: invoice.customerName || member?.Name,
-                                    customerWhatsapp: member?.Whatsapp,
-                                    customerPhone: member?.Mobile,
+                                    customerWhatsapp: invoice.customerPhone || member?.Whatsapp,
+                                    customerPhone: invoice.customerPhone || member?.Mobile,
                                 }, branchDetails, gymSettings, termsPoints);
                                 doc.save(`Invoice_${invoice.customerName || member?.Name || 'Customer'}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`);
                                 showToast('Invoice PDF downloaded!', 'success');
@@ -394,7 +394,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                     </button>
                     <button
                         onClick={() => {
-                            const phone = member?.Whatsapp || member?.Mobile || invoice.customerWhatsapp;
+                            const phone = member?.Whatsapp || member?.Mobile || invoice.customerPhone;
                             if (!phone) { showToast('No phone number found for this customer', 'error'); return; }
                             try {
                                 const doc = generateInvoicePDF({
@@ -773,6 +773,9 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                         if (res.ok) setSelectedInvoice(await res.json());
                         fetchInvoices();
                     }}
+                    branchDetails={branchDetails}
+                    gymSettings={gymSettings}
+                    termsPoints={termsPoints}
                 />
             )}
 

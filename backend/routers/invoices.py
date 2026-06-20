@@ -52,7 +52,7 @@ class PaymentRequest(BaseModel):
 
 
 _INVOICE_ALLOWED_FIELDS = {
-    'id', 'memberId', 'customerName', 'invoiceDate', 'dueDate',
+    'id', 'memberId', 'customerName', 'customerPhone', 'invoiceDate', 'dueDate',
     'subTotal', 'tax', 'discount', 'total', 'status', 'paymentMode',
     'termsAndConditions', 'createdAt', 'updatedAt', 'lastEditedBy',
     'editReason', 'paidAmount',
@@ -204,6 +204,7 @@ async def create_invoice(
             items=[item.model_dump() for item in data.items],
             member_id=data.memberId,
             customer_name=data.customerName,
+            customer_phone=data.customerPhone,
             tax=data.tax or 0.0,
             discount=data.discount or 0.0,
             status=data.status,
@@ -546,6 +547,9 @@ def map_invoice_to_pending(invoice: Invoice):
     if invoice.member and hasattr(invoice.member, 'Mobile') and invoice.member.Mobile:
         raw_phone = str(invoice.member.Mobile)
         phone = f"******{raw_phone[-4:]}" if len(raw_phone) >= 4 else raw_phone
+    elif hasattr(invoice, 'customerPhone') and invoice.customerPhone:
+        raw_phone = str(invoice.customerPhone)
+        phone = f"******{raw_phone[-4:]}" if len(raw_phone) >= 4 else raw_phone
 
     return {
         "_id": str(invoice.id),
@@ -771,6 +775,8 @@ async def get_whatsapp_reminder_link(
     phone = None
     if invoice.member and hasattr(invoice.member, 'Mobile') and invoice.member.Mobile:
         phone = str(invoice.member.Mobile).replace("+", "").replace(" ", "")
+    elif hasattr(invoice, 'customerPhone') and invoice.customerPhone:
+        phone = str(invoice.customerPhone).replace("+", "").replace(" ", "")
         
     if not phone:
         raise HTTPException(status_code=400, detail="No phone number available")

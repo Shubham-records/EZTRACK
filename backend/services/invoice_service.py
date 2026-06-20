@@ -122,6 +122,7 @@ async def process_invoice_creation(
     items: List[Dict[str, Any]],
     member_id: Optional[str] = None,
     customer_name: Optional[str] = None,
+    customer_phone: Optional[str] = None,
     tax: float = 0.0,
     discount: float = 0.0,
     status: str = "PAID",
@@ -206,6 +207,7 @@ async def process_invoice_creation(
         gymId=gym_id,
         memberId=member_id,
         customerName=customer_name,
+        customerPhone=customer_phone,
         lineItems=line_models,  # Use relational objects instead of JSON
         subTotal=sub_total,     # Server-computed
         tax=tax,
