@@ -54,12 +54,21 @@ async def broadcast_staff_invalidation(gym_id: str, db: AsyncSession | None = No
 @router.get("", response_model=List[UserResponse])
 @router.get("/", response_model=List[UserResponse])
 async def get_staff(
+    archived: bool = False,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager), # SEC-01: MANAGER+ only
     background_tasks: BackgroundTasks = None
 ):
     """List all staff members for the gym."""
+    if archived:
+        stmt = select(User).where(
+            User.gymId == current_gym.id,
+            User.isActive == False
+        )
+        result = await db.execute(stmt)
+        return result.scalars().all()
+
     gym_id = str(current_gym.id)
     cached = _staff_list_cache.get(gym_id)
     if cached is not None:
@@ -264,15 +273,11 @@ async def delete_staff(
     background_tasks: BackgroundTasks = None
 ):
     """Delete a staff member. Only gym OWNERs can remove staff.
-
-    SEC-V-08: Immediately revokes all active RefreshTokens for the deleted user
-    so they cannot obtain new JWTs after deletion. Their current access token
-    (max 30-min lifetime) will still be valid until expiry, but cannot be renewed.
+    Soft-deletes (archives) active staff. Hard-deletes already inactive (archived) staff.
     """
     stmt = select(User).where(
         User.id == user_id,
-        User.gymId == current_gym.id,
-        User.isActive == True
+        User.gymId == current_gym.id
     )
     result = await db.execute(stmt)
     user = result.scalars().first()
@@ -280,6 +285,23 @@ async def delete_staff(
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
 
+    if not user.isActive:
+        # Permanently delete from DB
+        await db.execute(delete(User).where(User.id == user.id))
+        await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId == user.id))
+        
+        from core.audit_utils import log_audit
+        log_audit(db, current_gym.id, "Staff", user.id, "HARD_DELETE",
+                  {"username": user.username, "role": user.role},
+                  current_gym.username, background_tasks=background_tasks)
+                  
+        await db.commit()
+        await broadcast_user_role_invalidation(str(user.id), db=db)
+        await broadcast_staff_invalidation(str(current_gym.id), db=db)
+        logger.info("Staff '%s' (id=%s) permanently hard-deleted by OWNER from gym %s.", user.username, user.id, current_gym.id)
+        return None
+
+    # Soft-delete (archive) active user
     from datetime import datetime, timezone
     user.isActive = False
     user.deletedAt = datetime.now(timezone.utc)
@@ -287,8 +309,7 @@ async def delete_staff(
     # Remove their branch access immediately
     await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId == user.id))
 
-    # SEC-V-08: Revoke all active refresh tokens so they cannot obtain new JWTs.
-    # Their current access token (30-min TTL) will expire naturally.
+    # Revoke refresh tokens
     rt_result = await db.execute(
         update(RefreshToken).where(
             RefreshToken.userId == user.id,
@@ -306,7 +327,7 @@ async def delete_staff(
     await broadcast_user_role_invalidation(str(user.id), db=db)
     await broadcast_staff_invalidation(str(current_gym.id), db=db)
     logger.info(
-        "Staff '%s' (id=%s) deleted by gym %s — %d refresh token(s) revoked (SEC-V-08).",
+        "Staff '%s' (id=%s) archived by gym %s — %d refresh token(s) revoked.",
         user.username, user.id, current_gym.id, revoked_count,
     )
     return None
@@ -320,35 +341,49 @@ async def bulk_delete_staff(
     background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner)
 ):
-    """Bulk delete staff members (soft-delete). OWNER only."""
+    """Bulk delete staff members. Hard-deletes if already archived, else soft-deletes. OWNER only."""
     ids = data.ids
     if not ids:
         raise HTTPException(status_code=400, detail="No IDs provided")
 
-    from datetime import datetime, timezone
-    
-    stmt = update(User).where(
-        User.id.in_(ids),
-        User.gymId == current_gym.id,
-        User.isActive == True
-    ).values(isActive=False, deletedAt=datetime.now(timezone.utc))
+    # Find matched staff
+    stmt = select(User).where(User.id.in_(ids), User.gymId == current_gym.id)
+    res = await db.execute(stmt)
+    users = res.scalars().all()
 
-    result = await db.execute(stmt)
+    active_ids = [u.id for u in users if u.isActive]
+    inactive_ids = [u.id for u in users if not u.isActive]
 
-    # Remove branch access
-    await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId.in_(ids)))
+    deleted_count = 0
 
-    # Revoke tokens
-    await db.execute(
-        update(RefreshToken).where(
-            RefreshToken.userId.in_(ids),
-            RefreshToken.isRevoked == False,
-        ).values(isRevoked=True)
-    )
+    # 1. Hard-delete already archived
+    if inactive_ids:
+        hard_del = delete(User).where(User.id.in_(inactive_ids))
+        hard_res = await db.execute(hard_del)
+        deleted_count += hard_res.rowcount
+        await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId.in_(inactive_ids)))
+
+    # 2. Soft-delete active
+    if active_ids:
+        from datetime import datetime, timezone
+        soft_del = update(User).where(
+            User.id.in_(active_ids)
+        ).values(isActive=False, deletedAt=datetime.now(timezone.utc))
+        soft_res = await db.execute(soft_del)
+        deleted_count += soft_res.rowcount
+
+        await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId.in_(active_ids)))
+
+        await db.execute(
+            update(RefreshToken).where(
+                RefreshToken.userId.in_(active_ids),
+                RefreshToken.isRevoked == False,
+            ).values(isRevoked=True)
+        )
 
     from core.audit_utils import log_audit
     log_audit(db, current_gym.id, "Staff", "bulk", "DELETE",
-              {"count": result.rowcount, "requestedIds": len(ids)},
+              {"count": deleted_count, "requestedIds": len(ids)},
               current_gym.username, background_tasks=background_tasks)
 
     await db.commit()
@@ -357,7 +392,41 @@ async def bulk_delete_staff(
         await broadcast_user_role_invalidation(str(uid), db=db)
     await broadcast_staff_invalidation(str(current_gym.id), db=db)
 
-    return {"message": f"Deleted {result.rowcount} staff members", "count": result.rowcount}
+    return {"message": f"Processed {deleted_count} staff members", "count": deleted_count}
+
+
+@router.post("/{user_id}/restore", response_model=UserResponse)
+async def restore_staff(
+    user_id: str,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner), # OWNER only to restore/reactivate
+    background_tasks: BackgroundTasks = None
+):
+    """Restore (reactivate) an archived staff member."""
+    stmt = select(User).where(
+        User.id == user_id,
+        User.gymId == current_gym.id,
+        User.isActive == False
+    )
+    result = await db.execute(stmt)
+    user = result.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Archived staff member not found")
+
+    user.isActive = True
+    user.deletedAt = None
+
+    from core.audit_utils import log_audit
+    log_audit(db, current_gym.id, "Staff", user.id, "RESTORE",
+              {"username": user.username, "role": user.role},
+              current_gym.username, background_tasks=background_tasks)
+
+    await db.commit()
+    await db.refresh(user)
+    await broadcast_staff_invalidation(str(current_gym.id), db=db)
+    logger.info("Staff '%s' (id=%s) restored by OWNER in gym %s.", user.username, user.id, current_gym.id)
+    return user
 
 
 @router.post("/{user_id}/photo")

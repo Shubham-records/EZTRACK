@@ -3,7 +3,7 @@ import { useToast } from "@/context/ToastContext";
 import { 
     User, Shield, Trash2, Plus, Loader2, Pencil, Search, 
     Check, X, FileText, Upload, Calendar, Eye, MapPin, 
-    Mail, Phone, Info, Briefcase, FileDown, CheckSquare, Square
+    Mail, Phone, Info, Briefcase, FileDown, CheckSquare, Square, RotateCcw
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import ConfirmModal from './components/ConfirmModal';
@@ -33,6 +33,7 @@ export default function StaffComponent() {
     const [selectedStaff, setSelectedStaff] = useState(null); // null = add, object = edit
     const [activeTab, setActiveTab] = useState('account'); // account | personal | document | photo
     const [confirmModal, setConfirmModal] = useState({ isOpen: false, action: null, title: '', message: '' });
+    const [viewMode, setViewMode] = useState('active'); // active | archived
     
     // Search and filters
     const [searchQuery, setSearchQuery] = useState('');
@@ -65,12 +66,16 @@ export default function StaffComponent() {
 
     useEffect(() => {
         fetchStaff();
+    }, [viewMode]);
+
+    useEffect(() => {
         fetchBranches();
     }, []);
 
     const fetchStaff = async () => {
+        setLoading(true);
         try {
-            const response = await api.get('/api/staff');
+            const response = await api.get('/api/staff' + (viewMode === 'archived' ? '?archived=true' : ''));
             if (response.ok) {
                 setStaff(response.data);
             }
@@ -246,15 +251,18 @@ export default function StaffComponent() {
     };
 
     const handleDeleteStaff = (id, name) => {
+        const isArchived = viewMode === 'archived';
         setConfirmModal({
             isOpen: true,
-            title: "Deactivate Staff Member",
-            message: `Are you sure you want to deactivate staff member "${name}"?`,
+            title: isArchived ? "Permanently Delete Staff" : "Deactivate Staff Member",
+            message: isArchived 
+                ? `Are you sure you want to permanently delete staff member "${name}"? This action cannot be undone.`
+                : `Are you sure you want to deactivate staff member "${name}"?`,
             action: async () => {
                 try {
                     const response = await api.delete(`/api/staff/${id}`);
                     if (response.ok) {
-                        showToast("Staff member deactivated", "success");
+                        showToast(isArchived ? "Staff member permanently deleted" : "Staff member archived", "success");
                         fetchStaff();
                         setSelectedIds(prev => prev.filter(item => item !== id));
                     } else {
@@ -267,16 +275,45 @@ export default function StaffComponent() {
         });
     };
 
-    const handleBulkDelete = () => {
+    const handleRestoreStaff = (id, name) => {
         setConfirmModal({
             isOpen: true,
-            title: "Bulk Deactivate Staff",
-            message: `Are you sure you want to deactivate the ${selectedIds.length} selected staff members?`,
+            title: "Restore Staff Member",
+            message: `Are you sure you want to restore and reactivate staff member "${name}"?`,
+            action: async () => {
+                try {
+                    const response = await api.post(`/api/staff/${id}/restore`);
+                    if (response.ok) {
+                        showToast("Staff member successfully reactivated", "success");
+                        fetchStaff();
+                    } else {
+                        showToast(api.extractErrorMessage(response.data, "Failed to restore staff member"), "error");
+                    }
+                } catch (error) {
+                    showToast(error.message, "error");
+                }
+            }
+        });
+    };
+
+    const handleBulkDelete = () => {
+        const isArchived = viewMode === 'archived';
+        setConfirmModal({
+            isOpen: true,
+            title: isArchived ? "Bulk Permanently Delete Staff" : "Bulk Deactivate Staff",
+            message: isArchived
+                ? `Are you sure you want to permanently delete the ${selectedIds.length} selected staff members? This action cannot be undone.`
+                : `Are you sure you want to deactivate the ${selectedIds.length} selected staff members?`,
             action: async () => {
                 try {
                     const response = await api.post('/api/staff/bulk-delete', { ids: selectedIds });
                     if (response.ok) {
-                        showToast(`Successfully deactivated ${selectedIds.length} selected staff members`, "success");
+                        showToast(
+                            isArchived 
+                                ? `Successfully permanently deleted ${selectedIds.length} selected staff members`
+                                : `Successfully archived ${selectedIds.length} selected staff members`, 
+                            "success"
+                        );
                         setSelectedIds([]);
                         fetchStaff();
                     } else {
@@ -396,8 +433,8 @@ export default function StaffComponent() {
                         {totalStaffCount}
                     </div>
                     <div>
-                        <h4 className="text-sm opacity-60 font-medium">Total Staff</h4>
-                        <p className="text-2xl font-bold">{totalStaffCount} Active</p>
+                        <h4 className="text-sm opacity-60 font-medium">{viewMode === 'archived' ? 'Total Archived' : 'Total Staff'}</h4>
+                        <p className="text-2xl font-bold">{totalStaffCount} {viewMode === 'archived' ? 'Archived' : 'Active'}</p>
                     </div>
                 </div>
                 <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft">
@@ -405,8 +442,8 @@ export default function StaffComponent() {
                         {managerCount}
                     </div>
                     <div>
-                        <h4 className="text-sm opacity-60 font-medium">Managers</h4>
-                        <p className="text-2xl font-bold">{managerCount} Admins</p>
+                        <h4 className="text-sm opacity-60 font-medium">{viewMode === 'archived' ? 'Archived Managers' : 'Managers'}</h4>
+                        <p className="text-2xl font-bold">{managerCount} {viewMode === 'archived' ? 'Archived' : 'Admins'}</p>
                     </div>
                 </div>
                 <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft">
@@ -414,10 +451,44 @@ export default function StaffComponent() {
                         {staffCount}
                     </div>
                     <div>
-                        <h4 className="text-sm opacity-60 font-medium">Standard Staff</h4>
-                        <p className="text-2xl font-bold">{staffCount} Users</p>
+                        <h4 className="text-sm opacity-60 font-medium">{viewMode === 'archived' ? 'Archived Standard' : 'Standard Staff'}</h4>
+                        <p className="text-2xl font-bold">{staffCount} {viewMode === 'archived' ? 'Archived' : 'Users'}</p>
                     </div>
                 </div>
+            </div>
+
+            {/* View Mode Tabs */}
+            <div className="flex border-b border-zinc-200 dark:border-zinc-800 mb-6">
+                <button
+                    onClick={() => {
+                        setViewMode('active');
+                        setSelectedIds([]);
+                        setSearchQuery('');
+                        setRoleFilter('ALL');
+                    }}
+                    className={`pb-3 px-6 text-sm font-semibold transition-all relative ${
+                        viewMode === 'active'
+                            ? 'text-orange-500 border-b-2 border-orange-500'
+                            : 'text-zinc-400 hover:text-zinc-650 dark:hover:text-zinc-300'
+                    }`}
+                >
+                    Active Staff
+                </button>
+                <button
+                    onClick={() => {
+                        setViewMode('archived');
+                        setSelectedIds([]);
+                        setSearchQuery('');
+                        setRoleFilter('ALL');
+                    }}
+                    className={`pb-3 px-6 text-sm font-semibold transition-all relative ${
+                        viewMode === 'archived'
+                            ? 'text-orange-500 border-b-2 border-orange-500'
+                            : 'text-zinc-400 hover:text-zinc-650 dark:hover:text-zinc-300'
+                    }`}
+                >
+                    Archived Records
+                </button>
             </div>
 
             {/* Filters and Toolbar */}
@@ -451,7 +522,7 @@ export default function StaffComponent() {
                             onClick={handleBulkDelete}
                             className="flex items-center gap-2 whitespace-nowrap shrink-0 bg-red-500/10 hover:bg-red-500/20 active:scale-95 text-red-500 px-4 py-2 rounded-xl text-sm transition-all border border-red-500/20 shadow-sm"
                         >
-                            <Trash2 size={16} /> Deactivate ({selectedIds.length})
+                            <Trash2 size={16} /> {viewMode === 'archived' ? 'Permanently Delete' : 'Deactivate'} ({selectedIds.length})
                         </button>
                     )}
                 </div>
@@ -581,20 +652,41 @@ export default function StaffComponent() {
                                         {/* Action buttons */}
                                         <td className="p-4 text-center">
                                             <div className="flex items-center justify-center gap-2">
-                                                <button
-                                                    onClick={() => openEditModal(user)}
-                                                    className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 hover:text-zinc-900 dark:hover:text-white rounded-lg transition-colors"
-                                                    title="Edit profile"
-                                                >
-                                                    <Pencil size={16} />
-                                                </button>
-                                                <button
-                                                    onClick={() => handleDeleteStaff(user.id, user.fullName || user.username)}
-                                                    className="p-2 hover:bg-red-500/10 text-zinc-400 hover:text-red-500 rounded-lg transition-colors"
-                                                    title="Deactivate staff"
-                                                >
-                                                    <Trash2 size={16} />
-                                                </button>
+                                                {viewMode === 'archived' ? (
+                                                    <>
+                                                        <button
+                                                            onClick={() => handleRestoreStaff(user.id, user.fullName || user.username)}
+                                                            className="p-2 hover:bg-green-500/10 text-zinc-400 hover:text-green-500 rounded-lg transition-colors"
+                                                            title="Restore staff member"
+                                                        >
+                                                            <RotateCcw size={16} />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleDeleteStaff(user.id, user.fullName || user.username)}
+                                                            className="p-2 hover:bg-red-500/10 text-zinc-400 hover:text-red-500 rounded-lg transition-colors"
+                                                            title="Permanently delete staff"
+                                                        >
+                                                            <Trash2 size={16} />
+                                                        </button>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <button
+                                                            onClick={() => openEditModal(user)}
+                                                            className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 hover:text-zinc-900 dark:hover:text-white rounded-lg transition-colors"
+                                                            title="Edit profile"
+                                                        >
+                                                            <Pencil size={16} />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleDeleteStaff(user.id, user.fullName || user.username)}
+                                                            className="p-2 hover:bg-red-500/10 text-zinc-400 hover:text-red-500 rounded-lg transition-colors"
+                                                            title="Deactivate staff"
+                                                        >
+                                                            <Trash2 size={16} />
+                                                        </button>
+                                                    </>
+                                                )}
                                             </div>
                                         </td>
                                     </tr>
@@ -602,9 +694,11 @@ export default function StaffComponent() {
                             })}
                             {filtered.length === 0 && (
                                 <tr>
-                                    <td colSpan="7" className="p-12 text-center opacity-50 flex flex-col items-center justify-center gap-2">
-                                        <Info className="text-zinc-400 dark:text-zinc-650 w-8 h-8" />
-                                        <p>No staff members found matching filters.</p>
+                                    <td colSpan="7" className="p-12 text-center opacity-50">
+                                        <div className="flex flex-col items-center justify-center gap-2 w-full">
+                                            <Info className="text-zinc-400 dark:text-zinc-500 w-8 h-8" />
+                                            <p>No staff members found matching filters.</p>
+                                        </div>
                                     </td>
                                 </tr>
                             )}
