@@ -67,7 +67,7 @@ export default function AdminSettings() {
 
     // Gym Details
     const [gymDetails, setGymDetails] = useState({
-        gymName: '', phone: '', whatsapp: '', email: '',
+        gymName: '', gymSlug: '', phone: '', whatsapp: '', email: '',
         slogan: '', website: '', address: '', city: '', state: '', pincode: '',
         phoneCountryCode: '+91',
     });
@@ -184,6 +184,7 @@ export default function AdminSettings() {
                 const data = res.data;
                 setGymDetails({
                     gymName: data.gymName || '',
+                    gymSlug: data.gymSlug || '',
                     phone: data.phone || '',
                     whatsapp: data.whatsapp || '',
                     email: data.email || '',
@@ -658,7 +659,14 @@ export default function AdminSettings() {
             <div className="flex justify-between items-center">
                 <div>
                     <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">Settings</h1>
-                    <p className="text-sm text-zinc-500 mt-1">Configure your gym's preferences and pricing</p>
+                    <div className="flex items-center gap-3 mt-1">
+                        <p className="text-sm text-zinc-500">Configure your gym's preferences and pricing</p>
+                        {gymDetails.gymSlug && (
+                            <span className="px-2 py-1 bg-primary/10 text-primary text-xs font-mono rounded-md border border-primary/20">
+                                Staff Login Slug: <strong>{gymDetails.gymSlug}</strong>
+                            </span>
+                        )}
+                    </div>
                 </div>
                 {showSaveButton && (
                     <button
