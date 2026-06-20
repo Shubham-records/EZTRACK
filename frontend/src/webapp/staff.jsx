@@ -347,7 +347,7 @@ export default function StaffComponent() {
     const staffCount = staff.filter(s => s.role === 'STAFF').length;
 
     return (
-        <div className="p-8 secondary-bg secondary-text min-h-screen">
+        <div className="p-8 bg-background-light dark:bg-background-dark text-zinc-800 dark:text-zinc-200 min-h-screen">
             {/* Header section with Stats Card grid */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-8">
                 <div>
@@ -365,7 +365,7 @@ export default function StaffComponent() {
 
             {/* Premium KPI widgets */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-                <div className="p-6 rounded-2xl bg-zinc-900/50 border border-zinc-800 backdrop-blur-md flex items-center gap-4">
+                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft">
                     <div className="w-12 h-12 rounded-xl bg-orange-500/10 text-orange-500 flex items-center justify-center font-bold text-xl">
                         {totalStaffCount}
                     </div>
@@ -374,7 +374,7 @@ export default function StaffComponent() {
                         <p className="text-2xl font-bold">{totalStaffCount} Active</p>
                     </div>
                 </div>
-                <div className="p-6 rounded-2xl bg-zinc-900/50 border border-zinc-800 backdrop-blur-md flex items-center gap-4">
+                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft">
                     <div className="w-12 h-12 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center font-bold text-xl">
                         {managerCount}
                     </div>
@@ -383,7 +383,7 @@ export default function StaffComponent() {
                         <p className="text-2xl font-bold">{managerCount} Admins</p>
                     </div>
                 </div>
-                <div className="p-6 rounded-2xl bg-zinc-900/50 border border-zinc-800 backdrop-blur-md flex items-center gap-4">
+                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft">
                     <div className="w-12 h-12 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center font-bold text-xl">
                         {staffCount}
                     </div>
@@ -395,15 +395,15 @@ export default function StaffComponent() {
             </div>
 
             {/* Filters and Toolbar */}
-            <div className="flex flex-col md:flex-row gap-4 items-center justify-between mb-6 p-4 rounded-xl bg-zinc-900/30 border border-zinc-800">
+            <div className="flex flex-col md:flex-row gap-4 items-center justify-between mb-6 p-4 rounded-xl bg-white dark:bg-zinc-900/30 border border-zinc-200 dark:border-zinc-800 shadow-soft">
                 <div className="relative w-full md:w-80">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 w-4 h-4" />
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 dark:text-zinc-500 w-4 h-4" />
                     <input
                         type="text"
                         placeholder="Search name, user, phone..."
                         value={searchQuery}
                         onChange={e => setSearchQuery(e.target.value)}
-                        className="w-full pl-10 pr-4 py-2 rounded-xl bg-zinc-950/40 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm transition-all"
+                        className="w-full pl-10 pr-4 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950/40 border border-zinc-200 dark:border-zinc-800 focus:bg-white dark:focus:bg-zinc-900 focus:border-orange-500/60 focus:outline-none text-sm text-zinc-800 dark:text-zinc-200 transition-all"
                     />
                 </div>
                 
@@ -412,7 +412,7 @@ export default function StaffComponent() {
                     <select
                         value={roleFilter}
                         onChange={e => setRoleFilter(e.target.value)}
-                        className="p-2 py-1.5 rounded-lg bg-zinc-950/40 border border-zinc-800 focus:outline-none text-sm"
+                        className="p-2 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950/40 border border-zinc-200 dark:border-zinc-800 focus:outline-none text-sm text-zinc-800 dark:text-zinc-200"
                     >
                         <option value="ALL">All Roles</option>
                         <option value="OWNER">Owner</option>
@@ -434,14 +434,14 @@ export default function StaffComponent() {
             {loading ? (
                 <div className="flex justify-center p-12"><Loader2 className="animate-spin text-orange-500 w-8 h-8" /></div>
             ) : (
-                <div className="rounded-2xl overflow-hidden border border-zinc-800 bg-zinc-950/20 shadow-xl overflow-x-auto">
+                <div className="rounded-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/20 shadow-soft overflow-x-auto">
                     <table className="w-full text-left border-collapse min-w-[900px]">
                         <thead>
-                            <tr className="bg-zinc-900/60 text-zinc-400 text-xs uppercase font-semibold border-b border-zinc-800">
+                            <tr className="bg-zinc-50 dark:bg-zinc-900/60 text-zinc-500 dark:text-zinc-400 text-xs uppercase font-semibold border-b border-zinc-200 dark:border-zinc-800">
                                 <th className="p-4 w-12 text-center">
                                     <button 
                                         onClick={toggleSelectAll} 
-                                        className="text-zinc-500 hover:text-zinc-300 transition-colors">
+                                        className="text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors">
                                         {selectedIds.length === filtered.length && filtered.length > 0 ? (
                                             <CheckSquare size={18} className="text-orange-500" />
                                         ) : (
@@ -457,16 +457,16 @@ export default function StaffComponent() {
                                 <th className="p-4 text-center">Actions</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-zinc-900 text-sm">
+                        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-900 text-sm">
                             {filtered.map((user) => {
                                 const allowedBranches = branches.filter(b => (user.branchIds || []).includes(b.id));
                                 return (
-                                    <tr key={user.id} className="hover:bg-zinc-900/20 transition-all">
+                                    <tr key={user.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/10 transition-all">
                                         {/* Selection Checkbox */}
                                         <td className="p-4 text-center">
                                             <button 
                                                 onClick={() => toggleSelectRow(user.id)}
-                                                className="text-zinc-600 hover:text-zinc-400 transition-colors">
+                                                className="text-zinc-400 dark:text-zinc-600 hover:text-zinc-650 dark:hover:text-zinc-400 transition-colors">
                                                 {selectedIds.includes(user.id) ? (
                                                     <CheckSquare size={18} className="text-orange-500" />
                                                 ) : (
@@ -481,7 +481,7 @@ export default function StaffComponent() {
                                                     <img 
                                                         src={user.photoUrl} 
                                                         alt={user.fullName || user.username}
-                                                        className="w-10 h-10 rounded-xl object-cover ring-2 ring-zinc-800"
+                                                        className="w-10 h-10 rounded-xl object-cover ring-2 ring-zinc-200 dark:ring-zinc-800"
                                                     />
                                                 ) : (
                                                     <div className="w-10 h-10 rounded-xl bg-orange-500/10 text-orange-500 flex items-center justify-center font-bold">
@@ -489,8 +489,8 @@ export default function StaffComponent() {
                                                     </div>
                                                 )}
                                                 <div>
-                                                    <p className="font-semibold leading-tight">{user.fullName || 'No Name Set'}</p>
-                                                    <p className="text-xs opacity-50 mt-0.5">@{user.username}</p>
+                                                    <p className="font-semibold leading-tight text-zinc-900 dark:text-white">{user.fullName || 'No Name Set'}</p>
+                                                    <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">@{user.username}</p>
                                                 </div>
                                             </div>
                                         </td>
@@ -499,7 +499,7 @@ export default function StaffComponent() {
                                             <span className={`px-2.5 py-1 rounded-lg text-xs font-bold uppercase inline-flex items-center gap-1 ${
                                                 user.role === 'OWNER' ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20' :
                                                 user.role === 'MANAGER' ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20' :
-                                                'bg-zinc-800 text-zinc-400 border border-zinc-700'
+                                                'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700'
                                             }`}>
                                                 <Shield size={10} />
                                                 {user.role}
@@ -508,8 +508,8 @@ export default function StaffComponent() {
                                         {/* Phone/Email */}
                                         <td className="p-4">
                                             <div className="space-y-0.5 text-xs">
-                                                {user.phone && <p className="flex items-center gap-1 opacity-80"><Phone size={12} className="opacity-60" /> {user.phone}</p>}
-                                                {user.email && <p className="flex items-center gap-1 opacity-80"><Mail size={12} className="opacity-60" /> {user.email}</p>}
+                                                {user.phone && <p className="flex items-center gap-1 opacity-80"><Phone size={12} className="opacity-65" /> {user.phone}</p>}
+                                                {user.email && <p className="flex items-center gap-1 opacity-80"><Mail size={12} className="opacity-65" /> {user.email}</p>}
                                                 {!user.phone && !user.email && <span className="opacity-40 italic">No contact added</span>}
                                             </div>
                                         </td>
@@ -518,7 +518,7 @@ export default function StaffComponent() {
                                             <div className="flex flex-wrap gap-1 max-w-[200px]">
                                                 {allowedBranches.length > 0 ? (
                                                     allowedBranches.map(b => (
-                                                        <span key={b.id} className="text-[10px] bg-zinc-800 border border-zinc-700 text-zinc-300 px-2 py-0.5 rounded font-medium">
+                                                        <span key={b.id} className="text-[10px] bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 px-2 py-0.5 rounded font-medium">
                                                             {b.displayName || b.name}
                                                         </span>
                                                     ))
@@ -532,15 +532,15 @@ export default function StaffComponent() {
                                             {user.documentType && user.documentNumber ? (
                                                 <div className="flex items-center gap-2">
                                                     <div className="text-xs">
-                                                        <p className="font-semibold text-zinc-300">{user.documentType}</p>
-                                                        <p className="opacity-50 font-mono text-[10px]">{user.documentNumber}</p>
+                                                        <p className="font-semibold text-zinc-800 dark:text-zinc-300">{user.documentType}</p>
+                                                        <p className="text-zinc-400 dark:text-zinc-500 font-mono text-[10px]">{user.documentNumber}</p>
                                                     </div>
                                                     {user.documentUrl && (
                                                         <a 
                                                             href={user.documentUrl} 
                                                             target="_blank" 
                                                             rel="noopener noreferrer"
-                                                            className="p-1.5 hover:bg-zinc-800 rounded-lg text-orange-500 hover:text-orange-400 transition-colors"
+                                                            className="p-1.5 hover:bg-zinc-105 dark:hover:bg-zinc-800 rounded-lg text-orange-500 hover:text-orange-400 transition-colors"
                                                             title="View Document"
                                                         >
                                                             <FileDown size={16} />
@@ -556,7 +556,7 @@ export default function StaffComponent() {
                                             <div className="flex items-center justify-center gap-2">
                                                 <button
                                                     onClick={() => openEditModal(user)}
-                                                    className="p-2 hover:bg-zinc-800 text-zinc-400 hover:text-white rounded-lg transition-colors"
+                                                    className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 hover:text-zinc-900 dark:hover:text-white rounded-lg transition-colors"
                                                     title="Edit profile"
                                                 >
                                                     <Pencil size={16} />
@@ -576,7 +576,7 @@ export default function StaffComponent() {
                             {filtered.length === 0 && (
                                 <tr>
                                     <td colSpan="7" className="p-12 text-center opacity-50 flex flex-col items-center justify-center gap-2">
-                                        <Info className="text-zinc-600 w-8 h-8" />
+                                        <Info className="text-zinc-400 dark:text-zinc-650 w-8 h-8" />
                                         <p>No staff members found matching filters.</p>
                                     </td>
                                 </tr>
@@ -592,10 +592,10 @@ export default function StaffComponent() {
                     <form 
                         autoComplete="off" 
                         onSubmit={handleSaveStaff} 
-                        className="w-full max-w-4xl h-[620px] rounded-2xl shadow-2xl flex flex-col md:flex-row overflow-hidden bg-zinc-950 border border-zinc-800 text-white animate-in fade-in duration-200"
+                        className="w-full max-w-4xl h-[620px] rounded-2xl shadow-2xl flex flex-col md:flex-row overflow-hidden bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-white animate-in fade-in duration-200"
                     >
                         {/* Sidebar Tabs */}
-                        <div className="w-full md:w-64 bg-zinc-900 border-r border-zinc-800 p-6 flex flex-col justify-between">
+                        <div className="w-full md:w-64 bg-zinc-50 dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-800 p-6 flex flex-col justify-between">
                             <div>
                                 <div className="flex justify-between items-center mb-6 md:mb-8">
                                     <h3 className="font-bold text-lg text-orange-500">
@@ -604,7 +604,7 @@ export default function StaffComponent() {
                                     <button 
                                         type="button" 
                                         onClick={closeModal} 
-                                        className="md:hidden text-zinc-500 hover:text-white">
+                                        className="md:hidden text-zinc-400 dark:text-zinc-500 hover:text-zinc-900 dark:hover:text-white">
                                         <X size={20} />
                                     </button>
                                 </div>
@@ -616,7 +616,7 @@ export default function StaffComponent() {
                                         className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                                             activeTab === 'account' 
                                             ? 'bg-orange-500 text-white shadow-lg shadow-orange-500/10' 
-                                            : 'text-zinc-400 hover:bg-zinc-800/50 hover:text-white'
+                                            : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50 hover:text-zinc-800 dark:hover:text-white'
                                         }`}>
                                         <Shield size={16} /> Account Security
                                     </button>
@@ -626,7 +626,7 @@ export default function StaffComponent() {
                                         className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                                             activeTab === 'personal' 
                                             ? 'bg-orange-500 text-white shadow-lg shadow-orange-500/10' 
-                                            : 'text-zinc-400 hover:bg-zinc-800/50 hover:text-white'
+                                            : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50 hover:text-zinc-800 dark:hover:text-white'
                                         }`}>
                                         <User size={16} /> Personal Details
                                     </button>
@@ -636,7 +636,7 @@ export default function StaffComponent() {
                                         className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                                             activeTab === 'document' 
                                             ? 'bg-orange-500 text-white shadow-lg shadow-orange-500/10' 
-                                            : 'text-zinc-400 hover:bg-zinc-800/50 hover:text-white'
+                                            : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50 hover:text-zinc-800 dark:hover:text-white'
                                         }`}>
                                         <FileText size={16} /> Identity Document
                                     </button>
@@ -646,7 +646,7 @@ export default function StaffComponent() {
                                         className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                                             activeTab === 'photo' 
                                             ? 'bg-orange-500 text-white shadow-lg shadow-orange-500/10' 
-                                            : 'text-zinc-400 hover:bg-zinc-800/50 hover:text-white'
+                                            : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50 hover:text-zinc-800 dark:hover:text-white'
                                         }`}>
                                         <Upload size={16} /> Profile Photo
                                     </button>
@@ -657,7 +657,7 @@ export default function StaffComponent() {
                             <button
                                 type="button"
                                 onClick={closeModal}
-                                className="hidden md:flex items-center justify-center gap-2 border border-zinc-800 hover:bg-zinc-800 py-2 rounded-xl text-xs font-semibold text-zinc-400 hover:text-white transition-all">
+                                className="hidden md:flex items-center justify-center gap-2 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 py-2 rounded-xl text-xs font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-all">
                                 <X size={14} /> Close Editor
                             </button>
                         </div>
@@ -668,7 +668,7 @@ export default function StaffComponent() {
                                 {/* TAB 1: ACCOUNT & SECURITY */}
                                 {activeTab === 'account' && (
                                     <div className="space-y-6 animate-in slide-in-from-right duration-200">
-                                        <h4 className="text-lg font-bold border-b border-zinc-800 pb-2">Credentials & Access Roles</h4>
+                                        <h4 className="text-lg font-bold border-b border-zinc-200 dark:border-zinc-800 pb-2 text-zinc-900 dark:text-white">Credentials & Access Roles</h4>
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             <div>
                                                 <label className="block text-xs font-semibold uppercase opacity-60 mb-1.5">Username (Login ID)</label>
@@ -678,20 +678,20 @@ export default function StaffComponent() {
                                                     disabled={!!selectedStaff}
                                                     value={formData.username}
                                                     onChange={e => handleInputChange('username', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm disabled:opacity-50"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm disabled:opacity-50"
                                                     placeholder="Enter username"
                                                 />
                                             </div>
                                             <div>
                                                 <label className="block text-xs font-semibold uppercase opacity-60 mb-1.5">
-                                                    Password {selectedStaff && <span className="text-[10px] text-zinc-500">(Leave blank to keep same)</span>}
+                                                    Password {selectedStaff && <span className="text-[10px] text-zinc-550">(Leave blank to keep same)</span>}
                                                 </label>
                                                 <input
                                                     type="password"
                                                     required={!selectedStaff}
                                                     value={formData.password}
                                                     onChange={e => handleInputChange('password', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm"
                                                     placeholder="••••••••"
                                                 />
                                             </div>
@@ -700,7 +700,7 @@ export default function StaffComponent() {
                                                 <select
                                                     value={formData.role}
                                                     onChange={e => handleInputChange('role', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:outline-none text-sm"
                                                 >
                                                     <option value="STAFF">Standard Staff</option>
                                                     <option value="MANAGER">Manager (Admin privileges)</option>
@@ -712,14 +712,14 @@ export default function StaffComponent() {
                                         {/* Branch access checkboxes */}
                                         <div>
                                             <label className="block text-xs font-semibold uppercase opacity-60 mb-2">Granted Branch Access</label>
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 border border-zinc-800 p-3.5 rounded-xl bg-zinc-900/40">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 border border-zinc-200 dark:border-zinc-800 p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/40 text-zinc-700 dark:text-zinc-300">
                                                 {branches.map(b => (
                                                     <label key={b.id} className="flex items-center gap-2 text-sm select-none cursor-pointer">
                                                         <input
                                                             type="checkbox"
                                                             checked={formData.branchIds.includes(b.id)}
                                                             onChange={() => toggleBranch(b.id)}
-                                                            className="rounded border-zinc-700 bg-zinc-850 accent-orange-500 text-white w-4 h-4"
+                                                            className="rounded border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-850 accent-orange-500 w-4 h-4"
                                                         />
                                                         <span>{b.displayName || b.name} {b.isDefault && <span className="text-[10px] text-orange-500">(Default)</span>}</span>
                                                     </label>
@@ -731,14 +731,14 @@ export default function StaffComponent() {
                                         {/* Permission access checkboxes */}
                                         <div>
                                             <label className="block text-xs font-semibold uppercase opacity-60 mb-2">Granular Permissions Override</label>
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 border border-zinc-800 p-3.5 rounded-xl bg-zinc-900/40 max-h-[140px] overflow-y-auto">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 border border-zinc-200 dark:border-zinc-800 p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/40 text-zinc-700 dark:text-zinc-300 max-h-[140px] overflow-y-auto">
                                                 {AVAILABLE_PERMISSIONS.map(p => (
                                                     <label key={p.value} className="flex items-center gap-2 text-sm select-none cursor-pointer">
                                                         <input
                                                             type="checkbox"
                                                             checked={formData.permissions.includes(p.value)}
                                                             onChange={() => togglePermission(p.value)}
-                                                            className="rounded border-zinc-700 bg-zinc-850 accent-orange-500 text-white w-4 h-4"
+                                                            className="rounded border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-850 accent-orange-500 w-4 h-4"
                                                         />
                                                         <span>{p.label}</span>
                                                     </label>
@@ -751,7 +751,7 @@ export default function StaffComponent() {
                                 {/* TAB 2: PERSONAL INFORMATION */}
                                 {activeTab === 'personal' && (
                                     <div className="space-y-6 animate-in slide-in-from-right duration-200">
-                                        <h4 className="text-lg font-bold border-b border-zinc-800 pb-2">Personal Profiles</h4>
+                                        <h4 className="text-lg font-bold border-b border-zinc-200 dark:border-zinc-800 pb-2 text-zinc-900 dark:text-white">Personal Profiles</h4>
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             <div>
                                                 <label className="block text-xs font-semibold uppercase opacity-60 mb-1.5">Full Name</label>
@@ -759,7 +759,7 @@ export default function StaffComponent() {
                                                     type="text"
                                                     value={formData.fullName}
                                                     onChange={e => handleInputChange('fullName', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm"
                                                     placeholder="Enter full name"
                                                 />
                                             </div>
@@ -769,7 +769,7 @@ export default function StaffComponent() {
                                                     type="text"
                                                     value={formData.phone}
                                                     onChange={e => handleInputChange('phone', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm"
                                                     placeholder="+91 XXXXX XXXXX"
                                                 />
                                             </div>
@@ -779,7 +779,7 @@ export default function StaffComponent() {
                                                     type="email"
                                                     value={formData.email}
                                                     onChange={e => handleInputChange('email', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm"
                                                     placeholder="email@example.com"
                                                 />
                                             </div>
@@ -788,7 +788,7 @@ export default function StaffComponent() {
                                                 <select
                                                     value={formData.gender}
                                                     onChange={e => handleInputChange('gender', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:outline-none text-sm"
                                                 >
                                                     <option value="Male">Male</option>
                                                     <option value="Female">Female</option>
@@ -801,7 +801,7 @@ export default function StaffComponent() {
                                                     type="date"
                                                     value={formData.dob}
                                                     onChange={e => handleInputChange('dob', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm font-sans"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm font-sans"
                                                 />
                                             </div>
                                             <div>
@@ -810,7 +810,7 @@ export default function StaffComponent() {
                                                     type="date"
                                                     value={formData.joiningDate}
                                                     onChange={e => handleInputChange('joiningDate', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm font-sans"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm font-sans"
                                                 />
                                             </div>
                                         </div>
@@ -820,7 +820,7 @@ export default function StaffComponent() {
                                                 rows="2"
                                                 value={formData.address}
                                                 onChange={e => handleInputChange('address', e.target.value)}
-                                                className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm"
+                                                className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm"
                                                 placeholder="Street address, city, state"
                                             />
                                         </div>
@@ -830,14 +830,14 @@ export default function StaffComponent() {
                                 {/* TAB 3: AUTHORIZED IDENTITY DOCUMENT */}
                                 {activeTab === 'document' && (
                                     <div className="space-y-6 animate-in slide-in-from-right duration-200">
-                                        <h4 className="text-lg font-bold border-b border-zinc-800 pb-2">Identity Verification Document</h4>
+                                        <h4 className="text-lg font-bold border-b border-zinc-200 dark:border-zinc-800 pb-2 text-zinc-900 dark:text-white">Identity Verification Document</h4>
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             <div>
                                                 <label className="block text-xs font-semibold uppercase opacity-60 mb-1.5">Document Type</label>
                                                 <select
                                                     value={formData.documentType}
                                                     onChange={e => handleInputChange('documentType', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:outline-none text-sm"
                                                 >
                                                     <option value="Aadhaar">Aadhaar Card</option>
                                                     <option value="PAN">PAN Card</option>
@@ -851,22 +851,22 @@ export default function StaffComponent() {
                                                     type="text"
                                                     value={formData.documentNumber}
                                                     onChange={e => handleInputChange('documentNumber', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-orange-500/60 focus:outline-none text-sm font-mono"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm font-mono"
                                                     placeholder="XXXX XXXX XXXX"
                                                 />
                                             </div>
                                         </div>
 
                                         {/* File upload trigger */}
-                                        <div className="border-2 border-dashed border-zinc-800 p-6 rounded-2xl flex flex-col items-center justify-center gap-3 bg-zinc-900/10">
-                                            <FileText className="text-zinc-600 w-10 h-10" />
+                                        <div className="border-2 border-dashed border-zinc-300 dark:border-zinc-800 p-6 rounded-2xl flex flex-col items-center justify-center gap-3 bg-zinc-50 dark:bg-zinc-900/10">
+                                            <FileText className="text-zinc-400 dark:text-zinc-600 w-10 h-10" />
                                             <div className="text-center">
                                                 <p className="text-sm font-semibold">Upload ID Proof copy</p>
                                                 <p className="text-xs opacity-50 mt-1">PDF, JPG, PNG formats supported. Max 10MB.</p>
                                             </div>
 
                                             {docName ? (
-                                                <div className="flex items-center gap-3 bg-zinc-900 border border-zinc-800 px-3.5 py-1.5 rounded-xl">
+                                                <div className="flex items-center gap-3 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-3.5 py-1.5 rounded-xl">
                                                     <span className="text-xs font-medium text-orange-500 font-mono truncate max-w-[200px]">{docName}</span>
                                                     <button 
                                                         type="button" 
@@ -880,7 +880,7 @@ export default function StaffComponent() {
                                                     </button>
                                                 </div>
                                             ) : (
-                                                <label className="bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-300 text-xs px-4 py-2 rounded-xl font-semibold cursor-pointer transition-all border border-zinc-700">
+                                                <label className="bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 active:scale-95 text-zinc-700 dark:text-zinc-300 text-xs px-4 py-2 rounded-xl font-semibold cursor-pointer transition-all border border-zinc-250 dark:border-zinc-750">
                                                     Choose Document File
                                                     <input 
                                                         type="file" 
@@ -907,14 +907,14 @@ export default function StaffComponent() {
                                 {/* TAB 4: PROFILE PHOTO */}
                                 {activeTab === 'photo' && (
                                     <div className="space-y-6 animate-in slide-in-from-right duration-200">
-                                        <h4 className="text-lg font-bold border-b border-zinc-800 pb-2">Profile Avatar Picture</h4>
+                                        <h4 className="text-lg font-bold border-b border-zinc-200 dark:border-zinc-800 pb-2 text-zinc-900 dark:text-white">Profile Avatar Picture</h4>
                                         <div className="flex flex-col items-center gap-6 py-6">
                                             {photoPreview ? (
                                                 <div className="relative">
                                                     <img 
                                                         src={photoPreview} 
                                                         alt="Avatar Preview" 
-                                                        className="w-32 h-32 rounded-3xl object-cover ring-4 ring-zinc-800"
+                                                        className="w-32 h-32 rounded-3xl object-cover ring-4 ring-zinc-200 dark:ring-zinc-800"
                                                     />
                                                     <button
                                                         type="button"
@@ -928,7 +928,7 @@ export default function StaffComponent() {
                                                     </button>
                                                 </div>
                                             ) : (
-                                                <div className="w-32 h-32 rounded-3xl bg-zinc-900 border-2 border-dashed border-zinc-800 flex flex-col items-center justify-center gap-2 text-zinc-500">
+                                                <div className="w-32 h-32 rounded-3xl bg-zinc-50 dark:bg-zinc-900 border-2 border-dashed border-zinc-300 dark:border-zinc-800 flex flex-col items-center justify-center gap-2 text-zinc-400 dark:text-zinc-500">
                                                     <User size={32} />
                                                     <span className="text-[10px] uppercase font-semibold tracking-wider">No Photo</span>
                                                 </div>
@@ -952,7 +952,7 @@ export default function StaffComponent() {
                             </div>
 
                             {/* Footer Submit */}
-                            <div className="p-6 border-t border-zinc-900 bg-zinc-950/40 flex items-center justify-between">
+                            <div className="p-6 border-t border-zinc-100 dark:border-zinc-900 bg-zinc-50 dark:bg-zinc-950/40 flex items-center justify-between">
                                 <div className="text-xs text-zinc-500">
                                     {activeTab === 'account' && <span>Provide access credentials.</span>}
                                     {activeTab === 'personal' && <span>Personal records directory.</span>}
@@ -963,7 +963,7 @@ export default function StaffComponent() {
                                     <button 
                                         type="button" 
                                         onClick={closeModal} 
-                                        className="px-4 py-2 rounded-xl hover:bg-zinc-800 text-sm font-semibold text-zinc-400 hover:text-white transition-colors">
+                                        className="px-4 py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-colors">
                                         Cancel
                                     </button>
                                     <button 

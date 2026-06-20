@@ -22,7 +22,7 @@ const BASE_ITEMS = [
 const STAFF_ITEM = {
   name: 'Staff',
   icon: ShieldCheck,
-  dropdownItems: ['All Staff', 'Add Staff', 'Staff Performance'],
+  dropdownItems: ['All Staff', 'Staff Performance'],
 };
 
 // WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout

@@ -441,7 +441,6 @@ export default function WebappMain() {
 
           {selectedPage === "Protein" && <TableComponent initialFilter={pageSearchFilter} highlightId={highlightId} gymmemberdata={proteinsdata} allColumns={proteins} dataType="protein" onUpdateData={handleproteinsData} />}
           {selectedPage === "AllStaff" && <StaffComponent />}
-          {selectedPage === "AddStaff" && <StaffComponent />}
           {selectedPage === "Settings" && <AdminSettings />}
           {selectedPage === "Pending" && <PendingBalances />}
           {selectedPage === "Analytics" && <Analytics />}
