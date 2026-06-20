@@ -6,6 +6,7 @@ import {
     Mail, Phone, Info, Briefcase, FileDown, CheckSquare, Square
 } from 'lucide-react';
 import { api } from '@/lib/api';
+import ConfirmModal from './components/ConfirmModal';
 
 const AVAILABLE_PERMISSIONS = [
     { value: 'view_members', label: 'View Members' },
@@ -31,6 +32,7 @@ export default function StaffComponent() {
     const [showModal, setShowModal] = useState(false);
     const [selectedStaff, setSelectedStaff] = useState(null); // null = add, object = edit
     const [activeTab, setActiveTab] = useState('account'); // account | personal | document | photo
+    const [confirmModal, setConfirmModal] = useState({ isOpen: false, action: null, title: '', message: '' });
     
     // Search and filters
     const [searchQuery, setSearchQuery] = useState('');
@@ -243,38 +245,48 @@ export default function StaffComponent() {
         }
     };
 
-    const handleDeleteStaff = async (id, name) => {
-        if (!confirm(`Are you sure you want to deactivate staff member "${name}"?`)) return;
-        
-        try {
-            const response = await api.delete(`/api/staff/${id}`);
-            if (response.ok) {
-                showToast("Staff member deactivated", "success");
-                fetchStaff();
-                setSelectedIds(prev => prev.filter(item => item !== id));
-            } else {
-                showToast(api.extractErrorMessage(response.data, "Failed to delete staff member"), "error");
+    const handleDeleteStaff = (id, name) => {
+        setConfirmModal({
+            isOpen: true,
+            title: "Deactivate Staff Member",
+            message: `Are you sure you want to deactivate staff member "${name}"?`,
+            action: async () => {
+                try {
+                    const response = await api.delete(`/api/staff/${id}`);
+                    if (response.ok) {
+                        showToast("Staff member deactivated", "success");
+                        fetchStaff();
+                        setSelectedIds(prev => prev.filter(item => item !== id));
+                    } else {
+                        showToast(api.extractErrorMessage(response.data, "Failed to delete staff member"), "error");
+                    }
+                } catch (error) {
+                    showToast(error.message, "error");
+                }
             }
-        } catch (error) {
-            showToast(error.message, "error");
-        }
+        });
     };
 
-    const handleBulkDelete = async () => {
-        if (!confirm(`Are you sure you want to deactivate the ${selectedIds.length} selected staff members?`)) return;
-
-        try {
-            const response = await api.post('/api/staff/bulk-delete', { ids: selectedIds });
-            if (response.ok) {
-                showToast(`Successfully deactivated ${selectedIds.length} staff members`, "success");
-                setSelectedIds([]);
-                fetchStaff();
-            } else {
-                showToast(api.extractErrorMessage(response.data, "Failed to bulk delete staff"), "error");
+    const handleBulkDelete = () => {
+        setConfirmModal({
+            isOpen: true,
+            title: "Bulk Deactivate Staff",
+            message: `Are you sure you want to deactivate the ${selectedIds.length} selected staff members?`,
+            action: async () => {
+                try {
+                    const response = await api.post('/api/staff/bulk-delete', { ids: selectedIds });
+                    if (response.ok) {
+                        showToast(`Successfully deactivated ${selectedIds.length} selected staff members`, "success");
+                        setSelectedIds([]);
+                        fetchStaff();
+                    } else {
+                        showToast(api.extractErrorMessage(response.data, "Failed to bulk delete staff"), "error");
+                    }
+                } catch (error) {
+                    showToast(error.message, "error");
+                }
             }
-        } catch (error) {
-            showToast(error.message, "error");
-        }
+        });
     };
 
     const toggleSelectRow = (id) => {
@@ -296,34 +308,48 @@ export default function StaffComponent() {
         }
     };
 
-    const removeExistingPhoto = async () => {
-        if (!selectedStaff || !confirm("Remove profile photo?")) return;
-        try {
-            const response = await api.delete(`/api/staff/${selectedStaff.id}/photo`);
-            if (response.ok) {
-                showToast("Profile photo removed", "success");
-                setPhotoPreview(null);
-                setPhotoFile(null);
-                fetchStaff();
+    const removeExistingPhoto = () => {
+        if (!selectedStaff) return;
+        setConfirmModal({
+            isOpen: true,
+            title: "Remove Photo",
+            message: "Are you sure you want to remove this profile photo?",
+            action: async () => {
+                try {
+                    const response = await api.delete(`/api/staff/${selectedStaff.id}/photo`);
+                    if (response.ok) {
+                        showToast("Profile photo removed", "success");
+                        setPhotoPreview(null);
+                        setPhotoFile(null);
+                        fetchStaff();
+                    }
+                } catch (error) {
+                    showToast(error.message, "error");
+                }
             }
-        } catch (error) {
-            showToast(error.message, "error");
-        }
+        });
     };
 
-    const removeExistingDoc = async () => {
-        if (!selectedStaff || !confirm("Remove identity document?")) return;
-        try {
-            const response = await api.delete(`/api/staff/${selectedStaff.id}/document`);
-            if (response.ok) {
-                showToast("Identity document removed", "success");
-                setDocName('');
-                setDocFile(null);
-                fetchStaff();
+    const removeExistingDoc = () => {
+        if (!selectedStaff) return;
+        setConfirmModal({
+            isOpen: true,
+            title: "Remove Document",
+            message: "Are you sure you want to remove this identity document?",
+            action: async () => {
+                try {
+                    const response = await api.delete(`/api/staff/${selectedStaff.id}/document`);
+                    if (response.ok) {
+                        showToast("Identity document removed", "success");
+                        setDocName('');
+                        setDocFile(null);
+                        fetchStaff();
+                    }
+                } catch (error) {
+                    showToast(error.message, "error");
+                }
             }
-        } catch (error) {
-            showToast(error.message, "error");
-        }
+        });
     };
 
     const getFilteredStaff = () => {
@@ -407,12 +433,12 @@ export default function StaffComponent() {
                     />
                 </div>
                 
-                <div className="flex items-center gap-3 w-full md:w-auto justify-end">
+                <div className="flex items-center gap-4 w-full md:w-auto justify-end">
                     <span className="text-xs opacity-60 whitespace-nowrap">Filter Role:</span>
                     <select
                         value={roleFilter}
                         onChange={e => setRoleFilter(e.target.value)}
-                        className="p-2 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950/40 border border-zinc-200 dark:border-zinc-800 focus:outline-none text-sm text-zinc-800 dark:text-zinc-200"
+                        className="p-2.5 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950/40 border border-zinc-200 dark:border-zinc-800 focus:outline-none text-sm text-zinc-800 dark:text-zinc-200 shadow-sm shrink-0"
                     >
                         <option value="ALL">All Roles</option>
                         <option value="OWNER">Owner</option>
@@ -423,7 +449,8 @@ export default function StaffComponent() {
                     {selectedIds.length > 0 && (
                         <button
                             onClick={handleBulkDelete}
-                            className="flex items-center gap-2 bg-red-500/10 hover:bg-red-500/20 active:scale-95 text-red-500 px-3 py-1.5 rounded-lg text-sm transition-all border border-red-500/20">
+                            className="flex items-center gap-2 whitespace-nowrap shrink-0 bg-red-500/10 hover:bg-red-500/20 active:scale-95 text-red-500 px-4 py-2 rounded-xl text-sm transition-all border border-red-500/20 shadow-sm"
+                        >
                             <Trash2 size={16} /> Deactivate ({selectedIds.length})
                         </button>
                     )}
@@ -988,6 +1015,13 @@ export default function StaffComponent() {
                     </form>
                 </div>
             )}
+            <ConfirmModal
+                isOpen={confirmModal.isOpen}
+                title={confirmModal.title}
+                message={confirmModal.message}
+                onClose={() => setConfirmModal({ isOpen: false, action: null, title: '', message: '' })}
+                onConfirm={confirmModal.action}
+            />
         </div>
     );
 }
