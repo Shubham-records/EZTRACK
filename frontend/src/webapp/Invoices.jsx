@@ -12,7 +12,7 @@ import {
 import ImportDataModal from './components/ImportDataModal';
 import ConfirmModal from './components/ConfirmModal';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
-import { shareViaWhatsApp } from './utils/whatsappShare';
+import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
 
 const cardStyle = "bg-surface-light dark:bg-surface-dark p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm";
 
@@ -54,6 +54,28 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
     const [payAmount, setPayAmount] = useState('');
     const [payMode, setPayMode] = useState('CASH');
     const [isPaying, setIsPaying] = useState(false);
+    const [invBranchDetails, setInvBranchDetails] = useState(branchDetails || {});
+
+    useEffect(() => {
+        const fetchSpecificBranch = async () => {
+            if (!invoice?.branchId) {
+                setInvBranchDetails(branchDetails || {});
+                return;
+            }
+            try {
+                const details = await fetchBranchDetailsForInvoice(invoice.branchId);
+                if (details && Object.keys(details).length > 0) {
+                    setInvBranchDetails(details);
+                } else {
+                    setInvBranchDetails(branchDetails || {});
+                }
+            } catch (err) {
+                console.warn('Failed to fetch specific branch details', err);
+                setInvBranchDetails(branchDetails || {});
+            }
+        };
+        fetchSpecificBranch();
+    }, [invoice?.branchId, branchDetails]);
 
     useEffect(() => {
         if (!invoice?.memberId) return;
@@ -380,7 +402,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                                     customerName: invoice.customerName || member?.Name,
                                     customerWhatsapp: invoice.customerPhone || member?.Whatsapp,
                                     customerPhone: invoice.customerPhone || member?.Mobile,
-                                }, branchDetails, gymSettings, termsPoints);
+                                }, invBranchDetails, gymSettings, termsPoints);
                                 doc.save(`Invoice_${invoice.customerName || member?.Name || 'Customer'}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`);
                                 showToast('Invoice PDF downloaded!', 'success');
                             } catch (err) {
@@ -393,22 +415,46 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                         <Download size={16} /> Bill
                     </button>
                     <button
-                        onClick={() => {
+                        onClick={async () => {
                             const phone = member?.Whatsapp || member?.Mobile || invoice.customerPhone;
                             if (!phone) { showToast('No phone number found for this customer', 'error'); return; }
                             try {
-                                const doc = generateInvoicePDF({
+                                const invoicePayload = {
                                     ...invoice,
                                     customerName: invoice.customerName || member?.Name,
                                     customerWhatsapp: phone,
-                                }, branchDetails, gymSettings, termsPoints);
-                                const pdfBlob = doc.output('blob');
-                                shareViaWhatsApp(phone, pdfBlob, {
-                                    customerName: invoice.customerName || member?.Name,
+                                    gymName: invBranchDetails?.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || 'EZTRACK Gym',
                                     total: invoice.total,
                                     paidAmount: paidAmount,
-                                    editReason: invoice.editReason,
-                                });
+                                    balance: balance,
+                                    paymentMode: invoice.paymentMode || 'CASH',
+                                    branchName: invBranchDetails?.gymName || '',
+                                    planType: member?.PlanName || '',
+                                    planPeriod: member?.PlanType || '',
+                                    date: invoice.invoiceDate ? new Date(invoice.invoiceDate).toLocaleDateString() : new Date().toLocaleDateString(),
+                                };
+                                const doc = generateInvoicePDF(invoicePayload, invBranchDetails, gymSettings, termsPoints);
+                                const pdfBlob = doc.output('blob');
+
+                                let renderedMsg = '';
+                                try {
+                                    const typeToTemplateMap = {
+                                        'new-admission': 'Admission',
+                                        'renewal': 'Renewal',
+                                        're-admission': 'Re-Admission',
+                                        'protein': 'Protein',
+                                        'general': 'Admission'
+                                    };
+                                    const templateType = typeToTemplateMap[invType] || 'Admission';
+                                    const template = await fetchWhatsAppTemplate(templateType);
+                                    if (template) {
+                                        renderedMsg = renderTemplate(template, invoicePayload);
+                                    }
+                                } catch (tempErr) {
+                                    console.warn('Failed to fetch template, using fallback message', tempErr);
+                                }
+
+                                await shareViaWhatsApp(phone, pdfBlob, invoicePayload, renderedMsg);
                                 showToast('Opening WhatsApp...', 'success');
                             } catch (err) {
                                 console.error(err);
