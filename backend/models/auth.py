@@ -22,6 +22,8 @@ class Gym(Base):
     email      = Column(String, unique=True, nullable=False)
     username   = Column(String, nullable=False)  # SW-2: global unique removed — email is the tenant identifier
     password   = Column(String, nullable=False)
+    slug       = Column(String, unique=True, nullable=True, index=True)  # URL-safe gym identifier for staff login & future subdomains
+
 
     # Soft-delete (SaaS safety — never hard-delete immediately)
     isDeleted    = Column(Boolean, default=False, nullable=False)

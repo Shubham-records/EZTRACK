@@ -234,7 +234,40 @@ async def login_for_access_token(
         "message": "Login successful!",
         "session_indicator": session_indicator,
         "csrf_token": csrf_token,
+        "gym_id": str(gym.id),
     }
+
+
+@router.get("/gym-by-slug/{slug}")
+async def gym_by_slug(slug: str, db: AsyncSession = Depends(get_async_db)):
+    """
+    Public endpoint — resolves a gym slug to its display name.
+    Used by the staff login page to show 'Logging in to: Iron Temple' after the user
+    enters their gym slug. No auth required.
+    """
+    stmt = select(Gym).where(Gym.slug == slug.lower().strip(), Gym.isDeleted == False)
+    result = await db.execute(stmt)
+    gym = result.scalars().first()
+    if not gym:
+        raise HTTPException(status_code=404, detail="No gym found with that slug.")
+    return {"gymName": gym.gymname, "slug": gym.slug}
+
+
+@router.get("/check-slug/{slug}")
+async def check_slug(slug: str, db: AsyncSession = Depends(get_async_db)):
+    """
+    Public endpoint — checks if a slug is available for registration.
+    Used by the signup form for real-time availability feedback.
+    """
+    import re
+    slug = slug.lower().strip()
+    pattern = re.compile(r'^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$')
+    if not pattern.match(slug):
+        return {"available": False, "reason": "Invalid format"}
+    stmt = select(Gym.id).where(Gym.slug == slug)
+    result = await db.execute(stmt)
+    taken = result.scalars().first() is not None
+    return {"available": not taken}
 
 
 @router.post("/staff-login")
@@ -252,7 +285,7 @@ async def staff_login(
     from core.rate_limit import check_login_rate_limit
     check_login_rate_limit(request, body.username)
     
-    stmt = select(Gym).where(Gym.id == body.gym_id, Gym.isDeleted == False)
+    stmt = select(Gym).where(Gym.slug == body.gym_slug, Gym.isDeleted == False)
     result = await db.execute(stmt)
     gym = result.scalars().first()
 
@@ -587,11 +620,18 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     if email_result.scalars().first():
         raise HTTPException(status_code=400, detail="Could not complete registration. Please verify your details.")
 
+    # Slug uniqueness check
+    slug_stmt = select(Gym).where(Gym.slug == body.slug)
+    slug_result = await db.execute(slug_stmt)
+    if slug_result.scalars().first():
+        raise HTTPException(status_code=409, detail="This gym slug is already taken. Please choose another.")
+
     new_gym = Gym(
         gymname=body.GYMNAME,
         email=body.EMAILID,
         username=body.username,
         password=get_password_hash(body.password),
+        slug=body.slug,
     )
     db.add(new_gym)
     await db.flush()

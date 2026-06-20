@@ -1,6 +1,9 @@
+import re
 from schemas.base import AppBaseModel as BaseModel
 from pydantic import field_validator
 from core.validators import validate_password
+
+SLUG_RE = re.compile(r'^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$')
 
 
 class LoginRequest(BaseModel):
@@ -30,8 +33,8 @@ class RefreshRequest(BaseModel):
 
 
 class StaffLoginRequest(BaseModel):
-    """Staff login credentials."""
-    gym_id: str
+    """Staff login credentials — uses human-readable gym slug, not UUID."""
+    gym_slug: str
     username: str
     password: str
 
@@ -43,6 +46,7 @@ class VerifySignupRequest(BaseModel):
     password: str
     GYMNAME: str
     EMAILID: str
+    slug: str
     otp: str
     otp_token: str
 
@@ -50,6 +54,17 @@ class VerifySignupRequest(BaseModel):
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
         return validate_password(v)
+
+    @field_validator('slug')
+    @classmethod
+    def validate_slug_format(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not SLUG_RE.match(v):
+            raise ValueError(
+                'Slug must be 3–50 characters, lowercase letters, numbers and hyphens only, '
+                'and cannot start or end with a hyphen.'
+            )
+        return v
 
 class VerifyOTPRequest(BaseModel):
     email: str

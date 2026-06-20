@@ -133,3 +133,129 @@ SELECT refresh_member_status_computed();
 ```
 
 Schedule via Supabase's pg_cron extension or an external cron.
+
+---
+
+## 5. Gym Slug & Subdomain Routing (Future Plan)
+
+### Current State (Phase 1 — Slug-based staff login)
+
+Each gym has a **slug** — a short, URL-safe identifier auto-generated from their gym name:
+
+| Gym Name | Slug |
+|---|---|
+| Revolution Multi Gym | `revolution-multi-gym` |
+| Iron Temple | `iron-temple` |
+
+Staff log in at the main domain by entering their gym's slug + credentials. The slug replaces the internal UUID in all staff-facing flows.
+
+**Slug rules:**
+- Lowercase alphanumeric + hyphens only
+- 3–50 characters
+- Unique across all gyms
+- Auto-generated from gym name at signup; owner can rename it from Settings
+
+---
+
+### Future State (Phase 2 — Subdomain Routing)
+
+> [!IMPORTANT]
+> **Requires a custom domain.** The `pages.dev` free subdomain does NOT support wildcard subdomains — Cloudflare controls that namespace. You need `eztrack.com` (or any custom domain like `eztrack.in`, `eztrack.app`) before this phase can be implemented.
+
+#### Architecture
+
+```
+rmg.eztrack.com/login
+    │
+    ├─ DNS: *.eztrack.com → Cloudflare Pages (wildcard A/CNAME record)
+    ├─ Cloudflare Pages: add *.eztrack.com wildcard domain in project settings
+    ├─ Next.js middleware.js: reads host → extracts "rmg" → injects x-gym-slug header
+    ├─ Login page: detects subdomain context → fetches gym info → shows staff login
+    └─ Staff enters just [username] + [password] — no slug field needed
+```
+
+#### DNS Setup (one-time, in your DNS provider)
+
+```
+Type    Name    Value
+CNAME   *       <your-cloudflare-pages-domain>.pages.dev
+```
+
+#### Next.js Middleware (`frontend/middleware.js`)
+
+```js
+import { NextResponse } from 'next/server';
+
+const BASE_DOMAIN = process.env.NEXT_PUBLIC_BASE_DOMAIN; // e.g., "eztrack.com"
+
+export function middleware(request) {
+  const host = request.headers.get('host') ?? '';
+  const subdomain = host.replace(`.${BASE_DOMAIN}`, '').split(':')[0];
+
+  // Only process actual gym subdomains (not www, app, etc.)
+  const isGymSubdomain = host.endsWith(`.${BASE_DOMAIN}`) && subdomain !== 'www';
+
+  if (!isGymSubdomain) return NextResponse.next();
+
+  const response = NextResponse.next();
+  response.headers.set('x-gym-slug', subdomain);
+  return response;
+}
+
+export const config = {
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+};
+```
+
+#### New Environment Variables Required (Phase 2)
+
+| Variable | Example | Notes |
+|---|---|---|
+| `NEXT_PUBLIC_BASE_DOMAIN` | `eztrack.com` | Used in middleware + login page subdomain detection |
+
+#### Backend Changes (Phase 2, already handled in Phase 1)
+- `GET /api/auth/gym-by-slug/{slug}` — already exists after Phase 1
+- `POST /api/auth/staff-login` with `gym_slug` — already exists after Phase 1
+- No additional backend work needed
+
+#### Staff Login Page Behaviour (Phase 2)
+
+| URL | Behaviour |
+|---|---|
+| `eztrack.com/login` | Owner login only |
+| `rmg.eztrack.com/login` | Auto-detects slug from subdomain; fetches gym name; shows "Login to Revolution Multi Gym"; staff enter only username + password |
+
+#### Switching from `eztrack.pages.dev` to `eztrack.com`
+
+Only **one env var** changes:
+```
+# Before (no subdomains possible)
+NEXT_PUBLIC_BASE_DOMAIN=eztrack.pages.dev
+
+# After (subdomains work)
+NEXT_PUBLIC_BASE_DOMAIN=eztrack.com
+```
+
+All slug logic, API endpoints, and routing code stay identical.
+
+---
+
+## 6. Staff Login Flow Reference
+
+### Current (Phase 1)
+```
+Staff → eztrack.pages.dev/login
+     → clicks "Staff Member"
+     → enters: [gym-slug] + [username] + [password]
+     → page calls GET /api/auth/gym-by-slug/{slug} → shows gym name
+     → POST /api/auth/staff-login { gym_slug, username, password }
+```
+
+### Future (Phase 2)
+```
+Staff → rmg.eztrack.com/login
+     → page auto-detects slug from subdomain
+     → calls GET /api/auth/gym-by-slug/rmg → shows "Login to Revolution Multi Gym"
+     → enters: [username] + [password] only
+     → POST /api/auth/staff-login { gym_slug: "rmg", username, password }
+```
