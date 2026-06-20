@@ -15,7 +15,7 @@ P14: create_staff() now enforces GymSubscription.maxStaff.
 P12: update_staff() syncs UserBranchAccess junction table in addition to branchIds JSON.
 """
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status, Request, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -31,6 +31,8 @@ from core.security import get_password_hash
 from core.rate_limit import rate_limit
 from models import Gym, User, UserBranchAccess, RefreshToken
 from schemas.staff import UserCreate, UserUpdate, UserResponse
+from schemas.bulk import BulkDeleteRequest
+from core.storage import upload_image, upload_document, delete_image, async_get_signed_url, StorageFolder
 
 from core.cache import LRUTTLCache
 
@@ -106,6 +108,17 @@ async def create_staff(
         password=hashed_password,
         role=data.role,
         permissions=data.permissions,
+        fullName=data.fullName,
+        phone=data.phone,
+        email=data.email,
+        address=data.address,
+        gender=data.gender,
+        dob=data.dob,
+        joiningDate=data.joiningDate,
+        documentType=data.documentType,
+        documentNumber=data.documentNumber,
+        documentUrl=data.documentUrl,
+        photoUrl=data.photoUrl,
     )
 
     db.add(new_user)
@@ -217,6 +230,15 @@ async def update_staff(
     if data.password:
         user.password = get_password_hash(data.password)
 
+    # Profile updates
+    for field in [
+        "fullName", "phone", "email", "address", "gender", 
+        "dob", "joiningDate", "documentType", "documentNumber"
+    ]:
+        val = getattr(data, field, None)
+        if val is not None:
+            setattr(user, field, val)
+
     from core.audit_utils import log_audit
     log_audit(db, current_gym.id, "Staff", user.id, "UPDATE",
               {"role": data.role, "branchAccess": data.branchIds, "password_changed": bool(data.password)},
@@ -287,4 +309,174 @@ async def delete_staff(
         "Staff '%s' (id=%s) deleted by gym %s — %d refresh token(s) revoked (SEC-V-08).",
         user.username, user.id, current_gym.id, revoked_count,
     )
+    return None
+
+
+@router.post("/bulk-delete", status_code=status.HTTP_200_OK)
+async def bulk_delete_staff(
+    data: BulkDeleteRequest,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
+    _rbac=Depends(require_owner)
+):
+    """Bulk delete staff members (soft-delete). OWNER only."""
+    ids = data.ids
+    if not ids:
+        raise HTTPException(status_code=400, detail="No IDs provided")
+
+    from datetime import datetime, timezone
+    
+    stmt = update(User).where(
+        User.id.in_(ids),
+        User.gymId == current_gym.id,
+        User.isActive == True
+    ).values(isActive=False, deletedAt=datetime.now(timezone.utc))
+
+    result = await db.execute(stmt)
+
+    # Remove branch access
+    await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId.in_(ids)))
+
+    # Revoke tokens
+    await db.execute(
+        update(RefreshToken).where(
+            RefreshToken.userId.in_(ids),
+            RefreshToken.isRevoked == False,
+        ).values(isRevoked=True)
+    )
+
+    from core.audit_utils import log_audit
+    log_audit(db, current_gym.id, "Staff", "bulk", "DELETE",
+              {"count": result.rowcount, "requestedIds": len(ids)},
+              current_gym.username, background_tasks=background_tasks)
+
+    await db.commit()
+
+    for uid in ids:
+        await broadcast_user_role_invalidation(str(uid), db=db)
+    await broadcast_staff_invalidation(str(current_gym.id), db=db)
+
+    return {"message": f"Deleted {result.rowcount} staff members", "count": result.rowcount}
+
+
+@router.post("/{user_id}/photo")
+async def upload_staff_photo(
+    user_id: str,
+    file: UploadFile = File(...),
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
+):
+    """Upload a profile photo for a staff member."""
+    stmt = select(User).where(
+        User.id == user_id,
+        User.gymId == current_gym.id,
+        User.isActive == True
+    )
+    res = await db.execute(stmt)
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Staff member not found")
+
+    data = await file.read()
+
+    # Delete old photo if exists
+    if user.photoUrl:
+        delete_image(user.photoUrl)
+
+    storage_key = await upload_image(data, folder=StorageFolder.STAFF_PHOTOS, mime_type=file.content_type)
+    user.photoUrl = storage_key
+    await db.commit()
+
+    return {
+        "message": "Photo uploaded successfully",
+        "photoUrl": await async_get_signed_url(storage_key),
+    }
+
+
+@router.delete("/{user_id}/photo", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_staff_photo(
+    user_id: str,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
+):
+    """Delete a staff member's profile photo."""
+    stmt = select(User).where(
+        User.id == user_id,
+        User.gymId == current_gym.id,
+        User.isActive == True
+    )
+    res = await db.execute(stmt)
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Staff member not found")
+
+    if user.photoUrl:
+        delete_image(user.photoUrl)
+        user.photoUrl = None
+        await db.commit()
+
+    return None
+
+
+@router.post("/{user_id}/document")
+async def upload_staff_document(
+    user_id: str,
+    file: UploadFile = File(...),
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
+):
+    """Upload an authorised document (PDF/Image) for a staff member."""
+    stmt = select(User).where(
+        User.id == user_id,
+        User.gymId == current_gym.id,
+        User.isActive == True
+    )
+    res = await db.execute(stmt)
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Staff member not found")
+
+    data = await file.read()
+
+    # Delete old document if exists
+    if user.documentUrl:
+        delete_image(user.documentUrl)
+
+    storage_key = await upload_document(data, folder=StorageFolder.STAFF_DOCS, mime_type=file.content_type)
+    user.documentUrl = storage_key
+    await db.commit()
+
+    return {
+        "message": "Document uploaded successfully",
+        "documentUrl": await async_get_signed_url(storage_key),
+    }
+
+
+@router.delete("/{user_id}/document", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_staff_document(
+    user_id: str,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager)
+):
+    """Delete a staff member's document."""
+    stmt = select(User).where(
+        User.id == user_id,
+        User.gymId == current_gym.id,
+        User.isActive == True
+    )
+    res = await db.execute(stmt)
+    user = res.scalars().first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Staff member not found")
+
+    if user.documentUrl:
+        delete_image(user.documentUrl)
+        user.documentUrl = None
+        await db.commit()
+
     return None

@@ -123,6 +123,19 @@ class User(Base):
     role        = Column(String, default="STAFF")        # OWNER | MANAGER | STAFF
     permissions = Column(ARRAY(String), nullable=True)   # granular permission list
 
+    # Profile fields
+    fullName       = Column(String, nullable=True)
+    phone          = Column(String, nullable=True)
+    email          = Column(String, nullable=True)
+    address        = Column(String, nullable=True)
+    gender         = Column(String, nullable=True)
+    dob            = Column(String, nullable=True)
+    joiningDate    = Column(String, nullable=True)
+    documentType   = Column(String, nullable=True)
+    documentNumber = Column(String, nullable=True)
+    documentUrl    = Column(String, nullable=True)
+    photoUrl       = Column(String, nullable=True)
+
     # SW-9: activeBranchId removed — never reliably used for authz; carry in JWT or request param instead
     isActive = Column(Boolean, default=True)
     deletedAt = Column(DateTime(timezone=True), nullable=True)

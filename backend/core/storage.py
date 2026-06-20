@@ -380,8 +380,71 @@ async def async_get_signed_url_or_none(storage_key: Optional[str]) -> Optional[s
 # ─── Folder Constants (import these in routers) ───────────────────────────────
 
 class StorageFolder:
-    MEMBERS  = "members"
-    PROTEINS = "proteins"
-    LOGOS    = "logos"
-    RECEIPTS = "receipts"
-    CONTACTS = "contacts"
+    MEMBERS      = "members"
+    PROTEINS     = "proteins"
+    LOGOS        = "logos"
+    RECEIPTS     = "receipts"
+    CONTACTS     = "contacts"
+    STAFF_PHOTOS = "staff_photos"
+    STAFF_DOCS   = "staff_docs"
+
+
+# ─── Document / PDF Support ───────────────────────────────────────────────────
+
+ALLOWED_DOCUMENT_TYPES = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
+MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB limit for PDFs/Documents
+
+async def upload_document(
+    data: bytes,
+    folder: str,
+    mime_type: str,
+    filename_override: Optional[str] = None,
+) -> str:
+    """
+    Upload document bytes (PDF or Image) to object storage.
+    Verifies MIME types and checks magic bytes signature for security.
+    """
+    if mime_type not in ALLOWED_DOCUMENT_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported document type '{mime_type}'. Allowed: pdf, jpeg, png, webp.",
+        )
+    if len(data) > MAX_DOCUMENT_SIZE_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File too large ({len(data) // (1024 * 1024)} MB). Maximum allowed: 10 MB.",
+        )
+
+    import asyncio
+
+    # Magic byte verification
+    if mime_type == "application/pdf":
+        if not data.startswith(b"%PDF"):
+            raise HTTPException(
+                status_code=400,
+                detail="File content does not match declared type. Upload a real PDF document.",
+            )
+    else:
+        # Re-encode image through Pillow to strip payload/metadata (run in thread pool)
+        _validate_magic_bytes(data, mime_type)
+        data, mime_type = await asyncio.to_thread(_reencode_image, data, mime_type)
+
+    filename = filename_override or str(uuid.uuid4())
+    key = f"{folder}/{filename}"
+
+    def _put():
+        _get_client().put_object(
+            Bucket=STORAGE_BUCKET,
+            Key=key,
+            Body=data,
+            ContentType=mime_type,
+        )
+
+    try:
+        await asyncio.to_thread(_put)
+        logger.info("Uploaded document %s bytes to %s/%s", len(data), STORAGE_BUCKET, key)
+        return key
+    except ClientError as e:
+        logger.error("Storage document upload failed: %s", e)
+        raise HTTPException(status_code=500, detail="Document upload failed. Please try again.")
+

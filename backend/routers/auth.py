@@ -775,12 +775,33 @@ async def get_me(
     access_token = request.cookies.get("access_token")
     csrf_token = generate_csrf_token(access_token) if access_token else None
 
+    email = current_gym.email
+    username = current_gym.username
+    role = "OWNER"
+    fullName = None
+    photoUrl = None
+
+    if not is_owner:
+        stmt_user = select(User).where(User.id == user_id, User.gymId == current_gym.id)
+        user_res = await db.execute(stmt_user)
+        user = user_res.scalars().first()
+        if user:
+            role = user.role or "STAFF"
+            username = user.username
+            email = user.email or current_gym.email
+            fullName = user.fullName
+            if user.photoUrl:
+                from core.storage import get_signed_url_or_none
+                photoUrl = get_signed_url_or_none(user.photoUrl)
+
     return {
         "id": str(current_gym.id),
-        "username": current_gym.username,
+        "username": username,
         "gymname": current_gym.gymname,
-        "email": current_gym.email,
-        "role": "OWNER" if is_owner else "STAFF",
+        "email": email,
+        "role": role,
+        "fullName": fullName,
+        "photoUrl": photoUrl,
         "branches": branch_list,
         "activeBranchId": default_branch["id"] if default_branch else None,
         "isMultiBranch": len(branch_list) > 1 if is_owner else None,
