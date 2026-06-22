@@ -77,19 +77,28 @@ async def _create_refresh_token(
 
 
 async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str | None = None):
-    """Revoke all outstanding refresh tokens for this gym (or user).
-    MED-B-12: Intentional single-device-per-account policy — each login kicks out all
-    other sessions. SEC-12 token-family rotation handles theft detection independently.
+    """Revoke ALL active refresh tokens for this gym (optionally scoped to one user).
+
+    Called only by password reset to invalidate every active session after a
+    credential change.  Login no longer revokes existing sessions — tokens expire
+    naturally after 6 hours, and SEC-12 token-family rotation already detects
+    any replay of a stolen token.
+
+    BUG-FIX: SQLAlchemy's update().where().values().where() chains REPLACE the
+    WHERE clause on the second call instead of ANDing.  Build the full filter
+    list first, then pass them all to a single .where() call.
     """
-    stmt = update(RefreshToken).where(
-        RefreshToken.gymId == gym_id,
-        RefreshToken.isRevoked == False,
-    ).values(isRevoked=True)
-    
+    from sqlalchemy import and_
+
+    filters = [RefreshToken.gymId == gym_id, RefreshToken.isRevoked == False]
     if user_id:
-        stmt = stmt.where(RefreshToken.userId == user_id)
-        
-    await db.execute(stmt)
+        filters.append(RefreshToken.userId == user_id)
+
+    await db.execute(
+        update(RefreshToken)
+        .where(and_(*filters))
+        .values(isRevoked=True)
+    )
 
 
 from core.rate_limit import rate_limit
@@ -186,8 +195,8 @@ async def login_for_access_token(
     # DATA-04: Store gym.id in both 'sub' and 'gymId' for backward compatibility while dropping 'username'
     access_token = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id), "role": "OWNER"})
 
-    # Revoke old refresh tokens and issue a new one
-    await _revoke_all_refresh_tokens(db, gym.id)
+    # Issue new refresh token — no revocation of existing sessions.
+    # Refresh tokens already expire after 6 h; SEC-12 rotation detects theft.
     raw_refresh = await _create_refresh_token(db, gym.id)
     await db.commit()
 
@@ -322,8 +331,8 @@ async def staff_login(
         "role": "STAFF",
     })
 
-    # Revoke old staff refresh tokens and issue a new one scoped to this user
-    await _revoke_all_refresh_tokens(db, gym.id, user_id=user.id)
+    # Issue new refresh token scoped to this staff user — no revocation of existing sessions.
+    # Refresh tokens already expire after 6 h; SEC-12 rotation detects theft.
     raw_refresh = await _create_refresh_token(db, gym.id, user_id=user.id)
     gym_id = gym.id
     user_role = user.role
