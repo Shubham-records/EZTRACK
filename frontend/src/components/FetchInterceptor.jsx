@@ -58,22 +58,7 @@ export default function FetchInterceptor() {
         return originalFetch(resource, config);
       };
 
-      const response = await getResponse();
-
-      try {
-        const contentType = response.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-          const clone = response.clone();
-          const data = await clone.json();
-          if (data && data.csrf_token) {
-            document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=21600; SameSite=Lax; Secure`;
-          }
-        }
-      } catch (e) {
-        // Safe fail-silent
-      }
-
-      return response;
+      return getResponse();
     };
   }, []);
 

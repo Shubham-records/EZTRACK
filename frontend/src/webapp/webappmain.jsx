@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
-import { getAuthHeaders, handleUnauthorized } from '@/lib/api';
+import { getAuthHeaders, handleUnauthorized, api } from '@/lib/api';
 import { Menu } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import useIsMobile from "./utils/useIsMobile";
@@ -197,26 +197,22 @@ export default function WebappMain() {
           return;
         }
 
-        const response = await fetch('/api/members/?page=1&page_size=30', {
-          headers: getAuthHeaders()
-        });
+        // Use api.get() so credentials, backend URL, and CSRF are all handled correctly
+        const result = await api.get('/api/members/?page=1&page_size=30');
 
-        if (response.status === 401) {
+        if (result.status === 401) {
           await handleUnauthorized();
           return;
         }
 
-        // INIT-FIX-01: Treat 500 on initial load as empty data — new gyms have no members.
-        // A 500 here is almost always a race condition during GymSettings creation, not a
-        // real system failure. The table component handles the empty state gracefully.
-        if (!response.ok) {
-          console.warn(`Members initial fetch returned ${response.status} — treating as empty.`);
+        // INIT-FIX-01: Treat non-ok as empty data — new gyms have no members.
+        if (!result.ok) {
+          console.warn(`Members initial fetch returned ${result.status} — treating as empty.`);
           return;
         }
 
-        const result = await response.json();
         // Store the full paginated response — empty list (total:0) is valid
-        Setgymmemberdata(result);
+        Setgymmemberdata(result.data);
       } catch (err) {
         // Only log network-level failures (offline, DNS) — don't toast on init
         console.error('Members fetch error:', err.message);
@@ -237,24 +233,22 @@ export default function WebappMain() {
           return;
         }
 
-        const response = await fetch('/api/proteins/?page=1&page_size=30', {
-          headers: getAuthHeaders()
-        });
+        // Use api.get() so credentials, backend URL, and CSRF are all handled correctly
+        const result = await api.get('/api/proteins/?page=1&page_size=30');
 
-        if (response.status === 401) {
+        if (result.status === 401) {
           await handleUnauthorized();
           return;
         }
 
-        // INIT-FIX-01: Treat 500 on initial load as empty data — new gyms have no proteins.
-        if (!response.ok) {
-          console.warn(`Proteins initial fetch returned ${response.status} — treating as empty.`);
+        // INIT-FIX-01: Treat non-ok as empty data — new gyms have no proteins.
+        if (!result.ok) {
+          console.warn(`Proteins initial fetch returned ${result.status} — treating as empty.`);
           return;
         }
 
-        const result = await response.json();
         // Empty list (total:0) is valid — no toast needed
-        Setproteinsdata(result);
+        Setproteinsdata(result.data);
       } catch (err) {
         // Only log network-level failures — don't toast on init
         console.error('Proteins fetch error:', err.message);

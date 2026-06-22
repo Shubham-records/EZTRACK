@@ -101,9 +101,6 @@ export const attemptRefresh = async () => {
             });
             if (!res.ok) return false;
             const data = await res.json();
-            if (data.csrf_token) {
-                document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=21600; SameSite=Lax; Secure`;
-            }
             if (data.access_token) {
                 try {
                     const payload = JSON.parse(atob(data.access_token.split(".")[1]));
@@ -223,9 +220,6 @@ export const apiFetch = async (url, options = {}) => {
         const contentType = response.headers.get('content-type');
         if (contentType && contentType.includes('application/json')) {
             data = await response.json();
-            if (data && data.csrf_token) {
-                document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=21600; SameSite=Lax; Secure`;
-            }
         } else {
             data = await response.text();
         }
