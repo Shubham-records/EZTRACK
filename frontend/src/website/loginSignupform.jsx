@@ -6,7 +6,7 @@ import Image from "next/image";
 import img from "@/assets/img.png";
 import axios from "axios";
 import { useToast } from "@/context/ToastContext";
-import { attemptRefresh } from "@/lib/api";
+import { attemptRefresh, storeCsrfToken } from "@/lib/api";
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL,
@@ -361,6 +361,12 @@ export function Loginform() {
       showToast(response.data.message, 'success');
 
       if (response.status === 200) {
+        // CSRF-FIX: Persist the csrf_token from the login response into sessionStorage
+        // so getCsrfToken() can find it in cross-origin deployments where the backend
+        // sets the csrf_token cookie on a different domain from the frontend.
+        if (response.data.csrf_token) {
+          storeCsrfToken(response.data.csrf_token);
+        }
         const { session_indicator } = response.data;
         try {
           const payload = JSON.parse(atob(session_indicator.split('.')[1]));

@@ -13,6 +13,30 @@ export const getCookie = (name) => {
     return null;
 };
 
+// CSRF-FIX: In cross-origin deployments (frontend on app.domain.com, backend on api.domain.com)
+// the csrf_token cookie is set on the backend domain and is invisible to document.cookie on
+// the frontend domain. The backend already returns csrf_token in every login/refresh JSON body.
+// We persist it to sessionStorage so getCsrfToken() always finds it regardless of origin.
+const CSRF_STORAGE_KEY = 'ezt_csrf_token';
+
+export const storeCsrfToken = (token) => {
+    if (!token || typeof window === 'undefined') return;
+    try {
+        sessionStorage.setItem(CSRF_STORAGE_KEY, token);
+    } catch (_) { /* sessionStorage unavailable — fall back to cookie */ }
+};
+
+export const getCsrfToken = () => {
+    // Prefer sessionStorage (works cross-origin); fall back to same-origin cookie.
+    if (typeof window !== 'undefined') {
+        try {
+            const stored = sessionStorage.getItem(CSRF_STORAGE_KEY);
+            if (stored) return stored;
+        } catch (_) { /* ignore */ }
+    }
+    return getCookie('csrf_token');
+};
+
 export const getAuthHeaders = () => {
     // AUDIT-FIX (DATA-06): Removed X-Database-Name header — leaked internal gymId.
     // The backend extracts gymId from the HttpOnly JWT cookie; no Authorization header needed.
@@ -73,9 +97,10 @@ export const handleUnauthorized = async () => {
     } catch (_) {
         // best-effort — proceed to redirect regardless
     }
-    // Clear all auth tokens
+    // Clear all auth tokens (including CSRF-FIX: sessionStorage csrf token)
     localStorage.removeItem('eztracker_jwt_access_control_token');
     localStorage.removeItem('eztracker_user_data');
+    try { sessionStorage.removeItem('ezt_csrf_token'); } catch (_) { /* ignore */ }
     // Redirect to login
     window.location.href = '/login';
 };
@@ -89,7 +114,9 @@ export const attemptRefresh = async () => {
 
     refreshPromise = (async () => {
         try {
-            const csrfToken = getCookie("csrf_token");
+            // CSRF-FIX: Use getCsrfToken() which checks sessionStorage first so the token
+            // is found even when the backend and frontend are on different origins.
+            const csrfToken = getCsrfToken();
             const headers = { "Content-Type": "application/json" };
             if (csrfToken) {
                 headers["X-CSRF-Token"] = csrfToken;
@@ -102,6 +129,11 @@ export const attemptRefresh = async () => {
             if (!res.ok) return false;
             const data = await res.json();
             if (data.access_token) {
+                // CSRF-FIX: Persist the new csrf_token returned by the refresh endpoint
+                // so subsequent requests pick it up via getCsrfToken().
+                if (data.csrf_token) {
+                    storeCsrfToken(data.csrf_token);
+                }
                 try {
                     const payload = JSON.parse(atob(data.access_token.split(".")[1]));
                     localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
@@ -145,7 +177,7 @@ export const apiFetch = async (url, options = {}) => {
     // SEC-VULN-10: Send X-CSRF-Token for state-changing requests
     const method = (options.method || 'GET').toUpperCase();
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-        const csrfToken = getCookie('csrf_token');
+        const csrfToken = getCsrfToken();
         if (csrfToken) {
             headers['X-CSRF-Token'] = csrfToken;
         }
@@ -187,7 +219,7 @@ export const apiFetch = async (url, options = {}) => {
 
             const refreshed = await attemptRefresh();
             if (refreshed) {
-                const newCsrfToken = getCookie('csrf_token');
+                const newCsrfToken = getCsrfToken();
                 if (newCsrfToken && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
                     headers['X-CSRF-Token'] = newCsrfToken;
                 }
@@ -304,7 +336,7 @@ export const api = {
         formData.append(fieldName, file);
 
         // SEC-VULN-10: Send X-CSRF-Token for form data upload
-        const csrfToken = getCookie('csrf_token');
+        const csrfToken = getCsrfToken();
         const headers = {
             // Don't set Content-Type — browser sets it with boundary for FormData
         };
