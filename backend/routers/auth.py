@@ -233,11 +233,7 @@ async def login_for_access_token(
         max_age=6 * 60 * 60
     )
     
-    # SEC-LOW-01: session_indicator is a neutered JWT used ONLY for frontend session
-    # expiry detection (ProtectedRoute checks its `exp` claim). It has no sub/gymId
-    # and cannot call any API endpoint. Named "session_indicator" to prevent future
-    # devs from mistaking it for the real access token (which is in the HttpOnly cookie).
-    session_indicator = create_access_token(data={"ui_only": True})
+
 
     return {
         "message": "Login successful!",
@@ -374,7 +370,7 @@ async def staff_login(
         max_age=6 * 60 * 60
     )
 
-    # SEC-LOW-01: session_indicator is a neutered JWT for frontend session expiry detection only.
+
     return {
         "message": "Login successful!",
         "access_token": access_token,

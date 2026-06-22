@@ -13,7 +13,11 @@ class LoginRequest(BaseModel):
 
 class LoginResponse(BaseModel):
     message: str
-    session_indicator: str
+    access_token: str
+    refresh_token: str
+    csrf_token: str
+    gym_id: str | None = None
+    role: str | None = None
 
 
 class SignupRequest(BaseModel):
