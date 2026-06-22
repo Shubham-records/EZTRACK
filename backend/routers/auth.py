@@ -241,7 +241,8 @@ async def login_for_access_token(
 
     return {
         "message": "Login successful!",
-        "session_indicator": session_indicator,
+        "access_token": access_token,
+        "refresh_token": raw_refresh,
         "csrf_token": csrf_token,
         "gym_id": str(gym.id),
     }
@@ -374,11 +375,10 @@ async def staff_login(
     )
 
     # SEC-LOW-01: session_indicator is a neutered JWT for frontend session expiry detection only.
-    session_indicator = create_access_token(data={"ui_only": True})
-
     return {
         "message": "Login successful!",
-        "session_indicator": session_indicator,
+        "access_token": access_token,
+        "refresh_token": raw_refresh,
         "role": user_role,
         "csrf_token": csrf_token,
     }
@@ -522,11 +522,9 @@ async def refresh_access_token(
         max_age=6 * 60 * 60
     )
 
-    # DATA-05: Neutered UI token
-    ui_token = create_access_token(data={"ui_only": True})
-
     return {
-        "access_token": ui_token,
+        "access_token": new_access,
+        "refresh_token": new_refresh_raw,
         "token_type": "bearer",
         "csrf_token": csrf_token,
     }

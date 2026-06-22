@@ -39,10 +39,16 @@ export const getCsrfToken = () => {
 
 export const getAuthHeaders = () => {
     // AUDIT-FIX (DATA-06): Removed X-Database-Name header — leaked internal gymId.
-    // The backend extracts gymId from the HttpOnly JWT cookie; no Authorization header needed.
-    return {
+    // SEC-01 REVISED: Third-party cookies are blocked by modern browsers cross-origin.
+    // Fall back to Authorization header.
+    const headers = {
         'Content-Type': 'application/json',
     };
+    if (typeof window !== 'undefined') {
+        const token = localStorage.getItem('ezt_access_token');
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
 };
 
 const CACHED_GET_URLS = [
@@ -90,6 +96,9 @@ export const handleUnauthorized = async () => {
     // (audit issue #10 / §5: refresh-token survival after XSS-triggered 401).
     try {
         clearSettingsCache();
+        localStorage.removeItem('ezt_access_token');
+        localStorage.removeItem('ezt_refresh_token');
+        localStorage.removeItem('eztracker_jwt_access_control_token');
         await fetch(`${baseUrl}/api/auth/logout`, {
             method: 'POST',
             credentials: 'include',
@@ -121,28 +130,33 @@ export const attemptRefresh = async () => {
             if (csrfToken) {
                 headers["X-CSRF-Token"] = csrfToken;
             }
+            const refresh_token = localStorage.getItem('ezt_refresh_token');
             const res = await fetch(`${baseUrl}/api/auth/refresh`, {
                 method: "POST",
                 credentials: "include",
                 headers,
+                body: JSON.stringify(refresh_token ? { refresh_token } : {}),
             });
-            if (!res.ok) return false;
-            const data = await res.json();
-            if (data.access_token) {
-                // CSRF-FIX: Persist the new csrf_token returned by the refresh endpoint
-                // so subsequent requests pick it up via getCsrfToken().
-                if (data.csrf_token) {
-                    storeCsrfToken(data.csrf_token);
+
+            if (res.ok) {
+                const data = await res.json();
+                if (data.access_token) {
+                    // CSRF-FIX: Persist the new csrf_token returned by the refresh endpoint
+                    if (data.csrf_token) {
+                        storeCsrfToken(data.csrf_token);
+                    }
+                    localStorage.setItem('ezt_access_token', data.access_token);
+                    if (data.refresh_token) localStorage.setItem('ezt_refresh_token', data.refresh_token);
+                    
+                    try {
+                        const payload = JSON.parse(atob(data.access_token.split(".")[1]));
+                        localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
+                    } catch (e) {
+                        localStorage.removeItem('eztracker_jwt_access_control_token');
+                    }
+                    return true;
                 }
-                try {
-                    const payload = JSON.parse(atob(data.access_token.split(".")[1]));
-                    localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
-                } catch (e) {
-                    localStorage.removeItem('eztracker_jwt_access_control_token');
-                }
-                return true;
-            }
-            return false;
+            }return false;
         } catch (e) {
             console.error('Refresh failed:', e);
             return false;

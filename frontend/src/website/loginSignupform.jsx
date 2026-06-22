@@ -362,14 +362,19 @@ export function Loginform() {
 
       if (response.status === 200) {
         // CSRF-FIX: Persist the csrf_token from the login response into sessionStorage
-        // so getCsrfToken() can find it in cross-origin deployments where the backend
-        // sets the csrf_token cookie on a different domain from the frontend.
         if (response.data.csrf_token) {
           storeCsrfToken(response.data.csrf_token);
         }
-        const { session_indicator } = response.data;
+        
+        // SEC-01 REVISED: Third-party cookies are blocked by modern browsers cross-origin.
+        // We now store the real access and refresh tokens explicitly.
+        const { access_token, refresh_token } = response.data;
+        if (access_token) localStorage.setItem('ezt_access_token', access_token);
+        if (refresh_token) localStorage.setItem('ezt_refresh_token', refresh_token);
+        
         try {
-          const payload = JSON.parse(atob(session_indicator.split('.')[1]));
+          // Keep the existing timestamp expiration tracker
+          const payload = JSON.parse(atob(access_token.split('.')[1]));
           localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
         } catch {
           localStorage.setItem('eztracker_jwt_access_control_token', '1');
