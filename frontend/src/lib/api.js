@@ -131,11 +131,14 @@ export const attemptRefresh = async () => {
                 headers["X-CSRF-Token"] = csrfToken;
             }
             const refresh_token = localStorage.getItem('ezt_refresh_token');
+            if (!refresh_token) {
+                return false;
+            }
             const res = await fetch(`${baseUrl}/api/auth/refresh`, {
                 method: "POST",
                 credentials: "include",
                 headers,
-                body: JSON.stringify(refresh_token ? { refresh_token } : {}),
+                body: JSON.stringify({ refresh_token }),
             });
 
             if (res.ok) {
