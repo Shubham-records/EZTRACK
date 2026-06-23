@@ -9,7 +9,7 @@ class UserBase(BaseModel):
     username: str
     role: Optional[Literal["OWNER", "MANAGER", "STAFF"]] = "STAFF"
     permissions: Optional[List[str]] = []
-    branchIds: Optional[List[str]] = []
+    branchIds: Optional[List[UUIDStr]] = []
     isActive: Optional[bool] = True
 
     # Profile fields
@@ -44,7 +44,7 @@ class UserUpdate(BaseModel):
     """
     role: Optional[Literal["OWNER", "MANAGER", "STAFF"]] = None
     permissions: Optional[List[str]] = None
-    branchIds: Optional[List[str]] = None
+    branchIds: Optional[List[UUIDStr]] = None
     password: Optional[str] = None  # will be hashed before storage
 
     # Profile fields
