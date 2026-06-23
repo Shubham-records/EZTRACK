@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
+import { api } from '@/lib/api';
 
 export default function ActionRequired({ hideStockAlerts = false }) {
     const [display, setDisplay] = useState("EX"); // EX: Expiring Soon, OV: Overdue, ST: Stock Expiry/Low
@@ -10,26 +11,20 @@ export default function ActionRequired({ hideStockAlerts = false }) {
     useEffect(() => {
         const fetchAllAlerts = async () => {
             try {
-                const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                const headers = {
-                    'Content-Type': 'application/json'
-                };
-
                 const [alertsRes, stockRes] = await Promise.all([
-                    fetch('/api/dashboard/alerts', { headers }),
-                    fetch('/api/dashboard/stock-alerts', { headers })
+                    api.get('/api/dashboard/alerts'),
+                    api.get('/api/dashboard/stock-alerts')
                 ]);
 
                 let fetchedAlerts = [];
                 let stockData = { lowStock: [], expiring: [] };
 
                 if (alertsRes.ok) {
-                    const data = await alertsRes.json();
-                    fetchedAlerts = data.alerts || [];
+                    fetchedAlerts = alertsRes.data.alerts || [];
                 }
 
                 if (stockRes.ok) {
-                    stockData = await stockRes.json();
+                    stockData = stockRes.data;
                 }
 
                 const expiries = fetchedAlerts.filter(a => a.type === 'expiry' || a.type === 'member_expiry');

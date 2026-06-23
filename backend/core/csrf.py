@@ -133,6 +133,11 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         # This binds the CSRF token to the session — rotating the access token invalidates old CSRF tokens.
         # If no access token is present and the path is not exempt, reject the request.
         access_token = request.cookies.get("access_token")
+        if not access_token:
+            auth_header = request.headers.get("Authorization")
+            if auth_header and auth_header.startswith("Bearer "):
+                access_token = auth_header.split(" ")[1]
+
         if access_token:
             expected = generate_csrf_token(access_token)
             valid = secrets.compare_digest(expected, header_token)

@@ -5,6 +5,7 @@ import {
 import { Chart } from "react-google-charts";
 import { Calendar } from 'lucide-react';
 import ActionRequired from './ActionRequired';
+import { api } from '@/lib/api';
 
 const StatItem = ({ title, value, subtext, trendValue, type = "primary", icon = "group" }) => {
   let valueColor = "text-slate-600 dark:text-slate-300";
@@ -54,26 +55,19 @@ export default function Dashboard() {
     end: new Date().toISOString().split('T')[0]
   });
 
-  const getHeaders = () => {
-    const token  = localStorage.getItem('eztracker_jwt_access_control_token');
-    return {  'Content-Type': 'application/json' };
-  };
-
   // ── Load stats + area chart on mount (these don't change with date picker) ──
   useEffect(() => {
     const fetchStatic = async () => {
       try {
-        const h = getHeaders();
         const [statsRes, growthRes, meRes] = await Promise.all([
-          fetch('/api/dashboard/stats', { headers: h }),
-          fetch('/api/analytics/revenue-growth', { headers: h }),
-          fetch('/api/auth/me', { headers: h })
+          api.get('/api/dashboard/stats'),
+          api.get('/api/analytics/revenue-growth'),
+          api.get('/api/auth/me')
         ]);
-        if (statsRes.ok) setStats(await statsRes.json());
-        if (growthRes.ok) setRevenueGrowth(await growthRes.json());
+        if (statsRes.ok) setStats(statsRes.data);
+        if (growthRes.ok) setRevenueGrowth(growthRes.data);
         if (meRes.ok) {
-          const meData = await meRes.json();
-          setUserRole(meData.role);
+          setUserRole(meRes.data.role);
         }
       } catch (e) {
         console.error('Dashboard fetch error', e);
@@ -86,8 +80,8 @@ export default function Dashboard() {
     // ── Poll stats every 60s — fresh data without SSE connection overhead ──
     const pollInterval = setInterval(async () => {
       try {
-        const res = await fetch('/api/dashboard/stats', { headers: getHeaders() });
-        if (res.ok) setStats(await res.json());
+        const res = await api.get('/api/dashboard/stats');
+        if (res.ok) setStats(res.data);
       } catch (e) {
         // Silent fail on poll — stale data is fine, don't show error on auto-refresh
       }
@@ -99,14 +93,11 @@ export default function Dashboard() {
   // ── Re-fetch Sankey whenever date range changes ────────────────────────────
   const fetchSankey = useCallback(async () => {
     try {
-      const h = getHeaders();
-      const res = await fetch(
-        `/api/analytics/sankey?date_from=${dateRange.start}&date_to=${dateRange.end}`,
-        { headers: h }
+      const res = await api.get(
+        `/api/analytics/sankey?date_from=${dateRange.start}&date_to=${dateRange.end}`
       );
       if (res.ok) {
-        const json = await res.json();
-        setSankeyData(json.sankeyData);
+        setSankeyData(res.data.sankeyData);
       }
     } catch (e) {
       console.error('Sankey fetch error', e);
