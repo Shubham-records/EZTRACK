@@ -40,6 +40,7 @@ const StatItem = ({ title, value, subtext, trendValue, type = "primary", icon = 
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(true);
+  const [userRole, setUserRole] = useState(null);
   const [stats, setStats] = useState({
     activeMembers: 0, expiringToday: 0, expiringThisWeek: 0,
     todayCollection: 0, weekCollection: 0, monthCollection: 0,
@@ -63,12 +64,17 @@ export default function Dashboard() {
     const fetchStatic = async () => {
       try {
         const h = getHeaders();
-        const [statsRes, growthRes] = await Promise.all([
+        const [statsRes, growthRes, meRes] = await Promise.all([
           fetch('/api/dashboard/stats', { headers: h }),
           fetch('/api/analytics/revenue-growth', { headers: h }),
+          fetch('/api/auth/me', { headers: h })
         ]);
         if (statsRes.ok) setStats(await statsRes.json());
         if (growthRes.ok) setRevenueGrowth(await growthRes.json());
+        if (meRes.ok) {
+          const meData = await meRes.json();
+          setUserRole(meData.role);
+        }
       } catch (e) {
         console.error('Dashboard fetch error', e);
       } finally {
@@ -113,6 +119,16 @@ export default function Dashboard() {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  if (userRole === 'STAFF') {
+    return (
+      <div className="mx-auto space-y-6">
+        <div className="bg-surface-light dark:bg-surface-dark rounded shadow-soft border border-zinc-200 dark:border-zinc-800 overflow-hidden p-6">
+          <ActionRequired hideStockAlerts={true} />
+        </div>
       </div>
     );
   }

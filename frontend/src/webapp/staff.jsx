@@ -110,7 +110,7 @@ export default function StaffComponent() {
             password: '',
             role: 'STAFF',
             permissions: [],
-            branchIds: branches.filter(b => b.isDefault).map(b => b.id), // default to default branch
+            branchIds: branches.length === 1 ? [branches[0].id] : branches.filter(b => b.isDefault).map(b => b.id), // default to default branch or single branch
             fullName: '',
             phone: '',
             email: '',
@@ -136,7 +136,9 @@ export default function StaffComponent() {
             password: '', // blank by default
             role: member.role || 'STAFF',
             permissions: member.permissions || [],
-            branchIds: member.branchIds || [],
+            branchIds: (member.branchIds && member.branchIds.length > 0)
+                ? member.branchIds
+                : (branches.length === 1 ? [branches[0].id] : []),
             fullName: member.fullName || '',
             phone: member.phone || '',
             email: member.email || '',
@@ -842,28 +844,10 @@ export default function StaffComponent() {
                                                             onChange={() => toggleBranch(b.id)}
                                                             className="rounded border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-850 accent-orange-500 w-4 h-4"
                                                         />
-                                                        <span>{b.displayName || b.name} {b.isDefault && <span className="text-[10px] text-orange-500">(Default)</span>}</span>
+                                                        <span>{b.gymName || b.displayName || b.name || "Default Branch"} {b.isDefault && <span className="text-[10px] text-orange-500">(Default)</span>}</span>
                                                     </label>
                                                 ))}
                                                 {branches.length === 0 && <p className="text-xs opacity-50 italic">No branch records found.</p>}
-                                            </div>
-                                        </div>
-
-                                        {/* Permission access checkboxes */}
-                                        <div>
-                                            <label className="block text-xs font-semibold uppercase opacity-60 mb-2">Granular Permissions Override</label>
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 border border-zinc-200 dark:border-zinc-800 p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/40 text-zinc-700 dark:text-zinc-300 max-h-[140px] overflow-y-auto">
-                                                {AVAILABLE_PERMISSIONS.map(p => (
-                                                    <label key={p.value} className="flex items-center gap-2 text-sm select-none cursor-pointer">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={formData.permissions.includes(p.value)}
-                                                            onChange={() => togglePermission(p.value)}
-                                                            className="rounded border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-850 accent-orange-500 w-4 h-4"
-                                                        />
-                                                        <span>{p.label}</span>
-                                                    </label>
-                                                ))}
                                             </div>
                                         </div>
                                     </div>

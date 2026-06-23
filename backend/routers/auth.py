@@ -845,6 +845,7 @@ async def get_me(
         "role": role,
         "fullName": fullName,
         "photoUrl": photoUrl,
+        "slug": current_gym.slug,
         "branches": branch_list,
         "activeBranchId": default_branch["id"] if default_branch else None,
         "isMultiBranch": len(branch_list) > 1 if is_owner else None,

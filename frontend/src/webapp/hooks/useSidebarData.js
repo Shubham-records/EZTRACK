@@ -70,10 +70,23 @@ export default function useSidebarData() {
     fetchGymDetails();
   }, []);
 
-  const sidebarItems =
+  const allItems =
     userRole === 'OWNER' || userRole === 'MANAGER'
       ? [...BASE_ITEMS.slice(0, 6), STAFF_ITEM, ...BASE_ITEMS.slice(6)]
       : BASE_ITEMS;
+
+  const sidebarItems = userRole === 'STAFF'
+    ? allItems.filter(item => {
+        const name = item.name.toLowerCase();
+        return name !== 'analytics' &&
+               name !== 'settings' &&
+               name !== 'staff' &&
+               name !== 'protein' &&
+               name !== 'allmember' &&
+               name !== 'attendance' &&
+               name !== 'auditlogs';
+      })
+    : allItems;
 
   const handleLogout = async () => {
     await handleUnauthorized();

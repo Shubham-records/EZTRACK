@@ -36,6 +36,7 @@ export default function WebappMain() {
   const [highlightInvoiceId, setHighlightInvoiceId] = useState('');
   const [gymmemberdata, Setgymmemberdata] = useState([]);
   const [proteinsdata, Setproteinsdata] = useState([]);
+  const [currentUser, setCurrentUser] = useState(null);
 
   // Search State
   const [searchTerm, setSearchTerm] = useState('');
@@ -46,6 +47,31 @@ export default function WebappMain() {
   const [pageSearchFilter, setPageSearchFilter] = useState('');
 
   const { showToast } = useToast();
+
+  useEffect(() => {
+    const fetchMe = async () => {
+      try {
+        const token = localStorage.getItem('eztracker_jwt_access_control_token');
+        if (!token) return;
+        const res = await api.get('/api/auth/me');
+        if (res.ok) {
+          setCurrentUser(res.data);
+        }
+      } catch (e) {
+        console.error("Failed to fetch user in webappmain", e);
+      }
+    };
+    fetchMe();
+  }, []);
+
+  useEffect(() => {
+    if (currentUser?.role === 'STAFF') {
+      const hiddenForStaff = ["AllMember", "Protein", "AllStaff", "Settings", "Pending", "Analytics", "AuditLogs", "Attendance", "Attendance data", "Add face"];
+      if (hiddenForStaff.includes(selectedPage)) {
+        setSelectedPage("Dashboard");
+      }
+    }
+  }, [currentUser, selectedPage]);
 
   // Keep URL query parameter in sync with selectedPage
   useEffect(() => {
@@ -381,18 +407,25 @@ export default function WebappMain() {
                 </div>
               )}
             </div>
-            <button className="relative text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors">
-              <span className="material-symbols-outlined">notifications</span>
-              <span className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-red-500 border border-white dark:border-zinc-800"></span>
-            </button>
             <div className="flex items-center cursor-pointer">
               <div className="text-right mr-3 hidden md:block">
-                <p className="text-sm font-semibold text-zinc-900 dark:text-white">Admin</p>
-                <p className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-tighter">Super Admin</p>
+                <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                  {currentUser?.role === 'STAFF' ? (currentUser.fullName || currentUser.username) : 'Admin'}
+                </p>
+                {currentUser?.role === 'STAFF' && currentUser?.slug && (
+                  <p className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-tighter">
+                    {currentUser.slug}
+                  </p>
+                )}
               </div>
               <div className="h-9 w-9 rounded-full bg-gradient-to-tr from-[#20b2aa] to-primary p-[2px]">
-                <div className="h-full w-full rounded-full border-2 border-white dark:border-zinc-800 bg-zinc-200 overflow-hidden">
-                  {/* Placeholder for user image */}
+                <div className="h-full w-full rounded-full border-2 border-white dark:border-zinc-800 bg-zinc-200 overflow-hidden flex items-center justify-center">
+                  {currentUser?.role === 'STAFF' && currentUser?.photoUrl ? (
+                    <img src={currentUser.photoUrl} alt="avatar" className="h-full w-full object-cover" />
+                  ) : (
+                    /* Placeholder for user image */
+                    null
+                  )}
                 </div>
               </div>
               <span className="material-symbols-outlined text-zinc-400 ml-1">expand_more</span>
