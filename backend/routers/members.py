@@ -673,9 +673,8 @@ async def re_admission(
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),
 ):
-    """Re-activate a member and create invoice"""
+    """Re-activate a member and create invoice. STAFF allowed to process readmissions."""
     try:
         member = await process_re_admission(
             db=db,
@@ -718,9 +717,8 @@ async def renew_member(
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),
 ):
-    """Renew a member's plan and create invoice"""
+    """Renew a member's plan and create invoice. STAFF allowed to process renewals."""
     try:
         member = await process_renew_member(
             db=db,
@@ -765,9 +763,8 @@ async def create_member(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-01: MANAGER+ can create members
 ):
-    """Create a new member (admission). SEC-14: Enforces subscription maxMembers limit."""
+    """Create a new member (admission). STAFF allowed to process new admissions."""
     try:
         new_member = await process_member_creation(
             db=db,
@@ -808,9 +805,8 @@ async def update_member(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),
 ):
-    """Update member details. Used by both PUT and PATCH for compatibility."""
+    """Update member details. Used by both PUT and PATCH for compatibility. STAFF allowed."""
     stmt = select(Member).where(Member.id == id, Member.gymId == current_gym.id)
     res = await db.execute(stmt)
     member = res.scalars().first()
