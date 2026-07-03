@@ -54,7 +54,7 @@ def _invalidate_member_caches_for_gym(gym_id: str) -> None:
 
 
 @router.get("/generate-client-number")
-async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db), background_tasks: BackgroundTasks = None, _rbac=Depends(require_owner_or_manager)):
+async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db), background_tasks: BackgroundTasks = None):
     """Generate the next available client number for preview (read-only).
 
     BN-CRIT-1 FIX: Reads GymMemberCounter.nextSeq instead of MAX+1.
