@@ -20,7 +20,6 @@ router = APIRouter()
 async def get_settings(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),  # AUDIT-FIX (RBAC-05): STAFF should not see financial configs
 ):
     """Get gym settings. Returns defaults for new gyms without writing to DB (INIT-FIX-01).
     Auto-creation is handled lazily by the first PUT /settings call to prevent

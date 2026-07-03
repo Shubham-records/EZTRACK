@@ -193,7 +193,6 @@ async def create_invoice(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-02: MANAGER+ can create invoices
     ):
     # SW-04: Delegate core business logic to the service layer
     try:
@@ -492,7 +491,6 @@ async def pay_invoice(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-02: MANAGER+ can record payments
     ):
     amount = float(data.amount)
     mode   = str(data.paymentMode).upper()

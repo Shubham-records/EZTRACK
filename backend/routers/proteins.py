@@ -154,10 +154,9 @@ async def get_proteins(
     show_deleted: bool = False,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
-    """Get proteins with server-side pagination."""
+    """Get proteins with server-side pagination. STAFF can read to support protein billing."""
     # Get gym settings for default threshold
     settings = await get_async_gym_settings(current_gym.id, db)
     default_threshold = settings.lowStockThreshold if settings and getattr(settings, 'lowStockThreshold', None) is not None else 5
@@ -268,10 +267,9 @@ async def get_proteins(
 async def get_protein_brands(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
-    """Get list of unique brands."""
+    """Get list of unique brands. STAFF can read for protein billing filter."""
     stmt = select(ProteinStock.Brand).where(
         ProteinStock.gymId == current_gym.id,
         ProteinStock.Brand != None
@@ -749,12 +747,11 @@ async def adjust_protein_stock(
     data: StockAdjustment,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
     adjustment = data.adjustment
     reason = data.reason
-    """Adjust protein stock quantity by creating an adjustment lot."""
+    """Adjust protein stock quantity by creating an adjustment lot. STAFF can do this when processing a protein sale."""
     stmt = select(ProteinStock).where(
         ProteinStock.id == protein_id,
         ProteinStock.gymId == current_gym.id
