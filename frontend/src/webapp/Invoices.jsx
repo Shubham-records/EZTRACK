@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect, useCallback } from 'react';
-import { getAuthHeaders } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import {
     FileText, Search, Trash2, FileSpreadsheet, X,
@@ -12,7 +12,7 @@ import {
 import ImportDataModal from './components/ImportDataModal';
 import ConfirmModal from './components/ConfirmModal';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
-import { shareViaWhatsApp } from './utils/whatsappShare';
+import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
 
 const cardStyle = "bg-surface-light dark:bg-surface-dark p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm";
 
@@ -47,24 +47,43 @@ function Field({ icon, label, value, mono = false, highlight = false }) {
 }
 
 // ─── Invoice Detail Modal ───────────────────────────────────────────────────
-function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh }) {
+function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, branchDetails, gymSettings, termsPoints }) {
     const { showToast } = useToast();
     const [member, setMember] = useState(null);
     const [loadingMember, setLoadingMember] = useState(false);
     const [payAmount, setPayAmount] = useState('');
     const [payMode, setPayMode] = useState('CASH');
     const [isPaying, setIsPaying] = useState(false);
+    const [invBranchDetails, setInvBranchDetails] = useState(branchDetails || {});
+
+    useEffect(() => {
+        const fetchSpecificBranch = async () => {
+            if (!invoice?.branchId) {
+                setInvBranchDetails(branchDetails || {});
+                return;
+            }
+            try {
+                const details = await fetchBranchDetailsForInvoice(invoice.branchId);
+                if (details && Object.keys(details).length > 0) {
+                    setInvBranchDetails(details);
+                } else {
+                    setInvBranchDetails(branchDetails || {});
+                }
+            } catch (err) {
+                console.warn('Failed to fetch specific branch details', err);
+                setInvBranchDetails(branchDetails || {});
+            }
+        };
+        fetchSpecificBranch();
+    }, [invoice?.branchId, branchDetails]);
 
     useEffect(() => {
         if (!invoice?.memberId) return;
         const fetchMember = async () => {
             setLoadingMember(true);
             try {
-                const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                const res = await fetch(`/api/members/${invoice.memberId}`, {
-                    headers: {}
-                });
-                if (res.ok) setMember(await res.json());
+                const res = await api.get(`/api/members/${invoice.memberId}`);
+                if (res.ok) setMember(res.data);
             } catch { }
             setLoadingMember(false);
         };
@@ -111,19 +130,14 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
 
         setIsPaying(true);
         try {
-            const token = localStorage.getItem('eztracker_jwt_access_control_token');
-            const res = await fetch(`/api/invoices/${invoice.id}/pay`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ amount: Number(payAmount), paymentMode: payMode })
-            });
+            const res = await api.post(`/api/invoices/${invoice.id}/pay`, { amount: Number(payAmount), paymentMode: payMode });
             if (res.ok) {
                 showToast('Payment logged successfully', 'success');
                 onRefresh && onRefresh();
             } else {
-                showToast('Failed to log payment', 'error');
+                showToast(api.extractErrorMessage(res.data, 'Failed to log payment'), 'error');
             }
-        } catch { showToast('Network error', 'error'); }
+        } catch (err) { showToast(err.message || 'Network error', 'error'); }
         setIsPaying(false);
     };
 
@@ -353,8 +367,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                                         placeholder={`Amount (Max: ₹${Math.max(0, balance)})`}
                                         value={payAmount}
                                         onChange={e => setPayAmount(e.target.value)}
-                                        className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-primary text-sm"
-                                    />
+                                        className="flex-1 px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-primary text-sm" onWheel={(e) => e.target.blur()} />
                                     <select
                                         value={payMode}
                                         onChange={e => setPayMode(e.target.value)}
@@ -387,9 +400,9 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                                 const doc = generateInvoicePDF({
                                     ...invoice,
                                     customerName: invoice.customerName || member?.Name,
-                                    customerWhatsapp: member?.Whatsapp,
-                                    customerPhone: member?.Mobile,
-                                }, branchDetails, gymSettings, termsPoints);
+                                    customerWhatsapp: invoice.customerPhone || member?.Whatsapp,
+                                    customerPhone: invoice.customerPhone || member?.Mobile,
+                                }, invBranchDetails, gymSettings, termsPoints);
                                 doc.save(`Invoice_${invoice.customerName || member?.Name || 'Customer'}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`);
                                 showToast('Invoice PDF downloaded!', 'success');
                             } catch (err) {
@@ -399,25 +412,49 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                         }}
                         className="flex-1 flex items-center justify-center gap-2 py-2.5 border-2 border-primary text-primary font-bold rounded-xl hover:bg-primary/5 transition-colors text-sm"
                     >
-                        <Download size={16} /> Download PDF
+                        <Download size={16} /> Bill
                     </button>
                     <button
-                        onClick={() => {
-                            const phone = member?.Whatsapp || member?.Mobile || invoice.customerWhatsapp;
+                        onClick={async () => {
+                            const phone = member?.Whatsapp || member?.Mobile || invoice.customerPhone;
                             if (!phone) { showToast('No phone number found for this customer', 'error'); return; }
                             try {
-                                const doc = generateInvoicePDF({
+                                const invoicePayload = {
                                     ...invoice,
                                     customerName: invoice.customerName || member?.Name,
                                     customerWhatsapp: phone,
-                                }, branchDetails, gymSettings, termsPoints);
-                                const pdfBlob = doc.output('blob');
-                                shareViaWhatsApp(phone, pdfBlob, {
-                                    customerName: invoice.customerName || member?.Name,
+                                    gymName: invBranchDetails?.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || 'EZTRACK Gym',
                                     total: invoice.total,
                                     paidAmount: paidAmount,
-                                    editReason: invoice.editReason,
-                                });
+                                    balance: balance,
+                                    paymentMode: invoice.paymentMode || 'CASH',
+                                    branchName: invBranchDetails?.gymName || '',
+                                    planType: member?.PlanName || '',
+                                    planPeriod: member?.PlanType || '',
+                                    date: invoice.invoiceDate ? new Date(invoice.invoiceDate).toLocaleDateString() : new Date().toLocaleDateString(),
+                                };
+                                const doc = generateInvoicePDF(invoicePayload, invBranchDetails, gymSettings, termsPoints);
+                                const pdfBlob = doc.output('blob');
+
+                                let renderedMsg = '';
+                                try {
+                                    const typeToTemplateMap = {
+                                        'new-admission': 'Admission',
+                                        'renewal': 'Renewal',
+                                        're-admission': 'Re-Admission',
+                                        'protein': 'Protein',
+                                        'general': 'Admission'
+                                    };
+                                    const templateType = typeToTemplateMap[invType] || 'Admission';
+                                    const template = await fetchWhatsAppTemplate(templateType);
+                                    if (template) {
+                                        renderedMsg = renderTemplate(template, invoicePayload);
+                                    }
+                                } catch (tempErr) {
+                                    console.warn('Failed to fetch template, using fallback message', tempErr);
+                                }
+
+                                await shareViaWhatsApp(phone, pdfBlob, invoicePayload, renderedMsg);
                                 showToast('Opening WhatsApp...', 'success');
                             } catch (err) {
                                 console.error(err);
@@ -433,7 +470,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh })
                             onClick={() => { onNavigateToMember(invoice, invType); onClose(); }}
                             className="flex-1 flex items-center justify-center gap-2 py-2.5 border-2 border-zinc-300 dark:border-zinc-600 text-zinc-700 dark:text-zinc-300 font-bold rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors text-sm"
                         >
-                            <ArrowRight size={16} /> View Member
+                            <ArrowRight size={16} /> View
                         </button>
                     )}
                     <button
@@ -467,32 +504,29 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
     const itemsPerPage = 30;
 
     useEffect(() => {
-        fetchInvoices(); 
+        fetchInvoices();
         fetchDetailsForPDF();
     }, []);
 
     const fetchDetailsForPDF = async () => {
         try {
-            const token = localStorage.getItem('eztracker_jwt_access_control_token');
-            const headers = {};
-
             const [branchRes, settingsRes, termsRes, logoRes] = await Promise.all([
-                fetch('/api/branch-details', { headers }),
-                fetch('/api/settings', { headers }),
-                fetch('/api/terms', { headers }),
-                fetch('/api/branch-details/logo/base64', { headers })
+                api.get('/api/branch-details'),
+                api.get('/api/settings'),
+                api.get('/api/terms'),
+                api.get('/api/branch-details/logo/base64')
             ]);
 
             if (branchRes.ok) {
-                const branchData = await branchRes.json();
+                const branchData = branchRes.data;
                 if (logoRes.ok) {
-                    const logoData = await logoRes.json();
+                    const logoData = logoRes.data;
                     branchData.logoBase64 = logoData.logo;
                 }
                 setBranchDetails(branchData);
             }
-            if (settingsRes.ok) setGymSettings(await settingsRes.json());
-            if (termsRes.ok) setTermsPoints(await termsRes.json());
+            if (settingsRes.ok) setGymSettings(settingsRes.data);
+            if (termsRes.ok) setTermsPoints(termsRes.data);
         } catch (error) {
             console.error('Failed to fetch PDF details', error);
         }
@@ -521,17 +555,16 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
     }, [highlightInvoiceId, loading, invoices]);
 
     const fetchInvoices = async (page = 1, currentData = []) => {
+        const pageNum = (typeof page === 'number' && !isNaN(page)) ? page : 1;
         try {
             const pageSize = 100;
-            const res = await fetch(`/api/invoices?page=${page}&page_size=${pageSize}`, {
-                headers: getAuthHeaders()
-            });
+            const res = await api.get(`/api/invoices?page=${pageNum}&page_size=${pageSize}`);
             if (res.ok) {
-                const result = await res.json();
+                const result = res.data;
                 const newData = Array.isArray(result) ? result : (result.data || []);
                 const allData = [...currentData, ...newData];
                 setInvoices(allData);
-                
+
                 // If we got a full page, fetch the next one recursively to populate the local filterable list
                 if (newData.length === pageSize) {
                     setTimeout(() => fetchInvoices(page + 1, allData), 100);
@@ -549,13 +582,15 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
             message: 'Delete this invoice? This action cannot be undone.',
             action: async () => {
                 try {
-                    const res = await fetch(`/api/invoices/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
+                    const res = await api.delete(`/api/invoices/${id}`);
                     if (res.ok) {
                         setInvoices(prev => prev.filter(i => i.id !== id));
                         if (selectedInvoice?.id === id) setSelectedInvoice(null);
                         showToast('Invoice deleted', 'success');
+                    } else {
+                        throw new Error(api.extractErrorMessage(res.data, 'Failed to delete'));
                     }
-                } catch { showToast('Failed to delete', 'error'); }
+                } catch (err) { showToast(err.message || 'Failed to delete', 'error'); }
             }
         });
     };
@@ -568,14 +603,16 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
             message: `Delete ${selectedIds.length} invoices?`,
             action: async () => {
                 try {
-                    const res = await fetch('/api/invoices/bulk-delete', { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ ids: selectedIds }) });
-                    const data = await res.json();
+                    const res = await api.post('/api/invoices/bulk-delete', { ids: selectedIds });
+                    const data = res.data;
                     if (res.ok) {
                         setInvoices(prev => prev.filter(i => !selectedIds.includes(i.id)));
                         setSelectedIds([]);
                         showToast(`Deleted ${data.count} invoices`, 'success');
+                    } else {
+                        throw new Error(api.extractErrorMessage(res.data, 'Failed to bulk delete'));
                     }
-                } catch { showToast('Failed to bulk delete', 'error'); }
+                } catch (err) { showToast(err.message || 'Failed to bulk delete', 'error'); }
             }
         });
     };
@@ -769,7 +806,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                 )}
             </div>
 
-            <ImportDataModal isOpen={showImportModal} onClose={() => setShowImportModal(false)} onSuccess={fetchInvoices} dataType="invoice" />
+            <ImportDataModal isOpen={showImportModal} onClose={() => setShowImportModal(false)} onSuccess={() => fetchInvoices()} dataType="invoice" />
 
             {selectedInvoice && (
                 <InvoiceDetailModal
@@ -782,6 +819,9 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                         if (res.ok) setSelectedInvoice(await res.json());
                         fetchInvoices();
                     }}
+                    branchDetails={branchDetails}
+                    gymSettings={gymSettings}
+                    termsPoints={termsPoints}
                 />
             )}
 

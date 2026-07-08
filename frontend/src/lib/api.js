@@ -13,12 +13,80 @@ export const getCookie = (name) => {
     return null;
 };
 
+// CSRF-FIX: In cross-origin deployments (frontend on app.domain.com, backend on api.domain.com)
+// the csrf_token cookie is set on the backend domain and is invisible to document.cookie on
+// the frontend domain. The backend already returns csrf_token in every login/refresh JSON body.
+// We persist it to sessionStorage so getCsrfToken() always finds it regardless of origin.
+const CSRF_STORAGE_KEY = 'ezt_csrf_token';
+
+export const storeCsrfToken = (token) => {
+    if (!token || typeof window === 'undefined') return;
+    try {
+        sessionStorage.setItem(CSRF_STORAGE_KEY, token);
+    } catch (_) { /* sessionStorage unavailable — fall back to cookie */ }
+};
+
+export const getCsrfToken = () => {
+    // Prefer sessionStorage (works cross-origin); fall back to same-origin cookie.
+    if (typeof window !== 'undefined') {
+        try {
+            const stored = sessionStorage.getItem(CSRF_STORAGE_KEY);
+            if (stored) return stored;
+        } catch (_) { /* ignore */ }
+    }
+    return getCookie('csrf_token');
+};
+
 export const getAuthHeaders = () => {
     // AUDIT-FIX (DATA-06): Removed X-Database-Name header — leaked internal gymId.
-    // The backend extracts gymId from the HttpOnly JWT cookie; no Authorization header needed.
-    return {
+    // SEC-01 REVISED: Third-party cookies are blocked by modern browsers cross-origin.
+    // Fall back to Authorization header.
+    const headers = {
         'Content-Type': 'application/json',
     };
+    if (typeof window !== 'undefined') {
+        const token = localStorage.getItem('ezt_access_token');
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
+};
+
+const CACHED_GET_URLS = [
+    '/api/settings',
+    '/api/settings/pricing/member-matrix',
+    '/api/settings/pricing/pt-matrix',
+    '/api/terms',
+    '/api/branch-details?include_logo=true',
+    '/api/whatsapp-templates'
+];
+
+const isCacheableUrl = (url, method) => {
+    if (method.toUpperCase() !== 'GET') return false;
+    return CACHED_GET_URLS.some(cachedUrl => {
+        const cleanUrl = url.split('?')[0];
+        const cleanCached = cachedUrl.split('?')[0];
+        return cleanUrl.endsWith(cleanCached);
+    });
+};
+
+const getCacheKey = (url) => {
+    return `ezt_cache_${url}`;
+};
+
+export const clearSettingsCache = () => {
+    if (typeof window === 'undefined') return;
+    try {
+        const keysToRemove = [];
+        for (let i = 0; i < sessionStorage.length; i++) {
+            const key = sessionStorage.key(i);
+            if (key && key.startsWith('ezt_cache_')) {
+                keysToRemove.push(key);
+            }
+        }
+        keysToRemove.forEach(key => sessionStorage.removeItem(key));
+    } catch (e) {
+        console.error('Failed to clear settings cache', e);
+    }
 };
 
 export const handleUnauthorized = async () => {
@@ -27,6 +95,10 @@ export const handleUnauthorized = async () => {
     // Without this, the refresh cookie stays alive for 7 days even after a 401
     // (audit issue #10 / §5: refresh-token survival after XSS-triggered 401).
     try {
+        clearSettingsCache();
+        localStorage.removeItem('ezt_access_token');
+        localStorage.removeItem('ezt_refresh_token');
+        localStorage.removeItem('eztracker_jwt_access_control_token');
         await fetch(`${baseUrl}/api/auth/logout`, {
             method: 'POST',
             credentials: 'include',
@@ -34,11 +106,69 @@ export const handleUnauthorized = async () => {
     } catch (_) {
         // best-effort — proceed to redirect regardless
     }
-    // Clear all auth tokens
+    // Clear all auth tokens (including CSRF-FIX: sessionStorage csrf token)
     localStorage.removeItem('eztracker_jwt_access_control_token');
     localStorage.removeItem('eztracker_user_data');
+    try { sessionStorage.removeItem('ezt_csrf_token'); } catch (_) { /* ignore */ }
     // Redirect to login
     window.location.href = '/login';
+};
+
+let refreshPromise = null;
+
+export const attemptRefresh = async () => {
+    if (refreshPromise) {
+        return refreshPromise;
+    }
+
+    refreshPromise = (async () => {
+        try {
+            // CSRF-FIX: Use getCsrfToken() which checks sessionStorage first so the token
+            // is found even when the backend and frontend are on different origins.
+            const csrfToken = getCsrfToken();
+            const headers = { "Content-Type": "application/json" };
+            if (csrfToken) {
+                headers["X-CSRF-Token"] = csrfToken;
+            }
+            const refresh_token = localStorage.getItem('ezt_refresh_token');
+            if (!refresh_token) {
+                return false;
+            }
+            const res = await fetch(`${baseUrl}/api/auth/refresh`, {
+                method: "POST",
+                credentials: "include",
+                headers,
+                body: JSON.stringify({ refresh_token }),
+            });
+
+            if (res.ok) {
+                const data = await res.json();
+                if (data.access_token) {
+                    // CSRF-FIX: Persist the new csrf_token returned by the refresh endpoint
+                    if (data.csrf_token) {
+                        storeCsrfToken(data.csrf_token);
+                    }
+                    localStorage.setItem('ezt_access_token', data.access_token);
+                    if (data.refresh_token) localStorage.setItem('ezt_refresh_token', data.refresh_token);
+                    
+                    try {
+                        const payload = JSON.parse(atob(data.access_token.split(".")[1]));
+                        localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
+                    } catch (e) {
+                        localStorage.removeItem('eztracker_jwt_access_control_token');
+                    }
+                    return true;
+                }
+            }return false;
+        } catch (e) {
+            console.error('Refresh failed:', e);
+            return false;
+        } finally {
+            refreshPromise = null;
+        }
+    })();
+
+    return refreshPromise;
 };
 
 /**
@@ -64,23 +194,68 @@ export const apiFetch = async (url, options = {}) => {
     // SEC-VULN-10: Send X-CSRF-Token for state-changing requests
     const method = (options.method || 'GET').toUpperCase();
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-        const csrfToken = getCookie('csrf_token');
+        const csrfToken = getCsrfToken();
         if (csrfToken) {
             headers['X-CSRF-Token'] = csrfToken;
         }
     }
 
+    // Cache hit logic
+    const isCacheable = isCacheableUrl(fullUrl, method);
+    if (isCacheable && typeof window !== 'undefined') {
+        const cacheKey = getCacheKey(fullUrl);
+        try {
+            const cachedVal = sessionStorage.getItem(cacheKey);
+            if (cachedVal) {
+                const parsed = JSON.parse(cachedVal);
+                return {
+                    ok: true,
+                    data: parsed,
+                    status: 200,
+                };
+            }
+        } catch (e) {
+            console.error('Failed to read from cache', e);
+        }
+    }
+
     try {
-        const response = await fetch(fullUrl, {
+        let response = await fetch(fullUrl, {
             ...options,
             headers,
             credentials: 'include', // AUDIT-FIX (DATA-05/P1-4): Send cookies for refresh/logout
         });
 
-        // Handle 401 Unauthorized - auto logout
+        // Handle 401 Unauthorized - attempt to refresh token and retry
         if (response.status === 401) {
-            handleUnauthorized();
-            return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+            // Prevent infinite loop if refresh endpoint returns 401
+            if (url.includes('/api/auth/refresh')) {
+                handleUnauthorized();
+                return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+            }
+
+            const refreshed = await attemptRefresh();
+            if (refreshed) {
+                const newCsrfToken = getCsrfToken();
+                if (newCsrfToken && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+                    headers['X-CSRF-Token'] = newCsrfToken;
+                }
+                
+                const retryResponse = await fetch(fullUrl, {
+                    ...options,
+                    headers,
+                    credentials: 'include',
+                });
+                
+                if (retryResponse.status === 401) {
+                    handleUnauthorized();
+                    return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+                }
+                response = retryResponse;
+            } else {
+                handleUnauthorized();
+                return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+            }
         }
 
         // Handle 307 redirect (trailing slash issue)
@@ -94,11 +269,22 @@ export const apiFetch = async (url, options = {}) => {
         const contentType = response.headers.get('content-type');
         if (contentType && contentType.includes('application/json')) {
             data = await response.json();
-            if (data && data.csrf_token) {
-                document.cookie = `csrf_token=${data.csrf_token}; path=/; max-age=604800; SameSite=Lax; Secure`;
-            }
         } else {
             data = await response.text();
+        }
+
+        // Cache store logic and cache clear logic
+        if (response.ok) {
+            if (isCacheable && typeof window !== 'undefined') {
+                const cacheKey = getCacheKey(fullUrl);
+                try {
+                    sessionStorage.setItem(cacheKey, JSON.stringify(data));
+                } catch (e) {
+                    console.error('Failed to write to cache', e);
+                }
+            } else if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+                clearSettingsCache();
+            }
         }
 
         return {
@@ -115,6 +301,21 @@ export const apiFetch = async (url, options = {}) => {
             error: error.message,
         };
     }
+};
+
+export const extractErrorMessage = (responseData, defaultMessage = 'An error occurred') => {
+    if (!responseData) return defaultMessage;
+    if (typeof responseData === 'string') return responseData;
+    if (typeof responseData.detail === 'string') {
+        return responseData.detail;
+    }
+    if (Array.isArray(responseData.detail)) {
+        return responseData.detail.map(err => {
+            const field = err.loc && err.loc.length > 1 ? err.loc.slice(1).join('.') : '';
+            return `${field ? field + ': ' : ''}${err.msg}`;
+        }).join(', ');
+    }
+    return responseData.message || responseData.error || (typeof responseData.detail === 'object' ? JSON.stringify(responseData.detail) : responseData.detail) || defaultMessage;
 };
 
 /**
@@ -135,6 +336,8 @@ export const api = {
 
     delete: (url) => apiFetch(url, { method: 'DELETE' }),
 
+    extractErrorMessage,
+
     /**
      * Upload a file via multipart/form-data.
      * Used for image uploads (members, proteins).
@@ -150,7 +353,7 @@ export const api = {
         formData.append(fieldName, file);
 
         // SEC-VULN-10: Send X-CSRF-Token for form data upload
-        const csrfToken = getCookie('csrf_token');
+        const csrfToken = getCsrfToken();
         const headers = {
             // Don't set Content-Type — browser sets it with boundary for FormData
         };
@@ -177,6 +380,10 @@ export const api = {
                 data = await response.json();
             } else {
                 data = await response.text();
+            }
+
+            if (response.ok) {
+                clearSettingsCache();
             }
 
             return { ok: response.ok, data, status: response.status };

@@ -22,6 +22,8 @@ class Gym(Base):
     email      = Column(String, unique=True, nullable=False)
     username   = Column(String, nullable=False)  # SW-2: global unique removed — email is the tenant identifier
     password   = Column(String, nullable=False)
+    slug       = Column(String, unique=True, nullable=True, index=True)  # URL-safe gym identifier for staff login & future subdomains
+
 
     # Soft-delete (SaaS safety — never hard-delete immediately)
     isDeleted    = Column(Boolean, default=False, nullable=False)
@@ -123,6 +125,19 @@ class User(Base):
     role        = Column(String, default="STAFF")        # OWNER | MANAGER | STAFF
     permissions = Column(ARRAY(String), nullable=True)   # granular permission list
 
+    # Profile fields
+    fullName       = Column(String, nullable=True)
+    phone          = Column(String, nullable=True)
+    email          = Column(String, nullable=True)
+    address        = Column(String, nullable=True)
+    gender         = Column(String, nullable=True)
+    dob            = Column(String, nullable=True)
+    joiningDate    = Column(String, nullable=True)
+    documentType   = Column(String, nullable=True)
+    documentNumber = Column(String, nullable=True)
+    documentUrl    = Column(String, nullable=True)
+    photoUrl       = Column(String, nullable=True)
+
     # SW-9: activeBranchId removed — never reliably used for authz; carry in JWT or request param instead
     isActive = Column(Boolean, default=True)
     deletedAt = Column(DateTime(timezone=True), nullable=True)
@@ -133,6 +148,7 @@ class User(Base):
     gym  = relationship("Gym")
     branchAccess = relationship("UserBranchAccess", back_populates="user",
                                 cascade="all, delete-orphan",
+                                lazy="selectin",
                                 foreign_keys="[UserBranchAccess.userId, UserBranchAccess.gymId]")
 
     @property

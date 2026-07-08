@@ -32,6 +32,10 @@ export default function AddPlanModal({ isOpen, onClose, onAdd }) {
                             type="text"
                             value={planName}
                             onChange={(e) => setPlanName(e.target.value)}
+                            maxLength="50"
+                            pattern="^[A-Za-z0-9\s\-]+$"
+                            title="Plan name must contain only letters, numbers, spaces, and hyphens"
+                            required
                             className="w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 focus:ring-2 focus:ring-primary outline-none transition-all"
                             placeholder="e.g. Gold Membership"
                             autoFocus

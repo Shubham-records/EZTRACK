@@ -94,7 +94,7 @@ async def get_job_status(job_id: str, current_gym: Gym = Depends(get_current_gym
 
 # ─── Stats computation ────────────────────────────────────────────────────────
 
-async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
+async def _compute_stats(gym_id: str, db: AsyncSession, branch_filter: list | None = None) -> dict:
     """
     Compute dashboard stats in a single DB round-trip using 4 CTEs.
 
@@ -104,7 +104,11 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
 
     When scale demands caching: add Redis with a 60s TTL keyed on gym_id.
     Do NOT add a DB table as a cache — it doubles the write load with no benefit.
+
+    branch_filter: if set (STAFF), member counts are scoped to those branches.
+    Financial/expense/protein CTEs remain gym-wide (no branch-level split needed).
     """
+    from sqlalchemy import or_
     now         = datetime.now()
     today       = now.date()
 
@@ -120,19 +124,21 @@ async def _compute_stats(gym_id: str, db: AsyncSession) -> dict:
     _low_stock_threshold = int(getattr(_gs, "lowStockThreshold", None) or 5)
 
     # ── 1. Member stats CTE ───────────────────────────────────────────────────
-    member_cte = (
-        select(
-            func.count(Member.id).filter(Member.status_computed == "Active").label("active_members"),
-            func.count(Member.id).filter(Member.NextDuedate == today).label("expiring_today"),
-            func.count(Member.id).filter(
-                (Member.NextDuedate >= today) &
-                (Member.NextDuedate <= week_end) &
-                (Member.status_computed == "Active")
-            ).label("expiring_this_week")
+    _member_base = select(
+        func.count(Member.id).filter(Member.status_computed == "Active").label("active_members"),
+        func.count(Member.id).filter(Member.NextDuedate == today).label("expiring_today"),
+        func.count(Member.id).filter(
+            (Member.NextDuedate >= today) &
+            (Member.NextDuedate <= week_end) &
+            (Member.status_computed == "Active")
+        ).label("expiring_this_week")
+    ).where(Member.gymId == gym_id, Member.isDeleted == False)
+    # SEC-02: scope member counts to STAFF's assigned branches
+    if branch_filter is not None:
+        _member_base = _member_base.where(
+            or_(Member.branchId.in_(branch_filter), Member.branchId.is_(None))
         )
-        .where(Member.gymId == gym_id, Member.isDeleted == False)
-        .cte("member_stats")
-    )
+    member_cte = _member_base.cte("member_stats")
 
     # ── 2. Invoice stats CTE ──────────────────────────────────────────────────
     invoice_cte = (
@@ -274,24 +280,31 @@ async def get_dashboard_stats(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),  # SEC-HIGH-04: revenue/balance data; STAFF must not access
+    branch_filter: list | None = Depends(get_branch_filter),
 ):
     """
     Dashboard stats endpoint. Called on page mount and every 60s via setInterval.
     AUDIT-FIX (P1-3): Cached per gym with 60s TTL — reduces DB load by ~95%.
-    NOTE (Issue #5): Stats are gym-wide financial aggregates (total members, total revenue, etc.).
-    They are intentionally NOT branch-filtered: MANAGER role always gets full gym-level stats
-    because splitting financials per branch would require a separate branch-stats endpoint.
-    Cache key = gym_id is correct here — MANAGER and OWNER see the same gym-wide numbers.
+    NOTE (Issue #5): OWNER/MANAGER see gym-wide financial aggregates.
+    STAFF see branch-scoped member counts (their assigned branches only).
+    Cache key includes branch scope so STAFF get their own filtered view.
     """
     gym_id = current_gym.id
 
-    cached = _dashboard_cache.get(gym_id)
+    # SEC-02: STAFF with no branch assignment → 403
+    if branch_filter is not None and len(branch_filter) == 0:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="No branch access assigned. Contact your manager.")
+
+    branch_key = ",".join(sorted(str(b) for b in branch_filter)) if branch_filter is not None else "all"
+    cache_key = f"{gym_id}:{branch_key}"
+
+    cached = _dashboard_cache.get(cache_key)
     if cached is not None:
         return cached
 
-    stats = await _compute_stats(gym_id, db)
-    _dashboard_cache.set(gym_id, stats)
+    stats = await _compute_stats(gym_id, db, branch_filter=branch_filter)
+    _dashboard_cache.set(cache_key, stats)
     return stats
 
 
@@ -301,7 +314,6 @@ async def get_dashboard_stats(
 async def get_dashboard_alerts(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),
     branch_filter: list | None = Depends(get_branch_filter),
 ):
     """Member expiry + low stock + overdue balance alerts.
@@ -310,6 +322,11 @@ async def get_dashboard_alerts(
     cannot receive cached alerts that include branch B member names.
     Member expiry alerts are filtered by branch for MANAGER-level callers.
     """
+    # SEC-02: STAFF with no branch assignment → 403
+    if branch_filter is not None and len(branch_filter) == 0:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="No branch access assigned. Contact your manager.")
+
     gym_id = str(current_gym.id)
     # Issue #5: include branch scope in cache key to prevent cross-branch leakage
     branch_key = ",".join(sorted(str(b) for b in branch_filter)) if branch_filter is not None else "all"
@@ -401,8 +418,15 @@ async def get_recent_activity(
     limit: int = 10,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),  # SEC-HIGH-04: invoice totals + member names; STAFF must not access
+    branch_filter: list | None = Depends(get_branch_filter),
 ):
+    from sqlalchemy import or_
+
+    # SEC-02: STAFF with no branch assignment → 403
+    if branch_filter is not None and len(branch_filter) == 0:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="No branch access assigned. Contact your manager.")
+
     activities = []
 
     stmt_inv = select(Invoice).where(
@@ -424,7 +448,13 @@ async def get_recent_activity(
     stmt_mem = select(Member).where(
         Member.gymId == current_gym.id,
         Member.isDeleted == False,
-    ).order_by(Member.createdAt.desc()).limit(limit)
+    )
+    # SEC-02: STAFF see only their branch members in recent activity
+    if branch_filter is not None:
+        stmt_mem = stmt_mem.where(
+            or_(Member.branchId.in_(branch_filter), Member.branchId.is_(None))
+        )
+    stmt_mem = stmt_mem.order_by(Member.createdAt.desc()).limit(limit)
     res_mem = await db.execute(stmt_mem)
     recent_members = res_mem.scalars().all()
 

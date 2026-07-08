@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect } from 'react';
-import { getAuthHeaders } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import {
     Receipt, Plus, Search, Filter, Calendar, Trash2, Edit, X, FileSpreadsheet,
@@ -45,13 +45,12 @@ export default function Expenses({ initialFilter = '' }) {
     }, []);
 
     const fetchExpenses = async (page = 1, currentData = []) => {
+        const pageNum = (typeof page === 'number' && !isNaN(page)) ? page : 1;
         try {
             const pageSize = 100;
-            const res = await fetch(`/api/expenses?page=${page}&page_size=${pageSize}`, {
-                headers: getAuthHeaders()
-            });
+            const res = await api.get(`/api/expenses?page=${pageNum}&page_size=${pageSize}`);
             if (res.ok) {
-                const result = await res.json();
+                const result = res.data;
                 const newData = Array.isArray(result) ? result : (result.data || []);
                 const allData = [...currentData, ...newData];
                 setExpenses(allData);
@@ -69,9 +68,9 @@ export default function Expenses({ initialFilter = '' }) {
 
     const fetchCategories = async () => {
         try {
-            const res = await fetch('/api/expenses/categories', { headers: getAuthHeaders() });
+            const res = await api.get('/api/expenses/categories');
             if (res.ok) {
-                const data = await res.json();
+                const data = res.data;
                 setCategories(data);
             }
         } catch (error) {
@@ -82,16 +81,12 @@ export default function Expenses({ initialFilter = '' }) {
     const handleCreate = async (e) => {
         e.preventDefault();
         try {
-            const res = await fetch('/api/expenses/', {
-                method: 'POST',
-                headers: getAuthHeaders(),
-                body: JSON.stringify({
-                    ...formData,
-                    amount: parseFloat(formData.amount) || 0
-                })
+            const res = await api.post('/api/expenses/', {
+                ...formData,
+                amount: parseFloat(formData.amount) || 0
             });
             if (res.ok) {
-                const newExpense = await res.json();
+                const newExpense = res.data;
                 setExpenses(prev => [newExpense, ...prev]);
                 setShowAddModal(false);
                 setFormData({ description: '', amount: '', category: 'Other', date: new Date().toISOString().split('T')[0], paymentMode: 'cash', notes: '' });
@@ -109,10 +104,7 @@ export default function Expenses({ initialFilter = '' }) {
             message: 'Are you sure you want to delete this expense? This action cannot be undone.',
             action: async () => {
                 try {
-                    const res = await fetch(`/api/expenses/${id}`, {
-                        method: 'DELETE',
-                        headers: getAuthHeaders()
-                    });
+                    const res = await api.delete(`/api/expenses/${id}`);
                     if (res.ok) {
                         setExpenses(prev => prev.filter(e => e.id !== id));
                         showToast('Expense deleted', 'success');
@@ -132,12 +124,8 @@ export default function Expenses({ initialFilter = '' }) {
             message: `Are you sure you want to delete ${selectedIds.length} expenses?`,
             action: async () => {
                 try {
-                    const res = await fetch('/api/expenses/bulk-delete', {
-                        method: 'POST',
-                        headers: getAuthHeaders(),
-                        body: JSON.stringify({ ids: selectedIds })
-                    });
-                    const data = await res.json();
+                    const res = await api.post('/api/expenses/bulk-delete', { ids: selectedIds });
+                    const data = res.data;
                     if (res.ok) {
                         setExpenses(prev => prev.filter(e => !selectedIds.includes(e.id)));
                         setSelectedIds([]);
@@ -373,8 +361,7 @@ export default function Expenses({ initialFilter = '' }) {
                                         value={formData.amount}
                                         onChange={(e) => setFormData(p => ({ ...p, amount: e.target.value }))}
                                         required
-                                        className="w-full mt-1 px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700"
-                                    />
+                                        className="w-full mt-1 px-3 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700" onWheel={(e) => e.target.blur()} />
                                 </div>
                                 <div>
                                     <label className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Date</label>
@@ -434,7 +421,7 @@ export default function Expenses({ initialFilter = '' }) {
             <ImportDataModal
                 isOpen={showImportModal}
                 onClose={() => setShowImportModal(false)}
-                onSuccess={fetchExpenses}
+                onSuccess={() => fetchExpenses()}
                 dataType="expense"
             />
 

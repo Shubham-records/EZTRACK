@@ -10,7 +10,8 @@ sys.path.insert(0, str(backend_dir))
 from dotenv import load_dotenv
 load_dotenv(backend_dir / ".env")
 
-from httpx import AsyncClient
+from httpx import AsyncClient, ASGITransport
+from core.csrf import generate_csrf_token
 from main import app
 from core.database import get_async_db
 from models import Gym
@@ -73,7 +74,13 @@ async def run_tests():
         "/api/settings",
     ]
 
-    async with AsyncClient(app=app, base_url="http://test") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Set up CSRF cookies
+        access_token = "test_access_token"
+        csrf_token = generate_csrf_token(access_token)
+        client.cookies.set("access_token", access_token)
+        client.cookies.set("csrf_token", csrf_token)
+
         for url in endpoints:
             print(f"\nRequesting GET {url}...")
             try:
@@ -86,6 +93,22 @@ async def run_tests():
                     print(f"Success! Response contains keys: {list(body.keys()) if isinstance(body, dict) else len(body)}")
             except Exception as e:
                 print(f"EXCEPTION: {e}")
+
+        print("\nRequesting PUT /api/settings...")
+        try:
+            response = await client.put(
+                "/api/settings",
+                json={"currency": "USD"},
+                headers={"X-CSRF-Token": csrf_token}
+            )
+            print(f"Status Code: {response.status_code}")
+            if response.status_code != 200:
+                print(f"ERROR Response Body: {response.text}")
+            else:
+                body = response.json()
+                print(f"Success! Response contains keys and updated currency: {body.get('currency')}")
+        except Exception as e:
+            print(f"EXCEPTION: {e}")
 
 if __name__ == "__main__":
     asyncio.run(run_tests())

@@ -12,12 +12,36 @@ import {
 } from 'lucide-react';
 import useSidebarData from './hooks/useSidebarData';
 
-export default function WebappSidebar({ clickedBUTTON }) {
+export default function WebappSidebar({ selectedPage, clickedBUTTON }) {
   const router = useRouter();
   const { userRole, gymInfo, gymLogoUrl, sidebarItems, handleLogout } = useSidebarData();
   const [selectedItem, setSelectedItem] = useState('Dashboard');
   const [openDropdown, setOpenDropdown] = useState(null);
   const [isCollapsed, setIsCollapsed] = useState(false);
+
+  // Synchronize sidebar selection with selectedPage
+  React.useEffect(() => {
+    if (!selectedPage || !sidebarItems) return;
+
+    // Find if the selectedPage matches any main item name
+    const mainItem = sidebarItems.find(item => item.name === selectedPage);
+    if (mainItem && mainItem.dropdownItems.length === 0) {
+      setSelectedItem(selectedPage);
+      return;
+    }
+
+    // Otherwise, check if it matches a dropdown item of any main item
+    for (const item of sidebarItems) {
+      for (const dropItem of item.dropdownItems) {
+        const dropValue = dropItem.replace(/\s+/g, '');
+        if (dropValue === selectedPage) {
+          setSelectedItem(`${item.name} - ${dropItem}`);
+          setOpenDropdown(item.name);
+          return;
+        }
+      }
+    }
+  }, [selectedPage, sidebarItems]);
 
   const handleItemClick = (itemName) => {
     setSelectedItem(itemName);

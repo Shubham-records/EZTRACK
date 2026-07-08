@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { useToast } from "@/context/ToastContext";
+import { api } from '@/lib/api';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
 import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
 import {
@@ -12,6 +13,7 @@ import {
 
 export default function ReAdmission() {
   const { showToast } = useToast();
+  const [loading, setLoading] = useState(false);
   const [clientNumber, setClientNumber] = useState('');
   const [formData, setFormData] = useState({
     Name: '', MembershipReceiptnumber: '', Gender: '', Age: '', height: '', weight: '',
@@ -59,10 +61,8 @@ export default function ReAdmission() {
       }
 
       try {
-        const resTerms = await fetch('/api/terms?appliesTo=Re-Admission', {
-          headers: {}
-        });
-        if (resTerms.ok) setTermsPoints(await resTerms.json());
+        const resTerms = await api.get('/api/terms?appliesTo=Re-Admission');
+        if (resTerms.ok) setTermsPoints(resTerms.data);
       } catch (e) { console.error('Failed to load terms', e); }
     };
     init();
@@ -92,9 +92,7 @@ export default function ReAdmission() {
   const fetchClientData = async () => {
     try {
 
-      const response = await fetch(`/api/members/client/${clientNumber}`, {
-        headers: {}
-      });
+      const response = await api.get(`/api/members/client/${clientNumber}`);
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -110,9 +108,9 @@ export default function ReAdmission() {
           });
           throw new Error('Client not found');
         }
-        throw new Error(`HTTP error! status: ${response.status}`);
+        throw new Error(`Failed to fetch client: ${response.status}`);
       }
-      const data = await response.json();
+      const data = response.data;
       showToast('Client found', 'success');
 
       let admissionActive = false;
@@ -145,6 +143,7 @@ export default function ReAdmission() {
   };
 
   const updateExpiryDate = () => {
+    if (!gymSettings) return;
     const joinDate = parse(formData.DateOfReJoin, 'yyyy-MM-dd', new Date());
     let expiryDate = joinDate;
 
@@ -153,14 +152,24 @@ export default function ReAdmission() {
       case 'Quaterly': expiryDate = subDays(addMonths(joinDate, 3), 1); break;
       case 'HalfYearly': expiryDate = subDays(addMonths(joinDate, 6), 1); break;
       case 'Yearly': expiryDate = subDays(addYears(joinDate, 1), 1); break;
+      case 'Daily': expiryDate = joinDate; break;
     }
 
     if (formData.extraDays) expiryDate = addDays(expiryDate, parseInt(formData.extraDays));
 
+    const isDaily = formData.PlanPeriod === 'Daily';
+    const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
+
+    let admissionExpiryDate = '';
+    if (!isDaily) {
+      const days = parseInt(gymSettings.admissionExpiryDays, 10);
+      admissionExpiryDate = format(addDays(nextDueDate, days), 'yyyy-MM-dd');
+    }
+
     setFormData(prev => ({
       ...prev,
-      MembershipExpiryDate: format(expiryDate, 'yyyy-MM-dd'),
-      NextDuedate: format(addDays(expiryDate, 1), 'yyyy-MM-dd')
+      MembershipExpiryDate: admissionExpiryDate,
+      NextDuedate: format(nextDueDate, 'yyyy-MM-dd')
     }));
   };
 
@@ -183,8 +192,8 @@ export default function ReAdmission() {
   }, [clientNumber]);
 
   useEffect(() => {
-    if (formData.PlanPeriod && formData.DateOfReJoin) updateExpiryDate();
-  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.extraDays]);
+    if (formData.PlanPeriod && formData.DateOfReJoin && gymSettings) updateExpiryDate();
+  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.extraDays, gymSettings]);
 
   const buildReAdmissionInvoiceData = (responseData) => ({
     ...formData,
@@ -210,21 +219,19 @@ export default function ReAdmission() {
 
   const submitReAdmission = async (e) => {
     if (e) e.preventDefault();
+    setLoading(true);
     try {
       validateContactFields(formData);
 
-      const response = await fetch('/api/members/re-admission', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin })
-      });
+      const response = await api.post('/api/members/re-admission', { ...formData, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin });
 
-      const responseData = await response.json();
-      if (!response.ok) throw new Error(responseData.error || `HTTP error! status: ${response.status}`);
+      const responseData = response.data;
+      if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save readmission`));
 
       return responseData;
     } catch (error) {
       showToast(error.message, 'error');
+      setLoading(false);
       return null;
     }
   };
@@ -252,6 +259,8 @@ export default function ReAdmission() {
       } catch (err) {
         console.error(err);
         showToast('Failed to generate PDF for sharing', 'error');
+      } finally {
+        setLoading(false);
       }
     }
   };
@@ -284,7 +293,13 @@ export default function ReAdmission() {
   };
 
   return (
-    <div className="bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+    <div className="relative bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+      {loading && (
+        <div className="absolute inset-0 bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm z-[999] flex flex-col items-center justify-center rounded-xl">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary mb-3"></div>
+          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Saving re-admission...</span>
+        </div>
+      )}
       <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
         <div className="flex justify-between items-center border-b border-zinc-100 dark:border-zinc-800 pb-4 mb-6">
           <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">Re-Admission</h1>
@@ -297,25 +312,25 @@ export default function ReAdmission() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="col-span-1 md:col-span-2">
             <label className={labelStyle}>Search Client</label>
-            <input type="text" value={clientNumber} onChange={(e) => setClientNumber(e.target.value)} onBlur={fetchClientData} placeholder="Enter Client ID to search" className={inputStyle} />
+            <input type="text" value={clientNumber} onChange={(e) => setClientNumber(e.target.value)} onBlur={fetchClientData} placeholder="Enter Client ID to search" className={inputStyle} maxLength="10" />
           </div>
 
           <div className="col-span-1 md:col-span-2 grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
               <label className={labelStyle}>Age</label>
-              <input type="number" name="Age" value={formData.Age || ''} onChange={handleInputChange} placeholder="Years" className={inputStyle} />
+              <input type="number" name="Age" value={formData.Age || ''} onChange={handleInputChange} placeholder="Years" className={inputStyle} min="1" max="120" onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Height (ft)</label>
-              <input type="number" name="height" value={formData.height || ''} onChange={handleInputChange} placeholder="e.g. 5.7" step="0.1" className={inputStyle} />
+              <input type="number" name="height" value={formData.height || ''} onChange={handleInputChange} placeholder="e.g. 5.7" step="0.1" className={inputStyle} min="1" max="10" onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Weight (kg)</label>
-              <input type="number" name="weight" value={formData.weight || ''} onChange={handleInputChange} placeholder="e.g. 65" className={inputStyle} />
+              <input type="number" name="weight" value={formData.weight || ''} onChange={handleInputChange} placeholder="e.g. 65" className={inputStyle} min="1" max="500" onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Receipt No.</label>
-              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Ref#" className={inputStyle} />
+              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Ref#" className={inputStyle} min="0" max="9999999999" onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
@@ -348,12 +363,12 @@ export default function ReAdmission() {
               <input type="date" name="DateOfReJoin" value={formData.DateOfReJoin} onChange={handleInputChange} className={inputStyle} required />
             </div>
             <div>
-              <label className={labelStyle}>Expiry Date</label>
+              <label className={labelStyle}>Admission Expiry Date</label>
               <input type="date" name="MembershipExpiryDate" value={formData.MembershipExpiryDate} readOnly className={`${inputStyle} bg-zinc-50 dark:bg-zinc-900 cursor-not-allowed`} />
             </div>
             <div>
               <label className={labelStyle}>Extra Days</label>
-              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} />
+              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} min="0" max="365" onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
@@ -409,8 +424,8 @@ export default function ReAdmission() {
                     onChange={handleInputChange}
                     className={`w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none ${!applyAdmissionFee && 'opacity-50'}`}
                     min="0"
-                    disabled={!applyAdmissionFee}
-                  />
+                    max="99999999"
+                    disabled={!applyAdmissionFee} onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
 
@@ -427,7 +442,8 @@ export default function ReAdmission() {
                     onChange={handleInputChange}
                     className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
                     min="0"
-                  />
+                    max="99999999"
+                    onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
 
@@ -453,7 +469,9 @@ export default function ReAdmission() {
                       value={formData.paidAmount === null ? '' : formData.paidAmount}
                       onChange={handleInputChange}
                       className={inputStyle}
-                    />
+                      min="0"
+                      max="99999999"
+                      onWheel={(e) => e.target.blur()} />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>
@@ -500,11 +518,11 @@ export default function ReAdmission() {
         )}
 
         <div className="flex gap-3 mt-4">
-          <button type="submit" onClick={handleSubmit} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5">
-            Save Re-Admission
+          <button type="submit" onClick={handleSubmit} disabled={loading} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5 disabled:opacity-50">
+            {loading ? 'Saving...' : 'Save Re-Admission'}
           </button>
-          <button type="button" onClick={handleSaveAndShare} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2">
-            <span className="text-lg">💬</span> Save & Share via WhatsApp
+          <button type="button" onClick={handleSaveAndShare} disabled={loading} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50">
+            <span className="text-lg">💬</span> {loading ? 'Saving...' : 'Save & Share via WhatsApp'}
           </button>
         </div>
       </form>

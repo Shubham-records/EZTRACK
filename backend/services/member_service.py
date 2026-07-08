@@ -64,14 +64,23 @@ async def process_member_creation(
     # increments GymMemberCounter.nextSeq and returns the assigned number; no advisory
     # lock needed. For re-admission/renewal callers the caller may supply a specific
     # receipt number; this path is only taken for new admissions (MembershipReceiptnumber=None).
+    #
+    # We dynamically align with MAX("MembershipReceiptnumber") + 2 (so RETURNING yields MAX+1)
+    # to handle any lagging state (e.g. following imports or manual number edits).
     if not getattr(data, 'MembershipReceiptnumber', None):
         from sqlalchemy import text as _t
         ctr_res = await db.execute(
             _t("""
                 INSERT INTO "GymMemberCounter" ("gymId", "nextSeq")
-                VALUES (:gid, 2)
+                VALUES (
+                    :gid,
+                    COALESCE((SELECT MAX("MembershipReceiptnumber") FROM "Member" WHERE "gymId" = :gid), 0) + 2
+                )
                 ON CONFLICT ("gymId") DO UPDATE
-                    SET "nextSeq" = "GymMemberCounter"."nextSeq" + 1
+                    SET "nextSeq" = GREATEST(
+                        "GymMemberCounter"."nextSeq" + 1,
+                        COALESCE((SELECT MAX("MembershipReceiptnumber") FROM "Member" WHERE "gymId" = :gid), 0) + 2
+                    )
                 RETURNING "nextSeq" - 1
             """),
             {"gid": gym_id},
@@ -96,7 +105,6 @@ async def process_member_creation(
         Whatsapp=data.Whatsapp,
         PlanPeriod=data.PlanPeriod,
         PlanType=data.PlanType,
-        MembershipExpiryDate=parse_date(data.MembershipExpiryDate),
         NextDuedate=parse_date(data.NextDuedate),
         # WA-02 Phase 1: Terminating writes to denormalized fields (LastPaymentAmount, Date, Receipt)
         # These will henceforth be derived from the Invoice system for consistency.
@@ -118,6 +126,9 @@ async def process_member_creation(
         await db.flush()  # Provide ID for invoice FK
         invalidate_plan_limit_cache(gym_id, "members")
     except IntegrityError as exc:
+        orig_msg = str(exc.orig)
+        if "uq_member_aadhaar_hash" in orig_msg:
+            raise ValueError("A member with this Aadhaar number already exists in this gym.") from exc
         raise ValueError(f"Could not create member: {exc.orig}") from exc
 
     # HIGH-AUDIT: removed broadcast_plan_limit_invalidation from here. 
@@ -198,7 +209,6 @@ async def process_re_admission(
     member.Whatsapp = data.Whatsapp
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
-    member.MembershipExpiryDate = parse_date(data.MembershipExpiryDate)
     member.NextDuedate = parse_date(data.NextDuedate)
     # WA-02 Phase 1: Stopped writes to Member.LastPayment*
     # member.LastPaymentDate = parse_date(data.LastPaymentDate)
@@ -257,7 +267,6 @@ async def process_renew_member(
     # Update renewal details
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
-    member.MembershipExpiryDate = parse_date(data.MembershipExpiryDate)
     member.NextDuedate = parse_date(data.NextDuedate)
     # WA-02 Phase 1: Stopped writes to Member.LastPayment*
     # member.LastPaymentDate = parse_date(data.LastPaymentDate)
@@ -308,6 +317,10 @@ def calculate_member_status(member: Member, admission_expiry_days: int = 365) ->
         status_data["admission_expiry_date"] = format_date(admission_expiry_date)
         status_data["is_admission_expired"] = today > admission_expiry_date
 
+    # If the member is soft-deleted/archived, override status to "Archived"
+    if member.isDeleted:
+        status_data["computed_status"] = "Archived"
+
     return status_data
 
 def map_member_response(member: Member, admission_expiry_days: int = 365, decrypt: bool = True, resolve_image: bool = True):
@@ -325,7 +338,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     # DATA-02: Explicit allowlist — never expose gymId, branchId, or ORM internals
     _MEMBER_ALLOWED_FIELDS = {
         'id', 'Name', 'MembershipReceiptnumber', 'Gender', 'Mobile', 'Whatsapp',
-        'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate',
+        'DateOfJoining', 'DateOfReJoin', 'NextDuedate',
         'PlanType', 'PlanPeriod',
         'Address', 'Age', 'height', 'weight', 'EMAILID',
         'Aadhaar', 'imageUrl', 'hasImage',
@@ -333,7 +346,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
         'extraDays', 'editReason', 'lastEditedBy',
         'isDeleted', 'createdAt', 'updatedAt',
         'ptPlanType', 'ptPlanPeriod', 'ptAmount',
-        'clientNumber',
+        'clientNumber', 'Billtype',
     }
     m_dict = safe_orm_to_dict(member, _MEMBER_ALLOWED_FIELDS)
     m_dict['id'] = str(member.id)
@@ -373,7 +386,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     m_dict['hasImage'] = bool(getattr(member, 'hasImage', False))
 
     # Format all date fields as DD/MM/YYYY
-    for field in ('DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'NextDuedate'):
+    for field in ('DateOfJoining', 'DateOfReJoin', 'NextDuedate'):
         m_dict[field] = format_date(getattr(member, field, None))
 
     status_info = calculate_member_status(member, admission_expiry_days)
@@ -400,7 +413,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
 
 async def _apply_member_update(member: Member, update_data: MemberUpdate, current_gym: Gym, db: AsyncSession, background_tasks: BackgroundTasks = None):
     changed = {}
-    date_keys = {'DateOfJoining', 'DateOfReJoin', 'MembershipExpiryDate', 'LastPaymentDate', 'NextDuedate'}
+    date_keys = {'DateOfJoining', 'DateOfReJoin', 'LastPaymentDate', 'NextDuedate'}
     
     # Exclude unset fields by default, fallback to dict if older Pydantic
     try:
@@ -445,7 +458,7 @@ async def _apply_member_update(member: Member, update_data: MemberUpdate, curren
                         if member.AadhaarHash is not None:
                             changed['AadhaarHash'] = {"from": member.AadhaarHash, "to": None}
                             member.AadhaarHash = None
-                elif key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber']:
+                elif key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber', 'extraDays']:
                     value = int(str(value)) if value is not None and str(value).strip() != '' else None
                 elif key in ['LastPaymentAmount']:
                     value = float(str(value)) if value is not None and str(value).strip() != '' else None

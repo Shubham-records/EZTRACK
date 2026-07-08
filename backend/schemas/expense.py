@@ -1,5 +1,5 @@
 from pydantic import Field, field_validator
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional, List, Literal
 from datetime import datetime
 
@@ -47,9 +47,9 @@ class ExpenseUpdate(BaseModel):
 
 
 class ExpenseResponse(ExpenseBase):
-    id: str
+    id: UUIDStr
     legacy_id: str = Field(..., alias="_id", serialization_alias="_id")
-    gymId: str
+    gymId: UUIDStr
     createdAt: datetime
     updatedAt: datetime
     hasReceipt: Optional[bool] = False

@@ -9,7 +9,7 @@ from datetime import datetime, date, timedelta
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, invalidate_member_branch_cache
-from core.format_utils import parse_date, format_date, safe_orm_to_dict
+from core.format_utils import parse_date, format_date, safe_orm_to_dict, normalize_phone
 from core.cache import get_async_gym_settings, LRUTTLCache, broadcast_member_mutation
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar, AadhaarDecryptionError
 from models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
@@ -54,7 +54,7 @@ def _invalidate_member_caches_for_gym(gym_id: str) -> None:
 
 
 @router.get("/generate-client-number")
-async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db), background_tasks: BackgroundTasks = None, _rbac=Depends(require_owner_or_manager)):
+async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db), background_tasks: BackgroundTasks = None):
     """Generate the next available client number for preview (read-only).
 
     BN-CRIT-1 FIX: Reads GymMemberCounter.nextSeq instead of MAX+1.
@@ -72,17 +72,20 @@ async def generate_client_number(current_gym: Gym = Depends(get_current_gym), db
             {"gid": current_gym.id},
         )
         row = ctr_res.first()
-        if row:
-            next_number = row[0]
-        else:
-            # Counter not yet created (gym has no members). Fall back to MAX+1.
-            max_res = await db.execute(
-                select(func.max(Member.MembershipReceiptnumber)).where(
-                    Member.gymId == current_gym.id,
-                )
+        
+        max_res = await db.execute(
+            select(func.max(Member.MembershipReceiptnumber)).where(
+                Member.gymId == current_gym.id,
             )
-            max_number = max_res.scalar()
-            next_number = (max_number or 0) + 1
+        )
+        max_number = max_res.scalar() or 0
+        
+        if row:
+            # If the counter is lagging behind the actual max number in the database,
+            # we preview the actual max + 1.
+            next_number = max(row[0], max_number + 1)
+        else:
+            next_number = max_number + 1
 
         return {"clientNumber": next_number}
     except Exception as e:
@@ -101,6 +104,7 @@ async def get_members(
     page_size: int = 30,
     search: str = "",
     status_filter: str = "",
+    show_deleted: bool = False,
     cursor: Optional[str] = None, # PB-04: Keyset pagination cursor (createdAt ISO string)
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
@@ -120,7 +124,7 @@ async def get_members(
     # Base query for data (PB-04: optimized keyset order)
     stmt = select(Member).where(
         Member.gymId == current_gym.id,
-        Member.isDeleted == False
+        Member.isDeleted == show_deleted
     )
 
     # SEC-02: Filter by allowed branches for STAFF (None = all branches for OWNER/MANAGER)
@@ -155,7 +159,7 @@ async def get_members(
     # Base query for count
     count_stmt = select(func.count(Member.id)).where(
         Member.gymId == current_gym.id,
-        Member.isDeleted == False
+        Member.isDeleted == show_deleted
     )
     # SEC-02: Apply same branch filter to count
     if branch_filter is not None:
@@ -244,13 +248,15 @@ async def get_members(
     import asyncio
     from core.storage import async_get_signed_url_or_none
     member_dicts = [map_member_response(m, admission_expiry_days, decrypt=False, resolve_image=False) for m in members]
-    image_keys = [getattr(m, 'imageUrl', None) for m in members]
+    image_keys = [getattr(m, 'imageStorageKey', None) or getattr(m, 'imageUrl', None) for m in members]
     # BN-MED-2 FIX: Bound concurrent signed-URL generation with a Semaphore (max 20)
     # Also skip resolution if image key is empty to avoid useless calls.
     sem = asyncio.Semaphore(20)
     async def _resolve_image(k):
         if not k:
             return None
+        if k.startswith("http://") or k.startswith("https://"):
+            return k
         async with sem:
             return await async_get_signed_url_or_none(k)
             
@@ -524,15 +530,14 @@ async def bulk_create_members(
                 DateOfReJoin=parse_date(member_data.get("DateOfReJoin")),
                 Billtype=member_data.get("Billtype"),
                 Address=member_data.get("Address"),
-                Whatsapp=str(member_data.get("Whatsapp")) if member_data.get("Whatsapp") else None,
+                Whatsapp=normalize_phone(str(member_data.get("Whatsapp"))) if member_data.get("Whatsapp") else None,
                 PlanPeriod=member_data.get("PlanPeriod"),
                 PlanType=member_data.get("PlanType"),
-                MembershipExpiryDate=parse_date(member_data.get("MembershipExpiryDate")),
                 NextDuedate=parse_date(member_data.get("NextDuedate")),
                 Aadhaar=aadhaar_encrypted,
                 AadhaarHash=aadhaar_hash,
                 Remark=member_data.get("Remark"),
-                Mobile=str(member_data.get("Mobile")) if member_data.get("Mobile") else None,
+                Mobile=normalize_phone(str(member_data.get("Mobile"))) if member_data.get("Mobile") else None,
                 extraDays=int(member_data.get("extraDays") or 0),
                 agreeTerms=member_data.get("agreeTerms") in [True, "true", "True", "1", 1],
                 lastEditedBy=gym_username,
@@ -648,6 +653,8 @@ async def bulk_update_members(
             if value is not None and hasattr(member, key):
                 old_val = getattr(member, key, None)
                 if old_val != value:
+                    if key in ['Mobile', 'Whatsapp']:
+                        value = normalize_phone(str(value))
                     setattr(member, key, value)
 
         member.lastEditedBy = current_gym.username
@@ -666,9 +673,8 @@ async def re_admission(
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),
 ):
-    """Re-activate a member and create invoice"""
+    """Re-activate a member and create invoice. STAFF allowed to process readmissions."""
     try:
         member = await process_re_admission(
             db=db,
@@ -711,9 +717,8 @@ async def renew_member(
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),
 ):
-    """Renew a member's plan and create invoice"""
+    """Renew a member's plan and create invoice. STAFF allowed to process renewals."""
     try:
         member = await process_renew_member(
             db=db,
@@ -758,9 +763,8 @@ async def create_member(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-01: MANAGER+ can create members
 ):
-    """Create a new member (admission). SEC-14: Enforces subscription maxMembers limit."""
+    """Create a new member (admission). STAFF allowed to process new admissions."""
     try:
         new_member = await process_member_creation(
             db=db,
@@ -801,9 +805,8 @@ async def update_member(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),
 ):
-    """Update member details. Used by both PUT and PATCH for compatibility."""
+    """Update member details. Used by both PUT and PATCH for compatibility. STAFF allowed."""
     stmt = select(Member).where(Member.id == id, Member.gymId == current_gym.id)
     res = await db.execute(stmt)
     member = res.scalars().first()

@@ -1,4 +1,4 @@
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional
 
 
@@ -18,8 +18,8 @@ class TemplatePreviewRequest(BaseModel):
 
 
 class WhatsAppTemplateResponse(BaseModel):
-    id: str
-    gymId: str
+    id: UUIDStr
+    gymId: UUIDStr
     templateType: str
     messageTemplate: str
     isActive: bool

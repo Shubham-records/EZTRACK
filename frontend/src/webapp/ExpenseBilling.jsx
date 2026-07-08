@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { getAuthHeaders } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import { inputStyle, labelStyle, selectStyle } from './utils/formHelpers';
 
@@ -26,10 +26,11 @@ export default function ExpenseBilling() {
 
   const fetchExpenses = async () => {
     try {
-      const res = await fetch('/api/expenses', { headers: getAuthHeaders() });
+      const res = await api.get('/api/expenses');
       if (res.ok) {
-        const data = await res.json();
-        setExpenses(data.slice(0, 10));
+        const rawData = res.data;
+        const list = Array.isArray(rawData) ? rawData : (rawData && Array.isArray(rawData.data) ? rawData.data : []);
+        setExpenses(list.slice(0, 10));
       }
     } catch (e) {
       console.error('Failed to fetch expenses', e);
@@ -45,13 +46,9 @@ export default function ExpenseBilling() {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch('/api/expenses', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          ...formData,
-          amount: parseFloat(formData.amount)
-        })
+      const res = await api.post('/api/expenses', {
+        ...formData,
+        amount: parseFloat(formData.amount)
       });
 
       if (res.ok) {
@@ -59,7 +56,7 @@ export default function ExpenseBilling() {
         setFormData({ category: '', amount: '', date: format(new Date(), 'yyyy-MM-dd'), paymentMode: 'cash', reference: '', notes: '' });
         fetchExpenses();
       } else {
-        throw new Error('Failed to record expense');
+        throw new Error(api.extractErrorMessage(res.data, 'Failed to record expense'));
       }
     } catch (error) {
       showToast(error.message, 'error');
@@ -69,7 +66,13 @@ export default function ExpenseBilling() {
   };
 
   return (
-    <div className="bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+    <div className="relative bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+      {loading && (
+        <div className="absolute inset-0 bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm z-[999] flex flex-col items-center justify-center rounded-xl">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary mb-3"></div>
+          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Recording expense...</span>
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* Form */}
         <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
@@ -90,7 +93,7 @@ export default function ExpenseBilling() {
 
           <div>
             <label className={labelStyle}>Amount (₹) <span className="text-rose-500">*</span></label>
-            <input type="number" name="amount" value={formData.amount} onChange={handleChange} placeholder="Enter amount" className={inputStyle} required min="1" title="Amount must be greater than 0" />
+            <input type="number" name="amount" value={formData.amount} onChange={handleChange} placeholder="Enter amount" className={inputStyle} required min="1" max="99999999" title="Amount must be greater than 0" onWheel={(e) => e.target.blur()} />
           </div>
 
           <div>
@@ -110,12 +113,12 @@ export default function ExpenseBilling() {
 
           <div>
             <label className={labelStyle}>Reference / Invoice No</label>
-            <input type="text" name="reference" value={formData.reference} onChange={handleChange} placeholder="Optional reference" className={inputStyle} />
+            <input type="text" name="reference" value={formData.reference} onChange={handleChange} placeholder="Optional reference" className={inputStyle} maxLength="50" />
           </div>
 
           <div>
             <label className={labelStyle}>Notes</label>
-            <textarea name="notes" value={formData.notes} onChange={handleChange} placeholder="Additional notes..." className={inputStyle} rows={2} />
+            <textarea name="notes" value={formData.notes} onChange={handleChange} placeholder="Additional notes..." className={inputStyle} rows={2} maxLength="200" />
           </div>
 
           <button type="submit" disabled={loading} className="w-full bg-rose-500 hover:bg-rose-600 text-white font-bold py-4 rounded-xl shadow-lg shadow-rose-500/20 transition-all transform hover:-translate-y-0.5 disabled:opacity-50">

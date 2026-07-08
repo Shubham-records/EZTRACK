@@ -41,7 +41,7 @@ from routers.whatsapp_templates import DEFAULT_TEMPLATES
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-REFRESH_TOKEN_EXPIRE_DAYS = 7
+REFRESH_TOKEN_EXPIRE_HOURS = 6
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ async def _create_refresh_token(
     If None, a new family is created (fresh login).
     """
     raw = secrets.token_urlsafe(48)
-    expires = datetime.now(tz=timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    expires = datetime.now(tz=timezone.utc) + timedelta(hours=REFRESH_TOKEN_EXPIRE_HOURS)
 
     rt = RefreshToken(
         gymId=gym_id,
@@ -77,19 +77,28 @@ async def _create_refresh_token(
 
 
 async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str | None = None):
-    """Revoke all outstanding refresh tokens for this gym (or user).
-    MED-B-12: Intentional single-device-per-account policy — each login kicks out all
-    other sessions. SEC-12 token-family rotation handles theft detection independently.
+    """Revoke ALL active refresh tokens for this gym (optionally scoped to one user).
+
+    Called only by password reset to invalidate every active session after a
+    credential change.  Login no longer revokes existing sessions — tokens expire
+    naturally after 6 hours, and SEC-12 token-family rotation already detects
+    any replay of a stolen token.
+
+    BUG-FIX: SQLAlchemy's update().where().values().where() chains REPLACE the
+    WHERE clause on the second call instead of ANDing.  Build the full filter
+    list first, then pass them all to a single .where() call.
     """
-    stmt = update(RefreshToken).where(
-        RefreshToken.gymId == gym_id,
-        RefreshToken.isRevoked == False,
-    ).values(isRevoked=True)
-    
+    from sqlalchemy import and_
+
+    filters = [RefreshToken.gymId == gym_id, RefreshToken.isRevoked == False]
     if user_id:
-        stmt = stmt.where(RefreshToken.userId == user_id)
-        
-    await db.execute(stmt)
+        filters.append(RefreshToken.userId == user_id)
+
+    await db.execute(
+        update(RefreshToken)
+        .where(and_(*filters))
+        .values(isRevoked=True)
+    )
 
 
 from core.rate_limit import rate_limit
@@ -186,8 +195,8 @@ async def login_for_access_token(
     # DATA-04: Store gym.id in both 'sub' and 'gymId' for backward compatibility while dropping 'username'
     access_token = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id), "role": "OWNER"})
 
-    # Revoke old refresh tokens and issue a new one
-    await _revoke_all_refresh_tokens(db, gym.id)
+    # Issue new refresh token — no revocation of existing sessions.
+    # Refresh tokens already expire after 6 h; SEC-12 rotation detects theft.
     raw_refresh = await _create_refresh_token(db, gym.id)
     await db.commit()
 
@@ -200,7 +209,7 @@ async def login_for_access_token(
         httponly=True,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
     
     # DATA-05: Move access token to HttpOnly cookie for XSS protection
@@ -221,20 +230,50 @@ async def login_for_access_token(
         httponly=False,  # JavaScript must be able to read this to set the header
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
     
-    # SEC-LOW-01: session_indicator is a neutered JWT used ONLY for frontend session
-    # expiry detection (ProtectedRoute checks its `exp` claim). It has no sub/gymId
-    # and cannot call any API endpoint. Named "session_indicator" to prevent future
-    # devs from mistaking it for the real access token (which is in the HttpOnly cookie).
-    session_indicator = create_access_token(data={"ui_only": True})
+
 
     return {
         "message": "Login successful!",
-        "session_indicator": session_indicator,
+        "access_token": access_token,
+        "refresh_token": raw_refresh,
         "csrf_token": csrf_token,
+        "gym_id": str(gym.id),
     }
+
+
+@router.get("/gym-by-slug/{slug}")
+async def gym_by_slug(slug: str, db: AsyncSession = Depends(get_async_db)):
+    """
+    Public endpoint — resolves a gym slug to its display name.
+    Used by the staff login page to show 'Logging in to: Iron Temple' after the user
+    enters their gym slug. No auth required.
+    """
+    stmt = select(Gym).where(Gym.slug == slug.lower().strip(), Gym.isDeleted == False)
+    result = await db.execute(stmt)
+    gym = result.scalars().first()
+    if not gym:
+        raise HTTPException(status_code=404, detail="No gym found with that slug.")
+    return {"gymName": gym.gymname, "slug": gym.slug}
+
+
+@router.get("/check-slug/{slug}")
+async def check_slug(slug: str, db: AsyncSession = Depends(get_async_db)):
+    """
+    Public endpoint — checks if a slug is available for registration.
+    Used by the signup form for real-time availability feedback.
+    """
+    import re
+    slug = slug.lower().strip()
+    pattern = re.compile(r'^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$')
+    if not pattern.match(slug):
+        return {"available": False, "reason": "Invalid format"}
+    stmt = select(Gym.id).where(Gym.slug == slug)
+    result = await db.execute(stmt)
+    taken = result.scalars().first() is not None
+    return {"available": not taken}
 
 
 @router.post("/staff-login")
@@ -252,7 +291,7 @@ async def staff_login(
     from core.rate_limit import check_login_rate_limit
     check_login_rate_limit(request, body.username)
     
-    stmt = select(Gym).where(Gym.id == body.gym_id, Gym.isDeleted == False)
+    stmt = select(Gym).where(Gym.slug == body.gym_slug, Gym.isDeleted == False)
     result = await db.execute(stmt)
     gym = result.scalars().first()
 
@@ -289,8 +328,8 @@ async def staff_login(
         "role": "STAFF",
     })
 
-    # Revoke old staff refresh tokens and issue a new one scoped to this user
-    await _revoke_all_refresh_tokens(db, gym.id, user_id=user.id)
+    # Issue new refresh token scoped to this staff user — no revocation of existing sessions.
+    # Refresh tokens already expire after 6 h; SEC-12 rotation detects theft.
     raw_refresh = await _create_refresh_token(db, gym.id, user_id=user.id)
     gym_id = gym.id
     user_role = user.role
@@ -306,7 +345,7 @@ async def staff_login(
         httponly=True,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
 
     # HIGH-SEC-09: access_token cookie was missing from staff_login — staff could not
@@ -328,15 +367,14 @@ async def staff_login(
         httponly=False,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
 
-    # SEC-LOW-01: session_indicator is a neutered JWT for frontend session expiry detection only.
-    session_indicator = create_access_token(data={"ui_only": True})
 
     return {
         "message": "Login successful!",
-        "session_indicator": session_indicator,
+        "access_token": access_token,
+        "refresh_token": raw_refresh,
         "role": user_role,
         "csrf_token": csrf_token,
     }
@@ -456,7 +494,7 @@ async def refresh_access_token(
         httponly=True,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
 
     # Update the access_token HttpOnly cookie with the new access token
@@ -477,14 +515,12 @@ async def refresh_access_token(
         httponly=False,
         secure=settings.SECURE_COOKIES,
         samesite="none",
-        max_age=7 * 24 * 60 * 60
+        max_age=6 * 60 * 60
     )
 
-    # DATA-05: Neutered UI token
-    ui_token = create_access_token(data={"ui_only": True})
-
     return {
-        "access_token": ui_token,
+        "access_token": new_access,
+        "refresh_token": new_refresh_raw,
         "token_type": "bearer",
         "csrf_token": csrf_token,
     }
@@ -587,11 +623,18 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     if email_result.scalars().first():
         raise HTTPException(status_code=400, detail="Could not complete registration. Please verify your details.")
 
+    # Slug uniqueness check
+    slug_stmt = select(Gym).where(Gym.slug == body.slug)
+    slug_result = await db.execute(slug_stmt)
+    if slug_result.scalars().first():
+        raise HTTPException(status_code=409, detail="This gym slug is already taken. Please choose another.")
+
     new_gym = Gym(
         gymname=body.GYMNAME,
         email=body.EMAILID,
         username=body.username,
         password=get_password_hash(body.password),
+        slug=body.slug,
     )
     db.add(new_gym)
     await db.flush()
@@ -775,12 +818,34 @@ async def get_me(
     access_token = request.cookies.get("access_token")
     csrf_token = generate_csrf_token(access_token) if access_token else None
 
+    email = current_gym.email
+    username = current_gym.username
+    role = "OWNER"
+    fullName = None
+    photoUrl = None
+
+    if not is_owner:
+        stmt_user = select(User).where(User.id == user_id, User.gymId == current_gym.id)
+        user_res = await db.execute(stmt_user)
+        user = user_res.scalars().first()
+        if user:
+            role = user.role or "STAFF"
+            username = user.username
+            email = user.email or current_gym.email
+            fullName = user.fullName
+            if user.photoUrl:
+                from core.storage import get_signed_url_or_none
+                photoUrl = get_signed_url_or_none(user.photoUrl)
+
     return {
         "id": str(current_gym.id),
-        "username": current_gym.username,
+        "username": username,
         "gymname": current_gym.gymname,
-        "email": current_gym.email,
-        "role": "OWNER" if is_owner else "STAFF",
+        "email": email,
+        "role": role,
+        "fullName": fullName,
+        "photoUrl": photoUrl,
+        "slug": current_gym.slug,
         "branches": branch_list,
         "activeBranchId": default_branch["id"] if default_branch else None,
         "isMultiBranch": len(branch_list) > 1 if is_owner else None,

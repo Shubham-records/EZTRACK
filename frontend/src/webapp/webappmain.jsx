@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
-import { getAuthHeaders, handleUnauthorized } from '@/lib/api';
+import { getAuthHeaders, handleUnauthorized, api } from '@/lib/api';
 import { Menu } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import useIsMobile from "./utils/useIsMobile";
@@ -24,12 +24,19 @@ import SearchResultsPage from './SearchResults';
 
 export default function WebappMain() {
   const { isMobile, isLoading: isDeviceLoading } = useIsMobile();
-  const [selectedPage, setSelectedPage] = useState("Dashboard");
+  const [selectedPage, setSelectedPage] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('page') || "Dashboard";
+    }
+    return "Dashboard";
+  });
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [highlightId, setHighlightId] = useState('');
   const [highlightInvoiceId, setHighlightInvoiceId] = useState('');
   const [gymmemberdata, Setgymmemberdata] = useState([]);
   const [proteinsdata, Setproteinsdata] = useState([]);
+  const [currentUser, setCurrentUser] = useState(null);
 
   // Search State
   const [searchTerm, setSearchTerm] = useState('');
@@ -41,15 +48,46 @@ export default function WebappMain() {
 
   const { showToast } = useToast();
 
-  // On mount, check URL query params and sessionStorage for invoice redirect
+  useEffect(() => {
+    const fetchMe = async () => {
+      try {
+        const token = localStorage.getItem('eztracker_jwt_access_control_token');
+        if (!token) return;
+        const res = await api.get('/api/auth/me');
+        if (res.ok) {
+          setCurrentUser(res.data);
+        }
+      } catch (e) {
+        console.error("Failed to fetch user in webappmain", e);
+      }
+    };
+    fetchMe();
+  }, []);
+
+  useEffect(() => {
+    if (currentUser?.role === 'STAFF') {
+      const hiddenForStaff = ["AllMember", "Protein", "AllStaff", "Settings", "Pending", "Analytics", "AuditLogs", "Attendance", "Attendance data", "Add face"];
+      if (hiddenForStaff.includes(selectedPage)) {
+        setSelectedPage("Dashboard");
+      }
+    }
+  }, [currentUser, selectedPage]);
+
+  // Keep URL query parameter in sync with selectedPage
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const pageParm = params.get('page');
-    if (pageParm) {
-      setSelectedPage(pageParm);
-      // Clean up URL without reload
-      window.history.replaceState({}, '', window.location.pathname);
+    if (selectedPage === "Dashboard") {
+      params.delete('page');
+    } else {
+      params.set('page', selectedPage);
     }
+    const newSearch = params.toString();
+    const newUrl = window.location.pathname + (newSearch ? `?${newSearch}` : '');
+    window.history.replaceState({}, '', newUrl);
+  }, [selectedPage]);
+
+  // On mount, check sessionStorage for invoice redirect
+  useEffect(() => {
     const storedInvoiceId = sessionStorage.getItem('highlightInvoiceId');
     if (storedInvoiceId) {
       setHighlightInvoiceId(storedInvoiceId);
@@ -185,26 +223,22 @@ export default function WebappMain() {
           return;
         }
 
-        const response = await fetch('/api/members/?page=1&page_size=30', {
-          headers: getAuthHeaders()
-        });
+        // Use api.get() so credentials, backend URL, and CSRF are all handled correctly
+        const result = await api.get('/api/members/?page=1&page_size=30');
 
-        if (response.status === 401) {
+        if (result.status === 401) {
           await handleUnauthorized();
           return;
         }
 
-        // INIT-FIX-01: Treat 500 on initial load as empty data — new gyms have no members.
-        // A 500 here is almost always a race condition during GymSettings creation, not a
-        // real system failure. The table component handles the empty state gracefully.
-        if (!response.ok) {
-          console.warn(`Members initial fetch returned ${response.status} — treating as empty.`);
+        // INIT-FIX-01: Treat non-ok as empty data — new gyms have no members.
+        if (!result.ok) {
+          console.warn(`Members initial fetch returned ${result.status} — treating as empty.`);
           return;
         }
 
-        const result = await response.json();
         // Store the full paginated response — empty list (total:0) is valid
-        Setgymmemberdata(result);
+        Setgymmemberdata(result.data);
       } catch (err) {
         // Only log network-level failures (offline, DNS) — don't toast on init
         console.error('Members fetch error:', err.message);
@@ -225,24 +259,22 @@ export default function WebappMain() {
           return;
         }
 
-        const response = await fetch('/api/proteins/?page=1&page_size=30', {
-          headers: getAuthHeaders()
-        });
+        // Use api.get() so credentials, backend URL, and CSRF are all handled correctly
+        const result = await api.get('/api/proteins/?page=1&page_size=30');
 
-        if (response.status === 401) {
+        if (result.status === 401) {
           await handleUnauthorized();
           return;
         }
 
-        // INIT-FIX-01: Treat 500 on initial load as empty data — new gyms have no proteins.
-        if (!response.ok) {
-          console.warn(`Proteins initial fetch returned ${response.status} — treating as empty.`);
+        // INIT-FIX-01: Treat non-ok as empty data — new gyms have no proteins.
+        if (!result.ok) {
+          console.warn(`Proteins initial fetch returned ${result.status} — treating as empty.`);
           return;
         }
 
-        const result = await response.json();
         // Empty list (total:0) is valid — no toast needed
-        Setproteinsdata(result);
+        Setproteinsdata(result.data);
       } catch (err) {
         // Only log network-level failures — don't toast on init
         console.error('Proteins fetch error:', err.message);
@@ -307,7 +339,7 @@ export default function WebappMain() {
       {/* Desktop Sidebar — only loaded on desktop */}
       {!isMobile && !isDeviceLoading && (
         <Suspense fallback={<div className="w-64 flex-shrink-0 bg-surface-light dark:bg-surface-dark" />}>
-          <WebappSidebar clickedBUTTON={handlenavbarClick} />
+          <WebappSidebar selectedPage={selectedPage} clickedBUTTON={handlenavbarClick} />
         </Suspense>
       )}
 
@@ -317,6 +349,7 @@ export default function WebappMain() {
           <MobileSidebar
             isOpen={isMobileSidebarOpen}
             onClose={() => setIsMobileSidebarOpen(false)}
+            selectedPage={selectedPage}
             clickedBUTTON={handlenavbarClick}
           />
         </Suspense>
@@ -374,18 +407,25 @@ export default function WebappMain() {
                 </div>
               )}
             </div>
-            <button className="relative text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors">
-              <span className="material-symbols-outlined">notifications</span>
-              <span className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-red-500 border border-white dark:border-zinc-800"></span>
-            </button>
             <div className="flex items-center cursor-pointer">
               <div className="text-right mr-3 hidden md:block">
-                <p className="text-sm font-semibold text-zinc-900 dark:text-white">Admin</p>
-                <p className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-tighter">Super Admin</p>
+                <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                  {currentUser?.role === 'STAFF' ? (currentUser.fullName || currentUser.username) : 'Admin'}
+                </p>
+                {currentUser?.role === 'STAFF' && currentUser?.slug && (
+                  <p className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-tighter">
+                    {currentUser.slug}
+                  </p>
+                )}
               </div>
               <div className="h-9 w-9 rounded-full bg-gradient-to-tr from-[#20b2aa] to-primary p-[2px]">
-                <div className="h-full w-full rounded-full border-2 border-white dark:border-zinc-800 bg-zinc-200 overflow-hidden">
-                  {/* Placeholder for user image */}
+                <div className="h-full w-full rounded-full border-2 border-white dark:border-zinc-800 bg-zinc-200 overflow-hidden flex items-center justify-center">
+                  {currentUser?.role === 'STAFF' && currentUser?.photoUrl ? (
+                    <img src={currentUser.photoUrl} alt="avatar" className="h-full w-full object-cover" />
+                  ) : (
+                    /* Placeholder for user image */
+                    null
+                  )}
                 </div>
               </div>
               <span className="material-symbols-outlined text-zinc-400 ml-1">expand_more</span>
@@ -393,7 +433,7 @@ export default function WebappMain() {
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-8 stitch-scrollbar">
+        <div className="flex-1 overflow-y-auto p-4 stitch-scrollbar">
           {isSearching && (
             <div className="flex justify-center items-center h-64">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -428,7 +468,6 @@ export default function WebappMain() {
 
           {selectedPage === "Protein" && <TableComponent initialFilter={pageSearchFilter} highlightId={highlightId} gymmemberdata={proteinsdata} allColumns={proteins} dataType="protein" onUpdateData={handleproteinsData} />}
           {selectedPage === "AllStaff" && <StaffComponent />}
-          {selectedPage === "AddStaff" && <StaffComponent />}
           {selectedPage === "Settings" && <AdminSettings />}
           {selectedPage === "Pending" && <PendingBalances />}
           {selectedPage === "Analytics" && <Analytics />}

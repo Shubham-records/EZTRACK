@@ -38,7 +38,7 @@ router = APIRouter()
 
 # BN-8: Per-endpoint LRU cache — keyed by "{gym_id}:{endpoint}:{date_from}:{date_to}"
 # Shared invalidation with dashboard so mutations clear both caches.
-from core.cache import LRUTTLCache
+from core.cache import LRUTTLCache, get_async_gym_settings
 _analytics_cache: LRUTTLCache = LRUTTLCache(maxsize=500, ttl=120)
 
 
@@ -112,6 +112,11 @@ async def analytics_members(
     if _cached:
         return _cached["data"]
 
+    # Retrieve gym settings for expiry alert and grace periods
+    settings = await get_async_gym_settings(gym_id, db)
+    expiry_range = settings.expiryRange if settings and settings.expiryRange is not None else 30
+    grace_days = settings.postExpiryGraceDays if settings and settings.postExpiryGraceDays is not None else 30
+
     # MED-27: use calendar month arithmetic (not 28-day approximation)
     # to compute the six_months_ago anchor. 28d×5=140d ≈ 4.6 months, which
     # causes different months to share the same %b label depending on today.
@@ -125,6 +130,11 @@ async def analytics_members(
         back5_m += 12
         back5_y -= 1
     six_months_ago = date(back5_y, back5_m, 1)
+
+    # Plan expiry bounds
+    alert_end = today + timedelta(days=expiry_range)
+    grace_start = today - timedelta(days=grace_days)
+    grace_end = today - timedelta(days=1)
 
     # BN-R02: single CTE round-trip replaces 9 serial queries
     row = (await db.execute(text("""
@@ -141,8 +151,8 @@ async def analytics_members(
                 COUNT(*) FILTER (WHERE status_computed = 'Expired')                  AS expired,
                 COUNT(*) FILTER (WHERE DATE("createdAt") BETWEEN :d_from AND :d_to)  AS new_this,
                 COUNT(*) FILTER (WHERE DATE("createdAt") BETWEEN :prev_from AND :prev_to) AS new_prev,
-                COUNT(*) FILTER (WHERE "NextDuedate" BETWEEN :today AND :today_p7)   AS exp_7,
-                COUNT(*) FILTER (WHERE "NextDuedate" BETWEEN :today AND :today_p30)  AS exp_30
+                COUNT(*) FILTER (WHERE "NextDuedate" BETWEEN :today AND :today_p_alert)   AS exp_alert,
+                COUNT(*) FILTER (WHERE "NextDuedate" BETWEEN :grace_start AND :grace_end)  AS exp_grace
             FROM member_base
         ),
         status_cte AS (
@@ -183,7 +193,7 @@ async def analytics_members(
         )
         SELECT
             c.total, c.active, c.inactive, c.expired,
-            c.new_this, c.new_prev, c.exp_7, c.exp_30,
+            c.new_this, c.new_prev, c.exp_alert, c.exp_grace,
             (SELECT * FROM status_cte)  AS status_data,
             (SELECT * FROM gender_cte)  AS gender_data,
             (SELECT * FROM age_cte)     AS age_data,
@@ -197,8 +207,9 @@ async def analytics_members(
         "prev_from":     prev_from,
         "prev_to":       prev_to,
         "today":         today,
-        "today_p7":      today + timedelta(days=7),
-        "today_p30":     today + timedelta(days=30),
+        "today_p_alert":  alert_end,
+        "grace_start":   grace_start,
+        "grace_end":     grace_end,
         "six_months_ago": six_months_ago,
     })).first()
 
@@ -238,8 +249,10 @@ async def analytics_members(
         "newLastMonth":      new_prev_count,
         "growthRate":        growth_rate,
         "retentionRate":     retention_rate,
-        "expiringIn7Days":   int(row.exp_7  or 0),
-        "expiringIn30Days":  int(row.exp_30 or 0),
+        "expiringIn7Days":   int(row.exp_alert or 0),
+        "expiringIn30Days":  int(row.exp_grace or 0),
+        "expiryAlertDays":   expiry_range,
+        "expiryGraceDays":   grace_days,
         "statusData":  [{"name": e["status"],  "value": e["cnt"]} for e in (row.status_data  or [])],
         "genderData":  [{"name": {"M": "Male", "F": "Female"}.get(e["gender"], "Other"), "value": e["cnt"]} for e in (row.gender_data or [])],
         "ageGroups":   [{"name": e["age_group"], "value": e["cnt"]} for e in (row.age_data   or [])],

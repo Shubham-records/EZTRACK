@@ -70,10 +70,9 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
         }
     }
 
-    // Gym Name
     doc.setFontSize(18);
     doc.setFont(undefined, 'bold');
-    doc.setTextColor(20, 184, 166); // Primary teal
+    doc.setTextColor(0); // Black
     doc.text(sanitize(gymName), logoEndX, headerY + 6);
 
     // Slogan
@@ -129,8 +128,7 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
 
     if (invoiceData.status) {
         doc.setFont(undefined, 'bold');
-        const statusColor = invoiceData.status === 'PAID' ? [16, 185, 129] : invoiceData.status === 'PARTIAL' ? [245, 158, 11] : [239, 68, 68];
-        doc.setTextColor(...statusColor);
+        doc.setTextColor(0); // Always black for B&W
         doc.text(`Status: ${invoiceData.status}`, pageWidth - 14, headerY + 22, { align: 'right' });
     }
 
@@ -261,12 +259,12 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
         body: tableData,
         theme: 'grid',
         headStyles: {
-            fillColor: [20, 184, 166],
+            fillColor: [40, 40, 40],   // Dark grey/black header
             textColor: [255, 255, 255],
             fontStyle: 'bold',
             fontSize: 9,
         },
-        bodyStyles: { fontSize: 9 },
+        bodyStyles: { fontSize: 9, textColor: [0, 0, 0] },
         columnStyles: {
             0: { cellWidth: 'auto' },
             1: { halign: 'center', cellWidth: 25 },
@@ -309,7 +307,7 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
 
     // Discount
     if (invoiceData.discount && invoiceData.discount > 0) {
-        doc.setTextColor(16, 185, 129);
+        doc.setTextColor(0); // black
         doc.text('Discount:', summaryX + 4, sy);
         doc.text(`-Rs ${Number(invoiceData.discount).toLocaleString()}`, pageWidth - 18, sy, { align: 'right' });
         doc.setTextColor(0);
@@ -372,40 +370,25 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
             const plainText = sanitize(htmlToPlainText(term.text));
             if (!plainText) return;
 
-            // Split by double newlines into paragraphs
-            const paragraphs = plainText.split(/\n\n+/);
-            paragraphs.forEach((para) => {
-                const trimmed = para.replace(/\n/g, ' ').trim();
-                if (!trimmed) return;
-                const lines = doc.splitTextToSize(trimmed, pageWidth - 28);
-                if (termsY + (lines.length * 3.5) > 280) {
+            // Split into lines by single or double newlines
+            const lines = plainText.split(/\n/);
+            lines.forEach((line) => {
+                const trimmed = line.trim();
+                // blank line = paragraph gap
+                if (!trimmed) {
+                    termsY += 2;
+                    return;
+                }
+                const wrapped = doc.splitTextToSize(trimmed, pageWidth - 28);
+                if (termsY + (wrapped.length * 3.5) > 280) {
                     doc.addPage();
                     termsY = 20;
                 }
-                doc.text(lines, 14, termsY);
-                termsY += (lines.length * 3.5) + 2;
+                doc.text(wrapped, 14, termsY);
+                termsY += (wrapped.length * 3.5);
             });
-            termsY += 2; // Extra space between terms
+            termsY += 3; // Extra space between term entries
         });
-    } else if (gymSettings?.showTermsOnInvoice && gymSettings?.invoiceTermsText) {
-        if (termsY > 255) {
-            doc.addPage();
-            termsY = 20;
-        }
-
-        doc.setDrawColor(200);
-        doc.line(14, termsY - 4, pageWidth - 14, termsY - 4);
-
-        doc.setFont(undefined, 'bold');
-        doc.setFontSize(9);
-        doc.text('Terms & Conditions:', 14, termsY);
-        doc.setFont(undefined, 'normal');
-        doc.setFontSize(7);
-        doc.setTextColor(100);
-
-        termsY += 5;
-        const splitText = doc.splitTextToSize(gymSettings.invoiceTermsText, pageWidth - 28);
-        doc.text(splitText, 14, termsY);
     }
 
     // ──────────────── FOOTER ────────────────

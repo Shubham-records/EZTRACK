@@ -1,11 +1,13 @@
 from pydantic import Field
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional
 from datetime import datetime
 from typing import List
 
 
 class ProteinBase(BaseModel):
+    Year: Optional[str] = None
+    Month: Optional[str] = None
     Brand: Optional[str] = None
     ProductName: Optional[str] = None
     Flavour: Optional[str] = None
@@ -32,6 +34,8 @@ class ProteinCreate(ProteinBase):
 
 
 class ProteinUpdate(BaseModel):
+    Year: Optional[str] = None
+    Month: Optional[str] = None
     Brand: Optional[str] = None
     ProductName: Optional[str] = None
     Flavour: Optional[str] = None
@@ -53,6 +57,8 @@ class ProteinInlineUpdate(BaseModel):
     Only explicitly listed fields can be updated — prevents mass assignment via raw dict.
     """
     id: Optional[str] = None    # accepted for convenience, not applied to model
+    Year: Optional[str] = None
+    Month: Optional[str] = None
     Brand: Optional[str] = None
     ProductName: Optional[str] = None
     Flavour: Optional[str] = None
@@ -70,6 +76,8 @@ class ProteinInlineUpdate(BaseModel):
 
 class BulkProteinItem(BaseModel):
     """SEC-CRIT-02: Typed schema for one protein row in bulk-create."""
+    Year: Optional[str] = None
+    Month: Optional[str] = None
     Brand: Optional[str] = None
     ProductName: Optional[str] = None
     Flavour: Optional[str] = None
@@ -90,9 +98,9 @@ class BulkProteinCreate(BaseModel):
 
 
 class ProteinResponse(ProteinBase):
-    id: str
+    id: UUIDStr
     legacy_id: str = Field(..., alias="_id", serialization_alias="_id")
-    gymId: str
+    gymId: UUIDStr
     createdAt: datetime
     updatedAt: datetime
 
@@ -102,6 +110,10 @@ class ProteinResponse(ProteinBase):
     hasImage: Optional[bool] = False
     imageUrl: Optional[str] = None
     lots: Optional[List[dict]] = []
+    isDeleted: Optional[bool] = False
+    status: Optional[str] = None
+    qty_limit: Optional[str] = None
+    expiry_limit: Optional[str] = None
 
     class Config:
         from_attributes = True

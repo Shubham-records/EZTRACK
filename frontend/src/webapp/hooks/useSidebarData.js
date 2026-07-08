@@ -7,30 +7,34 @@ import {
 } from 'lucide-react';
 
 const BASE_ITEMS = [
-  { name: 'Dashboard',  icon: LayoutDashboard, dropdownItems: [] },
-  { name: 'Analytics',  icon: BarChart2,        dropdownItems: [] },
-  { name: 'Billing',    label: 'Registration',  icon: UserCheck, dropdownItems: [] },
-  { name: 'AllMember',  label: 'Members',       icon: Users,     dropdownItems: [] },
-  { name: 'Protein',    label: 'Supplements',   icon: Package,   dropdownItems: [] },
-  { name: 'Finance',    icon: DollarSign,       dropdownItems: ['Invoices', 'Expenses'] },
-  { name: 'Bmi',        label: 'diet',          icon: Utensils,  dropdownItems: [] },
-  { name: 'Attendance', icon: Calendar,         dropdownItems: ['Attendance data', 'Add face'] },
-  { name: 'Settings',   icon: Settings,         dropdownItems: [] },
-  { name: 'AuditLogs',  icon: History,          dropdownItems: [] },
+  { name: 'Dashboard', icon: LayoutDashboard, dropdownItems: [] },
+  { name: 'Analytics', icon: BarChart2, dropdownItems: [] },
+  { name: 'Billing', label: 'Billing', icon: UserCheck, dropdownItems: [] },
+  { name: 'AllMember', label: 'Members', icon: Users, dropdownItems: [] },
+  { name: 'Protein', label: 'Supplements', icon: Package, dropdownItems: [] },
+  { name: 'Finance', icon: DollarSign, dropdownItems: ['Invoices', 'Expenses'] },
+  { name: 'Bmi', label: 'diet', icon: Utensils, dropdownItems: [] },
+  { name: 'Attendance', icon: Calendar, dropdownItems: ['Attendance data', 'Add face'] },
+  { name: 'Settings', icon: Settings, dropdownItems: [] },
+  { name: 'AuditLogs', icon: History, dropdownItems: [] },
 ];
 
 const STAFF_ITEM = {
   name: 'Staff',
   icon: ShieldCheck,
-  dropdownItems: ['All Staff', 'Add Staff', 'Staff Performance'],
+  dropdownItems: ['All Staff', 'Staff Performance'],
 };
+
+// WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout
+// logic between WebappSidebar and MobileSidebar.
+import { api, clearSettingsCache, handleUnauthorized } from '@/lib/api';
 
 // WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout
 // logic between WebappSidebar and MobileSidebar.
 export default function useSidebarData() {
   const { showToast } = useToast();
-  const [userRole, setUserRole]   = useState(null);
-  const [gymInfo, setGymInfo]     = useState({ gymName: 'EZTRACK', slogan: '' });
+  const [userRole, setUserRole] = useState(null);
+  const [gymInfo, setGymInfo] = useState({ gymName: 'EZTRACK', slogan: '' });
   const [gymLogoUrl, setGymLogoUrl] = useState(null);
 
   useEffect(() => {
@@ -38,10 +42,9 @@ export default function useSidebarData() {
       try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         if (!token) return;
-        const res = await fetch('/api/auth/me', { credentials: 'include' });
+        const res = await api.get('/api/auth/me');
         if (res.ok) {
-          const user = await res.json();
-          setUserRole(user.role);
+          setUserRole(res.data.role);
         }
       } catch (e) {
         console.error('Failed to fetch user role', e);
@@ -52,12 +55,9 @@ export default function useSidebarData() {
       try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         if (!token) return;
-        const res = await fetch('/api/branch-details?include_logo=true', {
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-        });
+        const res = await api.get('/api/branch-details?include_logo=true');
         if (res.ok) {
-          const data = await res.json();
+          const data = res.data;
           setGymInfo({ gymName: data.gymName || 'EZTRACK', slogan: data.slogan || '' });
           if (data.hasLogo && data.logoUrl) setGymLogoUrl(data.logoUrl);
         }
@@ -70,26 +70,26 @@ export default function useSidebarData() {
     fetchGymDetails();
   }, []);
 
-  const sidebarItems =
+  const allItems =
     userRole === 'OWNER' || userRole === 'MANAGER'
       ? [...BASE_ITEMS.slice(0, 6), STAFF_ITEM, ...BASE_ITEMS.slice(6)]
       : BASE_ITEMS;
 
+  const sidebarItems = userRole === 'STAFF'
+    ? allItems.filter(item => {
+        const name = item.name.toLowerCase();
+        return name !== 'analytics' &&
+               name !== 'settings' &&
+               name !== 'staff' &&
+               name !== 'protein' &&
+               name !== 'allmember' &&
+               name !== 'attendance' &&
+               name !== 'auditlogs';
+      })
+    : allItems;
+
   const handleLogout = async () => {
-    try {
-      const response = await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-      });
-      if (response.ok) {
-        localStorage.removeItem('eztracker_jwt_access_control_token');
-        window.location.href = '/login';
-      } else {
-        showToast('Failed to log out. Please try again.', 'error');
-      }
-    } catch {
-      showToast('An error occurred while logging out. Please try again.', 'error');
-    }
+    await handleUnauthorized();
   };
 
   return { userRole, gymInfo, gymLogoUrl, sidebarItems, handleLogout };

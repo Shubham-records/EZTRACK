@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
+import { api } from '@/lib/api';
 
-export default function ActionRequired() {
+export default function ActionRequired({ hideStockAlerts = false }) {
     const [display, setDisplay] = useState("EX"); // EX: Expiring Soon, OV: Overdue, ST: Stock Expiry/Low
     const [alerts, setAlerts] = useState({ expiries: [], overdues: [], stocks: [] });
     const [loading, setLoading] = useState(true);
@@ -10,26 +11,20 @@ export default function ActionRequired() {
     useEffect(() => {
         const fetchAllAlerts = async () => {
             try {
-                const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                const headers = {
-                    'Content-Type': 'application/json'
-                };
-
                 const [alertsRes, stockRes] = await Promise.all([
-                    fetch('/api/dashboard/alerts', { headers }),
-                    fetch('/api/dashboard/stock-alerts', { headers })
+                    api.get('/api/dashboard/alerts'),
+                    api.get('/api/dashboard/stock-alerts')
                 ]);
 
                 let fetchedAlerts = [];
                 let stockData = { lowStock: [], expiring: [] };
 
                 if (alertsRes.ok) {
-                    const data = await alertsRes.json();
-                    fetchedAlerts = data.alerts || [];
+                    fetchedAlerts = alertsRes.data.alerts || [];
                 }
 
                 if (stockRes.ok) {
-                    stockData = await stockRes.json();
+                    stockData = stockRes.data;
                 }
 
                 const expiries = fetchedAlerts.filter(a => a.type === 'expiry' || a.type === 'member_expiry');
@@ -90,15 +85,17 @@ export default function ActionRequired() {
                 >
                     Overdue ({alerts.overdues.length})
                 </button>
-                <button
-                    onClick={() => setDisplay("ST")}
-                    className={`pb-3 pt-2 text-sm font-semibold transition-colors border-b-2 ${display === "ST"
-                        ? 'text-primary border-primary'
-                        : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 border-transparent'
-                        }`}
-                >
-                    Stock Alerts ({alerts.stocks.length})
-                </button>
+                {!hideStockAlerts && (
+                    <button
+                        onClick={() => setDisplay("ST")}
+                        className={`pb-3 pt-2 text-sm font-semibold transition-colors border-b-2 ${display === "ST"
+                            ? 'text-primary border-primary'
+                            : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 border-transparent'
+                            }`}
+                    >
+                        Stock Alerts ({alerts.stocks.length})
+                    </button>
+                )}
             </div>
 
             <div className="min-h-[240px] max-h-[400px] overflow-y-auto pr-2 stitch-scrollbar">

@@ -1,5 +1,5 @@
 from pydantic import Field, field_validator
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional, List, Any
 from core.format_utils import normalize_phone
 from datetime import datetime, date
@@ -19,7 +19,6 @@ class MemberBase(BaseModel):
     Whatsapp: Optional[str] = None 
     PlanPeriod: Optional[str] = None
     PlanType: Optional[str] = None
-    MembershipExpiryDate: Optional[str] = None
     LastPaymentDate: Optional[str] = None
     NextDuedate: Optional[str] = None
     LastPaymentAmount: Optional[float] = None  # SCH-NEW-02: was int — truncated decimal/GST amounts
@@ -27,7 +26,7 @@ class MemberBase(BaseModel):
     Aadhaar: Optional[str] = None # ORM is string (Fernet), we receive raw string initially
     Remark: Optional[str] = None
     Mobile: Optional[str] = None
-    extraDays: Optional[str] = "0"
+    extraDays: Optional[int] = 0
     agreeTerms: Optional[bool] = False
     
     # Billing fields (not stored in Member table, but used for Invoice)
@@ -40,6 +39,16 @@ class MemberBase(BaseModel):
     ptPlanPeriod: Optional[str] = None
     ptAmount: Optional[float] = 0.0
 
+    @field_validator("extraDays", mode="before")
+    @classmethod
+    def validate_extra_days(cls, v: Any) -> Optional[int]:
+        if v is None or str(v).strip() == "":
+            return 0
+        try:
+            return int(float(str(v).strip()))
+        except (ValueError, TypeError):
+            return 0
+
     @field_validator("Whatsapp", "Mobile", mode="before")
     @classmethod
     def validate_phones(cls, v: Any) -> Optional[str]:
@@ -50,6 +59,13 @@ class MemberBase(BaseModel):
         if normalized is None:
             return None
         return normalized
+
+    @field_validator("Aadhaar", mode="before")
+    @classmethod
+    def validate_aadhaar(cls, v: Any) -> Optional[str]:
+        if v is None or str(v).strip() == "":
+            return None
+        return str(v).strip()
 
 class MemberCreate(MemberBase):
     paymentMode: Optional[str] = "CASH"
@@ -64,7 +80,7 @@ class MemberUpdate(MemberBase):
     editReason: Optional[str] = None
 
 class MemberResponse(MemberBase):
-    id: str
+    id: UUIDStr
     legacy_id: str = Field(..., alias="_id", serialization_alias="_id")
     lastEditedBy: Optional[str] = None
     editReason: Optional[str] = None

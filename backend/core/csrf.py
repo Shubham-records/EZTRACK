@@ -23,6 +23,17 @@ Exempt paths:
     exists yet at login time.
   - /api/auth/request_signup_otp, /api/auth/request_otp, /api/auth/verify_otp,
     /api/auth/reset_password — unauthenticated OTP flows.
+  - /api/auth/refresh — SEC-08 REVISED: exempt because:
+      (a) The access_token is EXPIRED at refresh time, so HMAC-based
+          validation is impossible. The double-submit fallback also requires
+          the csrf_token cookie, which may be absent in cross-origin
+          deployments where the cookie is set on the backend domain.
+      (b) Real security comes from the HttpOnly refresh_token cookie. A
+          cross-site request can trigger the browser to SEND it, but that
+          only rotates the attacker's own session — no sensitive state
+          change or data exfiltration occurs. Same reasoning as /api/auth/logout.
+  - /api/auth/logout — HttpOnly refresh_token is proof enough; no destructive
+    data change occurs.
   - GET, HEAD, OPTIONS — safe methods (read-only).
 """
 
@@ -37,7 +48,7 @@ from fastapi.responses import JSONResponse
 logger = logging.getLogger(__name__)
 
 # Paths that are exempt from CSRF validation (unauthenticated endpoints only).
-# SEC-08: /api/auth/refresh is NOT exempt — CSRF token is available post-login.
+# SEC-08 REVISED: /api/auth/refresh is now exempt — see module docstring above.
 CSRF_EXEMPT_PATHS = frozenset({
     "/api/auth/login",
     "/api/auth/login/",
@@ -45,6 +56,8 @@ CSRF_EXEMPT_PATHS = frozenset({
     "/api/auth/signup/",
     "/api/auth/staff-login",
     "/api/auth/staff-login/",
+    "/api/auth/refresh",
+    "/api/auth/refresh/",
     "/api/auth/request_signup_otp",
     "/api/auth/request_otp",
     "/api/auth/verify_otp",
@@ -116,16 +129,22 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                 content={"detail": "CSRF token missing. Please refresh the page and try again."},
             )
 
-        # VULN-7: Validate against HMAC-derived expected value when access token is available.
+        # VULN-7: Validate against HMAC-derived expected value using the access token.
         # This binds the CSRF token to the session — rotating the access token invalidates old CSRF tokens.
+        # If no access token is present and the path is not exempt, reject the request.
         access_token = request.cookies.get("access_token")
+        if not access_token:
+            auth_header = request.headers.get("Authorization")
+            if auth_header and auth_header.startswith("Bearer "):
+                access_token = auth_header.split(" ")[1]
+
         if access_token:
             expected = generate_csrf_token(access_token)
             valid = secrets.compare_digest(expected, header_token)
         else:
-            # SEC-CRIT-2 FIX: Removed insecure fallback.
-            # If a path is not exempt, it MUST have an access token to validate the HMAC CSRF token.
-            # An attacker could bypass CSRF by stripping the access_token and sending their own matched CSRF tokens.
+            # SEC-CRIT-2: No access token and path is not exempt — reject.
+            # An attacker could bypass CSRF by stripping the access_token and
+            # sending their own matched CSRF tokens without this guard.
             valid = False
 
         if not valid:

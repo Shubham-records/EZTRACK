@@ -1,3 +1,5 @@
+import { api } from '@/lib/api';
+
 /**
  * Share invoice via WhatsApp with customizable template messages.
  * Mobile: Uses navigator.share() to attach PDF directly.
@@ -86,15 +88,9 @@ export function renderTemplate(template, data) {
  */
 export async function fetchWhatsAppTemplate(templateType) {
     try {
-        const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const res = await fetch(`/api/whatsapp-templates/${templateType}`, {
-            headers: {
-                                'Content-Type': 'application/json',
-            }
-        });
+        const res = await api.get(`/api/whatsapp-templates/${templateType}`);
         if (res.ok) {
-            const data = await res.json();
-            return data.messageTemplate || '';
+            return res.data.messageTemplate || '';
         }
     } catch (e) {
         console.error('Failed to fetch WhatsApp template', e);
@@ -110,25 +106,19 @@ export async function fetchWhatsAppTemplate(templateType) {
  */
 export async function fetchBranchDetailsForInvoice(branchId = null) {
     try {
-        const token = localStorage.getItem('eztracker_jwt_access_control_token');
-        const headers = {
-                        'Content-Type': 'application/json',
-        };
-
         const url = branchId
             ? `/api/branch-details/for-invoice?branch_id=${branchId}`
             : '/api/branch-details/for-invoice';
-        const res = await fetch(url, { headers });
+        const res = await api.get(url);
         if (!res.ok) return {};
-        const details = await res.json();
+        const details = res.data || {};
 
         // Also fetch logo as base64
         if (details.hasLogo) {
             try {
-                const logoRes = await fetch('/api/branch-details/logo/base64', { headers });
+                const logoRes = await api.get('/api/branch-details/logo/base64');
                 if (logoRes.ok) {
-                    const logoData = await logoRes.json();
-                    details.logoBase64 = logoData.logo;
+                    details.logoBase64 = logoRes.data.logo;
                 }
             } catch (e) {
                 console.warn('Failed to fetch logo', e);

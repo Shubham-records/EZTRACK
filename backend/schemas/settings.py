@@ -1,4 +1,4 @@
-from schemas.base import AppBaseModel as BaseModel
+from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional
 from datetime import datetime
 
@@ -24,8 +24,6 @@ class GymSettingsBase(BaseModel):
     receiptPrefix: Optional[str] = "RCP-"
     invoiceStartNumber: Optional[int] = 1
     showLogoOnInvoice: Optional[bool] = True
-    showTermsOnInvoice: Optional[bool] = True
-    invoiceTermsText: Optional[str] = None
     
     # Stock
     lowStockThreshold: Optional[int] = 5
@@ -53,8 +51,8 @@ class GymSettingsUpdate(GymSettingsBase):
 
 
 class GymSettingsResponse(GymSettingsBase):
-    id: str
-    gymId: str
+    id: UUIDStr
+    gymId: UUIDStr
     createdAt: datetime
     updatedAt: datetime
 

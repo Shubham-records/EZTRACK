@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { addMonths, addYears, addDays, subDays, format, parse, parseISO } from 'date-fns';
 import { useToast } from "@/context/ToastContext";
+import { api } from '@/lib/api';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
 import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
 import {
@@ -12,6 +13,7 @@ import {
 
 export default function Renewal() {
   const { showToast } = useToast();
+  const [loading, setLoading] = useState(false);
   const [clientNumber, setClientNumber] = useState('');
   const [formData, setFormData] = useState({
     Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
@@ -45,10 +47,8 @@ export default function Renewal() {
       }
 
       try {
-        const resTerms = await fetch('/api/terms?appliesTo=Renewal', {
-          headers: {}
-        });
-        if (resTerms.ok) setTermsPoints(await resTerms.json());
+        const resTerms = await api.get('/api/terms?appliesTo=Renewal');
+        if (resTerms.ok) setTermsPoints(resTerms.data);
       } catch (e) {
         console.error('Failed to load terms', e);
       }
@@ -80,9 +80,7 @@ export default function Renewal() {
   const fetchClientData = async () => {
     try {
 
-      const response = await fetch(`/api/members/client/${clientNumber}`, {
-        headers: {}
-      });
+      const response = await api.get(`/api/members/client/${clientNumber}`);
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -96,9 +94,9 @@ export default function Renewal() {
           });
           throw new Error('Client not found');
         }
-        throw new Error(`HTTP error! status: ${response.status}`);
+        throw new Error(`Failed to fetch client: ${response.status}`);
       }
-      const data = await response.json();
+      const data = response.data;
       showToast('Client found', 'success');
       const lastExp = data.NextDuedate ? format(new Date(data.NextDuedate), 'yyyy-MM-dd') : '';
       setFormData(prev => ({
@@ -144,7 +142,7 @@ export default function Renewal() {
   }, [clientNumber]);
 
   const updateExpiryDate = () => {
-    if (!formData.DateOfRenewal) return;
+    if (!formData.DateOfRenewal || !gymSettings) return;
     const renewalDate = parse(formData.DateOfRenewal, 'yyyy-MM-dd', new Date());
     let expiryDate = renewalDate;
     switch (formData.PlanPeriod) {
@@ -152,14 +150,29 @@ export default function Renewal() {
       case 'Quaterly': expiryDate = subDays(addMonths(renewalDate, 3), 1); break;
       case 'HalfYearly': expiryDate = subDays(addMonths(renewalDate, 6), 1); break;
       case 'Yearly': expiryDate = subDays(addYears(renewalDate, 1), 1); break;
+      case 'Daily': expiryDate = renewalDate; break;
     }
     if (formData.extraDays) expiryDate = addDays(expiryDate, parseInt(formData.extraDays));
-    setFormData(prev => ({ ...prev, MembershipExpiryDate: format(expiryDate, 'yyyy-MM-dd'), NextDuedate: format(addDays(expiryDate, 1), 'yyyy-MM-dd') }));
+
+    const isDaily = formData.PlanPeriod === 'Daily';
+    const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
+
+    let admissionExpiryDate = '';
+    if (!isDaily) {
+      const days = parseInt(gymSettings.admissionExpiryDays, 10);
+      admissionExpiryDate = format(addDays(nextDueDate, days), 'yyyy-MM-dd');
+    }
+
+    setFormData(prev => ({
+      ...prev,
+      MembershipExpiryDate: admissionExpiryDate,
+      NextDuedate: format(nextDueDate, 'yyyy-MM-dd')
+    }));
   };
 
   useEffect(() => {
-    if (formData.PlanPeriod && formData.DateOfRenewal) updateExpiryDate();
-  }, [formData.PlanPeriod, formData.DateOfRenewal, formData.extraDays]);
+    if (formData.PlanPeriod && formData.DateOfRenewal && gymSettings) updateExpiryDate();
+  }, [formData.PlanPeriod, formData.DateOfRenewal, formData.extraDays, gymSettings]);
 
   const buildRenewalInvoiceData = (responseData) => ({
     ...formData,
@@ -185,6 +198,7 @@ export default function Renewal() {
 
   const submitRenewal = async (e) => {
     if (e) e.preventDefault();
+    setLoading(true);
     try {
 
       if (!formData.MembershipReceiptnumber) throw new Error('Please search for a client first.');
@@ -202,23 +216,21 @@ export default function Renewal() {
         termsAndConditions: termsPoints
       };
 
-      const response = await fetch('/api/members/renewal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+      const response = await api.post('/api/members/renewal', payload);
 
-      const responseData = await response.json();
-      if (!response.ok) throw new Error(responseData.detail || responseData.error || `HTTP error! status: ${response.status}`);
+      const responseData = response.data;
+      if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save renewal`));
 
       return responseData;
     } catch (error) {
       showToast(error.message, 'error');
+      setLoading(false);
       return null;
     }
   };
 
   const handleSubmit = async (e) => {
+    if (e) e.preventDefault();
     const inv = await submitRenewal(e);
     if (inv) {
       try {
@@ -267,12 +279,20 @@ export default function Renewal() {
       } catch (err) {
         console.error(err);
         showToast('Failed to generate PDF for sharing', 'error');
+      } finally {
+        setLoading(false);
       }
     }
   };
 
   return (
-    <div className="bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+    <div className="relative bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+      {loading && (
+        <div className="absolute inset-0 bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm z-[999] flex flex-col items-center justify-center rounded-xl">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary mb-3"></div>
+          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Processing renewal...</span>
+        </div>
+      )}
       <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
         <div className="flex justify-between items-center border-b border-zinc-100 dark:border-zinc-800 pb-4 mb-6">
           <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">Renewal</h1>
@@ -285,7 +305,7 @@ export default function Renewal() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="col-span-1 md:col-span-2">
             <label className={labelStyle}>Search Client</label>
-            <input type="text" value={clientNumber} onChange={(e) => setClientNumber(e.target.value)} onBlur={fetchClientData} placeholder="Enter Client ID to search" className={inputStyle} />
+            <input type="text" value={clientNumber} onChange={(e) => setClientNumber(e.target.value)} onBlur={fetchClientData} placeholder="Enter Client ID to search" className={inputStyle} maxLength="10" />
           </div>
 
           <div>
@@ -326,7 +346,7 @@ export default function Renewal() {
               <input type="date" name="DateOfRenewal" value={formData.DateOfRenewal} onChange={handleInputChange} className={inputStyle} required />
             </div>
             <div>
-              <label className={labelStyle}>New Expiry</label>
+              <label className={labelStyle}>Admission Expiry</label>
               <input
                 type="text"
                 value={formData.MembershipExpiryDate ? format(parseISO(formData.MembershipExpiryDate), dateFormat) : ''}
@@ -336,11 +356,11 @@ export default function Renewal() {
             </div>
             <div>
               <label className={labelStyle}>Extra Days</label>
-              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} />
+              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} min="0" max="365" onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Receipt No.</label>
-              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Renewal Ref#" className={inputStyle} />
+              <input type="number" name="RenewalReceiptNumber" value={formData.RenewalReceiptNumber || ''} onChange={handleInputChange} placeholder="Renewal Ref#" className={inputStyle} min="0" max="9999999999" onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
@@ -386,7 +406,8 @@ export default function Renewal() {
                     onChange={handleInputChange}
                     className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
                     min="0"
-                  />
+                    max="99999999"
+                    onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
 
@@ -412,7 +433,9 @@ export default function Renewal() {
                       value={formData.paidAmount === null ? '' : formData.paidAmount}
                       onChange={handleInputChange}
                       className={inputStyle}
-                    />
+                      min="0"
+                      max="99999999"
+                      onWheel={(e) => e.target.blur()} />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>
@@ -459,11 +482,11 @@ export default function Renewal() {
         )}
 
         <div className="flex gap-3 mt-4">
-          <button type="submit" onClick={handleSubmit} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5">
-            Save Renewal
+          <button type="submit" onClick={handleSubmit} disabled={loading} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5 disabled:opacity-50">
+            {loading ? 'Saving...' : 'Save Renewal'}
           </button>
-          <button type="button" onClick={handleSaveAndShare} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2">
-            <span className="text-lg">💬</span> Save & Share via WhatsApp
+          <button type="button" onClick={handleSaveAndShare} disabled={loading} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50">
+            <span className="text-lg">💬</span> {loading ? 'Saving...' : 'Save & Share via WhatsApp'}
           </button>
         </div>
       </form>

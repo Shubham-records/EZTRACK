@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { getCookie, attemptRefresh, handleUnauthorized } from "@/lib/api";
 
 // SEC-01: stores only the exp timestamp (ms) — NOT the full JWT — so XSS cannot
 // pivot via localStorage. All other components only check key presence.
@@ -21,48 +22,6 @@ function isSessionValid() {
     return getStoredExpMs() > Date.now() + 30_000;
 }
 
-function storeSessionExp(jwtToken) {
-    // Extract only the exp claim and persist as an integer string.
-    try {
-        const payload = JSON.parse(atob(jwtToken.split(".")[1]));
-        localStorage.setItem(TOKEN_KEY, String((payload.exp || 0) * 1000));
-    } catch {
-        localStorage.removeItem(TOKEN_KEY);
-    }
-}
-
-let refreshPromise = null;
-
-async function attemptRefresh() {
-    if (refreshPromise) {
-        return refreshPromise;
-    }
-
-    refreshPromise = (async () => {
-        try {
-            const backendUrl = process.env.NEXT_PUBLIC_API_URL || "";
-            const res = await fetch(`${backendUrl}/api/auth/refresh`, {
-                method: "POST",
-                credentials: "include",
-                headers: { "Content-Type": "application/json" },
-            });
-            if (!res.ok) return false;
-            const data = await res.json();
-            if (data.access_token) {
-                storeSessionExp(data.access_token);
-                return true;
-            }
-            return false;
-        } catch {
-            return false;
-        } finally {
-            refreshPromise = null;
-        }
-    })();
-
-    return refreshPromise;
-}
-
 export default function ProtectedRoute({ children }) {
     const router = useRouter();
     const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -73,8 +32,7 @@ export default function ProtectedRoute({ children }) {
         if (!isSessionValid()) {
             const refreshed = await attemptRefresh();
             if (!refreshed) {
-                localStorage.removeItem(TOKEN_KEY);
-                router.push("/login");
+                handleUnauthorized();
                 return;
             }
         } else {

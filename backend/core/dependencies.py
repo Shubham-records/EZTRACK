@@ -80,12 +80,24 @@ def _invalidate_user_role_cache_local(user_id: str) -> None:
 # MED-32: Removed _register_caches() and global registry call. cache.py now late-imports _invalidate_user_role_cache_local.
 
 async def get_token(request: Request) -> str:
-    """SEC-01: Extract JWT strictly from HttpOnly cookie — no header fallback."""
+    """Extract JWT from HttpOnly cookie, with Authorization header fallback.
+    
+    SEC-01 REVISED: Modern browsers (Chrome 128+) block third-party cookies by default.
+    When the frontend (pages.dev) and backend (vercel.app) are on different domains,
+    the access_token cookie is dropped by the browser. We now accept the Authorization
+    header as a fallback.
+    """
     token = request.cookies.get("access_token")
+    if not token:
+        # Fallback to Authorization header
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            token = auth_header.split(" ")[1]
+
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing access token cookie",
+            detail="Missing access token",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return token

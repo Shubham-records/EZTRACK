@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect } from 'react';
-import { getAuthHeaders } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
 import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
@@ -31,14 +31,13 @@ export default function ProteinBilling() {
     fetchProteins();
     const fetchTermsAndSettings = async () => {
       try {
-        const headers = getAuthHeaders();
         const [settingsRes, termsRes] = await Promise.all([
-          fetch('/api/settings', { headers }),
-          fetch('/api/terms?appliesTo=Protein', { headers })
+          api.get('/api/settings'),
+          api.get('/api/terms?appliesTo=Protein')
         ]);
 
-        if (settingsRes.ok) setGymSettings(await settingsRes.json());
-        if (termsRes.ok) setTermsPoints(await termsRes.json());
+        if (settingsRes.ok) setGymSettings(settingsRes.data);
+        if (termsRes.ok) setTermsPoints(termsRes.data);
       } catch (e) {
         console.error('Failed to fetch settings/terms', e);
       }
@@ -48,10 +47,14 @@ export default function ProteinBilling() {
 
   const fetchProteins = async () => {
     try {
-      const res = await fetch('/api/proteins', { headers: getAuthHeaders() });
+      const res = await api.get('/api/proteins?page_size=1000');
       if (res.ok) {
-        const data = await res.json();
-        setProteins(data);
+        const rawData = res.data;
+        if (rawData && Array.isArray(rawData.data)) {
+          setProteins(rawData.data);
+        } else {
+          setProteins(Array.isArray(rawData) ? rawData : []);
+        }
       }
     } catch (e) {
       console.error('Failed to fetch proteins', e);
@@ -141,9 +144,10 @@ export default function ProteinBilling() {
       const invoiceData = {
         customerName: formData.customerName,
         customerWhatsapp: formData.customerWhatsapp,
+        customerPhone: formData.customerWhatsapp,
         invoiceType: 'Protein',
         items: selectedItems.map(i => ({
-          description: `${i.brand} - ${i.productName}${i.flavour ? ' (' + i.flavour + ')' : ''}${i.weight ? ' - ' + i.weight : ''}`,
+          description: `${i.brand} - ${i.productName}${i.flavour ? ' (' + i.flavour + ')' : ''}${i.weight ? ' - ' + (/^\d+(\.\d+)?$/.test(i.weight) ? `${i.weight} kg` : i.weight) : ''}`,
           quantity: i.quantity,
           rate: i.price,
           amount: i.price * i.quantity
@@ -156,25 +160,21 @@ export default function ProteinBilling() {
         termsAndConditions: termsPoints
       };
 
-      const res = await fetch('/api/invoices', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(invoiceData)
-      });
+      const res = await api.post('/api/invoices', invoiceData);
 
-      const resData = await res.json();
+      const resData = res.data;
 
       if (res.ok) {
         for (const item of selectedItems) {
-          await fetch(`/api/proteins/${item.id}/adjust-stock?adjustment=-${item.quantity}`, {
-            method: 'POST',
-            headers: getAuthHeaders()
+          await api.post(`/api/proteins/${item.id}/adjust-stock`, {
+            adjustment: -item.quantity,
+            reason: 'Sale'
           });
         }
 
         return resData;
       } else {
-        throw new Error(resData.error || 'Failed to create invoice');
+        throw new Error(api.extractErrorMessage(resData, 'Failed to create invoice'));
       }
     } catch (error) {
       showToast(error.message, 'error');
@@ -264,7 +264,13 @@ export default function ProteinBilling() {
   const specProduct = highlightedProduct ? proteins.find(p => p.id === highlightedProduct.id) || highlightedProduct : null;
 
   return (
-    <div className="bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+    <div className="relative bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
+      {loading && (
+        <div className="absolute inset-0 bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm z-[999] flex flex-col items-center justify-center rounded-xl">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary mb-3"></div>
+          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Processing sale...</span>
+        </div>
+      )}
       <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
         <div className="border-b border-zinc-100 dark:border-zinc-800 pb-4 mb-6">
           <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">Protein Billing</h1>
@@ -278,11 +284,11 @@ export default function ProteinBilling() {
               <div className="grid grid-cols-1 md:grid-cols-2 mb-6 gap-6">
                 <div>
                   <label className={labelStyle}>Customer Name <span className="text-rose-500">*</span></label>
-                  <input type="text" name="customerName" value={formData.customerName} onChange={handleChange} placeholder="Customer name" className={inputStyle} required pattern="[A-Za-z\s]{2,}" title="Name must contain at least 2 letters" />
+                  <input type="text" name="customerName" value={formData.customerName} onChange={handleChange} placeholder="Customer name" className={inputStyle} required pattern="^[A-Za-z\s]{2,50}$" title="Name must contain between 2 and 50 letters" maxLength="50" />
                 </div>
                 <div>
                   <label className={labelStyle}>WhatsApp Number</label>
-                  <input type="tel" name="customerWhatsapp" value={formData.customerWhatsapp} onChange={handleChange} placeholder="WhatsApp number" className={inputStyle} pattern="[0-9]{10}" title="WhatsApp must be exactly 10 digits" maxLength="10" />
+                  <input type="tel" name="customerWhatsapp" value={formData.customerWhatsapp || ''} onChange={handleChange} placeholder="WhatsApp number" className={inputStyle} pattern="[0-9]{10}" title="WhatsApp must be exactly 10 digits" maxLength="10" />
                 </div>
               </div>
               <label className={labelStyle}>Search & Select Product</label>
@@ -292,6 +298,7 @@ export default function ProteinBilling() {
                   value={searchQuery}
                   onChange={(e) => { setSearchQuery(e.target.value); setIsDropdownOpen(true); }}
                   onFocus={() => setIsDropdownOpen(true)}
+                  maxLength="100"
                   placeholder="🔍 Search by product name, brand, flavour, weight..."
                   className={inputStyle}
                 />
@@ -330,7 +337,7 @@ export default function ProteinBilling() {
                             <div className="flex items-center gap-2 mt-0.5">
                               <span className="text-xs text-zinc-500">{p.Brand}</span>
                               {p.Flavour && <span className="text-xs text-zinc-400">• {p.Flavour}</span>}
-                              {p.Weight && <span className="text-xs text-zinc-400">• {p.Weight}</span>}
+                              {p.Weight && <span className="text-xs text-zinc-400">• {/^\d+(\.\d+)?$/.test(p.Weight) ? `${p.Weight} kg` : p.Weight}</span>}
                             </div>
                           </div>
                           <div className="text-right flex-shrink-0">
@@ -371,7 +378,7 @@ export default function ProteinBilling() {
                           <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                             <span className="text-xs text-zinc-500 bg-zinc-100 dark:bg-zinc-600/50 px-1.5 py-0.5 rounded">{item.brand}</span>
                             {item.flavour && <span className="text-xs text-zinc-500 bg-zinc-100 dark:bg-zinc-600/50 px-1.5 py-0.5 rounded">{item.flavour}</span>}
-                            {item.weight && <span className="text-xs text-zinc-500 bg-zinc-100 dark:bg-zinc-600/50 px-1.5 py-0.5 rounded">{item.weight}</span>}
+                            {item.weight && <span className="text-xs text-zinc-500 bg-zinc-100 dark:bg-zinc-600/50 px-1.5 py-0.5 rounded">{/^\d+(\.\d+)?$/.test(item.weight) ? `${item.weight} kg` : item.weight}</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
@@ -406,10 +413,9 @@ export default function ProteinBilling() {
                     { label: 'Product', value: specProduct.ProductName },
                     { label: 'Brand', value: specProduct.Brand },
                     { label: 'Flavour', value: specProduct.Flavour || '—' },
-                    { label: 'Weight', value: specProduct.Weight || '—' },
+                    { label: 'Weight', value: specProduct.Weight ? (/^\d+(\.\d+)?$/.test(specProduct.Weight) ? `${specProduct.Weight} kg` : specProduct.Weight) : '—' },
                     { label: 'MRP', value: specProduct.MRPPrice ? `₹${parseFloat(specProduct.MRPPrice).toLocaleString()}` : '—' },
                     { label: 'Selling Price', value: `₹${getProductPrice(specProduct).toLocaleString()}`, highlight: true },
-                    { label: 'Stock', value: specProduct.Quantity || specProduct.AvailableStock || '—' },
                   ].map((row, i) => (
                     <div key={i} className="flex justify-between items-center py-1 border-b border-zinc-100 dark:border-zinc-700/50 last:border-b-0">
                       <span className="text-xs text-zinc-500 font-medium">{row.label}</span>
@@ -455,8 +461,8 @@ export default function ProteinBilling() {
                     onChange={(e) => setDiscount(e.target.value)}
                     className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
                     min="0"
-                    placeholder="0"
-                  />
+                    max="99999999"
+                    placeholder="0" onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
 
@@ -486,10 +492,9 @@ export default function ProteinBilling() {
                       onChange={handleChange}
                       className={inputStyle}
                       min="0"
-                      max={total}
+                      max={total || 99999999}
                       placeholder="0"
-                      disabled={formData.paymentStatus === 'PAID' || formData.paymentStatus === 'UNPAID'}
-                    />
+                      disabled={formData.paymentStatus === 'PAID' || formData.paymentStatus === 'UNPAID'} onWheel={(e) => e.target.blur()} />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -504,7 +509,7 @@ export default function ProteinBilling() {
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Remarks</label>
-                    <input type="text" name="remarks" value={formData.remarks} onChange={handleChange} placeholder="Optional" className={inputStyle} />
+                    <input type="text" name="remarks" value={formData.remarks} onChange={handleChange} placeholder="Optional" className={inputStyle} maxLength="200" />
                   </div>
                 </div>
 

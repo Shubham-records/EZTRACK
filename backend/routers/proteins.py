@@ -71,8 +71,8 @@ def calculate_profit_amount(selling_price, landing_price) -> float:
 def recalculate_computed_fields(protein):
     """Always recalculate ProfitAmount after any edit. TotalPrice is computed in response."""
     try:
-        landing = protein.LandingPrice or 0
-        selling = float(protein.SellingPrice) if protein.SellingPrice else 0
+        landing = float(protein.LandingPrice) if protein.LandingPrice else 0.0
+        selling = float(protein.SellingPrice) if protein.SellingPrice else 0.0
         protein.ProfitAmount = round(selling - landing, 2)
     except (ValueError, TypeError):
         pass
@@ -86,21 +86,34 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5, resolve_
         'id', 'Brand', 'ProductName', 'Flavour', 'Weight',
         'Quantity', 'MRPPrice', 'LandingPrice', 'SellingPrice',
         'MarginPrice', 'OfferPrice', 'ProfitAmount', 'StockThreshold',
-        'Remark', 'createdAt', 'updatedAt', 'gymId',
+        'Remark', 'createdAt', 'updatedAt', 'gymId', 'Year', 'Month',
+        'isDeleted',
     }
     p_dict = safe_orm_to_dict(p, _PROTEIN_ALLOWED_FIELDS)
     p_dict['id'] = str(p.id)
     p_dict['_id'] = str(p.id)
     p_dict['gymId'] = str(p.gymId)
     p_dict['hasImage'] = getattr(p, 'hasImage', False) or False
+    p_dict['isDeleted'] = bool(p.isDeleted)
+    p_dict['status'] = 'Archived' if p.isDeleted else 'Active'
+    p_dict['qty_limit'] = '5 or less' if (p.Quantity or 0) <= 5 else 'All'
+    
+    if p.ExpiryDate:
+        from datetime import date, timedelta
+        expiry_date = p.ExpiryDate
+        today = date.today()
+        two_months_later = today + timedelta(days=60)
+        p_dict['expiry_limit'] = 'Expiring in 2 months' if (expiry_date >= today and expiry_date <= two_months_later) else 'All'
+    else:
+        p_dict['expiry_limit'] = 'All'
     
     if resolve_image:
         p_dict['imageUrl'] = get_signed_url_or_none(getattr(p, 'imageUrl', None))
 
     # Always recompute TotalPrice and ProfitAmount dynamically
     qty = p.Quantity or 0
-    landing = p.LandingPrice or 0
-    selling = float(p.SellingPrice) if p.SellingPrice else 0
+    landing = float(p.LandingPrice) if p.LandingPrice else 0.0
+    selling = float(p.SellingPrice) if p.SellingPrice else 0.0
     p_dict['TotalPrice'] = round(qty * landing, 2)
     p_dict['ProfitAmount'] = round(selling - landing, 2)
 
@@ -136,19 +149,21 @@ async def get_proteins(
     search: str = "",
     brand: Optional[str] = None,
     low_stock_only: Optional[bool] = False,
+    qty_five_or_less: bool = False,
+    expiring_soon: bool = False,
+    show_deleted: bool = False,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
-    """Get proteins with server-side pagination."""
+    """Get proteins with server-side pagination. STAFF can read to support protein billing."""
     # Get gym settings for default threshold
     settings = await get_async_gym_settings(current_gym.id, db)
     default_threshold = settings.lowStockThreshold if settings and getattr(settings, 'lowStockThreshold', None) is not None else 5
     
     query = select(ProteinStock).where(
         ProteinStock.gymId == current_gym.id,
-        ProteinStock.isDeleted == False
+        ProteinStock.isDeleted == show_deleted
     )
     
     if brand:
@@ -171,6 +186,15 @@ async def get_proteins(
     
     if low_stock_only:
         query = query.where(ProteinStock.Quantity < ProteinStock.StockThreshold)
+
+    if qty_five_or_less:
+        query = query.where(ProteinStock.Quantity <= 5)
+
+    if expiring_soon:
+        from datetime import date, timedelta
+        today = date.today()
+        two_months_later = today + timedelta(days=60)
+        query = query.where(ProteinStock.ExpiryDate >= today, ProteinStock.ExpiryDate <= two_months_later)
     
     # Issue-16: build a separate count expression with the same WHERE conditions
     # instead of wrapping the data-shaped query as a subquery.  The subquery form
@@ -178,7 +202,7 @@ async def get_proteins(
     from sqlalchemy import func
     count_query = select(func.count(ProteinStock.id)).where(
         ProteinStock.gymId == current_gym.id,
-        ProteinStock.isDeleted == False,
+        ProteinStock.isDeleted == show_deleted,
     )
     if brand:
         count_query = count_query.where(ProteinStock.Brand == brand)
@@ -192,6 +216,13 @@ async def get_proteins(
         )
     if low_stock_only:
         count_query = count_query.where(ProteinStock.Quantity < ProteinStock.StockThreshold)
+    if qty_five_or_less:
+        count_query = count_query.where(ProteinStock.Quantity <= 5)
+    if expiring_soon:
+        from datetime import date, timedelta
+        today = date.today()
+        two_months_later = today + timedelta(days=60)
+        count_query = count_query.where(ProteinStock.ExpiryDate >= today, ProteinStock.ExpiryDate <= two_months_later)
     total_res = await db.execute(count_query)
     total = total_res.scalar() or 0
     
@@ -236,10 +267,9 @@ async def get_proteins(
 async def get_protein_brands(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
-    """Get list of unique brands."""
+    """Get list of unique brands. STAFF can read for protein billing filter."""
     stmt = select(ProteinStock.Brand).where(
         ProteinStock.gymId == current_gym.id,
         ProteinStock.Brand != None
@@ -435,6 +465,7 @@ async def bulk_create_proteins(
                 selling = calculate_selling_price(landing, margin, offer)
             protein = ProteinStock(
                 gymId=gym_id,
+                Year=stock_data.Year, Month=stock_data.Month,
                 Brand=stock_data.Brand, ProductName=stock_data.ProductName,
                 Flavour=stock_data.Flavour, Weight=str(stock_data.Weight or ""),
                 Quantity=int(stock_data.Quantity or 0), MRPPrice=float(stock_data.MRPPrice or 0),
@@ -518,7 +549,7 @@ async def _apply_protein_update(protein: ProteinStock, update_dict: dict, curren
     
     # MED-29: Explicit allowlist at the persistence boundary.
     _PROTEIN_UPDATE_ALLOWLIST = frozenset({
-        "Brand", "ProductName", "Flavour", "Weight", "Quantity", "MRPPrice",
+        "Year", "Month", "Brand", "ProductName", "Flavour", "Weight", "Quantity", "MRPPrice",
         "LandingPrice", "Remark", "SellingPrice", "ProfitAmount", "ExpiryDate",
         "MarginPrice", "OfferPrice", "StockThreshold"
     })
@@ -716,12 +747,11 @@ async def adjust_protein_stock(
     data: StockAdjustment,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
     adjustment = data.adjustment
     reason = data.reason
-    """Adjust protein stock quantity by creating an adjustment lot."""
+    """Adjust protein stock quantity by creating an adjustment lot. STAFF can do this when processing a protein sale."""
     stmt = select(ProteinStock).where(
         ProteinStock.id == protein_id,
         ProteinStock.gymId == current_gym.id
@@ -747,19 +777,53 @@ async def adjust_protein_stock(
     if new_qty < 0:
         raise HTTPException(status_code=400, detail="Stock cannot be negative")
     
-    # Create an adjustment lot
-    lot = ProteinLot(
-        gymId=current_gym.id,
-        proteinId=protein.id,
-        lotNumber=f"ADJ-{reason or 'Manual'}",
-        quantity=adjustment,
-        purchasePrice=protein.LandingPrice,
-        sellingPrice=protein.SellingPrice,
-        expiryDate=protein.ExpiryDate
-    )
-    db.add(lot)
-    await db.flush()
-    await _resync_protein_quantity(db, protein.id, delta=adjustment)
+    # Handle stock adjustment by adding/deducting lot quantities
+    if adjustment > 0:
+        # Create a new purchase lot
+        lot = ProteinLot(
+            gymId=current_gym.id,
+            proteinId=protein.id,
+            lotNumber=f"ADJ-{reason or 'Manual'}",
+            quantity=adjustment,
+            purchasePrice=protein.LandingPrice,
+            sellingPrice=protein.SellingPrice,
+            expiryDate=protein.ExpiryDate
+        )
+        db.add(lot)
+        await db.flush()
+        await _resync_protein_quantity(db, protein.id)
+    else:
+        # Deduct from existing lots (FIFO)
+        lots_res = await db.execute(
+            select(ProteinLot).where(
+                ProteinLot.proteinId == protein.id,
+                ProteinLot.gymId == current_gym.id,
+                ProteinLot.isDeleted == False,
+                ProteinLot.quantity > 0
+            ).order_by(ProteinLot.createdAt.asc())
+        )
+        lots = lots_res.scalars().all()
+        
+        qty_to_deduct = abs(adjustment)
+        for lot in lots:
+            if qty_to_deduct <= 0:
+                break
+            if lot.quantity >= qty_to_deduct:
+                lot.quantity -= qty_to_deduct
+                qty_to_deduct = 0
+            else:
+                qty_to_deduct -= lot.quantity
+                lot.quantity = 0
+            db.add(lot)
+            
+        await db.flush()
+        
+        # If no lots or not enough lot quantities exist, deduct directly from parent Quantity
+        if qty_to_deduct > 0:
+            protein.Quantity = max(0, (protein.Quantity or 0) - qty_to_deduct)
+            db.add(protein)
+        else:
+            await _resync_protein_quantity(db, protein.id)
 
     log_audit(db, current_gym.id, "ProteinStock", protein_id, "ADJUST_STOCK",
               {"adjustment": adjustment, "new_qty": new_qty, "reason": reason},
