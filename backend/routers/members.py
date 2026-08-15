@@ -945,7 +945,8 @@ async def get_member_by_client_number(
     """Get member details by client number (receipt number)"""
     stmt = select(Member).where(
         Member.MembershipReceiptnumber == client_number,
-        Member.gymId == current_gym.id
+        Member.gymId == current_gym.id,
+        Member.isDeleted == False,  # Only return active members — prevents phantom IDs from deleted records
     )
     res = await db.execute(stmt)
     member = res.scalars().first()

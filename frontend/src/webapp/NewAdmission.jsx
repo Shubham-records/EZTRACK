@@ -176,6 +176,16 @@ export default function NewAdmission() {
     fetchClientNumber();
   }, []);
 
+  // Auto-disable admission fee when Daily plan is selected
+  useEffect(() => {
+    if (formData.PlanPeriod === 'Daily') {
+      setApplyAdmissionFee(false);
+    } else if (formData.PlanPeriod && formData.PlanPeriod !== 'Daily') {
+      // Re-enable when switching away from Daily
+      setApplyAdmissionFee(true);
+    }
+  }, [formData.PlanPeriod]);
+
   useEffect(() => {
     if (formData.PlanPeriod && formData.DateOfJoining && gymSettings) updateExpiryDate();
   }, [formData.PlanPeriod, formData.DateOfJoining, formData.extraDays, gymSettings]);
@@ -187,6 +197,21 @@ export default function NewAdmission() {
     const floatFields = ['height', 'admissionPrice', 'extraAmount', 'paidAmount'];
     if (intFields.includes(name)) newValue = value === '' ? null : parseInt(value, 10);
     else if (floatFields.includes(name)) newValue = value === '' ? null : parseFloat(value);
+
+    // Auto-fill WhatsApp from Mobile if WhatsApp hasn't been customized yet
+    if (name === 'Mobile') {
+      setFormData(prev => {
+        const prevMobile = prev.Mobile;
+        const whatsappUnchanged = !prev.Whatsapp || prev.Whatsapp === prevMobile;
+        return {
+          ...prev,
+          Mobile: newValue,
+          ...(whatsappUnchanged ? { Whatsapp: newValue } : {}),
+        };
+      });
+      return;
+    }
+
     setFormData(prev => ({ ...prev, [name]: newValue }));
   };
 
@@ -219,27 +244,41 @@ export default function NewAdmission() {
     }));
   };
 
-  const buildAdmissionInvoiceData = (responseData) => ({
-    ...formData,
-    ...responseData,
-    customerName: formData.Name,
-    customerWhatsapp: formData.Whatsapp,
-    customerPhone: formData.Mobile,
-    customerAddress: formData.Address,
-    Aadhaar: formData.Aadhaar,
-    clientNumber: formData.MembershipReceiptnumber,
-    invoiceDate: formData.DateOfJoining,
-    total: formData.LastPaymentAmount,
-    paidAmount: formData.paidAmount,
-    billType: 'Admission',
-    planType: formData.PlanType,
-    planPeriod: formData.PlanPeriod,
-    dateOfJoining: formData.DateOfJoining,
-    expiryDate: formData.MembershipExpiryDate,
-    nextDueDate: formData.NextDuedate,
-    paymentMode: formData.paymentMode || 'CASH',
-    status: (formData.LastPaymentAmount || 0) - (formData.paidAmount || 0) > 0 ? 'PARTIAL' : 'PAID',
-  });
+  const buildAdmissionInvoiceData = (responseData) => {
+    const basePrice = computeBasePrice(formData, pricingMatrix);
+    const admFee = applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0;
+    const extraAmt = parseFloat(formData.extraAmount) || 0;
+    const ptAmt = formData.ptPlanType ? (parseFloat(formData.ptAmount) || 0) : 0;
+
+    const items = [];
+    if (basePrice > 0) items.push({ description: formData.PlanType || 'Membership', quantity: 1, rate: basePrice, amount: basePrice });
+    if (admFee > 0) items.push({ description: 'Admission Fee', quantity: 1, rate: admFee, amount: admFee });
+    if (extraAmt > 0) items.push({ description: 'Extra Charges', quantity: 1, rate: extraAmt, amount: extraAmt });
+    if (ptAmt > 0) items.push({ description: `Personal Training - ${formData.ptPlanType}`, quantity: 1, rate: ptAmt, amount: ptAmt });
+
+    return {
+      ...formData,
+      ...responseData,
+      customerName: formData.Name,
+      customerWhatsapp: formData.Whatsapp,
+      customerPhone: formData.Mobile,
+      customerAddress: formData.Address,
+      Aadhaar: formData.Aadhaar,
+      clientNumber: formData.MembershipReceiptnumber,
+      invoiceDate: formData.DateOfJoining,
+      total: formData.LastPaymentAmount,
+      paidAmount: formData.paidAmount,
+      billType: 'Admission',
+      planType: formData.PlanType,
+      planPeriod: formData.PlanPeriod,
+      dateOfJoining: formData.DateOfJoining,
+      expiryDate: formData.MembershipExpiryDate,
+      nextDueDate: formData.NextDuedate,
+      paymentMode: formData.paymentMode || 'CASH',
+      status: (formData.LastPaymentAmount || 0) - (formData.paidAmount || 0) > 0 ? 'PARTIAL' : 'PAID',
+      items,
+    };
+  };
 
   const submitAdmission = async () => {
     setLoading(true);

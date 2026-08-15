@@ -27,15 +27,18 @@ export async function loadPricingAndSettings() {
     const token = localStorage.getItem('eztracker_jwt_access_control_token');
     if (!token) return {};
 
-    const [pricingData, settingsData, ptData] = await Promise.all([
-      fetchJson('/api/settings/pricing/member-matrix'),
-      fetchJson('/api/settings'),
-      fetchJson('/api/settings/pricing/pt-matrix'),
+    // Use api.get() instead of bare fetchJson() so Authorization header is included
+    // and automatic token refresh is applied — fixes 401 Unauthorized on Gym Plans
+    const { api: apiClient } = await import('@/lib/api');
+    const [pricingRes, settingsRes, ptRes] = await Promise.all([
+      apiClient.get('/api/settings/pricing/member-matrix'),
+      apiClient.get('/api/settings'),
+      apiClient.get('/api/settings/pricing/pt-matrix'),
     ]);
 
-    const pricingMatrix = pricingData || {};
-    const ptPricingMatrix = ptData || {};
-    const settings = settingsData || {};
+    const pricingMatrix = pricingRes.ok ? (pricingRes.data || {}) : {};
+    const ptPricingMatrix = ptRes.ok ? (ptRes.data || {}) : {};
+    const settings = settingsRes.ok ? (settingsRes.data || {}) : {};
     if (settings.dateFormat) settings.dateFormat = settings.dateFormat.replace(/D/g, 'd').replace(/Y/g, 'y');
 
     return {

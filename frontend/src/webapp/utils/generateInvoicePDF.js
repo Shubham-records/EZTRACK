@@ -1,6 +1,12 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
+// Capitalize the first letter of each word (title case) for gym name display
+function toTitleCase(str) {
+    if (!str) return str;
+    return String(str).replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 // Strip emojis and non-ASCII chars that jsPDF default font can't render
 function sanitize(str) {
     if (!str) return '';
@@ -56,7 +62,7 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
     const pageWidth = doc.internal.pageSize.getWidth();
 
     // ──────────────── HEADER ────────────────
-    const gymName = branchDetails.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || 'EZTRACK Gym';
+    const gymName = toTitleCase(branchDetails.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || 'EZTRACK Gym');
     let headerY = 14;
 
     // Logo (if base64 provided in branchDetails.logoBase64)
@@ -237,6 +243,20 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
             const qty = item.quantity || 1;
             const rate = item.rate || item.amount || 0;
             const amount = item.amount || (qty * rate);
+            tableData.push([
+                item.description || 'Item',
+                qty,
+                `Rs ${Number(rate).toLocaleString()}`,
+                `Rs ${Number(amount).toLocaleString()}`
+            ]);
+            subTotal += amount;
+        });
+    } else if (invoiceData.lineItems && Array.isArray(invoiceData.lineItems) && invoiceData.lineItems.length > 0) {
+        // Backend returns lineItems (relational model)
+        invoiceData.lineItems.forEach(item => {
+            const qty = item.quantity || 1;
+            const rate = parseFloat(item.rate || item.amount || 0);
+            const amount = parseFloat(item.amount || (qty * rate));
             tableData.push([
                 item.description || 'Item',
                 qty,

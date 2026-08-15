@@ -78,6 +78,8 @@ export default function Renewal() {
   };
 
   const fetchClientData = async () => {
+    // Guard: don't fetch if clientNumber is empty or not a valid number
+    if (!clientNumber || String(clientNumber).trim() === '' || isNaN(Number(clientNumber))) return;
     try {
 
       const response = await api.get(`/api/members/client/${clientNumber}`);
@@ -126,10 +128,9 @@ export default function Renewal() {
     }
   };
 
+  // Only reset form when clientNumber is explicitly cleared
   useEffect(() => {
-    if (clientNumber) {
-      fetchClientData();
-    } else {
+    if (!clientNumber) {
       setFormData({
         Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
         Mobile: '', PlanPeriod: '', PlanType: '', DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
@@ -139,6 +140,8 @@ export default function Renewal() {
         ptPlanType: '', ptAmount: 0
       });
     }
+    // NOTE: Do NOT auto-fetch on every clientNumber change — causes 422 on partial input.
+    // Fetch only happens on onBlur or Enter key press.
   }, [clientNumber]);
 
   const updateExpiryDate = () => {
@@ -174,27 +177,39 @@ export default function Renewal() {
     if (formData.PlanPeriod && formData.DateOfRenewal && gymSettings) updateExpiryDate();
   }, [formData.PlanPeriod, formData.DateOfRenewal, formData.extraDays, gymSettings]);
 
-  const buildRenewalInvoiceData = (responseData) => ({
-    ...formData,
-    ...responseData,
-    customerName: formData.Name,
-    customerWhatsapp: formData.Whatsapp,
-    customerPhone: formData.Mobile,
-    customerAddress: formData.Address,
-    Aadhaar: formData.Aadhaar,
-    clientNumber: formData.MembershipReceiptnumber,
-    invoiceDate: formData.DateOfRenewal,
-    total: formData.LastPaymentAmount,
-    paidAmount: formData.paidAmount,
-    billType: 'Renewal',
-    planType: formData.PlanType,
-    planPeriod: formData.PlanPeriod,
-    dateOfJoining: formData.DateOfRenewal,
-    expiryDate: formData.MembershipExpiryDate,
-    nextDueDate: formData.NextDuedate,
-    paymentMode: formData.paymentMode || 'CASH',
-    status: (parseFloat(formData.LastPaymentAmount) || 0) - (parseFloat(formData.paidAmount) || 0) > 0 ? 'PARTIAL' : 'PAID',
-  });
+  const buildRenewalInvoiceData = (responseData) => {
+    const basePrice = computeBasePrice(formData, pricingMatrix);
+    const extraAmt = parseFloat(formData.extraAmount) || 0;
+    const ptAmt = formData.ptPlanType ? (parseFloat(formData.ptAmount) || 0) : 0;
+
+    const items = [];
+    if (basePrice > 0) items.push({ description: formData.PlanType || 'Membership', quantity: 1, rate: basePrice, amount: basePrice });
+    if (extraAmt > 0) items.push({ description: 'Extra Charges', quantity: 1, rate: extraAmt, amount: extraAmt });
+    if (ptAmt > 0) items.push({ description: `Personal Training - ${formData.ptPlanType}`, quantity: 1, rate: ptAmt, amount: ptAmt });
+
+    return {
+      ...formData,
+      ...responseData,
+      customerName: formData.Name,
+      customerWhatsapp: formData.Whatsapp,
+      customerPhone: formData.Mobile,
+      customerAddress: formData.Address,
+      Aadhaar: formData.Aadhaar,
+      clientNumber: formData.MembershipReceiptnumber,
+      invoiceDate: formData.DateOfRenewal,
+      total: formData.LastPaymentAmount,
+      paidAmount: formData.paidAmount,
+      billType: 'Renewal',
+      planType: formData.PlanType,
+      planPeriod: formData.PlanPeriod,
+      dateOfJoining: formData.DateOfRenewal,
+      expiryDate: formData.MembershipExpiryDate,
+      nextDueDate: formData.NextDuedate,
+      paymentMode: formData.paymentMode || 'CASH',
+      status: (parseFloat(formData.LastPaymentAmount) || 0) - (parseFloat(formData.paidAmount) || 0) > 0 ? 'PARTIAL' : 'PAID',
+      items,
+    };
+  };
 
   const submitRenewal = async (e) => {
     if (e) e.preventDefault();
@@ -304,8 +319,35 @@ export default function Renewal() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="col-span-1 md:col-span-2">
-            <label className={labelStyle}>Search Client</label>
-            <input type="text" value={clientNumber} onChange={(e) => setClientNumber(e.target.value)} onBlur={fetchClientData} placeholder="Enter Client ID to search" className={inputStyle} maxLength="10" />
+            <label className={labelStyle}>Search Client by ID</label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={clientNumber}
+                onChange={(e) => setClientNumber(e.target.value)}
+                onBlur={fetchClientData}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); fetchClientData(); } }}
+                placeholder="Enter Client ID and press Tab or Enter"
+                className={inputStyle}
+                maxLength="10"
+              />
+              <button
+                type="button"
+                onClick={fetchClientData}
+                className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:bg-teal-700 transition-colors whitespace-nowrap"
+              >
+                Search
+              </button>
+            </div>
+            {formData.Name && (
+              <div className="mt-2 p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg flex items-center gap-3">
+                <span className="text-green-600 dark:text-green-400 text-lg">✓</span>
+                <div>
+                  <p className="font-bold text-green-800 dark:text-green-300 text-sm">{formData.Name}</p>
+                  <p className="text-xs text-green-600 dark:text-green-400">ID: {formData.MembershipReceiptnumber} · {formData.PlanType} {formData.PlanPeriod} · Last Due: {formData.LastExpiryDate || 'N/A'}</p>
+                </div>
+              </div>
+            )}
           </div>
 
           <div>

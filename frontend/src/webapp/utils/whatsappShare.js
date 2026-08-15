@@ -1,6 +1,15 @@
 import { api } from '@/lib/api';
 
 /**
+ * Capitalize the first letter of each word in a string (title case).
+ * Used to ensure proper gym name formatting regardless of how it was stored.
+ */
+function toTitleCase(str) {
+    if (!str) return str;
+    return String(str).replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/**
  * Share invoice via WhatsApp with customizable template messages.
  * Mobile: Uses navigator.share() to attach PDF directly.
  * Desktop: Downloads PDF + opens WhatsApp Web with greeting message.
@@ -69,7 +78,7 @@ export function renderTemplate(template, data) {
     if (!template) return '';
     return template
         .replace(/{customerName}/g, data.customerName || data.memberName || 'Valued Customer')
-        .replace(/{gymName}/g, data.gymName || '')
+        .replace(/{gymName}/g, toTitleCase(data.gymName) || '')
         .replace(/{total}/g, data.total != null ? String(data.total) : '0')
         .replace(/{paidAmount}/g, data.paidAmount != null ? String(data.paidAmount) : String(data.total || '0'))
         .replace(/{balance}/g, data.balance != null ? String(data.balance) : '0')
@@ -157,6 +166,6 @@ function downloadPDF(blob, fileName) {
 }
 
 function buildFallbackMessage(invoiceData) {
-    const gymName = localStorage.getItem('eztracker_jwt_gymName_control_token') || 'EZTRACK Gym';
+    const gymName = toTitleCase(localStorage.getItem('eztracker_jwt_gymName_control_token') || 'EZTRACK Gym');
     return `Hi ${invoiceData.customerName || 'there'}! 🙏 Thank you for choosing ${gymName}. Please find your invoice attached. Stay fit! 💪`;
 }
