@@ -124,7 +124,7 @@ export default function WebsiteMain() {
             <div className="relative transform transition-transform duration-700 hover:rotate-x-0 hover:rotate-y-0 rotate-x-12 scale-90 border border-white/10 rounded-xl overflow-hidden shadow-2xl bg-[#0a0a0a]">
               <div className="absolute inset-0 bg-gradient-to-tr from-white/5 to-transparent pointer-events-none z-10"></div>
               <img
-                src="/assets/dashboard-hero.jpg"
+                src="/assets/dashboard-hero.png"
                 alt="EZTRACK Dashboard"
                 className="w-full h-auto rounded-xl opacity-90 hover:opacity-100 transition-opacity"
               />

@@ -193,7 +193,6 @@ async def create_invoice(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-02: MANAGER+ can create invoices
     ):
     # SW-04: Delegate core business logic to the service layer
     try:
@@ -492,7 +491,6 @@ async def pay_invoice(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),   # SEC-HIGH-02: MANAGER+ can record payments
     ):
     amount = float(data.amount)
     mode   = str(data.paymentMode).upper()
@@ -576,7 +574,6 @@ async def get_pending_balances(
     branch_filter: list | None = Depends(get_branch_filter),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager)
 ):
     """Get pending balances — Issue-14: paginated + branch-filtered."""
     page_size = min(max(page_size, 1), 200)
@@ -610,7 +607,6 @@ async def create_pending_balance(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),
 ):
     """Create a new pending balance (simplified invoice)."""
     # Simply create an invoice with one item representing the generic balance
@@ -651,7 +647,6 @@ async def get_pending_summary(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager)
 ):
     """Get pending balance summary from invoices.
     Optimized: Uses a single SQL aggregate instead of downloading all rows.
@@ -695,7 +690,6 @@ async def get_overdue_balances(
     branch_filter: list | None = Depends(get_branch_filter),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager)
 ):
     """Get overdue pending balances — Issue-15: paginated + branch-filtered."""
     today = datetime.now().date()
@@ -720,7 +714,6 @@ async def get_pending_balance(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager)
 ):
     """Get single pending balance from invoice."""
     stmt = select(Invoice).options(joinedload(Invoice.member)).where(
@@ -742,7 +735,6 @@ async def record_payment(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),
 ):
     """Record a payment against pending balance (invoice).
     Uses the same logic as pay_invoice internally.
