@@ -15,12 +15,19 @@
   --color-surface-dark: #18181b;
   /* Zinc 900 */
 
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --color-brand-gray: #1A1A1A;
+
   --font-display: Montserrat, sans-serif;
   --font-body: Montserrat, sans-serif;
 
   --shadow-soft: 0 4px 12px -2px rgba(0, 0, 0, 0.05), 0 2px 6px -1px rgba(0, 0, 0, 0.03);
 
   /* Retain standard colors if needed or rely on default palette */
+}
+
+.bg-brand-gray {
+  background-color: #1A1A1A;
 }
 
 /* Legacy Variable Mapping for components still using var(--) */
@@ -669,3 +676,91 @@ a {
 .invoice-blink {
   animation: invoiceBlink 1s ease-in-out 3;
 }
+
+/* Landing Page Elite Theme Styles */
+.dark-grid-bg {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.subtle-mesh-glow {
+  background: radial-gradient(circle at 50% 0%, rgba(0, 242, 173, 0.12) 0%, rgba(13, 148, 136, 0.04) 45%, transparent 75%);
+}
+
+.text-gradient-emerald {
+  background: linear-gradient(135deg, #ffffff 40%, #5eead4 80%, #00f2ad 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.text-gradient-muted {
+  background: linear-gradient(180deg, #ffffff 0%, #a1a1aa 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Purple Design System Typography & Utilities */
+.font-manrope {
+  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.font-cabin {
+  font-family: 'Cabin', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.font-instrument {
+  font-family: 'Instrument Serif', Georgia, serif;
+}
+
+.font-inter {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+.purple-glass {
+  background: rgba(85, 80, 110, 0.4);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(164, 132, 215, 0.5);
+}
+
+.purple-glow-box {
+  box-shadow: 0 0 50px -10px rgba(123, 57, 252, 0.35);
+}
+
+/* Sleek Slider Styling for ROI Calculator */
+input[type="range"].slider-sleek {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  background: #1f1a38;
+  border-radius: 9999px;
+  outline: none;
+}
+input[type="range"].slider-sleek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #7b39fc;
+  box-shadow: 0 0 12px rgba(123, 57, 252, 0.6);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+input[type="range"].slider-sleek::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  box-shadow: 0 0 18px rgba(123, 57, 252, 0.9);
+}
+input[type="range"].slider-sleek::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #7b39fc;
+  box-shadow: 0 0 12px rgba(123, 57, 252, 0.6);
+  cursor: pointer;
+}
+
+

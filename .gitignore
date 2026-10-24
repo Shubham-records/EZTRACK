@@ -4,6 +4,7 @@ Thumbs.db
 .agent/
 __pycache__
 .env
+.agents/
 # Python / Backend
 __pycache__/
 *.py[cod]
