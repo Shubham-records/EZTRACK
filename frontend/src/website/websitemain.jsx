@@ -37,13 +37,17 @@ import {
   Send,
   HelpCircle
 } from "lucide-react";
+import { gsap } from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import useIsMobile from "../webapp/utils/useIsMobile";
 
-const MobileMenu = lazy(() => import("./MobileMenu"));
+if (typeof window !== "undefined") {
+  gsap.registerPlugin(ScrollTrigger);
+}
 
 export default function WebsiteMain() {
+  const mainRef = useRef(null);
   const { isMobile, isLoading: isDeviceLoading } = useIsMobile();
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [mounted, setMounted] = useState(false);
 
@@ -92,14 +96,202 @@ export default function WebsiteMain() {
     return () => clearInterval(interval);
   }, []);
 
-  // Lock body scroll when mobile menu is open
+  // GSAP Cinematic Entrance & Scroll Animations (Fail-Safe, Auto-Clearing)
   useEffect(() => {
-    if (isMenuOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-  }, [isMenuOpen]);
+    if (!mounted || typeof window === "undefined") return;
+
+    const ctx = gsap.context(() => {
+      // 1. Hero Stagger Timeline (Plays immediately on load)
+      const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
+
+      tl.fromTo(".gsap-hero-pill", 
+        { opacity: 0, y: -20 }, 
+        { opacity: 1, y: 0, duration: 0.8, clearProps: "all" }
+      )
+      .fromTo(".gsap-hero-title", 
+        { opacity: 0, y: 40 }, 
+        { opacity: 1, y: 0, duration: 1, clearProps: "all" }, 
+        "-=0.5"
+      )
+      .fromTo(".gsap-hero-subtext", 
+        { opacity: 0, y: 25 }, 
+        { opacity: 1, y: 0, duration: 0.8, clearProps: "all" }, 
+        "-=0.6"
+      )
+      .fromTo(".gsap-hero-ctas", 
+        { opacity: 0, y: 20 }, 
+        { opacity: 1, y: 0, duration: 0.8, clearProps: "all" }, 
+        "-=0.6"
+      )
+      .fromTo(".gsap-hero-dashboard", 
+        { opacity: 0, y: 50, scale: 0.97 }, 
+        { opacity: 1, y: 0, scale: 1, duration: 1.1, ease: "power3.out", clearProps: "all" }, 
+        "-=0.6"
+      );
+
+      // 2. Ambient Floating / Breathing Glow Orbs
+      gsap.to(".gsap-glow-orb", {
+        scale: 1.15,
+        opacity: 0.85,
+        duration: 4.5,
+        repeat: -1,
+        yoyo: true,
+        ease: "sine.inOut",
+      });
+
+      // 3. Partner Logos Bar Entrance
+      gsap.fromTo(".gsap-partner-bar",
+        { opacity: 0, y: 25 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.8,
+          scrollTrigger: {
+            trigger: ".gsap-partner-bar",
+            start: "top 95%",
+            once: true,
+          },
+          clearProps: "all"
+        }
+      );
+
+      // 4. Bento Section Heading
+      gsap.fromTo(".gsap-bento-header",
+        { opacity: 0, y: 30 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.8,
+          scrollTrigger: {
+            trigger: ".gsap-bento-header",
+            start: "top 95%",
+            once: true,
+          },
+          clearProps: "all"
+        }
+      );
+
+      // 5. Bento Cards - EACH CARD TRIGGERS ON ITSELF WITH CLEARPROPS
+      const bentoCards = gsap.utils.toArray(".gsap-bento-card");
+      bentoCards.forEach((card, i) => {
+        gsap.fromTo(card,
+          { opacity: 0, y: 35 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.75,
+            delay: (i % 2) * 0.12,
+            scrollTrigger: {
+              trigger: card,
+              start: "top 95%",
+              once: true,
+            },
+            clearProps: "all"
+          }
+        );
+      });
+
+      // 6. Interactive Software Console
+      gsap.fromTo(".gsap-console-container",
+        { opacity: 0, y: 35 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.85,
+          scrollTrigger: {
+            trigger: ".gsap-console-container",
+            start: "top 95%",
+            once: true,
+          },
+          clearProps: "all"
+        }
+      );
+
+      // 7. ROI Calculator Bento
+      gsap.fromTo(".gsap-roi-container",
+        { opacity: 0, y: 35 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.85,
+          scrollTrigger: {
+            trigger: ".gsap-roi-container",
+            start: "top 95%",
+            once: true,
+          },
+          clearProps: "all"
+        }
+      );
+
+      // 8. Metric Stats Cards
+      const metricCards = gsap.utils.toArray(".gsap-metric-card");
+      metricCards.forEach((metric, i) => {
+        gsap.fromTo(metric,
+          { opacity: 0, y: 25 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.7,
+            delay: i * 0.08,
+            scrollTrigger: {
+              trigger: metric,
+              start: "top 95%",
+              once: true,
+            },
+            clearProps: "all"
+          }
+        );
+      });
+
+      // 9. Pricing Matrix Cards - EACH CARD TRIGGERS ON ITSELF WITH CLEARPROPS
+      const pricingCards = gsap.utils.toArray(".gsap-pricing-card");
+      pricingCards.forEach((pCard, i) => {
+        gsap.fromTo(pCard,
+          { opacity: 0, y: 35 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.8,
+            delay: i * 0.1,
+            scrollTrigger: {
+              trigger: pCard,
+              start: "top 95%",
+              once: true,
+            },
+            clearProps: "all"
+          }
+        );
+      });
+
+      // 10. Hardware FAQ Accordion
+      gsap.fromTo(".gsap-faq-container",
+        { opacity: 0, y: 30 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.8,
+          scrollTrigger: {
+            trigger: ".gsap-faq-container",
+            start: "top 95%",
+            once: true,
+          },
+          clearProps: "all"
+        }
+      );
+
+      // Refresh ScrollTrigger after DOM has settled to ensure 100% accurate coordinates
+      const t1 = setTimeout(() => ScrollTrigger.refresh(), 200);
+      const t2 = setTimeout(() => ScrollTrigger.refresh(), 800);
+
+      return () => {
+        clearTimeout(t1);
+        clearTimeout(t2);
+      };
+
+    }, mainRef);
+
+    return () => ctx.revert();
+  }, [mounted]);
 
   // Simulated real-time check-in stream
   useEffect(() => {
@@ -186,7 +378,7 @@ export default function WebsiteMain() {
   }
 
   return (
-    <div className="min-h-screen bg-[#07060d] text-[#f6f7f9] font-inter antialiased selection:bg-[#7b39fc]/40 selection:text-white overflow-x-hidden relative">
+    <div ref={mainRef} className="min-h-screen bg-[#07060d] text-[#f6f7f9] font-inter antialiased selection:bg-[#7b39fc]/40 selection:text-white overflow-x-hidden relative">
       
       {/* ================= 1. FULL-SCREEN VIDEO HERO SECTION (Preserved & Top-Notch) ================= */}
       <section className="relative min-h-screen w-full flex flex-col justify-between overflow-hidden">
@@ -224,49 +416,21 @@ export default function WebsiteMain() {
               </span>
             </Link>
 
-            {/* Nav Links (Desktop) */}
-            <nav className="hidden md:flex items-center gap-8">
-              <a href="#services" className="font-manrope text-[14px] text-white/80 hover:text-white transition-colors">
-                Capabilities
-              </a>
-              <a href="#demo" className="font-manrope text-[14px] text-white/80 hover:text-white transition-colors">
-                Live Console
-              </a>
-              <a href="#calculator" className="font-manrope text-[14px] text-white/80 hover:text-white transition-colors">
-                ROI Calculator
-              </a>
-              <a href="#pricing" className="font-manrope text-[14px] text-white/80 hover:text-white transition-colors">
-                Pricing
-              </a>
-              <a href="#faq" className="font-manrope text-[14px] text-white/80 hover:text-white transition-colors">
-                Hardware FAQ
-              </a>
-            </nav>
-
             {/* Auth CTA Buttons */}
-            <div className="hidden md:flex items-center gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3">
               <Link
                 href="/login"
-                className="bg-white hover:bg-white/90 text-black rounded-[8px] font-cabin font-medium text-[14px] px-5 py-2.5 transition-colors shadow-sm"
+                className="bg-white hover:bg-white/90 text-black rounded-[8px] font-cabin font-medium text-[13px] sm:text-[14px] px-3.5 sm:px-5 py-2 sm:py-2.5 transition-colors shadow-sm"
               >
                 Sign In
               </Link>
               <Link
                 href={isLoggedIn ? "/webapp" : "/Signup"}
-                className="bg-[#7b39fc] hover:bg-[#8f55fd] text-white rounded-[8px] font-cabin font-medium text-[14px] px-5 py-2.5 transition-colors shadow-lg shadow-[#7b39fc]/30"
+                className="bg-[#7b39fc] hover:bg-[#8f55fd] text-white rounded-[8px] font-cabin font-medium text-[13px] sm:text-[14px] px-3.5 sm:px-5 py-2 sm:py-2.5 transition-colors shadow-lg shadow-[#7b39fc]/30"
               >
                 Get Started
               </Link>
             </div>
-
-            {/* Mobile Hamburger Button */}
-            <button
-              onClick={() => setIsMenuOpen(true)}
-              className="md:hidden p-2 rounded-lg bg-black/40 text-white hover:bg-black/60 transition-colors"
-              aria-label="Open Navigation Menu"
-            >
-              <Menu size={22} />
-            </button>
 
           </div>
         </header>
@@ -275,7 +439,7 @@ export default function WebsiteMain() {
         <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-4 sm:px-6 pt-12 pb-8 max-w-[1240px] mx-auto w-full">
           
           {/* Glassmorphic Tagline Pill */}
-          <div className="purple-glass rounded-[8px] px-3.5 py-1.5 inline-flex items-center gap-2 mb-8 shadow-sm">
+          <div className="gsap-hero-pill purple-glass rounded-[8px] px-3.5 py-1.5 inline-flex items-center gap-2 mb-8 shadow-sm">
             <span className="w-2 h-2 rounded-full bg-[#7b39fc] animate-pulse"></span>
             <span className="font-cabin font-medium text-xs text-white uppercase tracking-wider">
               Say Hello to EZTRACK v3.2
@@ -283,17 +447,17 @@ export default function WebsiteMain() {
           </div>
 
           {/* Huge Display Headline with italic "and" */}
-          <h1 className="font-instrument text-5xl sm:text-7xl lg:text-[88px] text-white tracking-tight leading-[1.04] mb-6 max-w-4xl mx-auto">
+          <h1 className="gsap-hero-title font-instrument text-5xl sm:text-7xl lg:text-[88px] text-white tracking-tight leading-[1.04] mb-6 max-w-4xl mx-auto">
             Manage your modern gym effortlessly <span className="italic font-normal px-1">and</span> hassle free
           </h1>
 
           {/* Subtitle / Paragraph */}
-          <p className="font-inter text-[16px] sm:text-[18px] text-white/80 max-w-[662px] mx-auto mb-10 leading-relaxed font-normal">
+          <p className="gsap-hero-subtext font-inter text-[16px] sm:text-[18px] text-white/80 max-w-[662px] mx-auto mb-10 leading-relaxed font-normal">
             Automate membership admissions, biometric turnstiles, automated WhatsApp fee recovery, and integrated supplement POS from a single cloud dashboard.
           </p>
 
           {/* CTA Buttons */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-16 w-full sm:w-auto">
+          <div className="gsap-hero-ctas flex flex-col sm:flex-row items-center justify-center gap-4 mb-16 w-full sm:w-auto">
             <a 
               href="#demo"
               className="w-full sm:w-auto bg-[#7b39fc] hover:bg-[#8f55fd] text-white rounded-[10px] font-cabin font-medium text-[16px] px-7 py-3.5 transition-all shadow-lg shadow-[#7b39fc]/30 text-center"
@@ -309,7 +473,7 @@ export default function WebsiteMain() {
           </div>
 
           {/* DASHBOARD HERO IMAGE SHOWCASE (Preserved Wide View) */}
-          <div className="w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-1 sm:px-4 mb-12">
+          <div className="gsap-hero-dashboard w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-1 sm:px-4 mb-12">
             <div className="relative rounded-2xl p-[1px] bg-gradient-to-b from-[#a78bfa]/50 via-[#7b39fc]/30 to-transparent shadow-2xl purple-glow-box group">
               <div className="rounded-[15px] bg-[#0c0919]/95 backdrop-blur-xl border border-white/10 overflow-hidden">
                 
@@ -348,7 +512,7 @@ export default function WebsiteMain() {
       </section>
 
       {/* ================= PARTNER LOGOS BAR ================= */}
-      <section className="w-full border-y border-white/[0.08] bg-[#0a0814]/80 py-8">
+      <section className="gsap-partner-bar w-full border-y border-white/[0.08] bg-[#0a0814]/80 py-8">
         <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6">
           <p className="text-center font-mono text-[11px] uppercase tracking-[0.25em] text-white/40 mb-6">
             TRUSTED BY 450+ COMMERCIAL CLUBS & FITNESS CHAINS WORLDWIDE
@@ -372,7 +536,7 @@ export default function WebsiteMain() {
       {/* ================= 2. SERVICES & BENTO CARDS (High-End Future-AGI Obsidian Style) ================= */}
       <section id="services" className="w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-3 sm:px-6 py-28">
         
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-16 gap-6">
+        <div className="gsap-bento-header flex flex-col md:flex-row md:items-end justify-between mb-16 gap-6">
           <div>
             <div className="purple-glass rounded-[8px] px-3 py-1 inline-flex items-center gap-2 mb-3">
               <span className="w-1.5 h-1.5 rounded-full bg-[#7b39fc]"></span>
@@ -393,8 +557,8 @@ export default function WebsiteMain() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           
           {/* Bento Card 1: Turnstile Gate Controller */}
-          <div className="rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-[#7b39fc]/50 transition-all p-7 sm:p-9 flex flex-col justify-between group relative overflow-hidden shadow-2xl">
-            <div className="absolute top-0 right-0 w-64 h-64 bg-[#7b39fc]/10 blur-[90px] pointer-events-none rounded-full" />
+          <div className="gsap-bento-card rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-[#7b39fc]/50 transition-all p-7 sm:p-9 flex flex-col justify-between group relative overflow-hidden shadow-2xl">
+            <div className="gsap-glow-orb absolute top-0 right-0 w-64 h-64 bg-[#7b39fc]/10 blur-[90px] pointer-events-none rounded-full" />
             
             <div>
               <div className="flex items-center justify-between mb-6">
@@ -448,8 +612,8 @@ export default function WebsiteMain() {
           </div>
 
           {/* Bento Card 2: Automated WhatsApp Billing */}
-          <div className="rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-[#7b39fc]/50 transition-all p-7 sm:p-9 flex flex-col justify-between group relative overflow-hidden shadow-2xl">
-            <div className="absolute top-0 right-0 w-64 h-64 bg-[#7b39fc]/10 blur-[90px] pointer-events-none rounded-full" />
+          <div className="gsap-bento-card rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-[#7b39fc]/50 transition-all p-7 sm:p-9 flex flex-col justify-between group relative overflow-hidden shadow-2xl">
+            <div className="gsap-glow-orb absolute top-0 right-0 w-64 h-64 bg-[#7b39fc]/10 blur-[90px] pointer-events-none rounded-full" />
             
             <div>
               <div className="flex items-center justify-between mb-6">
@@ -500,8 +664,8 @@ export default function WebsiteMain() {
           </div>
 
           {/* Bento Card 3: Integrated Supplement POS */}
-          <div className="rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-[#7b39fc]/50 transition-all p-7 sm:p-9 flex flex-col justify-between group relative overflow-hidden shadow-2xl">
-            <div className="absolute top-0 right-0 w-64 h-64 bg-[#7b39fc]/10 blur-[90px] pointer-events-none rounded-full" />
+          <div className="gsap-bento-card rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-[#7b39fc]/50 transition-all p-7 sm:p-9 flex flex-col justify-between group relative overflow-hidden shadow-2xl">
+            <div className="gsap-glow-orb absolute top-0 right-0 w-64 h-64 bg-[#7b39fc]/10 blur-[90px] pointer-events-none rounded-full" />
             
             <div>
               <div className="flex items-center justify-between mb-6">
@@ -563,8 +727,8 @@ export default function WebsiteMain() {
           </div>
 
           {/* Bento Card 4: Executive Financials & Audit Logs */}
-          <div className="rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-[#7b39fc]/50 transition-all p-7 sm:p-9 flex flex-col justify-between group relative overflow-hidden shadow-2xl">
-            <div className="absolute top-0 right-0 w-64 h-64 bg-[#7b39fc]/10 blur-[90px] pointer-events-none rounded-full" />
+          <div className="gsap-bento-card rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-[#7b39fc]/50 transition-all p-7 sm:p-9 flex flex-col justify-between group relative overflow-hidden shadow-2xl">
+            <div className="gsap-glow-orb absolute top-0 right-0 w-64 h-64 bg-[#7b39fc]/10 blur-[90px] pointer-events-none rounded-full" />
             
             <div>
               <div className="flex items-center justify-between mb-6">
@@ -625,7 +789,7 @@ export default function WebsiteMain() {
       </section>
 
       {/* ================= 3. INTERACTIVE SOFTWARE CONSOLE (Live Simulation from Image 2) ================= */}
-      <section id="demo" className="w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-3 sm:px-6 py-24 border-t border-white/[0.08]">
+      <section id="demo" className="gsap-console-container w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-3 sm:px-6 py-24 border-t border-white/[0.08]">
         
         <div className="text-center max-w-3xl mx-auto mb-14">
           <div className="purple-glass rounded-[8px] px-3.5 py-1.5 inline-flex items-center gap-2 mb-4">
@@ -901,10 +1065,10 @@ export default function WebsiteMain() {
       </section>
 
       {/* ================= 4. REVENUE CALCULATOR (Sleek 2-Column Bento from Image 2) ================= */}
-      <section id="calculator" className="w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-3 sm:px-6 py-24 border-t border-white/[0.08]">
+      <section id="calculator" className="gsap-roi-container w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-3 sm:px-6 py-24 border-t border-white/[0.08]">
         
         <div className="p-8 sm:p-14 rounded-3xl bg-[#0b0817] border border-white/[0.08] relative overflow-hidden shadow-2xl">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-[#7b39fc]/10 blur-[130px] pointer-events-none rounded-full" />
+          <div className="gsap-glow-orb absolute top-0 right-0 w-96 h-96 bg-[#7b39fc]/10 blur-[130px] pointer-events-none rounded-full" />
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center relative z-10">
             
@@ -1081,14 +1245,14 @@ export default function WebsiteMain() {
 
       {/* ================= 5. KEY METRICS SHOWCASE ================= */}
       <section className="w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-3 sm:px-6 py-16">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+        <div className="gsap-metric-grid grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
           {[
             { metric: "99.99%", label: "Hardware Gate Uptime", sub: "Sub-second offline sync" },
             { metric: "0.18s", label: "Biometric Clearance", sub: "Fastest in the fitness industry" },
             { metric: "450+", label: "Active Gym Facilities", sub: "Across 14 countries" },
             { metric: "$42M+", label: "Annual Dues Processed", sub: "Zero lost invoices" },
           ].map((item, idx) => (
-            <div key={idx} className="p-6 sm:p-8 rounded-2xl bg-[#0b0817] border border-white/[0.08] relative overflow-hidden">
+            <div key={idx} className="gsap-metric-card p-6 sm:p-8 rounded-2xl bg-[#0b0817] border border-white/[0.08] relative overflow-hidden">
               <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-[#7b39fc]/50 to-transparent" />
               <div className="font-instrument text-4xl sm:text-5xl text-white tracking-tight mb-2">
                 {item.metric}
@@ -1224,9 +1388,9 @@ export default function WebsiteMain() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-stretch">
           
           {/* Tier 1: Starter */}
-          <div className="p-8 sm:p-9 rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-white/20 transition-all flex flex-col justify-between">
+          <div className="gsap-pricing-card p-8 sm:p-9 rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-white/20 transition-all flex flex-col justify-between">
             <div>
-              <span className="font-mono text-xs text-white/40 uppercase tracking-wider">BOUTIQUE STUDIOS</span>
+              <span className="font-mono text-xs text-white/40 uppercase tracking-wider">BOUTIQUE CLUBS</span>
               <h3 className="font-manrope font-bold text-2xl text-white mt-2">Starter Club</h3>
               <p className="font-inter text-xs text-white/50 mt-1 mb-6">For single-location gyms and personal training studios.</p>
               
@@ -1264,7 +1428,7 @@ export default function WebsiteMain() {
           </div>
 
           {/* Tier 2: Performance Pro (Featured from Image 2) */}
-          <div className="p-8 sm:p-9 rounded-2xl bg-[#120c2b] border-2 border-[#7b39fc] flex flex-col justify-between relative shadow-2xl purple-glow-box">
+          <div className="gsap-pricing-card p-8 sm:p-9 rounded-2xl bg-[#120c2b] border-2 border-[#7b39fc] flex flex-col justify-between relative shadow-2xl purple-glow-box">
             <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-4 py-1 rounded-full bg-[#7b39fc] text-white font-cabin font-semibold text-[11px] uppercase tracking-wider shadow-lg">
               RECOMMENDED FOR OPERATORS
             </div>
@@ -1312,7 +1476,7 @@ export default function WebsiteMain() {
           </div>
 
           {/* Tier 3: Enterprise */}
-          <div className="p-8 sm:p-9 rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-white/20 transition-all flex flex-col justify-between">
+          <div className="gsap-pricing-card p-8 sm:p-9 rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-white/20 transition-all flex flex-col justify-between">
             <div>
               <span className="font-mono text-xs text-white/40 uppercase tracking-wider">MULTI-LOCATION GYMS</span>
               <h3 className="font-manrope font-bold text-2xl text-white mt-2">Enterprise Multi-Gym</h3>
@@ -1356,7 +1520,7 @@ export default function WebsiteMain() {
       </section>
 
       {/* ================= 8. FAQ ACCORDION ================= */}
-      <section id="faq" className="w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-3 sm:px-6 py-24 border-t border-white/[0.08]">
+      <section id="faq" className="gsap-faq-container w-full max-w-[96%] xl:max-w-[1440px] mx-auto px-3 sm:px-6 py-24 border-t border-white/[0.08]">
         <div className="max-w-3xl mx-auto">
           
           <div className="text-center mb-14">
@@ -1467,6 +1631,7 @@ export default function WebsiteMain() {
                 <li><a href="#calculator" className="hover:text-white transition-colors">ROI Calculator</a></li>
                 <li><a href="#pricing" className="hover:text-white transition-colors">Pricing Matrix</a></li>
                 <li><a href="#faq" className="hover:text-white transition-colors">Hardware FAQ</a></li>
+                <li><Link href="/privacy" className="hover:text-white text-[#a78bfa] transition-colors">Privacy Policy</Link></li>
               </ul>
             </div>
 
@@ -1487,25 +1652,14 @@ export default function WebsiteMain() {
               © 2026 EZTRACK Technologies. All rights reserved.
             </div>
             <div className="flex items-center gap-6">
-              <span className="hover:text-white transition-colors cursor-pointer">Privacy</span>
-              <span className="hover:text-white transition-colors cursor-pointer">Terms</span>
+              <Link href="/privacy" className="hover:text-white transition-colors cursor-pointer">Privacy Policy</Link>
+              <Link href="/about" className="hover:text-white transition-colors cursor-pointer">About</Link>
               <span className="text-[#a78bfa]">v3.2.0</span>
             </div>
           </div>
 
         </div>
       </footer>
-
-      {/* Mobile Drawer Navigation */}
-      {isMenuOpen && (
-        <Suspense fallback={null}>
-          <MobileMenu 
-            isOpen={isMenuOpen} 
-            onClose={() => setIsMenuOpen(false)} 
-            isLoggedIn={isLoggedIn} 
-          />
-        </Suspense>
-      )}
 
     </div>
   );
