@@ -16,8 +16,9 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.drop_column('GymSettings', 'invoiceTermsText')
-    op.drop_column('GymSettings', 'showTermsOnInvoice')
+    conn = op.get_bind()
+    conn.execute(sa.text('ALTER TABLE "GymSettings" DROP COLUMN IF EXISTS "invoiceTermsText"'))
+    conn.execute(sa.text('ALTER TABLE "GymSettings" DROP COLUMN IF EXISTS "showTermsOnInvoice"'))
 
 
 def downgrade() -> None:

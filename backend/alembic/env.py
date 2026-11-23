@@ -37,7 +37,10 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
     alembic_cfg = config.get_section(config.config_ini_section)
-    alembic_cfg["sqlalchemy.url"] = settings.DATABASE_URL
+    db_url = settings.DATABASE_URL
+    if db_url.startswith("postgresql://"):
+        db_url = db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    alembic_cfg["sqlalchemy.url"] = db_url
 
     connectable = engine_from_config(
         alembic_cfg,

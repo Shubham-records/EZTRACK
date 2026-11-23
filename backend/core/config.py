@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     SMTP_USERNAME: str | None = None
     SMTP_PASSWORD: str | None = None
+    RESEND_API_KEY: str | None = None
+    RESEND_FROM_EMAIL: str = "onboarding@resend.dev"
     DB_POOL_SIZE: int = 3
     DB_MAX_OVERFLOW: int = 7
     DB_POOL_THRESHOLD: int = 60
@@ -36,7 +38,7 @@ class Settings(BaseSettings):
         return os.getenv("VERCEL") == "1" or os.getenv("VERCEL_ENV") is not None
 
     model_config = SettingsConfigDict(
-        env_file=(".env", "fastapi_app/.env"),
+        env_file=(".env", "EZTRACK.env", "../.env"),
         env_file_encoding="utf-8",
         extra="ignore"
     )
