@@ -1,6 +1,6 @@
 fastapi
 uvicorn[standard]
-sqlalchemy
+sqlalchemy[asyncio]
 psycopg2-binary
 pydantic
 pydantic-settings
@@ -15,6 +15,7 @@ Pillow
 cryptography
 alembic
 asyncpg
+greenlet
 email-validator
 boto3
 python-dotenv
