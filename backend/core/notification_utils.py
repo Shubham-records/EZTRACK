@@ -12,7 +12,7 @@ SMTP_SERVER = "smtp.gmail.com"
 SMTP_PORT = 465
 
 # Shared constant used by both the email template and OTPStore.expiresAt
-OTP_EXPIRY_MINUTES = 2
+OTP_EXPIRY_MINUTES = 10
 
 
 def _send_otp_via_resend(to_email: str, otp: str) -> bool:
@@ -47,10 +47,16 @@ def _send_otp_via_resend(to_email: str, otp: str) -> bool:
 def _send_otp_email_sync(to_email: str, otp: str) -> bool:
     """
     Sends OTP email with automatic fallback:
-    1. Attempts SMTP if SMTP_USERNAME and SMTP_PASSWORD are provided.
-    2. If SMTP is not provided or fails, falls back to Resend API.
+    1. Attempts Resend API first (fast HTTPS, works on cloud hosting like Render where SMTP ports are blocked).
+    2. If Resend is not configured or fails, falls back to SMTP (with a short timeout).
     """
-    # 1. Try SMTP if configured
+    # 1. Try Resend first if configured
+    if settings.RESEND_API_KEY:
+        if _send_otp_via_resend(to_email, otp):
+            return True
+        logger.warning("Resend failed to send OTP to %s. Falling back to SMTP...", to_email)
+
+    # 2. Fallback to SMTP if configured
     if settings.SMTP_USERNAME and settings.SMTP_PASSWORD:
         msg = MIMEMultipart()
         msg['From'] = settings.SMTP_USERNAME
@@ -69,18 +75,14 @@ def _send_otp_email_sync(to_email: str, otp: str) -> bool:
         msg.attach(MIMEText(body, 'html'))
 
         try:
-            server = smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT)
+            server = smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, timeout=5)
             server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
             server.sendmail(settings.SMTP_USERNAME, to_email, msg.as_string())
             server.quit()
             logger.info("Sent OTP email to %s via SMTP", to_email)
             return True
         except Exception as e:
-            logger.warning("SMTP failed to send OTP to %s: %s. Falling back to Resend...", to_email, e)
-
-    # 2. Fallback to Resend if configured
-    if settings.RESEND_API_KEY:
-        return _send_otp_via_resend(to_email, otp)
+            logger.warning("SMTP failed to send OTP to %s: %s", to_email, e)
 
     return False
 

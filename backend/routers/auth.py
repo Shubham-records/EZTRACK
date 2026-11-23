@@ -117,18 +117,6 @@ async def _issue_otp(db: AsyncSession, email: str, discard: bool = False, backgr
     from core.notification_utils import send_otp_email, OTP_EXPIRY_MINUTES
     from models.auth import OTPStore
 
-    otp = str(secrets.randbelow(1000000)).zfill(6)
-    
-    # BUG-25 FIX: Send OTP async to avoid SMTP latency timing attacks
-    if background_tasks:
-        background_tasks.add_task(send_otp_email, email, otp)
-    else:
-        import asyncio
-        asyncio.create_task(send_otp_email(email, otp))
-
-    otp_hash = get_password_hash(otp)
-    token_type = "otp_discarded" if discard else "otp"
-
     # SEC-MED-02: Serialize with FOR UPDATE; throttle if a valid OTP was sent
     # within the last 60 s to block flood attacks.
     async with db.begin_nested():
@@ -139,7 +127,14 @@ async def _issue_otp(db: AsyncSession, email: str, discard: bool = False, backgr
         )
         existing = (await db.execute(lock_stmt)).scalars().first()
         if existing and existing.createdAt > datetime.now(timezone.utc) - timedelta(seconds=60):
-            return "throttled"
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="A verification code was recently sent. Please wait 60 seconds before requesting a new one.",
+            )
+
+        otp = str(secrets.randbelow(1000000)).zfill(6)
+        otp_hash = get_password_hash(otp)
+        token_type = "otp_discarded" if discard else "otp"
 
         # HIGH-02: delete prior OTP/discarded rows for this email before inserting a new one
         await db.execute(delete(OTPStore).where(OTPStore.email == email, OTPStore.tokenType.in_(["otp", "otp_discarded"])))
@@ -153,6 +148,14 @@ async def _issue_otp(db: AsyncSession, email: str, discard: bool = False, backgr
             expiresAt=datetime.now(timezone.utc) + timedelta(minutes=OTP_EXPIRY_MINUTES),
         ))
     await db.commit()
+
+    # Dispatch email ONLY AFTER DB transaction has committed successfully
+    if background_tasks:
+        background_tasks.add_task(send_otp_email, email, otp)
+    else:
+        import asyncio
+        asyncio.create_task(send_otp_email(email, otp))
+
     return otp_lookup_raw
 
 
@@ -608,7 +611,7 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     if otp_record.attempts >= 3:
         raise HTTPException(status_code=400, detail="Too many failed attempts. Request a new OTP.")
 
-    if not verify_password(body.otp, otp_record.otpHash):
+    if not verify_password(body.otp.strip(), otp_record.otpHash):
         otp_record.attempts += 1
         await db.commit()
         raise HTTPException(status_code=400, detail="Invalid OTP code.")
@@ -709,7 +712,7 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
     if otp_record.attempts >= 3:
         raise HTTPException(status_code=400, detail="Too many failed attempts. Request a new OTP.")
 
-    if not verify_password(body.otp, otp_record.otpHash):
+    if not verify_password(body.otp.strip(), otp_record.otpHash):
         otp_record.attempts += 1
         await db.commit()
         raise HTTPException(status_code=400, detail="Invalid OTP code.")

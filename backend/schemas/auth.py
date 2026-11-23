@@ -45,6 +45,11 @@ class StaffLoginRequest(BaseModel):
 class RequestOTPRequest(BaseModel):
     email: str
 
+    @field_validator('email')
+    @classmethod
+    def clean_email(cls, v: str) -> str:
+        return v.strip().lower()
+
 class VerifySignupRequest(BaseModel):
     username: str
     password: str
@@ -53,6 +58,21 @@ class VerifySignupRequest(BaseModel):
     slug: str
     otp: str
     otp_token: str
+
+    @field_validator('otp')
+    @classmethod
+    def clean_otp(cls, v: str) -> str:
+        return v.strip()
+
+    @field_validator('EMAILID')
+    @classmethod
+    def clean_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @field_validator('otp_token')
+    @classmethod
+    def clean_token(cls, v: str) -> str:
+        return v.strip()
 
     @field_validator('password')
     @classmethod
@@ -74,6 +94,21 @@ class VerifyOTPRequest(BaseModel):
     email: str
     otp: str
     otp_token: str
+
+    @field_validator('otp')
+    @classmethod
+    def clean_otp(cls, v: str) -> str:
+        return v.strip()
+
+    @field_validator('email')
+    @classmethod
+    def clean_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @field_validator('otp_token')
+    @classmethod
+    def clean_token(cls, v: str) -> str:
+        return v.strip()
 
 class ResetPasswordRequest(BaseModel):
     email: str
