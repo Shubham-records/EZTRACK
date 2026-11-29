@@ -1,7 +1,6 @@
 {
   "permissions": {
     "allow": [
-      "mcp__code-review-graph__semantic_search_nodes_tool",
       "Bash(sqlite3 *)",
       "Bash(python3 -c \"import sqlite3; print\\('sqlite3 ok'\\)\")",
       "Bash(python3 *)",
@@ -14,8 +13,5 @@
       "Bash(awk -F: '{print $1}')"
     ]
   },
-  "enableAllProjectMcpServers": true,
-  "enabledMcpjsonServers": [
-    "code-review-graph"
-  ]
+  "enableAllProjectMcpServers": true
 }
