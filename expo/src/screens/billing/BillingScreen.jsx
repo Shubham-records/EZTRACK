@@ -1,0 +1,702 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '../../context/ThemeContext';
+import { useToast } from '../../context/ToastContext';
+import { api } from '../../services/api';
+import Header from '../../components/Header';
+import Input from '../../components/Input';
+import Button from '../../components/Button';
+import MobileDrawer from '../../components/MobileDrawer';
+import { colors } from '../../theme/colors';
+
+export default function BillingScreen({ navigation }) {
+  const { theme } = useTheme();
+  const { showToast } = useToast();
+
+  const [activeTab, setActiveTab] = useState('admission'); // 'admission' | 'renewal' | 'supplement'
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  // New Admission State
+  const [admissionForm, setAdmissionForm] = useState({
+    Name: '',
+    Mobile: '',
+    Gender: 'Male',
+    Age: '',
+    PlanType: 'Gym & Cardio',
+    PlanPeriod: '1',
+    LastPaymentAmount: '',
+    Billtype: 'CASH',
+    Remark: '',
+  });
+
+  // Renewal State
+  const [renewalSearch, setRenewalSearch] = useState('');
+  const [searchedMembers, setSearchedMembers] = useState([]);
+  const [selectedRenewalMember, setSelectedRenewalMember] = useState(null);
+  const [renewalForm, setRenewalForm] = useState({
+    PlanPeriod: '1',
+    Amount: '',
+    PaymentMode: 'CASH',
+    Remark: '',
+  });
+
+  // Supplement Sale State
+  const [supplements, setSupplements] = useState([]);
+  const [selectedSupplement, setSelectedSupplement] = useState(null);
+  const [supplementForm, setSupplementForm] = useState({
+    customerName: '',
+    customerMobile: '',
+    quantity: '1',
+    paymentMode: 'CASH',
+  });
+
+  useEffect(() => {
+    // Load supplements for sale tab
+    const fetchSupplements = async () => {
+      try {
+        const res = await api.get('/api/proteins/?page=1&page_size=50');
+        if (res.ok && res.data) {
+          const list = Array.isArray(res.data) ? res.data : res.data.data || [];
+          setSupplements(list);
+        }
+      } catch (_) {}
+    };
+    fetchSupplements();
+  }, []);
+
+  // Search member for renewal
+  const handleSearchRenewal = async (term) => {
+    setRenewalSearch(term);
+    if (!term || term.length < 2) {
+      setSearchedMembers([]);
+      return;
+    }
+    try {
+      const res = await api.get(`/api/members/?page=1&page_size=10&search=${encodeURIComponent(term)}`);
+      if (res.ok && res.data) {
+        const list = Array.isArray(res.data) ? res.data : res.data.data || [];
+        setSearchedMembers(list);
+      }
+    } catch (_) {}
+  };
+
+  // Submit Admission
+  const handleSubmitAdmission = async () => {
+    if (!admissionForm.Name.trim()) {
+      showToast('Please enter member name', 'error');
+      return;
+    }
+    if (!admissionForm.Mobile.trim() || admissionForm.Mobile.length < 10) {
+      showToast('Please enter a 10-digit mobile number', 'error');
+      return;
+    }
+    if (!admissionForm.LastPaymentAmount) {
+      showToast('Please enter paid amount', 'error');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await api.post('/api/members', {
+        ...admissionForm,
+        Age: admissionForm.Age ? parseInt(admissionForm.Age, 10) : undefined,
+        PlanPeriod: parseInt(admissionForm.PlanPeriod, 10) || 1,
+        LastPaymentAmount: parseFloat(admissionForm.LastPaymentAmount) || 0,
+      });
+
+      if (res.ok) {
+        showToast('New admission created successfully!', 'success');
+        setAdmissionForm({
+          Name: '',
+          Mobile: '',
+          Gender: 'Male',
+          Age: '',
+          PlanType: 'Gym & Cardio',
+          PlanPeriod: '1',
+          LastPaymentAmount: '',
+          Billtype: 'CASH',
+          Remark: '',
+        });
+      } else {
+        showToast(res.error || 'Failed to create admission', 'error');
+      }
+    } catch (e) {
+      showToast('Network error while creating admission', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Submit Renewal
+  const handleSubmitRenewal = async () => {
+    if (!selectedRenewalMember) {
+      showToast('Please select a member first', 'error');
+      return;
+    }
+    if (!renewalForm.Amount) {
+      showToast('Please enter renewal amount', 'error');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await api.post(`/api/members/${selectedRenewalMember.id}/renewal`, {
+        planPeriod: parseInt(renewalForm.PlanPeriod, 10) || 1,
+        amount: parseFloat(renewalForm.Amount) || 0,
+        paymentMode: renewalForm.PaymentMode,
+        remark: renewalForm.Remark,
+      });
+
+      if (res.ok) {
+        showToast('Membership renewed successfully!', 'success');
+        setSelectedRenewalMember(null);
+        setRenewalSearch('');
+        setRenewalForm({
+          PlanPeriod: '1',
+          Amount: '',
+          PaymentMode: 'CASH',
+          Remark: '',
+        });
+      } else {
+        showToast(res.error || 'Failed to renew membership', 'error');
+      }
+    } catch (e) {
+      showToast('Error submitting renewal', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Submit Supplement Sale
+  const handleSubmitSupplementSale = async () => {
+    if (!selectedSupplement) {
+      showToast('Please select a supplement', 'error');
+      return;
+    }
+    if (!supplementForm.customerName.trim()) {
+      showToast('Please enter customer name', 'error');
+      return;
+    }
+
+    const qty = parseInt(supplementForm.quantity, 10) || 1;
+    if (qty > (selectedSupplement.Quantity || 0)) {
+      showToast(`Only ${selectedSupplement.Quantity || 0} in stock`, 'error');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await api.post('/api/invoices', {
+        customerName: supplementForm.customerName,
+        customerPhone: supplementForm.customerMobile,
+        paymentMode: supplementForm.paymentMode,
+        items: [
+          {
+            description: `${selectedSupplement.Brand || ''} ${selectedSupplement.ProductName || ''} (${selectedSupplement.Flavour || ''})`,
+            quantity: qty,
+            unitPrice: selectedSupplement.SellingPrice || selectedSupplement.MRPPrice || 0,
+            amount: (selectedSupplement.SellingPrice || selectedSupplement.MRPPrice || 0) * qty,
+          },
+        ],
+      });
+
+      if (res.ok) {
+        showToast('Supplement sale recorded!', 'success');
+        setSelectedSupplement(null);
+        setSupplementForm({
+          customerName: '',
+          customerMobile: '',
+          quantity: '1',
+          paymentMode: 'CASH',
+        });
+      } else {
+        showToast(res.error || 'Failed to record supplement sale', 'error');
+      }
+    } catch (e) {
+      showToast('Error recording sale', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      <Header
+        title="Billing & POS"
+        onOpenDrawer={() => setIsDrawerOpen(true)}
+      />
+
+      <MobileDrawer
+        isOpen={isDrawerOpen}
+        onClose={() => setIsDrawerOpen(false)}
+        navigation={navigation}
+        currentRoute="Billing"
+      />
+
+      {/* Segmented Tab Navigation */}
+      <View style={[styles.tabBar, { backgroundColor: theme.colors.surface, borderBottomColor: theme.colors.border }]}>
+        {[
+          { id: 'admission', label: 'Admission', icon: 'person-add-outline' },
+          { id: 'renewal', label: 'Renewal', icon: 'refresh-outline' },
+          { id: 'supplement', label: 'Supplement', icon: 'cube-outline' },
+        ].map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <TouchableOpacity
+              key={tab.id}
+              onPress={() => setActiveTab(tab.id)}
+              style={[
+                styles.tabItem,
+                isActive && {
+                  backgroundColor: colors.primaryMuted,
+                  borderColor: colors.primary,
+                },
+              ]}
+            >
+              <Ionicons
+                name={tab.icon}
+                size={16}
+                color={isActive ? colors.primary : theme.colors.textMuted}
+                style={{ marginRight: 6 }}
+              />
+              <Text
+                style={[
+                  styles.tabLabel,
+                  {
+                    color: isActive ? colors.primary : theme.colors.textMuted,
+                    fontWeight: isActive ? '700' : '500',
+                  },
+                ]}
+              >
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* TAB 1: NEW ADMISSION */}
+          {activeTab === 'admission' && (
+            <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
+              <Text style={[styles.cardTitle, { color: theme.colors.text }]}>New Member Admission</Text>
+              <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
+                Register a new member and create their invoice
+              </Text>
+
+              <Input
+                label="Full Name"
+                placeholder="e.g. John Doe"
+                value={admissionForm.Name}
+                onChangeText={(t) => setAdmissionForm((p) => ({ ...p, Name: t }))}
+                required
+              />
+
+              <Input
+                label="Mobile Number"
+                placeholder="10-digit mobile"
+                keyboardType="phone-pad"
+                value={admissionForm.Mobile}
+                onChangeText={(t) => setAdmissionForm((p) => ({ ...p, Mobile: t }))}
+                required
+              />
+
+              <View style={styles.twoCol}>
+                <Input
+                  label="Plan Duration (Months)"
+                  placeholder="1, 3, 6, 12"
+                  keyboardType="numeric"
+                  value={admissionForm.PlanPeriod}
+                  onChangeText={(t) => setAdmissionForm((p) => ({ ...p, PlanPeriod: t }))}
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+
+                <Input
+                  label="Fee Amount (₹)"
+                  placeholder="e.g. 1500"
+                  keyboardType="numeric"
+                  value={admissionForm.LastPaymentAmount}
+                  onChangeText={(t) => setAdmissionForm((p) => ({ ...p, LastPaymentAmount: t }))}
+                  required
+                  containerStyle={{ flex: 1 }}
+                />
+              </View>
+
+              <View style={styles.paymentModeSection}>
+                <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>
+                <View style={styles.modePillRow}>
+                  {['CASH', 'UPI', 'CARD'].map((mode) => (
+                    <TouchableOpacity
+                      key={mode}
+                      onPress={() => setAdmissionForm((p) => ({ ...p, Billtype: mode }))}
+                      style={[
+                        styles.modePill,
+                        {
+                          backgroundColor:
+                            admissionForm.Billtype === mode ? colors.primary : theme.colors.surfaceElevated,
+                          borderColor:
+                            admissionForm.Billtype === mode ? colors.primary : theme.colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.modePillText,
+                          {
+                            color: admissionForm.Billtype === mode ? '#fff' : theme.colors.text,
+                            fontWeight: admissionForm.Billtype === mode ? '700' : '500',
+                          },
+                        ]}
+                      >
+                        {mode}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+
+              <Input
+                label="Remarks"
+                placeholder="Optional notes"
+                value={admissionForm.Remark}
+                onChangeText={(t) => setAdmissionForm((p) => ({ ...p, Remark: t }))}
+                multiline
+                numberOfLines={2}
+              />
+
+              <Button
+                title="Complete Admission"
+                loading={submitting}
+                onPress={handleSubmitAdmission}
+                style={{ marginTop: 8 }}
+              />
+            </View>
+          )}
+
+          {/* TAB 2: RENEWAL */}
+          {activeTab === 'renewal' && (
+            <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
+              <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Membership Renewal</Text>
+              <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
+                Search member to extend membership
+              </Text>
+
+              {!selectedRenewalMember ? (
+                <>
+                  <Input
+                    placeholder="Search member by name or phone..."
+                    value={renewalSearch}
+                    onChangeText={handleSearchRenewal}
+                    leftIcon={<Ionicons name="search" size={18} color={theme.colors.textDim} />}
+                  />
+
+                  {searchedMembers.length > 0 && (
+                    <View style={styles.searchResultsBox}>
+                      {searchedMembers.map((m) => (
+                        <TouchableOpacity
+                          key={m.id}
+                          onPress={() => setSelectedRenewalMember(m)}
+                          style={[styles.memberSearchItem, { borderBottomColor: theme.colors.border }]}
+                        >
+                          <View>
+                            <Text style={[styles.searchMemberName, { color: theme.colors.text }]}>{m.Name}</Text>
+                            <Text style={[styles.searchMemberSub, { color: theme.colors.textDim }]}>
+                              {m.Mobile} • Exp: {m.MembershipExpiryDate?.split('T')[0] || 'N/A'}
+                            </Text>
+                          </View>
+                          <Ionicons name="add-circle" size={24} color={colors.primary} />
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </>
+              ) : (
+                <View style={styles.selectedMemberBox}>
+                  <View style={[styles.selectedHeader, { backgroundColor: `${colors.primary}15` }]}>
+                    <View>
+                      <Text style={[styles.selectedName, { color: colors.primary }]}>{selectedRenewalMember.Name}</Text>
+                      <Text style={[styles.selectedExpiry, { color: theme.colors.textMuted }]}>
+                        Current Expiry: {selectedRenewalMember.MembershipExpiryDate?.split('T')[0] || 'N/A'}
+                      </Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setSelectedRenewalMember(null)}>
+                      <Ionicons name="close-circle" size={22} color={colors.danger} />
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.twoCol}>
+                    <Input
+                      label="Renew Duration (Months)"
+                      placeholder="1, 3, 6, 12"
+                      keyboardType="numeric"
+                      value={renewalForm.PlanPeriod}
+                      onChangeText={(t) => setRenewalForm((p) => ({ ...p, PlanPeriod: t }))}
+                      containerStyle={{ flex: 1, marginRight: 8 }}
+                    />
+                    <Input
+                      label="Renewal Fee (₹)"
+                      placeholder="e.g. 1500"
+                      keyboardType="numeric"
+                      value={renewalForm.Amount}
+                      onChangeText={(t) => setRenewalForm((p) => ({ ...p, Amount: t }))}
+                      required
+                      containerStyle={{ flex: 1 }}
+                    />
+                  </View>
+
+                  <Button
+                    title="Confirm Renewal"
+                    loading={submitting}
+                    onPress={handleSubmitRenewal}
+                    style={{ marginTop: 8 }}
+                  />
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* TAB 3: SUPPLEMENT SALE */}
+          {activeTab === 'supplement' && (
+            <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
+              <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Supplement POS</Text>
+              <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
+                Sell protein powder or gym supplements
+              </Text>
+
+              {/* Supplement selector */}
+              <Text style={[styles.fieldLabel, { color: theme.colors.text, marginBottom: 8 }]}>Select Product</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.productScroll}>
+                {supplements.map((item) => {
+                  const isSelected = selectedSupplement?.id === item.id;
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      onPress={() => setSelectedSupplement(item)}
+                      style={[
+                        styles.productCard,
+                        {
+                          backgroundColor: isSelected ? colors.primaryMuted : theme.colors.surfaceElevated,
+                          borderColor: isSelected ? colors.primary : theme.colors.border,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.productBrand, { color: theme.colors.textDim }]}>{item.Brand}</Text>
+                      <Text style={[styles.productName, { color: theme.colors.text }]} numberOfLines={1}>
+                        {item.ProductName}
+                      </Text>
+                      <Text style={[styles.productPrice, { color: colors.primary }]}>
+                        ₹{item.SellingPrice || item.MRPPrice || 0}
+                      </Text>
+                      <Text style={[styles.stockText, { color: (item.Quantity || 0) < 5 ? colors.danger : colors.success }]}>
+                        Stock: {item.Quantity || 0}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {selectedSupplement && (
+                <View style={{ marginTop: 16 }}>
+                  <Input
+                    label="Customer Name"
+                    placeholder="Buyer's name"
+                    value={supplementForm.customerName}
+                    onChangeText={(t) => setSupplementForm((p) => ({ ...p, customerName: t }))}
+                    required
+                  />
+
+                  <View style={styles.twoCol}>
+                    <Input
+                      label="Quantity"
+                      keyboardType="numeric"
+                      value={supplementForm.quantity}
+                      onChangeText={(t) => setSupplementForm((p) => ({ ...p, quantity: t }))}
+                      containerStyle={{ flex: 1, marginRight: 8 }}
+                    />
+                    <Input
+                      label="Customer Mobile"
+                      placeholder="Optional"
+                      keyboardType="phone-pad"
+                      value={supplementForm.customerMobile}
+                      onChangeText={(t) => setSupplementForm((p) => ({ ...p, customerMobile: t }))}
+                      containerStyle={{ flex: 1 }}
+                    />
+                  </View>
+
+                  <Button
+                    title="Generate Invoice & Sell"
+                    loading={submitting}
+                    onPress={handleSubmitSupplementSale}
+                    style={{ marginTop: 8 }}
+                  />
+                </View>
+              )}
+            </View>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    padding: 8,
+    borderBottomWidth: 1,
+  },
+  tabItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    marginHorizontal: 3,
+  },
+  tabLabel: {
+    fontSize: 13,
+  },
+  scrollContent: {
+    padding: 16,
+  },
+  card: {
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  cardTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  cardSubtitle: {
+    fontSize: 12,
+    marginTop: 2,
+    marginBottom: 16,
+  },
+  twoCol: {
+    flexDirection: 'row',
+  },
+  paymentModeSection: {
+    marginBottom: 16,
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  modePillRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  modePill: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  modePillText: {
+    fontSize: 13,
+  },
+  searchResultsBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#333',
+    overflow: 'hidden',
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  memberSearchItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 12,
+    borderBottomWidth: 1,
+  },
+  searchMemberName: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  searchMemberSub: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  selectedMemberBox: {
+    marginTop: 8,
+  },
+  selectedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 12,
+    borderRadius: 10,
+    marginBottom: 16,
+  },
+  selectedName: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  selectedExpiry: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  productScroll: {
+    marginBottom: 8,
+  },
+  productCard: {
+    width: 140,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginRight: 10,
+  },
+  productBrand: {
+    fontSize: 11,
+    textTransform: 'uppercase',
+    fontWeight: '600',
+  },
+  productName: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginVertical: 4,
+  },
+  productPrice: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  stockText: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+});
