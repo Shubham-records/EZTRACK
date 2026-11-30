@@ -18,10 +18,11 @@ from schemas.bulk import BulkDeleteRequest, MemberBulkUpdateItem, BulkUpdateRequ
 from core.audit_utils import log_audit
 from services.member_service import process_member_creation, process_re_admission, process_renew_member, calculate_member_status, map_member_response, _apply_member_update
 from core.rate_limit import rate_limit
+from core.idempotency import IdempotentRoute
 from pydantic import field_validator
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=IdempotentRoute)
 
 # PB-04: Per-gym member count cache (5 min TTL) to avoid full-table count on every page
 _member_count_cache = LRUTTLCache(maxsize=500, ttl=300)

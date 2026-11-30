@@ -15,9 +15,10 @@ from schemas.expense import ExpenseCreate, ExpenseUpdate, ExpenseResponse, BulkE
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
 from core.cache import _expense_cache, invalidate_expense_cache
+from core.idempotency import IdempotentRoute
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=IdempotentRoute)
 
 
 def map_expense_response(expense: Expense):

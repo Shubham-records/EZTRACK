@@ -65,6 +65,32 @@ async def _periodic_token_cleanup():
             logger.error("HIGH-13: Periodic token cleanup failed (non-fatal): %s", exc)
 
 
+async def _periodic_idempotency_cleanup(
+    initial_delay_seconds: int = 60,
+    interval_seconds: int = 24 * 3600,
+):
+    """Clean up expired IdempotencyKey rows shortly after startup, then daily."""
+    from core.database import AsyncSessionLocal
+    from core.idempotency import cleanup_expired_idempotency_keys
+
+    delay = initial_delay_seconds
+    while True:
+        try:
+            await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            break
+        delay = interval_seconds
+        try:
+            async with AsyncSessionLocal() as db:
+                deleted_idem = await cleanup_expired_idempotency_keys(db, retention_days=7)
+                await db.commit()
+            logger.info("Idempotency cleanup: deleted %d expired IdempotencyKey rows", deleted_idem)
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("Periodic idempotency cleanup failed (non-fatal): %s", exc)
+
+
 async def _periodic_member_status_refresh():
     """HIGH-04: Nightly refresh of Member.status_computed for all gyms."""
     from core.database import AsyncSessionLocal
@@ -124,6 +150,8 @@ async def lifespan(app: FastAPI):
         watchdog_task = asyncio.create_task(_audit_watchdog(_audit_task_ref))
         # HIGH-13: nightly cleanup of expired RefreshToken + OTPStore rows
         token_cleanup_task = asyncio.create_task(_periodic_token_cleanup())
+        # Separate transaction/schedule for expired IdempotencyKey rows (60s after startup, then daily)
+        idempotency_cleanup_task = asyncio.create_task(_periodic_idempotency_cleanup())
         # HIGH-04: nightly refresh of Member.status_computed (time-decaying field)
         member_status_refresh_task = asyncio.create_task(_periodic_member_status_refresh())
     else:
@@ -139,6 +167,7 @@ async def lifespan(app: FastAPI):
         cache_listener_task = None
         watchdog_task = None
         token_cleanup_task = None
+        idempotency_cleanup_task = None
         member_status_refresh_task = None
     
     # BN-BULK-FIX: Orphan-claim stale running jobs from a previous crashed worker.
@@ -201,5 +230,7 @@ async def lifespan(app: FastAPI):
         cache_listener_task.cancel()
     if token_cleanup_task:
         token_cleanup_task.cancel()
+    if idempotency_cleanup_task:
+        idempotency_cleanup_task.cancel()
     if member_status_refresh_task:
         member_status_refresh_task.cancel()

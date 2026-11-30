@@ -19,9 +19,10 @@ from sqlalchemy.sql import func
 from core.audit_utils import log_audit
 from core.storage import upload_image, get_signed_url, delete_image, StorageFolder, get_signed_url_or_none
 from core.rate_limit import rate_limit
+from core.idempotency import IdempotentRoute
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=IdempotentRoute)
 
 
 async def _resync_protein_quantity(db: AsyncSession, protein_id: str, gym_id: str, delta: int = None) -> None:

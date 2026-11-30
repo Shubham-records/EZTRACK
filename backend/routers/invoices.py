@@ -18,6 +18,7 @@ from schemas.invoice import InvoiceCreate, InvoiceResponse, PendingCreate, Invoi
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
 from core.queries import invoice_overdue_filters
+from core.idempotency import IdempotentRoute
 from services.invoice_service import (
     process_invoice_creation,
     process_invoice_payment,
@@ -26,7 +27,7 @@ from services.invoice_service import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=IdempotentRoute)
 
 # SEC-04/SEC-07: Strongly-typed update schema — prevents mass assignment of total/gymId
 class InvoiceUpdateRequest(BaseModel):

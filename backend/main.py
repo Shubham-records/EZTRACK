@@ -103,7 +103,8 @@ app.add_middleware(
     allow_origins=origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID", "Authorization"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID", "Authorization", "Idempotency-Key"],
+    expose_headers=["Idempotent-Replay"],
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
