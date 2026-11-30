@@ -468,6 +468,7 @@ export default function StaffScreen({ navigation }) {
     return (
       <TouchableOpacity
         activeOpacity={0.8}
+        testID={`staff-card-${item.username}`}
         onPress={() => setSelectedStaff(item)}
         style={[
           styles.card,

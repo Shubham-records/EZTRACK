@@ -28,11 +28,15 @@ appId: host.exp.exponent
 - extendedWaitUntil:
     notVisible: "Archive Staff Member"
     timeout: 10000
-- tapOn: "Archived"
+# Open the Archived list, then open the archived staff CARD; Restore Staff lives inside it.
+- tapOn:
+    id: "staff-tab-archived"
 - extendedWaitUntil:
-    visible: "@${TARGET_STAFF_USERNAME}"
+    visible:
+      id: "staff-card-${TARGET_STAFF_USERNAME}"
     timeout: 10000
-- tapOn: "@${TARGET_STAFF_USERNAME}"
+- tapOn:
+    id: "staff-card-${TARGET_STAFF_USERNAME}"
 # The restore button sits below the fold in the staff detail view.
 - scrollUntilVisible:
     element: "Restore Staff"
@@ -46,7 +50,8 @@ appId: host.exp.exponent
 - extendedWaitUntil:
     notVisible: "Restore Staff Member"
     timeout: 10000
-- tapOn: "Active Staff"
+- tapOn:
+    id: "staff-tab-active"
 - extendedWaitUntil:
     visible: "@${TARGET_STAFF_USERNAME}"
     timeout: 10000

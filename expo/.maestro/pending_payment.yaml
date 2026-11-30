@@ -5,12 +5,13 @@ appId: host.exp.exponent
 - extendedWaitUntil:
     visible: "Admission"
     timeout: 10000
-# "Pending" is the 4th tab in a horizontal row and may be off-screen.
-- scrollUntilVisible:
-    element: "^Pending$"
-    direction: RIGHT
-    timeout: 10000
-- tapOn: "^Pending$"
+# "Pending" is the 4th tab in a horizontal tab row: swipe the row itself, then tap by testID.
+- swipe:
+    from:
+      id: "billing-tab-renewal"
+    direction: LEFT
+- tapOn:
+    id: "billing-tab-pending"
 - extendedWaitUntil:
     visible: "Add Pending"
     timeout: 10000
@@ -43,12 +44,14 @@ appId: host.exp.exponent
 - extendedWaitUntil:
     visible: "Outstanding Balance"
     timeout: 5000
-- hideKeyboard
+# No hideKeyboard here: with no keyboard open it sends BACK, which closes the RN modal.
 - scrollUntilVisible:
-    element: "Confirm Payment"
+    element:
+      id: "pending-pay-submit-btn"
     direction: "DOWN"
     timeout: 5000
-- tapOn: "Confirm Payment"
+- tapOn:
+    id: "pending-pay-submit-btn"
 - extendedWaitUntil:
     notVisible: "Outstanding Balance"
     timeout: 10000
