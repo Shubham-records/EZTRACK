@@ -13,6 +13,7 @@ import MainTabNavigator from './MainTabNavigator';
 import SupplementsScreen from '../screens/supplements/SupplementsScreen';
 import BmiCalculatorScreen from '../screens/bmi/BmiCalculatorScreen';
 import StaffScreen from '../screens/staff/StaffScreen';
+import SyncStatusScreen from '../screens/sync/SyncStatusScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -69,6 +70,11 @@ export default function AppNavigator() {
                 options={{ animation: 'slide_from_right' }}
               />
             )}
+            <Stack.Screen
+              name="SyncStatus"
+              component={SyncStatusScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
           </>
         )}
       </Stack.Navigator>

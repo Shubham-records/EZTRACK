@@ -2,7 +2,8 @@ appId: host.exp.exponent
 ---
 # Do NOT stopApp first: after a cold stop Expo Go lands on its home screen and ignores the link.
 # Never clearState here (it would wipe Expo Go data on the phone).
-- openLink: exp://127.0.0.1:8081
+# METRO_PORT (optional, default 8081) lets a second Metro instance be used.
+- openLink: "exp://127.0.0.1:${typeof METRO_PORT !== 'undefined' ? METRO_PORT : '8081'}"
 - waitForAnimationToEnd
 - extendedWaitUntil:
     visible: "(Sign In|Open Navigation Menu|Back to Sign In)"

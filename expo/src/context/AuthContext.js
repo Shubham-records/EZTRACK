@@ -12,6 +12,7 @@ import {
   logoutRequest,
   extractErrorMessage,
 } from '../services/api';
+import { rememberAuthScope } from '../services/httpClient';
 
 const decodeJwtPayload = (token) => {
   try {
@@ -78,6 +79,7 @@ export const AuthProvider = ({ children }) => {
         setCurrentUser(userRes.data);
         setUserRole(resolvedRole);
         setGymId(resolvedGymId);
+        if (resolvedGymId) rememberAuthScope({ gymId: resolvedGymId, userId: resolvedUserId });
         setUserId(resolvedUserId);
         setIsPrimaryOwner(resolvedIsPrimaryOwner);
 
@@ -90,6 +92,27 @@ export const AuthProvider = ({ children }) => {
             setGymLogoUrl(branchRes.data.logoUrl);
           }
         }
+        return true;
+      } else if (userRes.status === 0 && (storedMeta?.gym_id || jwtPayload?.gymId || jwtPayload?.sub)) {
+        // Offline startup: preserve local session from stored metadata / JWT until back online
+        const resolvedRole = (storedMeta?.role || jwtPayload?.role || 'STAFF').toUpperCase();
+        const resolvedGymId = storedMeta?.gym_id ?? jwtPayload?.gymId ?? jwtPayload?.sub ?? null;
+        const resolvedUserId = storedMeta?.user_id ?? jwtPayload?.userId ?? null;
+        const resolvedIsPrimaryOwner = Boolean(
+          jwtPayload && resolvedRole === 'OWNER' && !resolvedUserId
+        );
+        setCurrentUser({
+          username: jwtPayload?.username || 'Offline Session',
+          role: resolvedRole,
+          gym_id: resolvedGymId,
+          user_id: resolvedUserId,
+          offlineSession: true,
+        });
+        setUserRole(resolvedRole);
+        setGymId(resolvedGymId);
+        if (resolvedGymId) rememberAuthScope({ gymId: resolvedGymId, userId: resolvedUserId });
+        setUserId(resolvedUserId);
+        setIsPrimaryOwner(resolvedIsPrimaryOwner);
         return true;
       } else {
         await clearAuthStorage();
@@ -145,6 +168,7 @@ export const AuthProvider = ({ children }) => {
         user_id: res.data.user_id ?? null,
       };
       await AsyncStorage.setItem(STORAGE_KEYS.USER_DATA, JSON.stringify(authMeta));
+      if (authMeta.gym_id) await rememberAuthScope({ gymId: authMeta.gym_id, userId: authMeta.user_id });
       if (authMeta.role) setUserRole(authMeta.role);
       setGymId(authMeta.gym_id);
       setUserId(authMeta.user_id);

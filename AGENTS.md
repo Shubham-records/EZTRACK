@@ -10,6 +10,10 @@
 
 - Backend migrations run automatically on Render deploy (backend/scripts/migrate.py).
 
+## Agent roles
+
+- Haiku: testing. Sonnet: code review and fixes. Opus: planning and final check. Claude models only; do not use agy/Gemini.
+
 ## Testing policy (all agents)
 
 - New features: an AI agent explores with agent-browser (web) or adb on the phone (mobile), then converts that check into a script in the same change.

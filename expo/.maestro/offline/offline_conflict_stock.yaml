@@ -1,0 +1,102 @@
+appId: host.exp.exponent
+---
+# Offline supplement sale that conflicts with server stock. Run through run_offline.ps1
+# (PHASE=setup|offline|conflict|retry). Between phases the helper script:
+#   - 'offline' -> 'conflict': sets the server stock below the queued quantity (a concurrent sale), reconnects
+#   - 'conflict' -> 'retry'  : restocks the product on the server
+# Env: OWNER_IDENTIFIER, OWNER_PASSWORD, PRODUCT_NAME, SALE_QTY, CUSTOMER_NAME, PHASE,
+#      REQUIRE_BANNER ("true" when really offline, "false" for server-unreachable-only mode)
+
+# --- PHASE=setup (online): load the supplement list so it is cached on screen ---
+- runFlow:
+    when:
+      true: ${PHASE == 'setup'}
+    commands:
+      - runFlow: ../login_owner.yaml
+      - tapOn: "Billing"
+      - extendedWaitUntil:
+          visible: "Admission"
+          timeout: 15000
+      # the Billing tab strip scrolls horizontally; bring the Supplement tab into view
+      - swipe:
+          start: 85%, 14%
+          end: 10%, 14%
+      - tapOn:
+          id: "billing-tab-supplement"
+      - extendedWaitUntil:
+          visible: "${PRODUCT_NAME}"
+          timeout: 15000
+
+# --- PHASE=offline: queue the ordered stock+invoice group ---
+- runFlow:
+    when:
+      true: ${PHASE == 'offline'}
+    commands:
+      - runFlow:
+          when:
+            true: ${REQUIRE_BANNER == 'true'}
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: "offline-banner"
+                timeout: 15000
+      - tapOn: "Billing"
+      - swipe:
+          start: 85%, 14%
+          end: 10%, 14%
+      - tapOn:
+          id: "billing-tab-supplement"
+      - extendedWaitUntil:
+          visible: "${PRODUCT_NAME}"
+          timeout: 10000
+      - tapOn: "${PRODUCT_NAME}"
+      - extendedWaitUntil:
+          visible: "Customer Name"
+          timeout: 8000
+      - tapOn: "Customer Name"
+      - inputText: "${CUSTOMER_NAME}"
+      - tapOn: "Quantity"
+      - eraseText: 3
+      - inputText: "${SALE_QTY}"
+      - hideKeyboard
+      - scrollUntilVisible:
+          element: "Generate Invoice & Sell"
+          direction: DOWN
+          timeout: 8000
+      - tapOn: "Generate Invoice & Sell"
+      - extendedWaitUntil:
+          visible: "Saved offline, will sync"
+          timeout: 8000
+      - extendedWaitUntil:
+          visible:
+            id: "sync-badge"
+          timeout: 8000
+      - assertVisible: "2 waiting to sync"
+
+# --- PHASE=conflict (online again): stock step is rejected, invoice step never sent ---
+- runFlow:
+    when:
+      true: ${PHASE == 'conflict'}
+    commands:
+      - extendedWaitUntil:
+          visible: "Conflict"
+          timeout: 60000
+      - tapOn:
+          id: "sync-badge"
+      - extendedWaitUntil:
+          visible:
+            id: "sync-status-screen"
+          timeout: 10000
+      - assertVisible: "Conflict"
+      - assertVisible: ".*Stock cannot be negative.*"
+
+# --- PHASE=retry: after the helper restocked the product, Retry succeeds once ---
+- runFlow:
+    when:
+      true: ${PHASE == 'retry'}
+    commands:
+      - tapOn: "Retry"
+      - extendedWaitUntil:
+          notVisible:
+            id: "sync-badge"
+          timeout: 60000

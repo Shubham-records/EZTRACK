@@ -1,0 +1,99 @@
+appId: host.exp.exponent
+---
+# Offline expense flow. Run through run_offline.ps1 (PHASE=setup|offline|background|verify).
+# Env: OWNER_IDENTIFIER, OWNER_PASSWORD, EXPENSE_DESC, EXPENSE_AMOUNT, PHASE,
+#      REQUIRE_BANNER ("true" when really offline, "false" for server-unreachable-only mode)
+
+# --- PHASE=setup (online) ---
+- runFlow:
+    when:
+      true: ${PHASE == 'setup'}
+    commands:
+      - runFlow: ../login_owner.yaml
+      - tapOn: "Finance"
+      - extendedWaitUntil:
+          visible: "Expenses.*"
+          timeout: 15000
+      - tapOn: "Expenses.*"
+      - extendedWaitUntil:
+          visible: "Add Expense"
+          timeout: 10000
+
+# --- PHASE=offline: record the expense while disconnected ---
+- runFlow:
+    when:
+      true: ${PHASE == 'offline'}
+    commands:
+      - runFlow:
+          when:
+            true: ${REQUIRE_BANNER == 'true'}
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: "offline-banner"
+                timeout: 15000
+      - tapOn: "Finance"
+      - extendedWaitUntil:
+          visible: "Expenses.*"
+          timeout: 15000
+      - tapOn: "Expenses.*"
+      - extendedWaitUntil:
+          visible: "Add Expense"
+          timeout: 10000
+      - tapOn: "Add Expense"
+      - extendedWaitUntil:
+          visible: "Save Expense"
+          timeout: 8000
+      - tapOn: "Rent"
+      - tapOn: "Amount (₹)"
+      - inputText: "${EXPENSE_AMOUNT}"
+      - tapOn: "Description"
+      - inputText: "${EXPENSE_DESC}"
+      - hideKeyboard
+      - tapOn: "Save Expense"
+      - extendedWaitUntil:
+          visible: "Saved offline, will sync"
+          timeout: 8000
+      - extendedWaitUntil:
+          visible:
+            id: "sync-badge"
+          timeout: 8000
+      - assertVisible: "1 waiting to sync"
+      - extendedWaitUntil:
+          visible: "Pending sync"
+          timeout: 8000
+
+# --- PHASE=background: item survives a trip to the home screen while still offline ---
+- runFlow:
+    when:
+      true: ${PHASE == 'background'}
+    commands:
+      - pressKey: home
+      - openLink: "exp://127.0.0.1:${typeof METRO_PORT !== 'undefined' ? METRO_PORT : '8081'}"
+      - extendedWaitUntil:
+          visible:
+            id: "sync-badge"
+          timeout: 30000
+      - assertVisible: "1 waiting to sync"
+
+# --- PHASE=verify (online again): drains automatically ---
+- runFlow:
+    when:
+      true: ${PHASE == 'verify'}
+    commands:
+      - extendedWaitUntil:
+          notVisible:
+            id: "sync-badge"
+          timeout: 60000
+      - runFlow:
+          when:
+            true: ${REQUIRE_BANNER == 'true'}
+          commands:
+            - extendedWaitUntil:
+                notVisible:
+                  id: "offline-banner"
+                timeout: 30000
+      - extendedWaitUntil:
+          notVisible: "Pending sync"
+          timeout: 30000
+      - assertVisible: "${EXPENSE_DESC}"

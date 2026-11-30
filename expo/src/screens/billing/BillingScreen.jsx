@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -12,10 +12,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
+import { saveProductsCache, loadProductsCache } from '../../services/catalogCache';
+import { OUTBOX_STATUS, computePendingStockDeductions } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
+import Badge from '../../components/Badge';
 import MobileDrawer from '../../components/MobileDrawer';
 import PendingBalancesTab from './PendingBalancesTab';
 import ReAdmissionTab from './ReAdmissionTab';
@@ -23,8 +27,9 @@ import { colors } from '../../theme/colors';
 
 export default function BillingScreen({ navigation, route }) {
   const { theme } = useTheme();
-  const { userRole } = useAuth();
+  const { userRole, gymId } = useAuth();
   const { showToast } = useToast();
+  const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
 
   const isStaff = userRole === 'STAFF';
   const [activeTab, setActiveTab] = useState('admission'); // 'admission' | 'readmission' | 'renewal' | 'pending' | 'supplement'
@@ -58,6 +63,7 @@ export default function BillingScreen({ navigation, route }) {
 
   // Supplement Sale State
   const [supplements, setSupplements] = useState([]);
+  const [showingCache, setShowingCache] = useState(false);
   const [selectedSupplement, setSelectedSupplement] = useState(null);
   const [supplementForm, setSupplementForm] = useState({
     customerName: '',
@@ -80,24 +86,49 @@ export default function BillingScreen({ navigation, route }) {
     }
   }, [route?.params?.tab, route?.params?.action, isStaff, navigation]);
 
+  const fetchSupplements = useCallback(async () => {
+    try {
+      const res = await api.get('/api/proteins/?page=1&page_size=50');
+      if (res.status === 403) {
+        setSupplementsForbidden(true);
+        return;
+      }
+      if (res.ok && res.data) {
+        setSupplementsForbidden(false);
+        const list = Array.isArray(res.data) ? res.data : res.data.data || [];
+        setSupplements(list);
+        setShowingCache(false);
+        saveProductsCache(list, gymId);
+      } else {
+        const cached = await loadProductsCache(gymId);
+        if (cached) {
+          setSupplements(cached.list);
+          setShowingCache(true);
+        }
+      }
+    } catch (_) {}
+  }, [gymId]);
+
   useEffect(() => {
-    // Load supplements for sale tab
-    const fetchSupplements = async () => {
-      try {
-        const res = await api.get('/api/proteins/?page=1&page_size=50');
-        if (res.status === 403) {
-          setSupplementsForbidden(true);
-          return;
-        }
-        if (res.ok && res.data) {
-          setSupplementsForbidden(false);
-          const list = Array.isArray(res.data) ? res.data : res.data.data || [];
-          setSupplements(list);
-        }
-      } catch (_) {}
-    };
     fetchSupplements();
-  }, []);
+  }, [fetchSupplements]);
+
+  useEffect(() => {
+    if (lastSyncedAt && isOnline) {
+      fetchSupplements();
+    }
+  }, [lastSyncedAt, isOnline, fetchSupplements]);
+
+  const pendingStockDeductions = useMemo(
+    () => computePendingStockDeductions(outboxItems),
+    [outboxItems]
+  );
+
+  const pendingSupplementSales = useMemo(() => {
+    return (outboxItems || []).filter(
+      (item) => item.entity_type === 'supplement_invoice' && item.status !== OUTBOX_STATUS.DONE
+    );
+  }, [outboxItems]);
 
   // Search member for renewal
   const handleSearchRenewal = async (term) => {
@@ -147,7 +178,10 @@ export default function BillingScreen({ navigation, route }) {
       });
 
       if (res.ok) {
-        showToast('New admission created successfully!', 'success');
+        showToast(
+          res.queued ? 'Saved offline, will sync' : 'New admission created successfully!',
+          'success'
+        );
         setAdmissionForm({
           Name: '',
           Mobile: '',
@@ -209,7 +243,7 @@ export default function BillingScreen({ navigation, route }) {
     }
   };
 
-  // Submit Supplement Sale
+  // Submit Supplement Sale (ordered stock adjustment + invoice creation)
   const handleSubmitSupplementSale = async () => {
     if (!selectedSupplement) {
       showToast('Please select a supplement', 'error');
@@ -221,29 +255,70 @@ export default function BillingScreen({ navigation, route }) {
     }
 
     const qty = parseInt(supplementForm.quantity, 10) || 1;
-    if (qty > (selectedSupplement.Quantity || 0)) {
-      showToast(`Only ${selectedSupplement.Quantity || 0} in stock`, 'error');
+    if (qty <= 0) {
+      showToast('Please enter a valid positive quantity', 'error');
       return;
     }
 
+    const pendingSold = pendingStockDeductions[selectedSupplement.id] || 0;
+    const availableStock = Math.max(0, (selectedSupplement.Quantity || 0) - pendingSold);
+    if (qty > availableStock) {
+      showToast(`Only ${availableStock} in stock`, 'error');
+      return;
+    }
+
+    const unitRate = Number(selectedSupplement.SellingPrice || selectedSupplement.MRPPrice || 0);
+    const totalAmount = unitRate * qty;
+    const productDesc = `${selectedSupplement.Brand || ''} ${selectedSupplement.ProductName || ''}${
+      selectedSupplement.Flavour ? ` (${selectedSupplement.Flavour})` : ''
+    }`.trim();
+
     setSubmitting(true);
     try {
-      const res = await api.post('/api/invoices', {
-        customerName: supplementForm.customerName,
-        customerPhone: supplementForm.customerMobile,
-        paymentMode: supplementForm.paymentMode,
-        items: [
-          {
-            description: `${selectedSupplement.Brand || ''} ${selectedSupplement.ProductName || ''} (${selectedSupplement.Flavour || ''})`,
-            quantity: qty,
-            unitPrice: selectedSupplement.SellingPrice || selectedSupplement.MRPPrice || 0,
-            amount: (selectedSupplement.SellingPrice || selectedSupplement.MRPPrice || 0) * qty,
+      const res = await api.postGroup([
+        {
+          method: 'POST',
+          path: `/api/proteins/${selectedSupplement.id}/adjust-stock`,
+          body: {
+            adjustment: -qty,
+            reason: 'Sale',
           },
-        ],
-      });
+          entityType: 'supplement_stock',
+          label: `Supplement stock: ${selectedSupplement.ProductName || 'Item'} (-${qty})`,
+        },
+        {
+          method: 'POST',
+          path: '/api/invoices',
+          body: {
+            customerName: supplementForm.customerName.trim(),
+            customerPhone: supplementForm.customerMobile?.trim() || null,
+            invoiceType: 'Protein',
+            status: 'PAID',
+            paymentMode: supplementForm.paymentMode,
+            subTotal: totalAmount,
+            tax: 0,
+            discount: 0,
+            total: totalAmount,
+            paidAmount: totalAmount,
+            items: [
+              {
+                description: productDesc,
+                quantity: qty,
+                rate: unitRate,
+                amount: totalAmount,
+              },
+            ],
+          },
+          entityType: 'supplement_invoice',
+          label: `Supplement sale: ${supplementForm.customerName.trim()} (₹${totalAmount})`,
+        },
+      ]);
 
       if (res.ok) {
-        showToast('Supplement sale recorded!', 'success');
+        showToast(
+          res.queued ? 'Saved offline, will sync' : 'Supplement sale recorded!',
+          'success'
+        );
         setSelectedSupplement(null);
         setSupplementForm({
           customerName: '',
@@ -251,6 +326,9 @@ export default function BillingScreen({ navigation, route }) {
           quantity: '1',
           paymentMode: 'CASH',
         });
+        if (!res.queued) {
+          fetchSupplements();
+        }
       } else {
         showToast(res.error || 'Failed to record supplement sale', 'error');
       }
@@ -525,9 +603,21 @@ export default function BillingScreen({ navigation, route }) {
 
               {/* Supplement selector */}
               <Text style={[styles.fieldLabel, { color: theme.colors.text, marginBottom: 8 }]}>Select Product</Text>
+              {showingCache && (
+                <Text style={{ color: theme.colors.textDim, fontSize: 12, marginBottom: 8 }}>
+                  Offline - showing saved list
+                </Text>
+              )}
+              {supplements.length === 0 && (
+                <Text style={{ color: theme.colors.textDim, fontSize: 13, marginBottom: 8 }}>
+                  No products available. Open this screen once while online to save the product list for offline sales.
+                </Text>
+              )}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.productScroll}>
                 {supplements.map((item) => {
                   const isSelected = selectedSupplement?.id === item.id;
+                  const pendingSold = pendingStockDeductions[item.id] || 0;
+                  const effectiveQty = Math.max(0, (item.Quantity || 0) - pendingSold);
                   return (
                     <TouchableOpacity
                       key={item.id}
@@ -547,8 +637,9 @@ export default function BillingScreen({ navigation, route }) {
                       <Text style={[styles.productPrice, { color: colors.primary }]}>
                         ₹{item.SellingPrice || item.MRPPrice || 0}
                       </Text>
-                      <Text style={[styles.stockText, { color: (item.Quantity || 0) < 5 ? colors.danger : colors.success }]}>
-                        Stock: {item.Quantity || 0}
+                      <Text style={[styles.stockText, { color: effectiveQty < 5 ? colors.danger : colors.success }]}>
+                        Stock: {effectiveQty}
+                        {pendingSold > 0 ? ` (-${pendingSold} pending)` : ''}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -589,6 +680,45 @@ export default function BillingScreen({ navigation, route }) {
                     onPress={handleSubmitSupplementSale}
                     style={{ marginTop: 8 }}
                   />
+                </View>
+              )}
+
+              {pendingSupplementSales.length > 0 && (
+                <View style={{ marginTop: 18 }}>
+                  <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>
+                    Queued Supplement Sales
+                  </Text>
+                  {pendingSupplementSales.map((sale) => {
+                    const body = sale.parsedBody || {};
+                    return (
+                      <TouchableOpacity
+                        key={sale.id}
+                        activeOpacity={0.8}
+                        onPress={() => navigation?.navigate?.('SyncStatus')}
+                        style={[
+                          styles.pendingSaleRow,
+                          {
+                            backgroundColor: theme.colors.surfaceElevated,
+                            borderColor: 'rgba(245, 158, 11, 0.4)',
+                          },
+                        ]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.pendingSaleTitle, { color: theme.colors.text }]} numberOfLines={1}>
+                            {body.customerName || 'Customer'} • ₹{body.total || 0}
+                          </Text>
+                          <Text style={[styles.pendingSaleSub, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                            {body.items?.[0]?.description || 'Supplement sale'} (x{body.items?.[0]?.quantity || 1})
+                          </Text>
+                        </View>
+                        <Badge
+                          label={sale.status === OUTBOX_STATUS.CONFLICT ? 'Conflict' : sale.status === OUTBOX_STATUS.FAILED ? 'Sync failed' : 'Pending sync'}
+                          type={sale.status === OUTBOX_STATUS.CONFLICT || sale.status === OUTBOX_STATUS.FAILED ? 'danger' : 'warning'}
+                          size="sm"
+                        />
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               )}
             </View>
@@ -744,5 +874,23 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     marginTop: 4,
+  },
+  pendingSaleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 8,
+    gap: 8,
+  },
+  pendingSaleTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  pendingSaleSub: {
+    fontSize: 11,
+    marginTop: 2,
   },
 });

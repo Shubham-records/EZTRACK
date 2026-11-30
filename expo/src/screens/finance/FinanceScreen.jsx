@@ -14,7 +14,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
+import { OUTBOX_STATUS } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
@@ -67,6 +69,7 @@ export default function FinanceScreen({ navigation, route }) {
   const { theme } = useTheme();
   const { currentUser, userRole } = useAuth();
   const { showToast } = useToast();
+  const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
 
   const isStaff = userRole === 'STAFF';
   const hasBranchAccess =
@@ -139,7 +142,7 @@ export default function FinanceScreen({ navigation, route }) {
         setInvoicesForbidden(false);
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setInvoices(list);
-      } else {
+      } else if (res.status !== 0) {
         setInvoices([]);
       }
     } catch {
@@ -169,7 +172,7 @@ export default function FinanceScreen({ navigation, route }) {
         setExpensesLoaded(true);
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setExpenses(list);
-      } else {
+      } else if (res.status !== 0) {
         setExpenses([]);
       }
     } catch {
@@ -186,6 +189,12 @@ export default function FinanceScreen({ navigation, route }) {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (lastSyncedAt && isOnline) {
+      loadData();
+    }
+  }, [lastSyncedAt, isOnline, loadData]);
 
   useEffect(() => {
     if ((!canViewInvoices || invoicesForbidden) && activeTab === 'invoices' && canViewExpenses && !expensesForbidden) {
@@ -244,7 +253,47 @@ export default function FinanceScreen({ navigation, route }) {
     return Math.max(0, total - paid);
   };
 
+  const pendingInvoices = useMemo(() => {
+    return (outboxItems || [])
+      .filter((item) => item.entity_type === 'supplement_invoice' && item.status !== OUTBOX_STATUS.DONE)
+      .map((item) => {
+        const body = item.parsedBody || {};
+        return {
+          id: `outbox-${item.id}`,
+          _outboxId: item.id,
+          _isPendingSync: true,
+          _syncStatus: item.status,
+          _syncError: item.last_error,
+          customerName: body.customerName || 'Customer',
+          customerPhone: body.customerPhone || null,
+          total: Number(body.total) || 0,
+          paidAmount: Number(body.paidAmount ?? body.total) || 0,
+          status: body.status || 'PAID',
+          paymentMode: body.paymentMode || 'CASH',
+          invoiceDate: item.created_at,
+          createdAt: item.created_at,
+          items: body.items || [],
+        };
+      });
+  }, [outboxItems]);
+
+  const allInvoices = useMemo(() => {
+    return [...pendingInvoices, ...invoices];
+  }, [pendingInvoices, invoices]);
+
   const getInvoiceStatus = (inv) => {
+    if (inv?._isPendingSync) {
+      if (inv._syncStatus === OUTBOX_STATUS.CONFLICT) {
+        return { label: 'Conflict', type: 'danger', key: 'PAID' };
+      }
+      if (inv._syncStatus === OUTBOX_STATUS.FAILED) {
+        return { label: 'Sync failed', type: 'danger', key: 'PAID' };
+      }
+      if (inv._syncStatus === OUTBOX_STATUS.NEEDS_REVIEW) {
+        return { label: 'Needs Review', type: 'warning', key: 'PAID' };
+      }
+      return { label: 'Pending sync', type: 'warning', key: 'PAID' };
+    }
     const rawStatus = (inv?.status || '').toUpperCase();
     const balance = getInvoiceBalance(inv);
     const total = Number(inv?.total) || 0;
@@ -260,7 +309,7 @@ export default function FinanceScreen({ navigation, route }) {
   };
 
   const filteredInvoices = useMemo(() => {
-    return invoices.filter((inv) => {
+    return allInvoices.filter((inv) => {
       // Filter by status pill
       const st = getInvoiceStatus(inv);
       if (invoiceFilter !== 'ALL' && st.key !== invoiceFilter) {
@@ -286,20 +335,20 @@ export default function FinanceScreen({ navigation, route }) {
 
       return true;
     });
-  }, [invoices, invoiceFilter, invoiceSearch]);
+  }, [allInvoices, invoiceFilter, invoiceSearch]);
 
   const invoiceCounts = useMemo(() => {
     let paid = 0;
     let partial = 0;
     let unpaid = 0;
-    invoices.forEach((inv) => {
+    allInvoices.forEach((inv) => {
       const st = getInvoiceStatus(inv);
       if (st.key === 'PAID') paid++;
       else if (st.key === 'PARTIAL') partial++;
       else unpaid++;
     });
-    return { all: invoices.length, paid, partial, unpaid };
-  }, [invoices]);
+    return { all: allInvoices.length, paid, partial, unpaid };
+  }, [allInvoices]);
 
   // Open Detail Modal
   const handleOpenInvoiceDetail = (invoice) => {
@@ -374,8 +423,33 @@ export default function FinanceScreen({ navigation, route }) {
     return { totalMonth, todayTotal, countMonth };
   }, [expenses]);
 
+  const pendingExpenses = useMemo(() => {
+    return (outboxItems || [])
+      .filter((item) => item.entity_type === 'expense' && item.status !== OUTBOX_STATUS.DONE)
+      .map((item) => {
+        const body = item.parsedBody || {};
+        return {
+          id: `outbox-${item.id}`,
+          _outboxId: item.id,
+          _isPendingSync: true,
+          _syncStatus: item.status,
+          _syncError: item.last_error,
+          category: body.category || 'Expense',
+          amount: Number(body.amount) || 0,
+          paymentMode: body.paymentMode || 'CASH',
+          description: body.description || '',
+          date: body.date || item.created_at,
+          notes: body.notes || null,
+        };
+      });
+  }, [outboxItems]);
+
+  const allExpenses = useMemo(() => {
+    return [...pendingExpenses, ...expenses];
+  }, [pendingExpenses, expenses]);
+
   const filteredExpenses = useMemo(() => {
-    return expenses.filter((exp) => {
+    return allExpenses.filter((exp) => {
       // Category filter
       if (
         expenseCategoryFilter !== 'ALL' &&
@@ -397,7 +471,7 @@ export default function FinanceScreen({ navigation, route }) {
 
       return true;
     });
-  }, [expenses, expenseCategoryFilter, expenseSearch]);
+  }, [allExpenses, expenseCategoryFilter, expenseSearch]);
 
   const handleCreateExpense = async () => {
     const amountNum = parseFloat(expenseForm.amount);
@@ -427,7 +501,10 @@ export default function FinanceScreen({ navigation, route }) {
 
       const res = await api.post('/api/expenses', payload);
       if (res.ok) {
-        showToast('Expense added successfully', 'success');
+        showToast(
+          res.queued ? 'Saved offline, will sync' : 'Expense added successfully',
+          'success'
+        );
         setIsAddExpenseModalOpen(false);
         setExpenseForm({
           category: 'Rent',
@@ -437,7 +514,9 @@ export default function FinanceScreen({ navigation, route }) {
           date: getTodayDateString(),
           notes: '',
         });
-        await fetchExpenses();
+        if (!res.queued) {
+          await fetchExpenses();
+        }
       } else {
         showToast(res.error || 'Failed to add expense', 'error');
       }
@@ -457,17 +536,27 @@ export default function FinanceScreen({ navigation, route }) {
     const total = Number(item.total) || 0;
     const paid = Number(item.paidAmount) || 0;
     const shortId = (item.id || '').slice(0, 8).toUpperCase();
-    const displayNum = item.receiptNumber ? `#${item.receiptNumber}` : `#INV-${shortId}`;
+    const displayNum = item._isPendingSync
+      ? 'Pending sync'
+      : item.receiptNumber
+      ? `#${item.receiptNumber}`
+      : `#INV-${shortId}`;
 
     return (
       <TouchableOpacity
         activeOpacity={0.8}
-        onPress={() => handleOpenInvoiceDetail(item)}
+        onPress={() =>
+          item._isPendingSync
+            ? navigation?.navigate?.('SyncStatus')
+            : handleOpenInvoiceDetail(item)
+        }
         style={[
           styles.card,
           {
             backgroundColor: theme.colors.card,
-            borderColor: theme.colors.cardBorder,
+            borderColor: item._isPendingSync
+              ? 'rgba(245, 158, 11, 0.4)'
+              : theme.colors.cardBorder,
           },
         ]}
       >
@@ -553,13 +642,31 @@ export default function FinanceScreen({ navigation, route }) {
 
   const renderExpenseItem = ({ item }) => {
     const amount = Number(item.amount) || 0;
+    const pendingBadgeLabel =
+      item._syncStatus === OUTBOX_STATUS.CONFLICT
+        ? 'Conflict'
+        : item._syncStatus === OUTBOX_STATUS.FAILED
+        ? 'Sync failed'
+        : item._syncStatus === OUTBOX_STATUS.NEEDS_REVIEW
+        ? 'Needs Review'
+        : 'Pending sync';
+    const pendingBadgeType =
+      item._syncStatus === OUTBOX_STATUS.CONFLICT || item._syncStatus === OUTBOX_STATUS.FAILED
+        ? 'danger'
+        : 'warning';
+
     return (
-      <View
+      <TouchableOpacity
+        activeOpacity={item._isPendingSync ? 0.8 : 1}
+        disabled={!item._isPendingSync}
+        onPress={() => item._isPendingSync && navigation?.navigate?.('SyncStatus')}
         style={[
           styles.card,
           {
             backgroundColor: theme.colors.card,
-            borderColor: theme.colors.cardBorder,
+            borderColor: item._isPendingSync
+              ? 'rgba(245, 158, 11, 0.4)'
+              : theme.colors.cardBorder,
           },
         ]}
       >
@@ -577,9 +684,14 @@ export default function FinanceScreen({ navigation, route }) {
               </Text>
             </View>
           </View>
-          <Text style={[styles.expenseAmount, { color: colors.danger }]}>
-            -{formatCurrency(amount)}
-          </Text>
+          <View style={{ alignItems: 'flex-end', gap: 4 }}>
+            <Text style={[styles.expenseAmount, { color: colors.danger }]}>
+              -{formatCurrency(amount)}
+            </Text>
+            {item._isPendingSync && (
+              <Badge label={pendingBadgeLabel} type={pendingBadgeType} size="sm" />
+            )}
+          </View>
         </View>
 
         {item.description ? (
@@ -600,7 +712,7 @@ export default function FinanceScreen({ navigation, route }) {
             </Text>
           ) : null}
         </View>
-      </View>
+      </TouchableOpacity>
     );
   };
 
@@ -653,7 +765,7 @@ export default function FinanceScreen({ navigation, route }) {
                 { color: activeTab === 'invoices' ? colors.primary : theme.colors.textMuted },
               ]}
             >
-              {`Invoices (${invoices.length})`}
+              {`Invoices (${allInvoices.length})`}
             </Text>
           </TouchableOpacity>
         )}
@@ -682,7 +794,7 @@ export default function FinanceScreen({ navigation, route }) {
                 { color: activeTab === 'expenses' ? colors.primary : theme.colors.textMuted },
               ]}
             >
-              {expensesLoaded ? `Expenses (${expenses.length})` : 'Expenses'}
+              {expensesLoaded || pendingExpenses.length > 0 ? `Expenses (${allExpenses.length})` : 'Expenses'}
             </Text>
           </TouchableOpacity>
         )}

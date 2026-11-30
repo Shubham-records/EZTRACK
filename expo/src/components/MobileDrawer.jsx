@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { useSync } from '../context/SyncContext';
 import { colors } from '../theme/colors';
 
 const { width } = Dimensions.get('window');
@@ -27,6 +28,7 @@ export default function MobileDrawer({
   const insets = useSafeAreaInsets();
   const { theme, isDark, toggleTheme } = useTheme();
   const { currentUser, userRole, gymInfo, gymLogoUrl, logout } = useAuth();
+  const { waitingCount, failedCount } = useSync();
   const slideAnim = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -77,6 +79,7 @@ export default function MobileDrawer({
       ? [{ name: 'Finance', label: 'Invoices & Expenses', icon: 'cash-outline', route: 'Finance' }]
       : []),
     { name: 'BMI', label: 'BMI & Diet Calc', icon: 'fitness-outline', route: 'BmiCalculator' },
+    { name: 'SyncStatus', label: 'Sync Queue', icon: 'cloud-upload-outline', route: 'SyncStatus' },
     ...(userRole === 'OWNER' || userRole === 'MANAGER'
       ? [{ name: 'Staff', label: 'Staff Management', icon: 'shield-checkmark-outline', route: 'Staff' }]
       : []),
@@ -213,6 +216,23 @@ export default function MobileDrawer({
                 >
                   {item.label}
                 </Text>
+                {item.name === 'SyncStatus' && waitingCount > 0 && (
+                  <View
+                    style={[
+                      styles.drawerCountPill,
+                      { backgroundColor: failedCount > 0 ? colors.dangerBg : colors.warningBg },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.drawerCountText,
+                        { color: failedCount > 0 ? colors.danger : colors.warning },
+                      ]}
+                    >
+                      {waitingCount}
+                    </Text>
+                  </View>
+                )}
                 {isActive && (
                   <View style={[styles.activeIndicator, { backgroundColor: colors.primary }]} />
                 )}
@@ -368,6 +388,16 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
+  },
+  drawerCountPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 9999,
+    marginRight: 6,
+  },
+  drawerCountText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   footer: {
     paddingHorizontal: 16,

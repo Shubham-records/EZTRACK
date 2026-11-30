@@ -10,6 +10,12 @@
 - **Database migrations run automatically on Render deploy:** the Docker CMD runs `python scripts/migrate.py` (Alembic `upgrade head`) before uvicorn. If it fails the container exits and Render keeps the previous deploy. It refuses to run on a DB without an `alembic_version` table. New migrations go in `backend/alembic/versions/` and must chain from the current head (`alembic heads` → single head).
 - Before deploying a migration that adds a unique constraint, run `python backend/scripts/report_login_duplicates.py` against production (read-only).
 
+## Agent roles (Claude models only — never agy/Gemini)
+
+- **Haiku**: all testing (phone over adb, agent-browser, running Maestro / Playwright / pytest and reporting).
+- **Sonnet**: code review and fixes / implementation.
+- **Opus** (main session): planning, orchestration, and the final check before commit/merge.
+
 ## Testing
 
 - Backend tests: `cd backend && TEST_DATABASE_URL=postgresql://ez:ez@localhost:5432/eztrack_test venv/Scripts/python.exe -m pytest tests -q` (local Postgres; the suite truncates tables — never point it at a real DB). Negative/adversarial suite: `tests/test_negative_auth.py`.

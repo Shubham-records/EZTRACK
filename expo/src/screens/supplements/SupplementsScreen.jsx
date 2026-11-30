@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
+import { saveProductsCache, loadProductsCache, filterProducts } from '../../services/catalogCache';
+import { OUTBOX_STATUS, computePendingStockDeductions } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
@@ -24,8 +27,9 @@ import { colors } from '../../theme/colors';
 
 export default function SupplementsScreen({ navigation }) {
   const { theme } = useTheme();
-  const { userRole } = useAuth();
+  const { userRole, gymId } = useAuth();
   const { showToast } = useToast();
+  const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
 
   const [supplements, setSupplements] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -36,6 +40,7 @@ export default function SupplementsScreen({ navigation }) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [showingCache, setShowingCache] = useState(false);
 
   // Form state for adding supplement
   const [form, setForm] = useState({
@@ -74,8 +79,16 @@ export default function SupplementsScreen({ navigation }) {
         setForbidden(false);
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setSupplements(list);
+        setShowingCache(false);
+        if (!searchTerm.trim()) saveProductsCache(list, gymId);
       } else {
-        setSupplements([]);
+        const cached = await loadProductsCache(gymId);
+        if (cached) {
+          setSupplements(filterProducts(cached.list, searchTerm));
+          setShowingCache(true);
+        } else if (res.status !== 0) {
+          setSupplements([]);
+        }
       }
     } catch (e) {
       showToast('Failed to load supplements', 'error');
@@ -83,7 +96,7 @@ export default function SupplementsScreen({ navigation }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [searchTerm, showToast, userRole]);
+  }, [searchTerm, showToast, userRole, gymId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -91,6 +104,17 @@ export default function SupplementsScreen({ navigation }) {
     }, 300);
     return () => clearTimeout(timer);
   }, [fetchSupplements]);
+
+  useEffect(() => {
+    if (lastSyncedAt && isOnline) {
+      fetchSupplements();
+    }
+  }, [lastSyncedAt, isOnline, fetchSupplements]);
+
+  const pendingStockDeductions = useMemo(
+    () => computePendingStockDeductions(outboxItems),
+    [outboxItems]
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -145,8 +169,10 @@ export default function SupplementsScreen({ navigation }) {
   };
 
   const renderProductItem = ({ item }) => {
-    const isLowStock = (item.Quantity || 0) <= 3;
-    const isOutOfStock = (item.Quantity || 0) <= 0;
+    const pendingSold = pendingStockDeductions[item.id] || 0;
+    const effectiveQty = Math.max(0, (item.Quantity || 0) - pendingSold);
+    const isLowStock = effectiveQty <= 3;
+    const isOutOfStock = effectiveQty <= 0;
 
     return (
       <TouchableOpacity
@@ -156,19 +182,21 @@ export default function SupplementsScreen({ navigation }) {
           styles.productCard,
           {
             backgroundColor: theme.colors.card,
-            borderColor: theme.colors.cardBorder,
+            borderColor: pendingSold > 0 ? 'rgba(245, 158, 11, 0.45)' : theme.colors.cardBorder,
           },
         ]}
       >
         <View style={styles.cardHeader}>
           <View style={styles.brandRow}>
             <Text style={[styles.brandText, { color: theme.colors.textDim }]}>{item.Brand || 'Brand'}</Text>
-            {isOutOfStock ? (
+            {pendingSold > 0 ? (
+              <Badge label={`Pending -${pendingSold}`} type="warning" size="sm" />
+            ) : isOutOfStock ? (
               <Badge label="Out of Stock" type="danger" size="sm" />
             ) : isLowStock ? (
-              <Badge label={`Low: ${item.Quantity}`} type="warning" size="sm" />
+              <Badge label={`Low: ${effectiveQty}`} type="warning" size="sm" />
             ) : (
-              <Badge label={`Stock: ${item.Quantity}`} type="success" size="sm" />
+              <Badge label={`Stock: ${effectiveQty}`} type="success" size="sm" />
             )}
           </View>
           <Text style={[styles.productTitle, { color: theme.colors.text }]} numberOfLines={2}>
@@ -274,6 +302,13 @@ export default function SupplementsScreen({ navigation }) {
             tintColor={colors.primary}
             colors={[colors.primary]}
           />
+        }
+        ListHeaderComponent={
+          showingCache ? (
+            <Text style={{ color: theme.colors.textDim, fontSize: 12, marginBottom: 8, paddingHorizontal: 4 }}>
+              Offline - showing saved list
+            </Text>
+          ) : null
         }
         ListEmptyComponent={
           !loading ? (

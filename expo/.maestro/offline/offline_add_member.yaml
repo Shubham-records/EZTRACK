@@ -1,0 +1,104 @@
+appId: host.exp.exponent
+---
+# Offline add-member flow. Maestro cannot toggle connectivity, so run it through
+# run_offline.ps1, which calls this flow three times with PHASE=setup|offline|verify and
+# flips airplane mode / adb reverse between the runs.
+#
+# Env: OWNER_IDENTIFIER, OWNER_PASSWORD, MEMBER_NAME, MEMBER_MOBILE, PHASE,
+#      REQUIRE_BANNER ("true" when the phone is really offline: airplane mode + adb reverse removed;
+#                      "false" for server-unreachable-only mode where NetInfo still reports online)
+
+# --- PHASE=setup (online): log in and open the Members screen ---
+- runFlow:
+    when:
+      true: ${PHASE == 'setup'}
+    commands:
+      - runFlow: ../login_owner.yaml
+      - tapOn: "Members"
+      - extendedWaitUntil:
+          visible:
+            id: "members-add-btn"
+          timeout: 15000
+
+# --- PHASE=offline: create the member while disconnected ---
+- runFlow:
+    when:
+      true: ${PHASE == 'offline'}
+    commands:
+      - runFlow:
+          when:
+            true: ${REQUIRE_BANNER == 'true'}
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: "offline-banner"
+                timeout: 15000
+      - tapOn: "Members"
+      - extendedWaitUntil:
+          visible:
+            id: "members-add-btn"
+          timeout: 15000
+      - tapOn:
+          id: "members-add-btn"
+      - extendedWaitUntil:
+          visible:
+            id: "member-name-input"
+          timeout: 8000
+      - tapOn:
+          id: "member-name-input"
+      - inputText: "${MEMBER_NAME}"
+      - tapOn:
+          id: "member-mobile-input"
+      - inputText: "${MEMBER_MOBILE}"
+      - tapOn:
+          id: "member-age-input"
+      - inputText: "27"
+      - tapOn:
+          id: "member-plan-period-input"
+      - eraseText: 5
+      - inputText: "1"
+      - tapOn:
+          id: "member-fee-input"
+      - inputText: "1200"
+      - hideKeyboard
+      - scrollUntilVisible:
+          element:
+            id: "member-create-submit-btn"
+          direction: DOWN
+          timeout: 8000
+      - tapOn:
+          id: "member-create-submit-btn"
+      - extendedWaitUntil:
+          visible: "Saved offline, will sync"
+          timeout: 8000
+      - extendedWaitUntil:
+          visible:
+            id: "sync-badge"
+          timeout: 8000
+      - assertVisible: "1 waiting to sync"
+      - extendedWaitUntil:
+          visible: "${MEMBER_NAME}"
+          timeout: 8000
+      - assertVisible: "Pending sync"
+
+# --- PHASE=verify (online again): the queue drains by itself, no app restart ---
+- runFlow:
+    when:
+      true: ${PHASE == 'verify'}
+    commands:
+      - extendedWaitUntil:
+          notVisible:
+            id: "sync-badge"
+          timeout: 60000
+      - runFlow:
+          when:
+            true: ${REQUIRE_BANNER == 'true'}
+          commands:
+            - extendedWaitUntil:
+                notVisible:
+                  id: "offline-banner"
+                timeout: 30000
+      - extendedWaitUntil:
+          notVisible: "Pending sync"
+          timeout: 30000
+      - assertVisible: "${MEMBER_NAME}"

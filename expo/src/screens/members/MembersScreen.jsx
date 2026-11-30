@@ -14,7 +14,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
+import { OUTBOX_STATUS } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
@@ -28,6 +30,7 @@ export default function MembersScreen({ navigation }) {
   const { theme } = useTheme();
   const { userRole } = useAuth();
   const { showToast } = useToast();
+  const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
 
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -89,7 +92,7 @@ export default function MembersScreen({ navigation }) {
           const total = res.data.total || 0;
           setHasMore(pageNum * 25 < total && list.length > 0);
           setPage(pageNum);
-        } else {
+        } else if (res.status !== 0) {
           if (!shouldAppend) setMembers([]);
         }
       } catch (err) {
@@ -109,6 +112,12 @@ export default function MembersScreen({ navigation }) {
     return () => clearTimeout(timer);
   }, [fetchMembers]);
 
+  useEffect(() => {
+    if (lastSyncedAt && isOnline) {
+      fetchMembers(1, false);
+    }
+  }, [lastSyncedAt, isOnline, fetchMembers]);
+
   const onRefresh = () => {
     setRefreshing(true);
     fetchMembers(1, false);
@@ -120,17 +129,60 @@ export default function MembersScreen({ navigation }) {
     }
   };
 
-  // Client-side status filtering
+  const pendingMembers = useMemo(() => {
+    return (outboxItems || [])
+      .filter((item) => item.entity_type === 'member' && item.status !== OUTBOX_STATUS.DONE)
+      .map((item) => {
+        const body = item.parsedBody || {};
+        return {
+          id: `outbox-${item.id}`,
+          _outboxId: item.id,
+          _isPendingSync: true,
+          _syncStatus: item.status,
+          _syncError: item.last_error,
+          Name: body.Name || 'New Member',
+          Mobile: body.Mobile || '',
+          Gender: body.Gender || 'Male',
+          Age: body.Age ?? null,
+          PlanType: body.PlanType || 'GYM',
+          PlanPeriod: body.PlanPeriod || '1',
+          LastPaymentAmount: body.LastPaymentAmount ?? 0,
+          Billtype: body.Billtype || body.paymentMode || 'CASH',
+          Remark: body.Remark || null,
+          MembershipReceiptnumber: null,
+          MembershipExpiryDate: null,
+          computed_status: 'PENDING_SYNC',
+        };
+      });
+  }, [outboxItems]);
+
+  // Client-side status filtering + merge queued members at top
   const filteredMembers = useMemo(() => {
-    if (filterStatus === 'ALL') return members;
-    return members.filter((m) => {
-      const status = (m.computed_status || '').toUpperCase();
-      if (filterStatus === 'ACTIVE') return status.includes('ACTIVE');
-      if (filterStatus === 'EXPIRED') return status.includes('EXPIRED');
-      if (filterStatus === 'DUE') return status.includes('DUE') || status.includes('PENDING');
-      return true;
-    });
-  }, [members, filterStatus]);
+    const query = searchTerm.trim().toLowerCase();
+    const matchingPending =
+      filterStatus === 'ALL'
+        ? pendingMembers.filter((m) => {
+            if (!query) return true;
+            return (
+              (m.Name || '').toLowerCase().includes(query) ||
+              (m.Mobile || '').toLowerCase().includes(query)
+            );
+          })
+        : [];
+
+    const serverFiltered =
+      filterStatus === 'ALL'
+        ? members
+        : members.filter((m) => {
+            const status = (m.computed_status || '').toUpperCase();
+            if (filterStatus === 'ACTIVE') return status.includes('ACTIVE');
+            if (filterStatus === 'EXPIRED') return status.includes('EXPIRED');
+            if (filterStatus === 'DUE') return status.includes('DUE') || status.includes('PENDING');
+            return true;
+          });
+
+    return [...matchingPending, ...serverFiltered];
+  }, [pendingMembers, members, filterStatus, searchTerm]);
 
   const handleCall = (phone) => {
     if (!phone) {
@@ -179,7 +231,10 @@ export default function MembersScreen({ navigation }) {
 
       const res = await api.post('/api/members', payload);
       if (res.ok) {
-        showToast('Member added successfully!', 'success');
+        showToast(
+          res.queued ? 'Saved offline, will sync' : 'Member added successfully!',
+          'success'
+        );
         setIsAddModalOpen(false);
         setNewMember({
           Name: '',
@@ -192,7 +247,9 @@ export default function MembersScreen({ navigation }) {
           Billtype: 'CASH',
           Remark: '',
         });
-        fetchMembers(1, false);
+        if (!res.queued) {
+          fetchMembers(1, false);
+        }
       } else {
         showToast(res.error || 'Failed to add member', 'error');
       }
@@ -211,6 +268,19 @@ export default function MembersScreen({ navigation }) {
     return <Badge label={s} type="info" size="sm" />;
   };
 
+  const getPendingSyncBadge = (syncStatus) => {
+    if (syncStatus === OUTBOX_STATUS.CONFLICT) {
+      return <Badge label="Conflict" type="danger" size="sm" />;
+    }
+    if (syncStatus === OUTBOX_STATUS.FAILED) {
+      return <Badge label="Sync failed" type="danger" size="sm" />;
+    }
+    if (syncStatus === OUTBOX_STATUS.NEEDS_REVIEW) {
+      return <Badge label="Needs Review" type="warning" size="sm" />;
+    }
+    return <Badge label="Pending sync" type="warning" size="sm" />;
+  };
+
   const renderMemberItem = ({ item }) => {
     const initials = (item.Name || '?')
       .split(' ')
@@ -222,12 +292,18 @@ export default function MembersScreen({ navigation }) {
     return (
       <TouchableOpacity
         activeOpacity={0.8}
-        onPress={() => setSelectedMember(item)}
+        onPress={() =>
+          item._isPendingSync
+            ? navigation?.navigate?.('SyncStatus')
+            : setSelectedMember(item)
+        }
         style={[
           styles.memberCard,
           {
             backgroundColor: theme.colors.card,
-            borderColor: theme.colors.cardBorder,
+            borderColor: item._isPendingSync
+              ? 'rgba(245, 158, 11, 0.4)'
+              : theme.colors.cardBorder,
           },
         ]}
       >
@@ -241,8 +317,10 @@ export default function MembersScreen({ navigation }) {
               {item.Name}
             </Text>
             <View style={styles.receiptRow}>
-              <Text style={[styles.receiptText, { color: theme.colors.textDim }]}>
-                #{item.MembershipReceiptnumber || 'REC-N/A'}
+              <Text style={[styles.receiptText, { color: item._isPendingSync ? colors.warning : theme.colors.textDim }]}>
+                {item._isPendingSync
+                  ? 'Pending sync'
+                  : `#${item.MembershipReceiptnumber || 'REC-N/A'}`}
               </Text>
               <Text style={[styles.bullet, { color: theme.colors.textDim }]}>•</Text>
               <Text style={[styles.planText, { color: colors.primary }]}>
@@ -252,7 +330,9 @@ export default function MembersScreen({ navigation }) {
           </View>
 
           <View style={styles.badgeContainer}>
-            {getStatusBadge(item.computed_status || (item.MembershipExpiryDate ? 'Active' : 'N/A'))}
+            {item._isPendingSync
+              ? getPendingSyncBadge(item._syncStatus)
+              : getStatusBadge(item.computed_status || (item.MembershipExpiryDate ? 'Active' : 'N/A'))}
           </View>
         </View>
 
@@ -261,8 +341,12 @@ export default function MembersScreen({ navigation }) {
         <View style={styles.cardFooter}>
           <View style={styles.expiryCol}>
             <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>Expires</Text>
-            <Text style={[styles.expiryDate, { color: theme.colors.text }]}>
-              {item.MembershipExpiryDate ? item.MembershipExpiryDate.split('T')[0] : 'N/A'}
+            <Text style={[styles.expiryDate, { color: item._isPendingSync ? colors.warning : theme.colors.text }]}>
+              {item._isPendingSync
+                ? 'Pending sync'
+                : item.MembershipExpiryDate
+                ? item.MembershipExpiryDate.split('T')[0]
+                : 'N/A'}
             </Text>
           </View>
 

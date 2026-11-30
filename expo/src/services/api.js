@@ -1,319 +1,198 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
+import {
+  STORAGE_KEYS,
+  initBaseUrl,
+  setBaseUrl,
+  getBaseUrl,
+  storeTokens,
+  getAccessToken,
+  getRefreshToken,
+  getCsrfToken,
+  clearAuthStorage,
+  getStoredAuthScope,
+  onUnauthorized,
+  logoutRequest,
+  handleUnauthorized,
+  attemptRefresh,
+  extractErrorMessage,
+  parseResponseBody,
+  buildFullUrl,
+  sendNetworkRequest,
+} from './httpClient';
+import {
+  enqueue,
+  enqueueGroup,
+  generateUuid,
+  normalizePath,
+  computeBackoffMs,
+} from './outbox';
 
-// Keys for AsyncStorage
-export const STORAGE_KEYS = {
-  ACCESS_TOKEN: 'ezt_access_token',
-  REFRESH_TOKEN: 'ezt_refresh_token',
-  JWT_CONTROL: 'eztracker_jwt_access_control_token',
-  CSRF_TOKEN: 'ezt_csrf_token',
-  API_BASE_URL: 'ezt_api_base_url',
-  USER_DATA: 'eztracker_user_data',
+export {
+  STORAGE_KEYS,
+  initBaseUrl,
+  setBaseUrl,
+  getBaseUrl,
+  storeTokens,
+  getAccessToken,
+  getRefreshToken,
+  getCsrfToken,
+  clearAuthStorage,
+  onUnauthorized,
+  logoutRequest,
+  handleUnauthorized,
+  attemptRefresh,
+  extractErrorMessage,
 };
 
-// Default Backend URL based on platform or environment variable
-const DEFAULT_URL =
-  process.env.EXPO_PUBLIC_API_URL ||
-  Platform.select({
-    android: 'https://eztrack.onrender.com',
-    ios: 'https://eztrack.onrender.com',
-    default: 'https://eztrack.onrender.com',
-  });
+const ADJUST_STOCK_REGEX = /^\/api\/proteins\/[^/]+\/adjust-stock$/;
 
-let currentBaseUrl = DEFAULT_URL;
-
-// Initialize base URL from AsyncStorage
-export const initBaseUrl = async () => {
-  try {
-    const saved = await AsyncStorage.getItem(STORAGE_KEYS.API_BASE_URL);
-    if (saved && !saved.includes('10.0.2.2') && !saved.includes('localhost') && !saved.includes('127.0.0.1')) {
-      currentBaseUrl = saved.endsWith('/') ? saved.slice(0, -1) : saved;
-    } else {
-      currentBaseUrl = DEFAULT_URL;
-    }
-  } catch (_) {}
-  return currentBaseUrl;
-};
-
-export const setBaseUrl = async (url) => {
-  if (!url) return;
-  const clean = url.trim().endsWith('/') ? url.trim().slice(0, -1) : url.trim();
-  currentBaseUrl = clean;
-  await AsyncStorage.setItem(STORAGE_KEYS.API_BASE_URL, clean);
-};
-
-export const getBaseUrl = () => currentBaseUrl;
-
-// Token helpers
-export const storeTokens = async ({ access_token, refresh_token, csrf_token }) => {
-  try {
-    const pairs = [];
-    if (access_token) {
-      pairs.push([STORAGE_KEYS.ACCESS_TOKEN, access_token]);
-      try {
-        const payload = JSON.parse(atob(access_token.split('.')[1]));
-        pairs.push([STORAGE_KEYS.JWT_CONTROL, String((payload.exp || 0) * 1000)]);
-      } catch (_) {
-        pairs.push([STORAGE_KEYS.JWT_CONTROL, '1']);
-      }
-    }
-    if (refresh_token) pairs.push([STORAGE_KEYS.REFRESH_TOKEN, refresh_token]);
-    if (csrf_token) pairs.push([STORAGE_KEYS.CSRF_TOKEN, csrf_token]);
-    await AsyncStorage.multiSet(pairs);
-  } catch (e) {
-    console.error('Failed to store tokens', e);
-  }
-};
-
-export const getAccessToken = async () => {
-  return await AsyncStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
-};
-
-export const getRefreshToken = async () => {
-  return await AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
-};
-
-export const getCsrfToken = async () => {
-  return await AsyncStorage.getItem(STORAGE_KEYS.CSRF_TOKEN);
-};
-
-export const clearAuthStorage = async () => {
-  try {
-    await AsyncStorage.multiRemove([
-      STORAGE_KEYS.ACCESS_TOKEN,
-      STORAGE_KEYS.REFRESH_TOKEN,
-      STORAGE_KEYS.JWT_CONTROL,
-      STORAGE_KEYS.CSRF_TOKEN,
-      STORAGE_KEYS.USER_DATA,
-    ]);
-  } catch (e) {
-    console.error('Failed to clear auth storage', e);
-  }
-};
-
-// Listeners for Unauthorized (401)
-const unauthorizedListeners = new Set();
-export const onUnauthorized = (callback) => {
-  unauthorizedListeners.add(callback);
-  return () => unauthorizedListeners.delete(callback);
-};
-
-export const logoutRequest = async ({
-  token: passedToken,
-  refreshToken: passedRefreshToken,
-} = {}) => {
-  let timeoutId;
-  try {
-    const [token, refreshToken] =
-      passedToken !== undefined || passedRefreshToken !== undefined
-        ? [passedToken, passedRefreshToken]
-        : await Promise.all([getAccessToken(), getRefreshToken()]);
-    if (!token && !refreshToken) return;
-    const headers = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    const controller = new AbortController();
-    timeoutId = setTimeout(() => controller.abort(), 5000);
-    const fetchOpts = {
-      method: 'POST',
-      credentials: 'omit',
-      headers,
-      signal: controller.signal,
-    };
-    if (refreshToken) {
-      headers['Content-Type'] = 'application/json';
-      fetchOpts.body = JSON.stringify({ refresh_token: refreshToken });
-    }
-    await fetch(`${currentBaseUrl}/api/auth/logout`, fetchOpts);
-  } catch (_) {
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
-  }
-};
-
-export const handleUnauthorized = async () => {
-  console.warn('Session expired or unauthorized. Logging out...');
-  const [token, refreshToken] = await Promise.all([
-    getAccessToken(),
-    getRefreshToken(),
-  ]);
-  await clearAuthStorage();
-  unauthorizedListeners.forEach((cb) => cb());
-  logoutRequest({ token, refreshToken });
-};
-
-// Token refresh mutex
-let refreshPromise = null;
-export const attemptRefresh = async () => {
-  if (refreshPromise) return refreshPromise;
-
-  refreshPromise = (async () => {
-    try {
-      const refreshToken = await getRefreshToken();
-      if (!refreshToken) return false;
-
-      const csrfToken = await getCsrfToken();
-      const headers = { 'Content-Type': 'application/json' };
-      if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-
-      const res = await fetch(`${currentBaseUrl}/api/auth/refresh`, {
-        method: 'POST',
-        credentials: 'omit',
-        headers,
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.access_token) {
-          await storeTokens({
-            access_token: data.access_token,
-            refresh_token: data.refresh_token,
-            csrf_token: data.csrf_token,
-          });
-          return true;
-        }
-      }
-      return false;
-    } catch (e) {
-      console.error('Refresh token failed:', e);
-      return false;
-    } finally {
-      refreshPromise = null;
-    }
-  })();
-
-  return refreshPromise;
-};
-
-export const extractErrorMessage = (responseData, defaultMessage = 'An error occurred') => {
-  if (!responseData) return defaultMessage;
-  if (typeof responseData === 'string') return responseData;
-  if (typeof responseData.detail === 'string') {
-    return responseData.detail;
-  }
-  if (Array.isArray(responseData.detail)) {
-    return responseData.detail
-      .map((err) => {
-        const field = err.loc && err.loc.length > 1 ? err.loc.slice(1).join('.') : '';
-        return `${field ? field + ': ' : ''}${err.msg || JSON.stringify(err)}`;
-      })
-      .join(', ');
-  }
+/**
+ * Phase 1 offline write whitelist:
+ * - POST /api/members
+ * - POST /api/expenses
+ * - POST /api/invoices
+ * - POST /api/proteins/{id}/adjust-stock
+ */
+export const isWhitelistedOfflineWrite = (method, url) => {
+  if ((method || '').toUpperCase() !== 'POST') return false;
+  const path = normalizePath(url);
   return (
-    responseData.message ||
-    responseData.error ||
-    (typeof responseData.detail === 'object' ? JSON.stringify(responseData.detail) : responseData.detail) ||
-    defaultMessage
+    path === '/api/members' ||
+    path === '/api/expenses' ||
+    path === '/api/invoices' ||
+    ADJUST_STOCK_REGEX.test(path)
   );
 };
 
-const parseResponseBody = async (response) => {
-  if (response.status === 204 || response.status === 205) {
-    return null;
-  }
-  const contentLength = response.headers?.get?.('content-length');
-  if (contentLength === '0') {
-    return null;
-  }
+let lastNetState = null;
+try {
+  NetInfo.addEventListener((state) => {
+    lastNetState = state;
+  });
+} catch (_) {}
 
-  const text = await response.text();
-  if (!text || !text.trim()) {
-    return null;
+export const isDeviceOnline = async () => {
+  try {
+    const state = await NetInfo.fetch();
+    lastNetState = state;
+    // isInternetReachable is unreliable (null/false on LAN/adb setups); status-0 fallback queues anyway
+    return state.isConnected !== false && state.type !== 'none';
+  } catch (_) {
+    return lastNetState ? lastNetState.isConnected !== false : true;
   }
+};
 
-  const contentType = response.headers?.get?.('content-type') || '';
-  if (contentType.includes('application/json')) {
-    try {
-      return JSON.parse(text);
-    } catch {
-      return text;
+const OFFLINE_SAVE_ERROR = 'Could not save offline. Please sign in again while online.';
+
+/**
+ * Enqueue a single write. Never throws: returns a normal api result so screens
+ * can show a clear error instead of a generic network failure.
+ */
+const queueSingle = async (item) => {
+  try {
+    const scope = await getStoredAuthScope();
+    if (!scope) {
+      return { ok: false, queued: false, data: null, status: 0, error: OFFLINE_SAVE_ERROR };
     }
+    const queuedItem = await enqueue(item, scope);
+    return { ok: true, queued: true, data: null, status: 0, error: null, queueItem: queuedItem };
+  } catch (e) {
+    console.warn('Offline enqueue failed', e);
+    return {
+      ok: false,
+      queued: false,
+      data: null,
+      status: 0,
+      error: `Could not save offline: ${e?.message || 'storage error'}`,
+    };
   }
-  return text;
+};
+
+const parseBodyIfJsonString = (body) => {
+  if (typeof body !== 'string') return body ?? null;
+  try {
+    return JSON.parse(body);
+  } catch {
+    return body;
+  }
 };
 
 /**
- * Universal apiFetch wrapper for React Native / Expo
+ * Universal apiFetch wrapper for React Native / Expo.
+ * Enqueues whitelisted Phase 1 POST writes when offline or on status 0 network failure.
  */
 export const apiFetch = async (url, options = {}) => {
   if (!url || typeof url !== 'string') {
     return { ok: false, data: null, status: 0, error: 'Invalid API URL' };
   }
+
   const cleanUrl = url.trim();
-  const fullUrl = cleanUrl.startsWith('http')
-    ? cleanUrl
-    : `${currentBaseUrl}${cleanUrl.startsWith('/') ? '' : '/'}${cleanUrl}`;
+  const method = (options.method || 'GET').toUpperCase();
+  const whitelisted = !options.skipOfflineQueue && isWhitelistedOfflineWrite(method, cleanUrl);
 
-  const token = await getAccessToken();
-  const csrfToken = await getCsrfToken();
+  if (!whitelisted) {
+    const res = await sendNetworkRequest(cleanUrl, options);
+    return {
+      ok: res.ok,
+      data: res.data,
+      status: res.status,
+      error: res.error,
+    };
+  }
 
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...options.headers,
+  const existingIdemKey =
+    options.headers?.['Idempotency-Key'] ||
+    options.headers?.['idempotency-key'] ||
+    null;
+  const idempotencyKey = existingIdemKey || generateUuid();
+  const parsedBody = parseBodyIfJsonString(options.body);
+
+  const baseItem = {
+    method,
+    path: cleanUrl,
+    body: parsedBody,
+    idempotency_key: idempotencyKey,
+    entity_type: options.entityType,
+    label: options.label,
+    group_id: options.groupId,
+    seq: options.seq,
   };
 
-  const method = (options.method || 'GET').toUpperCase();
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) {
-    headers['X-CSRF-Token'] = csrfToken;
+  // Offline check happens BEFORE any fetch: no doomed request for an expected condition.
+  const online = await isDeviceOnline();
+  if (!online) {
+    return await queueSingle(baseItem);
   }
 
-  try {
-    let response = await fetch(fullUrl, {
-      ...options,
-      credentials: 'omit',
-      headers,
+  const requestHeaders = {
+    ...options.headers,
+    'Idempotency-Key': idempotencyKey,
+  };
+
+  const res = await sendNetworkRequest(cleanUrl, {
+    ...options,
+    method,
+    headers: requestHeaders,
+  });
+
+  if (res.status === 0 && !res.authFailed) {
+    const nextRetryAt = new Date(Date.now() + computeBackoffMs(1)).toISOString();
+    return await queueSingle({
+      ...baseItem,
+      last_status_code: 0,
+      last_error: res.error || 'Network unavailable',
+      next_retry_at: nextRetryAt,
     });
-
-    if (response.status === 401) {
-      if (url.includes('/api/auth/refresh')) {
-        await handleUnauthorized();
-        return { ok: false, data: null, status: 401, error: 'Unauthorized' };
-      }
-
-      const refreshed = await attemptRefresh();
-      if (refreshed) {
-        const newToken = await getAccessToken();
-        const newCsrf = await getCsrfToken();
-        headers['Authorization'] = `Bearer ${newToken}`;
-        if (newCsrf && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-          headers['X-CSRF-Token'] = newCsrf;
-        }
-
-        const retryResponse = await fetch(fullUrl, {
-          ...options,
-          credentials: 'omit',
-          headers,
-        });
-
-        if (retryResponse.status === 401) {
-          await handleUnauthorized();
-          return { ok: false, data: null, status: 401, error: 'Unauthorized' };
-        }
-        response = retryResponse;
-      } else {
-        await handleUnauthorized();
-        return { ok: false, data: null, status: 401, error: 'Unauthorized' };
-      }
-    }
-
-    const data = await parseResponseBody(response);
-
-    return {
-      ok: response.ok,
-      data,
-      status: response.status,
-      error: response.ok ? null : extractErrorMessage(data),
-    };
-  } catch (error) {
-    console.error('API Network Error:', error);
-    return {
-      ok: false,
-      data: null,
-      status: 0,
-      error: error.message || 'Network request failed. Check server connection.',
-    };
   }
+
+  return {
+    ok: res.ok,
+    queued: false,
+    data: res.data,
+    status: res.status,
+    error: res.error,
+    isReplay: res.isReplay,
+  };
 };
 
 export const api = {
@@ -334,10 +213,125 @@ export const api = {
   extractErrorMessage,
 
   /**
+   * Execute an ordered sequence of whitelisted Phase 1 writes (e.g. supplement stock adjustment + invoice).
+   * If offline or a network failure occurs, queues the remaining steps as one ordered group.
+   * Stops immediately on server validation/conflict errors so subsequent steps do not run.
+   */
+  postGroup: async (steps = []) => {
+    if (!Array.isArray(steps) || steps.length === 0) {
+      return { ok: false, queued: false, data: null, status: 0, error: 'No steps provided' };
+    }
+
+    const preparedSteps = steps.map((step, idx) => ({
+      method: (step.method || 'POST').toUpperCase(),
+      path: step.path,
+      body: step.body,
+      entity_type: step.entityType,
+      label: step.label,
+      idempotency_key: step.idempotencyKey || generateUuid(),
+      seq: idx,
+    }));
+
+    const online = await isDeviceOnline();
+    if (!online) {
+      try {
+        const scope = await getStoredAuthScope();
+        if (!scope) {
+          return { ok: false, queued: false, data: null, status: 0, error: OFFLINE_SAVE_ERROR };
+        }
+        const queueItems = await enqueueGroup(preparedSteps, scope);
+        return { ok: true, queued: true, data: null, status: 0, error: null, queueItems };
+      } catch (e) {
+        console.warn('Offline enqueue failed', e);
+        return {
+          ok: false,
+          queued: false,
+          data: null,
+          status: 0,
+          error: `Could not save offline: ${e?.message || 'storage error'}`,
+        };
+      }
+    }
+
+    let lastResponse = null;
+    for (let i = 0; i < preparedSteps.length; i++) {
+      const step = preparedSteps[i];
+      const res = await sendNetworkRequest(step.path, {
+        method: step.method,
+        headers: { 'Idempotency-Key': step.idempotency_key },
+        body: JSON.stringify(step.body),
+      });
+
+      if (res.status === 0) {
+        try {
+          const scope = await getStoredAuthScope();
+          if (!scope) {
+            return { ok: false, queued: false, data: null, status: 0, error: OFFLINE_SAVE_ERROR };
+          }
+          const nextRetryAt = new Date(Date.now() + computeBackoffMs(1)).toISOString();
+          const remaining = preparedSteps.slice(i).map((rem, offset) => ({
+            ...rem,
+            seq: offset,
+            ...(offset === 0
+              ? {
+                  last_status_code: 0,
+                  last_error: res.error || 'Network unavailable',
+                  next_retry_at: nextRetryAt,
+                }
+              : {}),
+          }));
+          const queueItems =
+            remaining.length > 1
+              ? await enqueueGroup(remaining, scope)
+              : [await enqueue(remaining[0], scope)];
+          return {
+            ok: true,
+            queued: true,
+            data: null,
+            status: 0,
+            error: null,
+            partialCompletedCount: i,
+            queueItems,
+          };
+        } catch (e) {
+          console.warn('Offline enqueue failed', e);
+          return {
+            ok: false,
+            queued: false,
+            data: null,
+            status: 0,
+            error: `Could not save offline: ${e?.message || 'storage error'}`,
+          };
+        }
+      }
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          queued: false,
+          data: res.data,
+          status: res.status,
+          error: res.error,
+          failedStepIndex: i,
+        };
+      }
+      lastResponse = res;
+    }
+
+    return {
+      ok: true,
+      queued: false,
+      data: lastResponse?.data ?? null,
+      status: lastResponse?.status ?? 200,
+      error: null,
+    };
+  },
+
+  /**
    * Upload a file (e.g. member avatar, receipt, or protein image) in React Native
    */
   uploadFile: async (url, fileUri, fileName = 'upload.jpg', mimeType = 'image/jpeg', fieldName = 'file') => {
-    const fullUrl = url.startsWith('http') ? url : `${currentBaseUrl}${url.startsWith('/') ? '' : '/'}${url}`;
+    const fullUrl = buildFullUrl(url);
     const token = await getAccessToken();
     const csrfToken = await getCsrfToken();
 
