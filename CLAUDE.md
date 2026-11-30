@@ -13,8 +13,23 @@
 ## Testing
 
 - Backend tests: `cd backend && TEST_DATABASE_URL=postgresql://ez:ez@localhost:5432/eztrack_test venv/Scripts/python.exe -m pytest tests -q` (local Postgres; the suite truncates tables — never point it at a real DB). Negative/adversarial suite: `tests/test_negative_auth.py`.
-- Web UI checks: `agent-browser` CLI against a local stack (backend on :8000 with a throwaway DB, `NEXT_PUBLIC_API_URL=http://localhost:8000 npx next dev`).
-- Mobile checks: phone over `adb`, `adb reverse tcp:8000 tcp:8000` and `tcp:8081`, run Expo with `EXPO_PUBLIC_API_URL=http://localhost:8000` (expo/.env points at production — never test against it).
+### UI testing policy: AI explores new features, scripts guard fixes
+
+| Situation | Web | Mobile |
+|---|---|---|
+| **New feature** (first-time check, exploratory) | AI agent drives `agent-browser` | AI agent drives the phone over `adb` |
+| **Fix / regression / re-check of existing flows** | **Playwright Test** scripts (no AI per run) | **Maestro** flows (no AI per run) |
+
+- After a new feature passes its exploratory check, the agent **converts what it did into a Playwright test / Maestro flow** in the same change, so later fixes are re-checked by scripts, not by AI.
+- When fixing a bug: run the existing scripts; add or update a script that reproduces the bug. Use an AI agent only to write/repair scripts or to investigate a failure.
+- Prefer text over images: `agent-browser snapshot` / `uiautomator dump` before screenshots; add `testID` (RN) / `aria-label` or `data-testid` (web) to elements tests touch.
+- Planned locations: `frontend/tests/e2e/` (Playwright), `expo/.maestro/` (Maestro). CI runs backend `pytest` + Playwright on pushes to `webapp`/`main`.
+
+### Running locally
+- Local stack: backend on :8000 with a throwaway DB (e.g. `eztrack_e2e`), `DATABASE_URL`/`JWT_SECRET_KEY`/`ENCRYPTION_KEY` set as env vars, email keys blank.
+- Web: `NEXT_PUBLIC_API_URL=http://localhost:8000 npx next dev` (Turbopack; `frontend/.babelrc` breaks `--webpack` mode).
+- Mobile: phone over `adb`, `adb reverse tcp:8000 tcp:8000` and `tcp:8081`, run Expo with `EXPO_PUBLIC_API_URL=http://localhost:8000` (expo/.env points at production — never test against it).
+- Dev servers started for tests leave orphan Node processes; free ports 3000/8081 when done.
 - Mobile QA artefacts (screenshots, access matrix, web-vs-mobile feature parity) live in `docs/ui-screenshots/mobile/` (gitignored).
 
 ## Auth model (current)
