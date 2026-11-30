@@ -17,8 +17,11 @@ const Tab = createBottomTabNavigator();
 
 export default function MainTabNavigator() {
   const { theme } = useTheme();
-  const { userRole } = useAuth();
+  const { currentUser, userRole } = useAuth();
   const isStaff = userRole === 'STAFF';
+  const hasBranchAccess =
+    !isStaff || (Array.isArray(currentUser?.branches) && currentUser.branches.length > 0);
+  const canViewFinance = !isStaff || hasBranchAccess;
 
   return (
     <Tab.Navigator
@@ -59,7 +62,7 @@ export default function MainTabNavigator() {
       <Tab.Screen name="Dashboard" component={DashboardScreen} />
       {!isStaff && <Tab.Screen name="Members" component={MembersScreen} />}
       <Tab.Screen name="Billing" component={BillingScreen} />
-      <Tab.Screen name="Finance" component={FinanceScreen} />
+      {canViewFinance && <Tab.Screen name="Finance" component={FinanceScreen} />}
       {!isStaff && <Tab.Screen name="Settings" component={SettingsScreen} />}
     </Tab.Navigator>
   );

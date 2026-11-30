@@ -1,33 +1,31 @@
-appId: com.eztrack.mobile
+appId: host.exp.exponent
 ---
 - runFlow: login_owner.yaml
 - tapOn: "Members"
 - extendedWaitUntil:
-    visible:
-      id: "members-add-btn"
+    visible: "Add New Member"
     timeout: 10000
-- tapOn:
-    id: "members-add-btn"
-- assertVisible: "Add New Member"
-- tapOn:
-    id: "member-name-input"
+- tapOn: "Add New Member"
+- extendedWaitUntil:
+    visible: "Full Name"
+    timeout: 5000
+- tapOn: "Full Name"
 - inputText: "${MEMBER_NAME}"
-- tapOn:
-    id: "member-mobile-input"
+- tapOn: "Mobile Number"
 - inputText: "${MEMBER_MOBILE}"
-- tapOn:
-    id: "member-age-input"
+- tapOn: "Age"
 - inputText: "26"
-- tapOn:
-    id: "member-plan-period-input"
+- tapOn: "Plan (Months)"
 - eraseText: 5
 - inputText: "1"
-- tapOn:
-    id: "member-fee-input"
+- tapOn: "Fee Paid (₹)"
 - inputText: "1500"
 - hideKeyboard
-- tapOn:
-    id: "member-create-submit-btn"
+- scrollUntilVisible:
+    element: "Create Admission"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn: "Create Admission"
 - extendedWaitUntil:
     visible: "${MEMBER_NAME}"
     timeout: 10000

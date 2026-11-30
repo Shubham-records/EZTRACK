@@ -1,0 +1,23 @@
+appId: host.exp.exponent
+---
+- runFlow:
+    when:
+      visible: "Back to Sign In"
+    commands:
+      - tapOn: "Back to Sign In"
+      - extendedWaitUntil:
+          visible: "Sign In"
+          timeout: 10000
+- runFlow:
+    when:
+      visible: "Open Navigation Menu"
+    commands:
+      - tapOn: "Open Navigation Menu"
+      - extendedWaitUntil:
+          visible: "Log Out"
+          timeout: 5000
+      - tapOn: "Log Out"
+      - extendedWaitUntil:
+          visible: "Sign In"
+          timeout: 15000
+- assertVisible: "Sign In"

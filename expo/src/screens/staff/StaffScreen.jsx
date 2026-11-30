@@ -866,12 +866,6 @@ export default function StaffScreen({ navigation }) {
                     />
                   </View>
                 )}
-
-                {!canModifyTarget(selectedStaff) && (
-                  <Text style={[styles.rankHint, { color: theme.colors.textDim }]}>
-                    Insufficient permissions to modify a user of equal or higher rank.
-                  </Text>
-                )}
               </View>
             )}
           </Modal>

@@ -1,37 +1,52 @@
-appId: com.eztrack.mobile
+appId: host.exp.exponent
 ---
 - runFlow: login_owner.yaml
-- tapOn:
-    id: "header-menu-btn"
+- tapOn: "Open Navigation Menu"
+- extendedWaitUntil:
+    visible: "Staff Management"
+    timeout: 5000
 - tapOn: "Staff Management"
 - extendedWaitUntil:
     visible: "Active Staff"
     timeout: 10000
-- tapOn:
-    id: "staff-search-input"
+- tapOn: "Search staff by name, username, phone..."
 - inputText: "${TARGET_STAFF_USERNAME}"
 - hideKeyboard
-- tapOn: "@${TARGET_STAFF_USERNAME}"
 - extendedWaitUntil:
-    visible: "Archive Staff"
+    visible: "@${TARGET_STAFF_USERNAME}"
     timeout: 5000
-- tapOn:
-    id: "staff-archive-btn"
-- tapOn: "Archive"
-- tapOn:
-    id: "staff-tab-archived"
+- tapOn: "@${TARGET_STAFF_USERNAME}"
+- scrollUntilVisible:
+    element: "Archive Staff"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn: "Archive Staff"
+- extendedWaitUntil:
+    visible: "Archive Staff Member"
+    timeout: 5000
+- tapOn: "^Archive$"
+- extendedWaitUntil:
+    notVisible: "Archive Staff Member"
+    timeout: 10000
+- tapOn: "Archived"
 - extendedWaitUntil:
     visible: "@${TARGET_STAFF_USERNAME}"
     timeout: 10000
 - tapOn: "@${TARGET_STAFF_USERNAME}"
+# The restore button sits below the fold in the staff detail view.
+- scrollUntilVisible:
+    element: "Restore Staff"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "Restore Staff"
 - extendedWaitUntil:
-    visible: "Restore Staff"
+    visible: "Restore Staff Member"
     timeout: 5000
-- tapOn:
-    id: "staff-restore-btn"
-- tapOn: "Restore"
-- tapOn:
-    id: "staff-tab-active"
+- tapOn: "^Restore$"
+- extendedWaitUntil:
+    notVisible: "Restore Staff Member"
+    timeout: 10000
+- tapOn: "Active Staff"
 - extendedWaitUntil:
     visible: "@${TARGET_STAFF_USERNAME}"
     timeout: 10000

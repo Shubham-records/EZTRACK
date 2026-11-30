@@ -1,44 +1,54 @@
-appId: com.eztrack.mobile
+appId: host.exp.exponent
 ---
 - runFlow: login_owner.yaml
 - tapOn: "Billing"
-- tapOn:
-    id: "billing-tab-pending"
 - extendedWaitUntil:
-    visible:
-      id: "pending-add-btn"
+    visible: "Admission"
     timeout: 10000
-- tapOn:
-    id: "pending-add-btn"
-- assertVisible: "Add Pending Balance"
-- tapOn:
-    id: "pending-name-input"
+# "Pending" is the 4th tab in a horizontal row and may be off-screen.
+- scrollUntilVisible:
+    element: "^Pending$"
+    direction: RIGHT
+    timeout: 10000
+- tapOn: "^Pending$"
+- extendedWaitUntil:
+    visible: "Add Pending"
+    timeout: 10000
+- tapOn: "Add Pending"
+- extendedWaitUntil:
+    visible: "Add Pending Balance"
+    timeout: 5000
+- tapOn: "Name"
 - inputText: "${PENDING_NAME}"
-- tapOn:
-    id: "pending-amount-input"
+- tapOn: "Amount (₹)"
 - inputText: "${PENDING_AMOUNT}"
 - hideKeyboard
 - scrollUntilVisible:
-    element:
-      id: "pending-add-submit-btn"
+    element: "Optional notes"
     direction: "DOWN"
     timeout: 5000
 - tapOn:
-    id: "pending-add-submit-btn"
+    text: "Add Pending Balance"
+    index: 1
 - extendedWaitUntil:
     visible: "${PENDING_NAME}"
     timeout: 10000
-- tapOn:
-    id: "pending-record-payment-btn"
-- assertVisible: "Record Payment"
-- hideKeyboard
 - scrollUntilVisible:
-    element:
-      id: "pending-pay-submit-btn"
+    element: "Record Payment"
     direction: "DOWN"
     timeout: 5000
 - tapOn:
-    id: "pending-pay-submit-btn"
+    text: "Record Payment"
+    index: 0
 - extendedWaitUntil:
-    notVisible: "Record Payment"
+    visible: "Outstanding Balance"
+    timeout: 5000
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Confirm Payment"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn: "Confirm Payment"
+- extendedWaitUntil:
+    notVisible: "Outstanding Balance"
     timeout: 10000

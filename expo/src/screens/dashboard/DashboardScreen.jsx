@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -19,7 +19,6 @@ import Header from '../../components/Header';
 import StatCard from '../../components/StatCard';
 import Badge from '../../components/Badge';
 import MobileDrawer from '../../components/MobileDrawer';
-import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
 
 export default function DashboardScreen({ navigation }) {
@@ -50,9 +49,16 @@ export default function DashboardScreen({ navigation }) {
   const [alerts, setAlerts] = useState([]);
   const [alertFilter, setAlertFilter] = useState('ALL'); // 'ALL' | 'EXPIRING' | 'STOCK' | 'OVERDUE'
   const [statsForbidden, setStatsForbidden] = useState(false);
-  const [statsForbiddenDetail, setStatsForbiddenDetail] = useState('');
   const [alertsForbidden, setAlertsForbidden] = useState(false);
-  const [alertsForbiddenDetail, setAlertsForbiddenDetail] = useState('');
+  const hasLoadedRef = useRef(false);
+
+  const isStaff = userRole === 'STAFF';
+  const hasBranchAccess =
+    !isStaff || (Array.isArray(currentUser?.branches) && currentUser.branches.length > 0);
+  const canViewStats = Boolean(userRole) && !isStaff;
+  const canViewAlerts = Boolean(userRole) && (!isStaff || hasBranchAccess);
+  const canViewStockAlerts = Boolean(userRole) && !isStaff;
+  const canAddExpense = Boolean(userRole) && !isStaff;
 
   // Format currency helper (Indian Rupee default for EZTRACK)
   const formatCurrency = (amount) => {
@@ -63,38 +69,51 @@ export default function DashboardScreen({ navigation }) {
   // Fetch Dashboard data
   const fetchData = useCallback(
     async (isPullToRefresh = false) => {
+      if (!userRole) return;
+      if (!canViewStats && !canViewAlerts) {
+        setStatsForbidden(true);
+        setAlertsForbidden(true);
+        setAlerts([]);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
       try {
-        if (!isPullToRefresh && !stats.lastUpdated) {
+        if (!isPullToRefresh && !hasLoadedRef.current) {
           setLoading(true);
         }
 
-        // Fetch stats and alerts concurrently (matching web dashboard /alerts + /stock-alerts)
-        const isStaff = userRole === 'STAFF';
+        // Fetch only endpoints the current role can access
         const [statsRes, alertsRes, stockRes] = await Promise.all([
-          api.get('/api/dashboard/stats'),
-          api.get('/api/dashboard/alerts'),
-          isStaff ? Promise.resolve({ ok: false, status: 200, data: null }) : api.get('/api/dashboard/stock-alerts'),
+          canViewStats ? api.get('/api/dashboard/stats') : Promise.resolve(null),
+          canViewAlerts ? api.get('/api/dashboard/alerts') : Promise.resolve(null),
+          canViewStockAlerts ? api.get('/api/dashboard/stock-alerts') : Promise.resolve(null),
         ]);
 
-        if (statsRes.status === 403) {
+        if (!canViewStats) {
           setStatsForbidden(true);
-          setStatsForbiddenDetail(api.extractErrorMessage(statsRes.data, ''));
-        } else if (statsRes.ok && statsRes.data) {
+        } else if (statsRes?.status === 403) {
+          setStatsForbidden(true);
+        } else if (statsRes?.ok && statsRes.data) {
           setStatsForbidden(false);
           setStats(statsRes.data);
+          hasLoadedRef.current = true;
         }
 
-        if (alertsRes.status === 403) {
+        if (!canViewAlerts) {
           setAlertsForbidden(true);
-          setAlertsForbiddenDetail(api.extractErrorMessage(alertsRes.data, ''));
           setAlerts([]);
-        } else if (alertsRes.ok && alertsRes.data) {
+        } else if (alertsRes?.status === 403) {
+          setAlertsForbidden(true);
+          setAlerts([]);
+        } else if (alertsRes?.ok && alertsRes.data) {
           setAlertsForbidden(false);
+          hasLoadedRef.current = true;
           const rawAlerts = Array.isArray(alertsRes.data)
             ? alertsRes.data
             : alertsRes.data.alerts || alertsRes.data.data || [];
 
-          const stockData = stockRes.ok && stockRes.data ? stockRes.data : null;
+          const stockData = stockRes?.ok && stockRes.data ? stockRes.data : null;
           const lotStockAlerts = stockData
             ? [
                 ...(stockData.lowStock || []).map((ls) => ({
@@ -135,7 +154,7 @@ export default function DashboardScreen({ navigation }) {
         setRefreshing(false);
       }
     },
-    [showToast, stats.lastUpdated, userRole]
+    [showToast, userRole, isStaff, canViewStats, canViewAlerts, canViewStockAlerts]
   );
 
   useEffect(() => {
@@ -396,39 +415,40 @@ export default function DashboardScreen({ navigation }) {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[
-              styles.quickActionButton,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.cardBorder,
-              },
-            ]}
-            onPress={() => handleQuickAction('add_expense')}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Add Expense"
-          >
-            <View style={[styles.quickActionIconWrapper, { backgroundColor: `${colors.info}18` }]}>
-              <Ionicons name="wallet" size={20} color={colors.info} />
-            </View>
-            <Text style={[styles.quickActionLabel, { color: theme.colors.text }]}>
-              Add Expense
-            </Text>
-          </TouchableOpacity>
+          {canAddExpense && (
+            <TouchableOpacity
+              style={[
+                styles.quickActionButton,
+                {
+                  backgroundColor: theme.colors.card,
+                  borderColor: theme.colors.cardBorder,
+                },
+              ]}
+              onPress={() => handleQuickAction('add_expense')}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Add Expense"
+            >
+              <View style={[styles.quickActionIconWrapper, { backgroundColor: `${colors.info}18` }]}>
+                <Ionicons name="wallet" size={20} color={colors.info} />
+              </View>
+              <Text style={[styles.quickActionLabel, { color: theme.colors.text }]}>
+                Add Expense
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Key Metrics Section */}
-        <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Overview & Metrics</Text>
-          {loading && <ActivityIndicator size="small" color={colors.primary} />}
-        </View>
+        {canViewStats && !statsForbidden && (
+          <>
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Overview & Metrics</Text>
+              {loading && <ActivityIndicator size="small" color={colors.primary} />}
+            </View>
 
-        {/* Stat Cards 2-Column Responsive Grid */}
-        {statsForbidden ? (
-          <AccessDenied compact detail={statsForbiddenDetail} />
-        ) : (
-        <View style={styles.statsGrid}>
+            {/* Stat Cards 2-Column Responsive Grid */}
+            <View style={styles.statsGrid}>
           {/* 1. Active Members */}
           <StatCard
             title="Active Members"
@@ -489,129 +509,127 @@ export default function DashboardScreen({ navigation }) {
             style={styles.statGridItem}
           />
 
-          {/* 7. Low Stock Items */}
-          <StatCard
-            title="Low Stock Items"
-            value={stats.lowStockItems || 0}
-            subtext="Supplements below minimum"
-            type={(stats.lowStockItems || 0) > 0 ? 'warning' : 'primary'}
-            icon="cube"
-            style={[styles.statGridItem, { minWidth: '100%' }]}
-          />
-        </View>
+              {/* 7. Low Stock Items */}
+              <StatCard
+                title="Low Stock Items"
+                value={stats.lowStockItems || 0}
+                subtext="Supplements below minimum"
+                type={(stats.lowStockItems || 0) > 0 ? 'warning' : 'primary'}
+                icon="cube"
+                style={[styles.statGridItem, { minWidth: '100%' }]}
+              />
+            </View>
+          </>
         )}
 
         {/* Action Required Section */}
-        <View style={[styles.sectionHeader, { marginTop: 24 }]}>
-          <View style={styles.sectionTitleRow}>
-            <Ionicons name="notifications" size={18} color={colors.warning} style={{ marginRight: 6 }} />
-            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Action Required</Text>
-          </View>
-          {!alertsForbidden && alerts.length > 0 && (
-            <Badge label={`${alerts.length} Tasks`} type="warning" size="sm" />
-          )}
-        </View>
+        {canViewAlerts && !alertsForbidden && (
+          <>
+            <View style={[styles.sectionHeader, { marginTop: 24 }]}>
+              <View style={styles.sectionTitleRow}>
+                <Ionicons name="notifications" size={18} color={colors.warning} style={{ marginRight: 6 }} />
+                <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Action Required</Text>
+              </View>
+              {alerts.length > 0 && (
+                <Badge label={`${alerts.length} Tasks`} type="warning" size="sm" />
+              )}
+            </View>
 
-        {/* Alert Category Filter Pills */}
-        {!alertsForbidden && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterPillsContainer}
-        >
-          <TouchableOpacity
-            style={[
-              styles.pillButton,
-              {
-                backgroundColor: alertFilter === 'ALL' ? colors.primary : theme.colors.card,
-                borderColor: alertFilter === 'ALL' ? colors.primary : theme.colors.border,
-              },
-            ]}
-            onPress={() => setAlertFilter('ALL')}
-            activeOpacity={0.8}
-          >
-            <Text
-              style={[
-                styles.pillText,
-                { color: alertFilter === 'ALL' ? colors.white : theme.colors.textMuted },
-              ]}
+            {/* Alert Category Filter Pills */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterPillsContainer}
             >
-              All ({counts.all})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.pillButton,
-              {
-                backgroundColor: alertFilter === 'EXPIRING' ? colors.primary : theme.colors.card,
-                borderColor: alertFilter === 'EXPIRING' ? colors.primary : theme.colors.border,
-              },
-            ]}
-            onPress={() => setAlertFilter('EXPIRING')}
-            activeOpacity={0.8}
-          >
-            <Text
-              style={[
-                styles.pillText,
-                { color: alertFilter === 'EXPIRING' ? colors.white : theme.colors.textMuted },
-              ]}
-            >
-              Expiries ({counts.expiring})
-            </Text>
-          </TouchableOpacity>
-
-          {userRole !== 'STAFF' && (
-            <TouchableOpacity
-              style={[
-                styles.pillButton,
-                {
-                  backgroundColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.card,
-                  borderColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.border,
-                },
-              ]}
-              onPress={() => setAlertFilter('STOCK')}
-              activeOpacity={0.8}
-            >
-              <Text
+              <TouchableOpacity
                 style={[
-                  styles.pillText,
-                  { color: alertFilter === 'STOCK' ? colors.white : theme.colors.textMuted },
+                  styles.pillButton,
+                  {
+                    backgroundColor: alertFilter === 'ALL' ? colors.primary : theme.colors.card,
+                    borderColor: alertFilter === 'ALL' ? colors.primary : theme.colors.border,
+                  },
                 ]}
+                onPress={() => setAlertFilter('ALL')}
+                activeOpacity={0.8}
               >
-                Low Stock ({counts.stock})
-              </Text>
-            </TouchableOpacity>
-          )}
+                <Text
+                  style={[
+                    styles.pillText,
+                    { color: alertFilter === 'ALL' ? colors.white : theme.colors.textMuted },
+                  ]}
+                >
+                  All ({counts.all})
+                </Text>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[
-              styles.pillButton,
-              {
-                backgroundColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.card,
-                borderColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.border,
-              },
-            ]}
-            onPress={() => setAlertFilter('OVERDUE')}
-            activeOpacity={0.8}
-          >
-            <Text
-              style={[
-                styles.pillText,
-                { color: alertFilter === 'OVERDUE' ? colors.white : theme.colors.textMuted },
-              ]}
-            >
-              Overdue ({counts.overdue})
-            </Text>
-          </TouchableOpacity>
-        </ScrollView>
-        )}
+              <TouchableOpacity
+                style={[
+                  styles.pillButton,
+                  {
+                    backgroundColor: alertFilter === 'EXPIRING' ? colors.primary : theme.colors.card,
+                    borderColor: alertFilter === 'EXPIRING' ? colors.primary : theme.colors.border,
+                  },
+                ]}
+                onPress={() => setAlertFilter('EXPIRING')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.pillText,
+                    { color: alertFilter === 'EXPIRING' ? colors.white : theme.colors.textMuted },
+                  ]}
+                >
+                  Expiries ({counts.expiring})
+                </Text>
+              </TouchableOpacity>
 
-        {/* Alerts List */}
-        {alertsForbidden ? (
-          <AccessDenied compact detail={alertsForbiddenDetail} />
-        ) : (
-        <View style={styles.alertsContainer}>
+              {canViewStockAlerts && (
+                <TouchableOpacity
+                  style={[
+                    styles.pillButton,
+                    {
+                      backgroundColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.card,
+                      borderColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.border,
+                    },
+                  ]}
+                  onPress={() => setAlertFilter('STOCK')}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.pillText,
+                      { color: alertFilter === 'STOCK' ? colors.white : theme.colors.textMuted },
+                    ]}
+                  >
+                    Low Stock ({counts.stock})
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                style={[
+                  styles.pillButton,
+                  {
+                    backgroundColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.card,
+                    borderColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.border,
+                  },
+                ]}
+                onPress={() => setAlertFilter('OVERDUE')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.pillText,
+                    { color: alertFilter === 'OVERDUE' ? colors.white : theme.colors.textMuted },
+                  ]}
+                >
+                  Overdue ({counts.overdue})
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+
+            {/* Alerts List */}
+            <View style={styles.alertsContainer}>
           {filteredAlerts.length > 0 ? (
             filteredAlerts.map((alert, index) => {
               const isExpiry =
@@ -793,7 +811,8 @@ export default function DashboardScreen({ navigation }) {
               </Text>
             </View>
           )}
-        </View>
+            </View>
+          </>
         )}
 
         {/* Bottom padding */}

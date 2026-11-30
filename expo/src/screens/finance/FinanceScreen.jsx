@@ -65,10 +65,17 @@ const formatCurrency = (amount) => {
 
 export default function FinanceScreen({ navigation, route }) {
   const { theme } = useTheme();
-  const { userRole } = useAuth();
+  const { currentUser, userRole } = useAuth();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState(userRole === 'STAFF' ? 'expenses' : 'invoices'); // 'invoices' | 'expenses'
+  const isStaff = userRole === 'STAFF';
+  const hasBranchAccess =
+    !isStaff || (Array.isArray(currentUser?.branches) && currentUser.branches.length > 0);
+  const canViewInvoices = Boolean(userRole) && !isStaff;
+  const canViewExpenses = Boolean(userRole) && (!isStaff || hasBranchAccess);
+  const canCreateExpense = Boolean(userRole) && !isStaff;
+
+  const [activeTab, setActiveTab] = useState(isStaff ? 'expenses' : 'invoices'); // 'invoices' | 'expenses'
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -76,9 +83,8 @@ export default function FinanceScreen({ navigation, route }) {
   // INVOICES STATE
   // -------------------------------------------------------------
   const [invoices, setInvoices] = useState([]);
-  const [loadingInvoices, setLoadingInvoices] = useState(true);
-  const [invoicesForbidden, setInvoicesForbidden] = useState(userRole === 'STAFF');
-  const [invoicesForbiddenDetail, setInvoicesForbiddenDetail] = useState('');
+  const [loadingInvoices, setLoadingInvoices] = useState(canViewInvoices);
+  const [invoicesForbidden, setInvoicesForbidden] = useState(!canViewInvoices);
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [invoiceFilter, setInvoiceFilter] = useState('ALL'); // 'ALL' | 'PAID' | 'PARTIAL' | 'UNPAID'
   const [selectedInvoice, setSelectedInvoice] = useState(null);
@@ -93,10 +99,9 @@ export default function FinanceScreen({ navigation, route }) {
   // EXPENSES STATE
   // -------------------------------------------------------------
   const [expenses, setExpenses] = useState([]);
-  const [loadingExpenses, setLoadingExpenses] = useState(true);
+  const [loadingExpenses, setLoadingExpenses] = useState(canViewExpenses);
   const [expensesLoaded, setExpensesLoaded] = useState(false);
-  const [expensesForbidden, setExpensesForbidden] = useState(false);
-  const [expensesForbiddenDetail, setExpensesForbiddenDetail] = useState('');
+  const [expensesForbidden, setExpensesForbidden] = useState(!canViewExpenses);
   const [expenseSearch, setExpenseSearch] = useState('');
   const [expenseCategoryFilter, setExpenseCategoryFilter] = useState('ALL');
   const [isAddExpenseModalOpen, setIsAddExpenseModalOpen] = useState(false);
@@ -116,7 +121,7 @@ export default function FinanceScreen({ navigation, route }) {
   // DATA FETCHING
   // -------------------------------------------------------------
   const fetchInvoices = useCallback(async () => {
-    if (userRole === 'STAFF') {
+    if (!canViewInvoices) {
       setInvoicesForbidden(true);
       setInvoices([]);
       setLoadingInvoices(false);
@@ -127,7 +132,6 @@ export default function FinanceScreen({ navigation, route }) {
       const res = await api.get('/api/invoices/?page=1&page_size=100');
       if (res.status === 403) {
         setInvoicesForbidden(true);
-        setInvoicesForbiddenDetail(api.extractErrorMessage(res.data, ''));
         setInvoices([]);
         return;
       }
@@ -143,15 +147,20 @@ export default function FinanceScreen({ navigation, route }) {
     } finally {
       setLoadingInvoices(false);
     }
-  }, [showToast, userRole]);
+  }, [showToast, canViewInvoices]);
 
   const fetchExpenses = useCallback(async () => {
+    if (!canViewExpenses) {
+      setExpensesForbidden(true);
+      setExpenses([]);
+      setLoadingExpenses(false);
+      return;
+    }
     try {
       setLoadingExpenses(true);
       const res = await api.get('/api/expenses?page=1&page_size=100');
       if (res.status === 403) {
         setExpensesForbidden(true);
-        setExpensesForbiddenDetail(api.extractErrorMessage(res.data, ''));
         setExpenses([]);
         return;
       }
@@ -168,7 +177,7 @@ export default function FinanceScreen({ navigation, route }) {
     } finally {
       setLoadingExpenses(false);
     }
-  }, [showToast]);
+  }, [showToast, canViewExpenses]);
 
   const loadData = useCallback(async () => {
     await Promise.all([fetchInvoices(), fetchExpenses()]);
@@ -179,26 +188,46 @@ export default function FinanceScreen({ navigation, route }) {
   }, [loadData]);
 
   useEffect(() => {
+    if ((!canViewInvoices || invoicesForbidden) && activeTab === 'invoices' && canViewExpenses && !expensesForbidden) {
+      setActiveTab('expenses');
+    } else if ((!canViewExpenses || expensesForbidden) && activeTab === 'expenses' && canViewInvoices && !invoicesForbidden) {
+      setActiveTab('invoices');
+    }
+  }, [activeTab, canViewInvoices, canViewExpenses, invoicesForbidden, expensesForbidden]);
+
+  useEffect(() => {
     const requestedTab = route?.params?.tab;
     const requestedAction = route?.params?.action;
     if (!requestedTab && !requestedAction) return;
 
-    if (requestedTab === 'invoices' || requestedTab === 'expenses') {
-      setActiveTab(requestedTab);
+    if (requestedTab === 'invoices' && canViewInvoices) {
+      setActiveTab('invoices');
+    } else if (requestedTab === 'expenses' && canViewExpenses) {
+      setActiveTab('expenses');
     }
 
     if (requestedAction === 'add_expense') {
-      setActiveTab('expenses');
-      if (userRole === 'STAFF' || expensesForbidden) {
+      if (!canCreateExpense || !canViewExpenses || expensesForbidden) {
         navigation?.setParams?.({ tab: undefined, action: undefined });
         return;
       }
+      setActiveTab('expenses');
       if (!userRole || !expensesLoaded) return;
       setIsAddExpenseModalOpen(true);
     }
 
     navigation?.setParams?.({ tab: undefined, action: undefined });
-  }, [route?.params?.tab, route?.params?.action, userRole, expensesLoaded, expensesForbidden, navigation]);
+  }, [
+    route?.params?.tab,
+    route?.params?.action,
+    userRole,
+    canViewInvoices,
+    canViewExpenses,
+    canCreateExpense,
+    expensesLoaded,
+    expensesForbidden,
+    navigation,
+  ]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -575,13 +604,17 @@ export default function FinanceScreen({ navigation, route }) {
     );
   };
 
+  const showInvoicesTab = canViewInvoices && !invoicesForbidden;
+  const showExpensesTab = canViewExpenses && !expensesForbidden;
+  const financeScreenDenied = !canViewInvoices && !canViewExpenses;
+
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Header
         title="Finance"
         onOpenDrawer={() => setIsDrawerOpen(true)}
         rightAction={
-          activeTab === 'expenses' && !expensesForbidden ? (
+          activeTab === 'expenses' && showExpensesTab && canCreateExpense ? (
             <TouchableOpacity
               onPress={() => setIsAddExpenseModalOpen(true)}
               style={styles.headerAddBtn}
@@ -594,71 +627,76 @@ export default function FinanceScreen({ navigation, route }) {
       />
 
       {/* Segmented Tab Bar */}
+      {!financeScreenDenied && (showInvoicesTab || showExpensesTab) && (
       <View style={[styles.segmentContainer, { backgroundColor: theme.colors.surface, borderBottomColor: theme.colors.border }]}>
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => setActiveTab('invoices')}
-          style={[
-            styles.segmentBtn,
-            activeTab === 'invoices' && [
-              styles.segmentBtnActive,
-              { backgroundColor: theme.colors.surfaceElevated, borderColor: colors.primary },
-            ],
-          ]}
-        >
-          <Ionicons
-            name="receipt-outline"
-            size={18}
-            color={activeTab === 'invoices' ? colors.primary : theme.colors.textMuted}
-            style={{ marginRight: 6 }}
-          />
-          <Text
+        {showInvoicesTab && (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setActiveTab('invoices')}
             style={[
-              styles.segmentText,
-              { color: activeTab === 'invoices' ? colors.primary : theme.colors.textMuted },
+              styles.segmentBtn,
+              activeTab === 'invoices' && [
+                styles.segmentBtnActive,
+                { backgroundColor: theme.colors.surfaceElevated, borderColor: colors.primary },
+              ],
             ]}
           >
-            {invoicesForbidden ? 'Invoices' : `Invoices (${invoices.length})`}
-          </Text>
-        </TouchableOpacity>
+            <Ionicons
+              name="receipt-outline"
+              size={18}
+              color={activeTab === 'invoices' ? colors.primary : theme.colors.textMuted}
+              style={{ marginRight: 6 }}
+            />
+            <Text
+              style={[
+                styles.segmentText,
+                { color: activeTab === 'invoices' ? colors.primary : theme.colors.textMuted },
+              ]}
+            >
+              {`Invoices (${invoices.length})`}
+            </Text>
+          </TouchableOpacity>
+        )}
 
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => setActiveTab('expenses')}
-          style={[
-            styles.segmentBtn,
-            activeTab === 'expenses' && [
-              styles.segmentBtnActive,
-              { backgroundColor: theme.colors.surfaceElevated, borderColor: colors.primary },
-            ],
-          ]}
-        >
-          <Ionicons
-            name="wallet-outline"
-            size={18}
-            color={activeTab === 'expenses' ? colors.primary : theme.colors.textMuted}
-            style={{ marginRight: 6 }}
-          />
-          <Text
+        {showExpensesTab && (
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setActiveTab('expenses')}
             style={[
-              styles.segmentText,
-              { color: activeTab === 'expenses' ? colors.primary : theme.colors.textMuted },
+              styles.segmentBtn,
+              activeTab === 'expenses' && [
+                styles.segmentBtnActive,
+                { backgroundColor: theme.colors.surfaceElevated, borderColor: colors.primary },
+              ],
             ]}
           >
-            {expensesForbidden || (userRole === 'STAFF' && !expensesLoaded)
-              ? 'Expenses'
-              : `Expenses (${expenses.length})`}
-          </Text>
-        </TouchableOpacity>
+            <Ionicons
+              name="wallet-outline"
+              size={18}
+              color={activeTab === 'expenses' ? colors.primary : theme.colors.textMuted}
+              style={{ marginRight: 6 }}
+            />
+            <Text
+              style={[
+                styles.segmentText,
+                { color: activeTab === 'expenses' ? colors.primary : theme.colors.textMuted },
+              ]}
+            >
+              {expensesLoaded ? `Expenses (${expenses.length})` : 'Expenses'}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
+      )}
+
+      {financeScreenDenied && (
+        <AccessDenied detail="Finance is only available to managers, owners, or branch-assigned staff." />
+      )}
 
       {/* ------------------------------------------------------------- */}
       {/* INVOICES TAB CONTENT */}
       {/* ------------------------------------------------------------- */}
-      {activeTab === 'invoices' && (
-        invoicesForbidden ? (
-          <AccessDenied detail={invoicesForbiddenDetail} />
-        ) : (
+      {!financeScreenDenied && activeTab === 'invoices' && showInvoicesTab && (
         <View style={styles.tabContent}>
           {/* Search bar */}
           <View style={styles.searchWrapper}>
@@ -752,16 +790,12 @@ export default function FinanceScreen({ navigation, route }) {
             />
           )}
         </View>
-        )
       )}
 
       {/* ------------------------------------------------------------- */}
       {/* EXPENSES TAB CONTENT */}
       {/* ------------------------------------------------------------- */}
-      {activeTab === 'expenses' && (
-        expensesForbidden ? (
-          <AccessDenied detail={expensesForbiddenDetail} />
-        ) : (
+      {!financeScreenDenied && activeTab === 'expenses' && showExpensesTab && (
         <View style={styles.tabContent}>
           {/* Summary Metric Cards */}
           <View style={styles.metricsRow}>
@@ -812,7 +846,7 @@ export default function FinanceScreen({ navigation, route }) {
 
           {/* Search bar & Add Button */}
           <View style={styles.expenseActionRow}>
-            <View style={{ flex: 1, marginRight: 10 }}>
+            <View style={{ flex: 1, marginRight: canCreateExpense ? 10 : 0 }}>
               <Input
                 value={expenseSearch}
                 onChangeText={setExpenseSearch}
@@ -821,12 +855,14 @@ export default function FinanceScreen({ navigation, route }) {
                 containerStyle={{ marginBottom: 0 }}
               />
             </View>
-            <Button
-              title="Add Expense"
-              icon={<Ionicons name="add" size={18} color={colors.white} style={{ marginRight: 4 }} />}
-              onPress={() => setIsAddExpenseModalOpen(true)}
-              size="md"
-            />
+            {canCreateExpense && (
+              <Button
+                title="Add Expense"
+                icon={<Ionicons name="add" size={18} color={colors.white} style={{ marginRight: 4 }} />}
+                onPress={() => setIsAddExpenseModalOpen(true)}
+                size="md"
+              />
+            )}
           </View>
 
           {/* Category Filter Pills */}
@@ -889,14 +925,15 @@ export default function FinanceScreen({ navigation, route }) {
                     No expenses recorded
                   </Text>
                   <Text style={[styles.emptySub, { color: theme.colors.textMuted }]}>
-                    Tap "+ Add Expense" to log gym rent, utilities, maintenance, or staff salaries.
+                    {canCreateExpense
+                      ? 'Tap "+ Add Expense" to log gym rent, utilities, maintenance, or staff salaries.'
+                      : 'No expenses have been recorded yet.'}
                   </Text>
                 </View>
               }
             />
           )}
         </View>
-        )
       )}
 
       {/* ------------------------------------------------------------- */}

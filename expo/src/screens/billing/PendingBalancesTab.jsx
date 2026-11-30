@@ -17,7 +17,6 @@ import Input from '../../components/Input';
 import Button from '../../components/Button';
 import Badge from '../../components/Badge';
 import Modal from '../../components/Modal';
-import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
 
 const PAYMENT_MODES = ['CASH', 'UPI', 'CARD', 'BANK'];
@@ -28,7 +27,6 @@ export default function PendingBalancesTab() {
 
   const [loading, setLoading] = useState(true);
   const [forbidden, setForbidden] = useState(false);
-  const [forbiddenDetail, setForbiddenDetail] = useState('');
   const [balances, setBalances] = useState([]);
   const [summary, setSummary] = useState({ totalPending: 0, totalCount: 0, overdueCount: 0 });
   const [filter, setFilter] = useState('all'); // 'all' | 'pending' | 'partial' | 'overdue'
@@ -70,12 +68,6 @@ export default function PendingBalancesTab() {
 
       if (balRes.status === 403 || sumRes.status === 403) {
         setForbidden(true);
-        setForbiddenDetail(
-          api.extractErrorMessage(
-            balRes.status === 403 ? balRes.data : sumRes.data,
-            ''
-          )
-        );
         setBalances([]);
         return;
       }
@@ -204,7 +196,7 @@ export default function PendingBalancesTab() {
   };
 
   if (forbidden) {
-    return <AccessDenied detail={forbiddenDetail} />;
+    return null;
   }
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');

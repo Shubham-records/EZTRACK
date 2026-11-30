@@ -1,14 +1,12 @@
-appId: com.eztrack.mobile
+appId: host.exp.exponent
 ---
 - runFlow: login_owner.yaml
-- tapOn:
-    id: "header-menu-btn"
+- tapOn: "Open Navigation Menu"
 - extendedWaitUntil:
     visible: "Log Out"
     timeout: 5000
-- tapOn:
-    id: "drawer-logout-btn"
+- tapOn: "Log Out"
 - extendedWaitUntil:
-    visible:
-      id: "login-submit-btn"
-    timeout: 10000
+    visible: "Sign In"
+    timeout: 15000
+- assertVisible: "Username or Email"

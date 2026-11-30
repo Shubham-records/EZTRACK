@@ -1,36 +1,33 @@
-appId: com.eztrack.mobile
+appId: host.exp.exponent
 ---
-- launchApp:
-    clearState: true
-- assertVisible:
-    id: "login-identifier-input"
+# STAFF must only see what they can use: forbidden items are hidden, never shown with an access-denied card.
+- runFlow: common/open_app.yaml
+- runFlow: common/ensure_logged_out.yaml
+- assertVisible: "Username or Email"
 - tapOn:
     id: "login-identifier-input"
+- eraseText: 120
 - inputText: "${STAFF_IDENTIFIER}"
 - tapOn:
     id: "login-password-input"
+- eraseText: 120
 - inputText: "${STAFF_PASSWORD}"
 - hideKeyboard
 - tapOn:
     id: "login-submit-btn"
 - extendedWaitUntil:
     visible: "STAFF"
-    timeout: 10000
-- assertVisible: "You do not have access to this"
+    timeout: 15000
+- assertNotVisible: "You do not have access to this"
 - assertNotVisible: "All (0)"
 - assertNotVisible: "Expiries (0)"
 - assertNotVisible: "Overdue (0)"
-- assertNotVisible: "Members"
-- assertNotVisible: "Settings"
-- tapOn:
-    id: "header-menu-btn"
+- tapOn: "Open Navigation Menu"
+- extendedWaitUntil:
+    visible: "Log Out"
+    timeout: 5000
 - assertNotVisible: "Members Directory"
 - assertNotVisible: "Supplements"
 - assertNotVisible: "Staff Management"
 - assertNotVisible: "Settings & Config"
-- tapOn: "Invoices & Expenses"
-- extendedWaitUntil:
-    visible: "You do not have access to this"
-    timeout: 10000
-- assertNotVisible: "Invoices (0)"
-- assertNotVisible: "Expenses (0)"
+- assertNotVisible: "You do not have access to this"

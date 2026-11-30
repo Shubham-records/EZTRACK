@@ -1,0 +1,9 @@
+appId: host.exp.exponent
+---
+# Do NOT stopApp first: after a cold stop Expo Go lands on its home screen and ignores the link.
+# Never clearState here (it would wipe Expo Go data on the phone).
+- openLink: exp://127.0.0.1:8081
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "(Sign In|Open Navigation Menu|Back to Sign In)"
+    timeout: 60000

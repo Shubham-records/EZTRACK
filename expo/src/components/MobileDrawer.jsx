@@ -61,6 +61,9 @@ export default function MobileDrawer({
   }, [isOpen, slideAnim, fadeAnim]);
 
   const isStaff = userRole === 'STAFF';
+  const hasBranchAccess =
+    !isStaff || (Array.isArray(currentUser?.branches) && currentUser.branches.length > 0);
+  const canViewFinance = !isStaff || hasBranchAccess;
   const navItems = [
     { name: 'Dashboard', label: 'Dashboard', icon: 'grid-outline', route: 'Dashboard' },
     ...(!isStaff
@@ -70,7 +73,9 @@ export default function MobileDrawer({
     ...(!isStaff
       ? [{ name: 'Supplements', label: 'Supplements', icon: 'cube-outline', route: 'Supplements' }]
       : []),
-    { name: 'Finance', label: 'Invoices & Expenses', icon: 'cash-outline', route: 'Finance' },
+    ...(canViewFinance
+      ? [{ name: 'Finance', label: 'Invoices & Expenses', icon: 'cash-outline', route: 'Finance' }]
+      : []),
     { name: 'BMI', label: 'BMI & Diet Calc', icon: 'fitness-outline', route: 'BmiCalculator' },
     ...(userRole === 'OWNER' || userRole === 'MANAGER'
       ? [{ name: 'Staff', label: 'Staff Management', icon: 'shield-checkmark-outline', route: 'Staff' }]

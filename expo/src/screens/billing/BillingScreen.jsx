@@ -17,7 +17,6 @@ import Header from '../../components/Header';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
 import MobileDrawer from '../../components/MobileDrawer';
-import AccessDenied from '../../components/AccessDenied';
 import PendingBalancesTab from './PendingBalancesTab';
 import ReAdmissionTab from './ReAdmissionTab';
 import { colors } from '../../theme/colors';
@@ -32,7 +31,6 @@ export default function BillingScreen({ navigation, route }) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [supplementsForbidden, setSupplementsForbidden] = useState(false);
-  const [supplementsForbiddenDetail, setSupplementsForbiddenDetail] = useState('');
 
   // New Admission State
   const [admissionForm, setAdmissionForm] = useState({
@@ -89,7 +87,6 @@ export default function BillingScreen({ navigation, route }) {
         const res = await api.get('/api/proteins/?page=1&page_size=50');
         if (res.status === 403) {
           setSupplementsForbidden(true);
-          setSupplementsForbiddenDetail(api.extractErrorMessage(res.data, ''));
           return;
         }
         if (res.ok && res.data) {
@@ -286,7 +283,7 @@ export default function BillingScreen({ navigation, route }) {
             { id: 'readmission', label: 'Re-Admission', icon: 'person-outline' },
             { id: 'renewal', label: 'Renewal', icon: 'refresh-outline' },
             ...(!isStaff ? [{ id: 'pending', label: 'Pending', icon: 'time-outline' }] : []),
-            { id: 'supplement', label: 'Supplement', icon: 'cube-outline' },
+            ...(!supplementsForbidden ? [{ id: 'supplement', label: 'Supplement', icon: 'cube-outline' }] : []),
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -516,15 +513,10 @@ export default function BillingScreen({ navigation, route }) {
           )}
 
           {/* TAB 4: PENDING BALANCES */}
-          {activeTab === 'pending' && (
-            isStaff ? <AccessDenied /> : <PendingBalancesTab />
-          )}
+          {activeTab === 'pending' && !isStaff && <PendingBalancesTab />}
 
           {/* TAB 5: SUPPLEMENT SALE */}
-          {activeTab === 'supplement' && (
-            supplementsForbidden ? (
-              <AccessDenied detail={supplementsForbiddenDetail} />
-            ) : (
+          {activeTab === 'supplement' && !supplementsForbidden && (
             <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
               <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Supplement POS</Text>
               <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
@@ -600,7 +592,6 @@ export default function BillingScreen({ navigation, route }) {
                 </View>
               )}
             </View>
-            )
           )}
         </ScrollView>
       </KeyboardAvoidingView>

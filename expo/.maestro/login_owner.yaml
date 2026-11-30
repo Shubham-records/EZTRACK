@@ -1,20 +1,24 @@
-appId: com.eztrack.mobile
+appId: host.exp.exponent
 ---
-- launchApp:
-    clearState: true
-- assertVisible:
-    id: "login-identifier-input"
+- runFlow: common/open_app.yaml
+- runFlow: common/ensure_logged_out.yaml
+- assertVisible: "Username or Email"
 - tapOn:
     id: "login-identifier-input"
+- eraseText: 120
 - inputText: "${OWNER_IDENTIFIER}"
 - tapOn:
     id: "login-password-input"
+- eraseText: 120
 - inputText: "${OWNER_PASSWORD}"
 - hideKeyboard
 - tapOn:
     id: "login-submit-btn"
 - extendedWaitUntil:
     visible: "Overview & Metrics"
-    timeout: 10000
+    timeout: 15000
 - assertVisible: "OWNER"
-- assertVisible: "Action Required"
+- scrollUntilVisible:
+    element: "Action Required"
+    direction: "DOWN"
+    timeout: 10000
