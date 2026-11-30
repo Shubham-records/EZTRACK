@@ -19,6 +19,7 @@ import Header from '../../components/Header';
 import StatCard from '../../components/StatCard';
 import Badge from '../../components/Badge';
 import MobileDrawer from '../../components/MobileDrawer';
+import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
 
 export default function DashboardScreen({ navigation }) {
@@ -48,6 +49,10 @@ export default function DashboardScreen({ navigation }) {
   // Action Required Alerts State
   const [alerts, setAlerts] = useState([]);
   const [alertFilter, setAlertFilter] = useState('ALL'); // 'ALL' | 'EXPIRING' | 'STOCK' | 'OVERDUE'
+  const [statsForbidden, setStatsForbidden] = useState(false);
+  const [statsForbiddenDetail, setStatsForbiddenDetail] = useState('');
+  const [alertsForbidden, setAlertsForbidden] = useState(false);
+  const [alertsForbiddenDetail, setAlertsForbiddenDetail] = useState('');
 
   // Format currency helper (Indian Rupee default for EZTRACK)
   const formatCurrency = (amount) => {
@@ -63,25 +68,63 @@ export default function DashboardScreen({ navigation }) {
           setLoading(true);
         }
 
-        // Fetch stats and alerts concurrently
-        // Note: Check /api/dashboard/action-required first, fallback to /api/dashboard/alerts
-        const statsPromise = api.get('/api/dashboard/stats');
-        const alertsPromise = api.get('/api/dashboard/action-required').then((res) => {
-          if (res.ok) return res;
-          return api.get('/api/dashboard/alerts');
-        });
+        // Fetch stats and alerts concurrently (matching web dashboard /alerts + /stock-alerts)
+        const isStaff = userRole === 'STAFF';
+        const [statsRes, alertsRes, stockRes] = await Promise.all([
+          api.get('/api/dashboard/stats'),
+          api.get('/api/dashboard/alerts'),
+          isStaff ? Promise.resolve({ ok: false, status: 200, data: null }) : api.get('/api/dashboard/stock-alerts'),
+        ]);
 
-        const [statsRes, alertsRes] = await Promise.all([statsPromise, alertsPromise]);
-
-        if (statsRes.ok && statsRes.data) {
+        if (statsRes.status === 403) {
+          setStatsForbidden(true);
+          setStatsForbiddenDetail(api.extractErrorMessage(statsRes.data, ''));
+        } else if (statsRes.ok && statsRes.data) {
+          setStatsForbidden(false);
           setStats(statsRes.data);
         }
 
-        if (alertsRes.ok && alertsRes.data) {
-          const list = Array.isArray(alertsRes.data)
+        if (alertsRes.status === 403) {
+          setAlertsForbidden(true);
+          setAlertsForbiddenDetail(api.extractErrorMessage(alertsRes.data, ''));
+          setAlerts([]);
+        } else if (alertsRes.ok && alertsRes.data) {
+          setAlertsForbidden(false);
+          const rawAlerts = Array.isArray(alertsRes.data)
             ? alertsRes.data
             : alertsRes.data.alerts || alertsRes.data.data || [];
-          setAlerts(list);
+
+          const stockData = stockRes.ok && stockRes.data ? stockRes.data : null;
+          const lotStockAlerts = stockData
+            ? [
+                ...(stockData.lowStock || []).map((ls) => ({
+                  id: `low-${ls.lotId || ls.productName}`,
+                  type: 'low_stock',
+                  severity: 'high',
+                  title: `${ls.productName} (Lot ${ls.lotNumber || 'N/A'}) - ${ls.quantity} left`,
+                  entityId: ls.lotId,
+                  entityType: 'low stock',
+                })),
+                ...(stockData.expiring || []).map((ex) => ({
+                  id: `exp-${ex.lotId || ex.productName}`,
+                  type: 'stock_expiry',
+                  severity: ex.daysToExpiry <= 3 ? 'high' : 'medium',
+                  title: `${ex.productName} (Lot ${ex.lotNumber || 'N/A'}) - ${
+                    ex.daysToExpiry <= 0 ? 'Expired' : `Expires in ${ex.daysToExpiry} days`
+                  }`,
+                  entityId: ex.lotId,
+                  entityType: 'stock expiry',
+                })),
+              ]
+            : [];
+
+          const nonStockAlerts = isStaff
+            ? rawAlerts.filter((a) => a.type !== 'low_stock' && a.type !== 'stock_expiry')
+            : lotStockAlerts.length > 0
+            ? rawAlerts.filter((a) => a.type !== 'low_stock' && a.type !== 'stock_expiry')
+            : rawAlerts;
+
+          setAlerts([...nonStockAlerts, ...lotStockAlerts]);
         }
       } catch (err) {
         if (isPullToRefresh) {
@@ -92,7 +135,7 @@ export default function DashboardScreen({ navigation }) {
         setRefreshing(false);
       }
     },
-    [showToast, stats.lastUpdated]
+    [showToast, stats.lastUpdated, userRole]
   );
 
   useEffect(() => {
@@ -190,15 +233,24 @@ export default function DashboardScreen({ navigation }) {
   // Quick action navigation
   const handleQuickAction = (action) => {
     if (!navigation) return;
+    const isStaff = userRole === 'STAFF';
     switch (action) {
       case 'new_member':
-        navigation.navigate('Members', { action: 'add' });
+        if (isStaff) {
+          navigation.navigate('Billing', { tab: 'admission' });
+        } else {
+          navigation.navigate('Members', { action: 'add' });
+        }
         break;
       case 'collect_payment':
-        navigation.navigate('Billing', { action: 'new_invoice' });
+        navigation.navigate('Billing', { tab: isStaff ? 'renewal' : 'pending' });
         break;
       case 'sell_supplement':
-        navigation.navigate('Supplements', { action: 'sell' });
+        if (isStaff) {
+          navigation.navigate('Billing', { tab: 'supplement' });
+        } else {
+          navigation.navigate('Supplements', { action: 'sell' });
+        }
         break;
       case 'add_expense':
         navigation.navigate('Finance', { action: 'add_expense' });
@@ -373,6 +425,9 @@ export default function DashboardScreen({ navigation }) {
         </View>
 
         {/* Stat Cards 2-Column Responsive Grid */}
+        {statsForbidden ? (
+          <AccessDenied compact detail={statsForbiddenDetail} />
+        ) : (
         <View style={styles.statsGrid}>
           {/* 1. Active Members */}
           <StatCard
@@ -444,6 +499,7 @@ export default function DashboardScreen({ navigation }) {
             style={[styles.statGridItem, { minWidth: '100%' }]}
           />
         </View>
+        )}
 
         {/* Action Required Section */}
         <View style={[styles.sectionHeader, { marginTop: 24 }]}>
@@ -451,12 +507,13 @@ export default function DashboardScreen({ navigation }) {
             <Ionicons name="notifications" size={18} color={colors.warning} style={{ marginRight: 6 }} />
             <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Action Required</Text>
           </View>
-          {alerts.length > 0 && (
+          {!alertsForbidden && alerts.length > 0 && (
             <Badge label={`${alerts.length} Tasks`} type="warning" size="sm" />
           )}
         </View>
 
         {/* Alert Category Filter Pills */}
+        {!alertsForbidden && (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -504,26 +561,28 @@ export default function DashboardScreen({ navigation }) {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[
-              styles.pillButton,
-              {
-                backgroundColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.card,
-                borderColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.border,
-              },
-            ]}
-            onPress={() => setAlertFilter('STOCK')}
-            activeOpacity={0.8}
-          >
-            <Text
+          {userRole !== 'STAFF' && (
+            <TouchableOpacity
               style={[
-                styles.pillText,
-                { color: alertFilter === 'STOCK' ? colors.white : theme.colors.textMuted },
+                styles.pillButton,
+                {
+                  backgroundColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.card,
+                  borderColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.border,
+                },
               ]}
+              onPress={() => setAlertFilter('STOCK')}
+              activeOpacity={0.8}
             >
-              Low Stock ({counts.stock})
-            </Text>
-          </TouchableOpacity>
+              <Text
+                style={[
+                  styles.pillText,
+                  { color: alertFilter === 'STOCK' ? colors.white : theme.colors.textMuted },
+                ]}
+              >
+                Low Stock ({counts.stock})
+              </Text>
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             style={[
@@ -546,8 +605,12 @@ export default function DashboardScreen({ navigation }) {
             </Text>
           </TouchableOpacity>
         </ScrollView>
+        )}
 
         {/* Alerts List */}
+        {alertsForbidden ? (
+          <AccessDenied compact detail={alertsForbiddenDetail} />
+        ) : (
         <View style={styles.alertsContainer}>
           {filteredAlerts.length > 0 ? (
             filteredAlerts.map((alert, index) => {
@@ -663,22 +726,24 @@ export default function DashboardScreen({ navigation }) {
                             </TouchableOpacity>
                           </>
                         )}
-                        <TouchableOpacity
-                          style={[styles.miniBtn, { backgroundColor: `${colors.primary}18` }]}
-                          onPress={() =>
-                            navigation?.navigate('Members', {
-                              search: alert.name || (alert.title ? alert.title.split(':')[0] : ''),
-                            })
-                          }
-                          activeOpacity={0.7}
-                        >
-                          <Ionicons name="person" size={14} color={colors.primary} />
-                          <Text style={[styles.miniBtnText, { color: colors.primary }]}>View Member</Text>
-                        </TouchableOpacity>
+                        {userRole !== 'STAFF' && (
+                          <TouchableOpacity
+                            style={[styles.miniBtn, { backgroundColor: `${colors.primary}18` }]}
+                            onPress={() =>
+                              navigation?.navigate('Members', {
+                                search: alert.name || (alert.title ? alert.title.split(':')[0] : ''),
+                              })
+                            }
+                            activeOpacity={0.7}
+                          >
+                            <Ionicons name="person" size={14} color={colors.primary} />
+                            <Text style={[styles.miniBtnText, { color: colors.primary }]}>View Member</Text>
+                          </TouchableOpacity>
+                        )}
                       </View>
                     )}
 
-                    {isStock && (
+                    {isStock && userRole !== 'STAFF' && (
                       <TouchableOpacity
                         style={[styles.miniBtn, { backgroundColor: `${colors.warning}18` }]}
                         onPress={() => navigation?.navigate('Supplements')}
@@ -692,7 +757,11 @@ export default function DashboardScreen({ navigation }) {
                     {isOverdue && (
                       <TouchableOpacity
                         style={[styles.miniBtn, { backgroundColor: `${colors.danger}18` }]}
-                        onPress={() => navigation?.navigate('Billing')}
+                        onPress={() =>
+                          navigation?.navigate('Billing', {
+                            tab: userRole === 'STAFF' ? 'renewal' : 'pending',
+                          })
+                        }
                         activeOpacity={0.7}
                       >
                         <Ionicons name="receipt" size={14} color={colors.danger} />
@@ -725,6 +794,7 @@ export default function DashboardScreen({ navigation }) {
             </View>
           )}
         </View>
+        )}
 
         {/* Bottom padding */}
         <View style={{ height: 28 }} />

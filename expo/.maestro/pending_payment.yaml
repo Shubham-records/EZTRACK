@@ -1,0 +1,44 @@
+appId: com.eztrack.mobile
+---
+- runFlow: login_owner.yaml
+- tapOn: "Billing"
+- tapOn:
+    id: "billing-tab-pending"
+- extendedWaitUntil:
+    visible:
+      id: "pending-add-btn"
+    timeout: 10000
+- tapOn:
+    id: "pending-add-btn"
+- assertVisible: "Add Pending Balance"
+- tapOn:
+    id: "pending-name-input"
+- inputText: "${PENDING_NAME}"
+- tapOn:
+    id: "pending-amount-input"
+- inputText: "${PENDING_AMOUNT}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "pending-add-submit-btn"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "pending-add-submit-btn"
+- extendedWaitUntil:
+    visible: "${PENDING_NAME}"
+    timeout: 10000
+- tapOn:
+    id: "pending-record-payment-btn"
+- assertVisible: "Record Payment"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "pending-pay-submit-btn"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "pending-pay-submit-btn"
+- extendedWaitUntil:
+    notVisible: "Record Payment"
+    timeout: 10000

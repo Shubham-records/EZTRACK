@@ -3,6 +3,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { Platform } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
 import { colors } from '../theme/colors';
 
 // Screens
@@ -16,6 +17,8 @@ const Tab = createBottomTabNavigator();
 
 export default function MainTabNavigator() {
   const { theme } = useTheme();
+  const { userRole } = useAuth();
+  const isStaff = userRole === 'STAFF';
 
   return (
     <Tab.Navigator
@@ -54,10 +57,10 @@ export default function MainTabNavigator() {
       })}
     >
       <Tab.Screen name="Dashboard" component={DashboardScreen} />
-      <Tab.Screen name="Members" component={MembersScreen} />
+      {!isStaff && <Tab.Screen name="Members" component={MembersScreen} />}
       <Tab.Screen name="Billing" component={BillingScreen} />
       <Tab.Screen name="Finance" component={FinanceScreen} />
-      <Tab.Screen name="Settings" component={SettingsScreen} />
+      {!isStaff && <Tab.Screen name="Settings" component={SettingsScreen} />}
     </Tab.Navigator>
   );
 }

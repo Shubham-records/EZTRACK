@@ -8,6 +8,7 @@ import { colors } from '../theme/colors';
 
 // Navigators & Screens
 import LoginScreen from '../screens/auth/LoginScreen';
+import ForgotPasswordScreen from '../screens/auth/ForgotPasswordScreen';
 import MainTabNavigator from './MainTabNavigator';
 import SupplementsScreen from '../screens/supplements/SupplementsScreen';
 import BmiCalculatorScreen from '../screens/bmi/BmiCalculatorScreen';
@@ -16,8 +17,10 @@ import StaffScreen from '../screens/staff/StaffScreen';
 const Stack = createNativeStackNavigator();
 
 export default function AppNavigator() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, userRole } = useAuth();
   const { theme } = useTheme();
+  const isStaff = userRole === 'STAFF';
+  const canViewStaff = userRole === 'OWNER' || userRole === 'MANAGER';
 
   if (isLoading) {
     return (
@@ -36,25 +39,36 @@ export default function AppNavigator() {
         }}
       >
         {!isAuthenticated ? (
-          <Stack.Screen name="Login" component={LoginScreen} />
+          <>
+            <Stack.Screen name="Login" component={LoginScreen} />
+            <Stack.Screen
+              name="ForgotPassword"
+              component={ForgotPasswordScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+          </>
         ) : (
           <>
             <Stack.Screen name="MainTabs" component={MainTabNavigator} />
-            <Stack.Screen
-              name="Supplements"
-              component={SupplementsScreen}
-              options={{ animation: 'slide_from_right' }}
-            />
+            {!isStaff && (
+              <Stack.Screen
+                name="Supplements"
+                component={SupplementsScreen}
+                options={{ animation: 'slide_from_right' }}
+              />
+            )}
             <Stack.Screen
               name="BmiCalculator"
               component={BmiCalculatorScreen}
               options={{ animation: 'slide_from_right' }}
             />
-            <Stack.Screen
-              name="Staff"
-              component={StaffScreen}
-              options={{ animation: 'slide_from_right' }}
-            />
+            {canViewStaff && (
+              <Stack.Screen
+                name="Staff"
+                component={StaffScreen}
+                options={{ animation: 'slide_from_right' }}
+              />
+            )}
           </>
         )}
       </Stack.Navigator>

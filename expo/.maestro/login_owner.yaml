@@ -1,0 +1,20 @@
+appId: com.eztrack.mobile
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "login-identifier-input"
+- tapOn:
+    id: "login-identifier-input"
+- inputText: "${OWNER_IDENTIFIER}"
+- tapOn:
+    id: "login-password-input"
+- inputText: "${OWNER_PASSWORD}"
+- hideKeyboard
+- tapOn:
+    id: "login-submit-btn"
+- extendedWaitUntil:
+    visible: "Overview & Metrics"
+    timeout: 10000
+- assertVisible: "OWNER"
+- assertVisible: "Action Required"

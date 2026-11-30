@@ -98,20 +98,47 @@ export const onUnauthorized = (callback) => {
   return () => unauthorizedListeners.delete(callback);
 };
 
+export const logoutRequest = async ({
+  token: passedToken,
+  refreshToken: passedRefreshToken,
+} = {}) => {
+  let timeoutId;
+  try {
+    const [token, refreshToken] =
+      passedToken !== undefined || passedRefreshToken !== undefined
+        ? [passedToken, passedRefreshToken]
+        : await Promise.all([getAccessToken(), getRefreshToken()]);
+    if (!token && !refreshToken) return;
+    const headers = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const controller = new AbortController();
+    timeoutId = setTimeout(() => controller.abort(), 5000);
+    const fetchOpts = {
+      method: 'POST',
+      credentials: 'omit',
+      headers,
+      signal: controller.signal,
+    };
+    if (refreshToken) {
+      headers['Content-Type'] = 'application/json';
+      fetchOpts.body = JSON.stringify({ refresh_token: refreshToken });
+    }
+    await fetch(`${currentBaseUrl}/api/auth/logout`, fetchOpts);
+  } catch (_) {
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+};
+
 export const handleUnauthorized = async () => {
   console.warn('Session expired or unauthorized. Logging out...');
-  try {
-    const token = await getAccessToken();
-    if (token) {
-      fetch(`${currentBaseUrl}/api/auth/logout`, {
-        method: 'POST',
-        credentials: 'omit',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => {});
-    }
-  } catch (_) {}
+  const [token, refreshToken] = await Promise.all([
+    getAccessToken(),
+    getRefreshToken(),
+  ]);
   await clearAuthStorage();
   unauthorizedListeners.forEach((cb) => cb());
+  logoutRequest({ token, refreshToken });
 };
 
 // Token refresh mutex
@@ -180,6 +207,31 @@ export const extractErrorMessage = (responseData, defaultMessage = 'An error occ
   );
 };
 
+const parseResponseBody = async (response) => {
+  if (response.status === 204 || response.status === 205) {
+    return null;
+  }
+  const contentLength = response.headers?.get?.('content-length');
+  if (contentLength === '0') {
+    return null;
+  }
+
+  const text = await response.text();
+  if (!text || !text.trim()) {
+    return null;
+  }
+
+  const contentType = response.headers?.get?.('content-type') || '';
+  if (contentType.includes('application/json')) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  }
+  return text;
+};
+
 /**
  * Universal apiFetch wrapper for React Native / Expo
  */
@@ -245,13 +297,7 @@ export const apiFetch = async (url, options = {}) => {
       }
     }
 
-    let data;
-    const contentType = response.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      data = await response.json();
-    } else {
-      data = await response.text();
-    }
+    const data = await parseResponseBody(response);
 
     return {
       ok: response.ok,
@@ -319,13 +365,7 @@ export const api = {
         return { ok: false, data: null, status: 401, error: 'Unauthorized' };
       }
 
-      let data;
-      const contentType = response.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        data = await response.json();
-      } else {
-        data = await response.text();
-      }
+      const data = await parseResponseBody(response);
 
       return {
         ok: response.ok,

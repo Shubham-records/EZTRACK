@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
 import Header from '../../components/Header';
@@ -18,15 +19,19 @@ import Button from '../../components/Button';
 import Badge from '../../components/Badge';
 import Modal from '../../components/Modal';
 import MobileDrawer from '../../components/MobileDrawer';
+import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
 
 export default function SupplementsScreen({ navigation }) {
   const { theme } = useTheme();
+  const { userRole } = useAuth();
   const { showToast } = useToast();
 
   const [supplements, setSupplements] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [forbidden, setForbidden] = useState(userRole === 'STAFF');
+  const [forbiddenDetail, setForbiddenDetail] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -48,11 +53,25 @@ export default function SupplementsScreen({ navigation }) {
   const [submitting, setSubmitting] = useState(false);
 
   const fetchSupplements = useCallback(async () => {
+    if (userRole === 'STAFF') {
+      setForbidden(true);
+      setSupplements([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
       setLoading(true);
       const searchParam = searchTerm.trim() ? `&search=${encodeURIComponent(searchTerm.trim())}` : '';
       const res = await api.get(`/api/proteins/?page=1&page_size=50${searchParam}`);
+      if (res.status === 403) {
+        setForbidden(true);
+        setForbiddenDetail(api.extractErrorMessage(res.data, ''));
+        setSupplements([]);
+        return;
+      }
       if (res.ok && res.data) {
+        setForbidden(false);
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setSupplements(list);
       } else {
@@ -64,7 +83,7 @@ export default function SupplementsScreen({ navigation }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [searchTerm, showToast]);
+  }, [searchTerm, showToast, userRole]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -199,13 +218,15 @@ export default function SupplementsScreen({ navigation }) {
         title="Supplements"
         onOpenDrawer={() => setIsDrawerOpen(true)}
         rightAction={
-          <TouchableOpacity
-            onPress={() => setIsAddModalOpen(true)}
-            style={styles.headerAddBtn}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="add" size={20} color="#fff" />
-          </TouchableOpacity>
+          !forbidden ? (
+            <TouchableOpacity
+              onPress={() => setIsAddModalOpen(true)}
+              style={styles.headerAddBtn}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="add" size={20} color="#fff" />
+            </TouchableOpacity>
+          ) : null
         }
       />
 
@@ -216,7 +237,11 @@ export default function SupplementsScreen({ navigation }) {
         currentRoute="Supplements"
       />
 
-      {/* Search */}
+      {forbidden ? (
+        <AccessDenied detail={forbiddenDetail} />
+      ) : (
+        <>
+          {/* Search */}
       <View style={styles.searchSection}>
         <Input
           placeholder="Search by brand, product or flavour..."
@@ -395,6 +420,8 @@ export default function SupplementsScreen({ navigation }) {
           />
         </View>
       </Modal>
+        </>
+      )}
     </View>
   );
 }

@@ -1,0 +1,37 @@
+appId: com.eztrack.mobile
+---
+- runFlow: login_owner.yaml
+- tapOn:
+    id: "header-menu-btn"
+- tapOn: "Staff Management"
+- extendedWaitUntil:
+    visible: "Active Staff"
+    timeout: 10000
+- tapOn:
+    id: "staff-search-input"
+- inputText: "${TARGET_STAFF_USERNAME}"
+- hideKeyboard
+- tapOn: "@${TARGET_STAFF_USERNAME}"
+- extendedWaitUntil:
+    visible: "Archive Staff"
+    timeout: 5000
+- tapOn:
+    id: "staff-archive-btn"
+- tapOn: "Archive"
+- tapOn:
+    id: "staff-tab-archived"
+- extendedWaitUntil:
+    visible: "@${TARGET_STAFF_USERNAME}"
+    timeout: 10000
+- tapOn: "@${TARGET_STAFF_USERNAME}"
+- extendedWaitUntil:
+    visible: "Restore Staff"
+    timeout: 5000
+- tapOn:
+    id: "staff-restore-btn"
+- tapOn: "Restore"
+- tapOn:
+    id: "staff-tab-active"
+- extendedWaitUntil:
+    visible: "@${TARGET_STAFF_USERNAME}"
+    timeout: 10000

@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
 import Header from '../../components/Header';
@@ -20,15 +21,19 @@ import Button from '../../components/Button';
 import Badge from '../../components/Badge';
 import Modal from '../../components/Modal';
 import MobileDrawer from '../../components/MobileDrawer';
+import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
 
 export default function MembersScreen({ navigation }) {
   const { theme } = useTheme();
+  const { userRole } = useAuth();
   const { showToast } = useToast();
 
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [forbidden, setForbidden] = useState(userRole === 'STAFF');
+  const [forbiddenDetail, setForbiddenDetail] = useState('');
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -55,12 +60,26 @@ export default function MembersScreen({ navigation }) {
 
   const fetchMembers = useCallback(
     async (pageNum = 1, shouldAppend = false) => {
+      if (userRole === 'STAFF') {
+        setForbidden(true);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
       try {
         if (pageNum === 1) setLoading(true);
         const searchParam = searchTerm.trim() ? `&search=${encodeURIComponent(searchTerm.trim())}` : '';
         const res = await api.get(`/api/members/?page=${pageNum}&page_size=25${searchParam}`);
 
+        if (res.status === 403) {
+          setForbidden(true);
+          setForbiddenDetail(api.extractErrorMessage(res.data, ''));
+          setMembers([]);
+          return;
+        }
+
         if (res.ok && res.data) {
+          setForbidden(false);
           const list = Array.isArray(res.data) ? res.data : res.data.data || [];
           if (shouldAppend) {
             setMembers((prev) => [...prev, ...list]);
@@ -80,7 +99,7 @@ export default function MembersScreen({ navigation }) {
         setRefreshing(false);
       }
     },
-    [searchTerm, showToast]
+    [searchTerm, showToast, userRole]
   );
 
   useEffect(() => {
@@ -142,11 +161,20 @@ export default function MembersScreen({ navigation }) {
     }
     setIsSubmitting(true);
     try {
+      const ageNum = parseInt(newMember.Age, 10);
+      const amountNum = parseFloat(newMember.LastPaymentAmount);
+      const planPeriodStr = String(newMember.PlanPeriod ?? '1').trim() || '1';
       const payload = {
-        ...newMember,
-        Age: newMember.Age ? parseInt(newMember.Age, 10) : undefined,
-        PlanPeriod: newMember.PlanPeriod ? parseInt(newMember.PlanPeriod, 10) : 1,
-        LastPaymentAmount: newMember.LastPaymentAmount ? parseFloat(newMember.LastPaymentAmount) : 0,
+        Name: newMember.Name.trim(),
+        Mobile: newMember.Mobile.trim(),
+        Gender: newMember.Gender || null,
+        Age: !isNaN(ageNum) && ageNum > 0 ? ageNum : null,
+        PlanType: newMember.PlanType || 'GYM',
+        PlanPeriod: planPeriodStr,
+        LastPaymentAmount: !isNaN(amountNum) ? amountNum : 0,
+        paymentMode: newMember.Billtype || 'CASH',
+        Billtype: newMember.Billtype || 'CASH',
+        Remark: newMember.Remark?.trim() || null,
       };
 
       const res = await api.post('/api/members', payload);
@@ -277,13 +305,17 @@ export default function MembersScreen({ navigation }) {
         title="Members"
         onOpenDrawer={() => setIsDrawerOpen(true)}
         rightAction={
-          <TouchableOpacity
-            onPress={() => setIsAddModalOpen(true)}
-            style={styles.headerAddBtn}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="person-add" size={18} color="#fff" />
-          </TouchableOpacity>
+          !forbidden ? (
+            <TouchableOpacity
+              testID="members-add-btn"
+              onPress={() => setIsAddModalOpen(true)}
+              style={styles.headerAddBtn}
+              activeOpacity={0.8}
+              accessibilityLabel="Add New Member"
+            >
+              <Ionicons name="person-add" size={18} color="#fff" />
+            </TouchableOpacity>
+          ) : null
         }
       />
 
@@ -294,9 +326,14 @@ export default function MembersScreen({ navigation }) {
         currentRoute="Members"
       />
 
-      {/* Search Bar */}
+      {forbidden ? (
+        <AccessDenied detail={forbiddenDetail} />
+      ) : (
+        <>
+          {/* Search Bar */}
       <View style={styles.searchSection}>
         <Input
+          testID="members-search-input"
           placeholder="Search by name, phone or receipt..."
           value={searchTerm}
           onChangeText={setSearchTerm}
@@ -455,6 +492,7 @@ export default function MembersScreen({ navigation }) {
       >
         <View style={styles.addForm}>
           <Input
+            testID="member-name-input"
             label="Full Name"
             placeholder="John Doe"
             value={newMember.Name}
@@ -463,6 +501,7 @@ export default function MembersScreen({ navigation }) {
           />
 
           <Input
+            testID="member-mobile-input"
             label="Mobile Number"
             placeholder="9876543210"
             keyboardType="phone-pad"
@@ -474,6 +513,7 @@ export default function MembersScreen({ navigation }) {
 
           <View style={styles.twoCol}>
             <Input
+              testID="member-age-input"
               label="Age"
               placeholder="25"
               keyboardType="numeric"
@@ -482,6 +522,7 @@ export default function MembersScreen({ navigation }) {
               containerStyle={{ flex: 1, marginRight: 8 }}
             />
             <Input
+              testID="member-plan-period-input"
               label="Plan (Months)"
               placeholder="1"
               keyboardType="numeric"
@@ -492,6 +533,7 @@ export default function MembersScreen({ navigation }) {
           </View>
 
           <Input
+            testID="member-fee-input"
             label="Fee Paid (₹)"
             placeholder="1500"
             keyboardType="numeric"
@@ -501,6 +543,7 @@ export default function MembersScreen({ navigation }) {
           />
 
           <Input
+            testID="member-remark-input"
             label="Remarks / Notes"
             placeholder="Optional notes or goals"
             value={newMember.Remark}
@@ -510,6 +553,7 @@ export default function MembersScreen({ navigation }) {
           />
 
           <Button
+            testID="member-create-submit-btn"
             title="Create Admission"
             loading={isSubmitting}
             onPress={handleCreateMember}
@@ -517,6 +561,8 @@ export default function MembersScreen({ navigation }) {
           />
         </View>
       </Modal>
+        </>
+      )}
     </View>
   );
 }

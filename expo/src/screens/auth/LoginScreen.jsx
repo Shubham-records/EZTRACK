@@ -7,6 +7,7 @@ import {
   ScrollView,
   Platform,
   Linking,
+  TouchableOpacity,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -129,6 +130,7 @@ export default function LoginScreen({ navigation }) {
 
             {/* Username / Email */}
             <Input
+              testID="login-identifier-input"
               label="Username or Email"
               placeholder="admin@gym.com or username"
               value={identifier}
@@ -149,6 +151,7 @@ export default function LoginScreen({ navigation }) {
 
             {/* Password */}
             <Input
+              testID="login-password-input"
               label="Password"
               placeholder="••••••••"
               value={password}
@@ -169,8 +172,18 @@ export default function LoginScreen({ navigation }) {
               }
             />
 
+            <TouchableOpacity
+              testID="login-forgot-password-btn"
+              onPress={() => navigation.navigate('ForgotPassword')}
+              style={styles.forgotPasswordBtn}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            >
+              <Text style={styles.forgotPasswordText}>Forgot password?</Text>
+            </TouchableOpacity>
+
             {/* Submit Action Button */}
             <Button
+              testID="login-submit-btn"
               title={isSubmitting ? 'Authenticating...' : 'Sign In'}
               onPress={handleLogin}
               loading={isSubmitting}
@@ -269,6 +282,16 @@ const styles = StyleSheet.create({
   submitBtn: {
     marginTop: 8,
     borderRadius: 12,
+  },
+  forgotPasswordBtn: {
+    alignSelf: 'flex-end',
+    marginTop: -6,
+    marginBottom: 10,
+  },
+  forgotPasswordText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.primary,
   },
   footerContainer: {
     marginTop: 24,

@@ -13,6 +13,7 @@ export default function Button({
   icon,
   style,
   textStyle,
+  testID,
 }) {
   const { theme } = useTheme();
 
@@ -70,6 +71,7 @@ export default function Button({
 
   return (
     <TouchableOpacity
+      testID={testID}
       activeOpacity={0.75}
       onPress={onPress}
       disabled={disabled || loading}

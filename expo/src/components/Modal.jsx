@@ -10,6 +10,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 
 export default function Modal({
@@ -21,6 +22,7 @@ export default function Modal({
   showClose = true,
 }) {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
     <RNModal
@@ -30,8 +32,14 @@ export default function Modal({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={[
+          styles.backdrop,
+          {
+            paddingTop: Math.max(insets.top, 16),
+            paddingBottom: Math.max(insets.bottom, 16),
+          },
+        ]}
       >
         <TouchableOpacity
           style={StyleSheet.absoluteFill}
@@ -75,8 +83,12 @@ export default function Modal({
 
           {/* Body */}
           <ScrollView
-            contentContainerStyle={styles.body}
-            showsVerticalScrollIndicator={false}
+            style={{ flexShrink: 1 }}
+            contentContainerStyle={[
+              styles.body,
+              { paddingBottom: Math.max(insets.bottom, 16) + 24 },
+            ]}
+            showsVerticalScrollIndicator={true}
             keyboardShouldPersistTaps="handled"
           >
             {children}
@@ -93,12 +105,12 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.7)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 16,
+    paddingHorizontal: 16,
   },
   modalContent: {
     width: '100%',
     maxWidth: 520,
-    maxHeight: '85%',
+    maxHeight: '88%',
     borderRadius: 20,
     borderWidth: 1,
     overflow: 'hidden',

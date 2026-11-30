@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
 import Header from '../../components/Header';
@@ -20,6 +21,7 @@ import Button from '../../components/Button';
 import Badge from '../../components/Badge';
 import Modal from '../../components/Modal';
 import MobileDrawer from '../../components/MobileDrawer';
+import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
 
 const EXPENSE_CATEGORIES = [
@@ -61,11 +63,12 @@ const formatCurrency = (amount) => {
   return `₹${num.toLocaleString('en-IN')}`;
 };
 
-export default function FinanceScreen({ navigation }) {
+export default function FinanceScreen({ navigation, route }) {
   const { theme } = useTheme();
+  const { userRole } = useAuth();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState('invoices'); // 'invoices' | 'expenses'
+  const [activeTab, setActiveTab] = useState(userRole === 'STAFF' ? 'expenses' : 'invoices'); // 'invoices' | 'expenses'
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -74,6 +77,8 @@ export default function FinanceScreen({ navigation }) {
   // -------------------------------------------------------------
   const [invoices, setInvoices] = useState([]);
   const [loadingInvoices, setLoadingInvoices] = useState(true);
+  const [invoicesForbidden, setInvoicesForbidden] = useState(userRole === 'STAFF');
+  const [invoicesForbiddenDetail, setInvoicesForbiddenDetail] = useState('');
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [invoiceFilter, setInvoiceFilter] = useState('ALL'); // 'ALL' | 'PAID' | 'PARTIAL' | 'UNPAID'
   const [selectedInvoice, setSelectedInvoice] = useState(null);
@@ -89,6 +94,9 @@ export default function FinanceScreen({ navigation }) {
   // -------------------------------------------------------------
   const [expenses, setExpenses] = useState([]);
   const [loadingExpenses, setLoadingExpenses] = useState(true);
+  const [expensesLoaded, setExpensesLoaded] = useState(false);
+  const [expensesForbidden, setExpensesForbidden] = useState(false);
+  const [expensesForbiddenDetail, setExpensesForbiddenDetail] = useState('');
   const [expenseSearch, setExpenseSearch] = useState('');
   const [expenseCategoryFilter, setExpenseCategoryFilter] = useState('ALL');
   const [isAddExpenseModalOpen, setIsAddExpenseModalOpen] = useState(false);
@@ -108,10 +116,23 @@ export default function FinanceScreen({ navigation }) {
   // DATA FETCHING
   // -------------------------------------------------------------
   const fetchInvoices = useCallback(async () => {
+    if (userRole === 'STAFF') {
+      setInvoicesForbidden(true);
+      setInvoices([]);
+      setLoadingInvoices(false);
+      return;
+    }
     try {
       setLoadingInvoices(true);
       const res = await api.get('/api/invoices/?page=1&page_size=100');
+      if (res.status === 403) {
+        setInvoicesForbidden(true);
+        setInvoicesForbiddenDetail(api.extractErrorMessage(res.data, ''));
+        setInvoices([]);
+        return;
+      }
       if (res.ok && res.data) {
+        setInvoicesForbidden(false);
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setInvoices(list);
       } else {
@@ -122,13 +143,21 @@ export default function FinanceScreen({ navigation }) {
     } finally {
       setLoadingInvoices(false);
     }
-  }, [showToast]);
+  }, [showToast, userRole]);
 
   const fetchExpenses = useCallback(async () => {
     try {
       setLoadingExpenses(true);
       const res = await api.get('/api/expenses?page=1&page_size=100');
+      if (res.status === 403) {
+        setExpensesForbidden(true);
+        setExpensesForbiddenDetail(api.extractErrorMessage(res.data, ''));
+        setExpenses([]);
+        return;
+      }
       if (res.ok && res.data) {
+        setExpensesForbidden(false);
+        setExpensesLoaded(true);
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setExpenses(list);
       } else {
@@ -148,6 +177,28 @@ export default function FinanceScreen({ navigation }) {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const requestedTab = route?.params?.tab;
+    const requestedAction = route?.params?.action;
+    if (!requestedTab && !requestedAction) return;
+
+    if (requestedTab === 'invoices' || requestedTab === 'expenses') {
+      setActiveTab(requestedTab);
+    }
+
+    if (requestedAction === 'add_expense') {
+      setActiveTab('expenses');
+      if (userRole === 'STAFF' || expensesForbidden) {
+        navigation?.setParams?.({ tab: undefined, action: undefined });
+        return;
+      }
+      if (!userRole || !expensesLoaded) return;
+      setIsAddExpenseModalOpen(true);
+    }
+
+    navigation?.setParams?.({ tab: undefined, action: undefined });
+  }, [route?.params?.tab, route?.params?.action, userRole, expensesLoaded, expensesForbidden, navigation]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -530,7 +581,7 @@ export default function FinanceScreen({ navigation }) {
         title="Finance"
         onOpenDrawer={() => setIsDrawerOpen(true)}
         rightAction={
-          activeTab === 'expenses' ? (
+          activeTab === 'expenses' && !expensesForbidden ? (
             <TouchableOpacity
               onPress={() => setIsAddExpenseModalOpen(true)}
               style={styles.headerAddBtn}
@@ -567,7 +618,7 @@ export default function FinanceScreen({ navigation }) {
               { color: activeTab === 'invoices' ? colors.primary : theme.colors.textMuted },
             ]}
           >
-            Invoices ({invoices.length})
+            {invoicesForbidden ? 'Invoices' : `Invoices (${invoices.length})`}
           </Text>
         </TouchableOpacity>
 
@@ -594,7 +645,9 @@ export default function FinanceScreen({ navigation }) {
               { color: activeTab === 'expenses' ? colors.primary : theme.colors.textMuted },
             ]}
           >
-            Expenses ({expenses.length})
+            {expensesForbidden || (userRole === 'STAFF' && !expensesLoaded)
+              ? 'Expenses'
+              : `Expenses (${expenses.length})`}
           </Text>
         </TouchableOpacity>
       </View>
@@ -603,6 +656,9 @@ export default function FinanceScreen({ navigation }) {
       {/* INVOICES TAB CONTENT */}
       {/* ------------------------------------------------------------- */}
       {activeTab === 'invoices' && (
+        invoicesForbidden ? (
+          <AccessDenied detail={invoicesForbiddenDetail} />
+        ) : (
         <View style={styles.tabContent}>
           {/* Search bar */}
           <View style={styles.searchWrapper}>
@@ -696,12 +752,16 @@ export default function FinanceScreen({ navigation }) {
             />
           )}
         </View>
+        )
       )}
 
       {/* ------------------------------------------------------------- */}
       {/* EXPENSES TAB CONTENT */}
       {/* ------------------------------------------------------------- */}
       {activeTab === 'expenses' && (
+        expensesForbidden ? (
+          <AccessDenied detail={expensesForbiddenDetail} />
+        ) : (
         <View style={styles.tabContent}>
           {/* Summary Metric Cards */}
           <View style={styles.metricsRow}>
@@ -836,6 +896,7 @@ export default function FinanceScreen({ navigation }) {
             />
           )}
         </View>
+        )
       )}
 
       {/* ------------------------------------------------------------- */}

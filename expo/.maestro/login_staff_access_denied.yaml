@@ -1,0 +1,36 @@
+appId: com.eztrack.mobile
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "login-identifier-input"
+- tapOn:
+    id: "login-identifier-input"
+- inputText: "${STAFF_IDENTIFIER}"
+- tapOn:
+    id: "login-password-input"
+- inputText: "${STAFF_PASSWORD}"
+- hideKeyboard
+- tapOn:
+    id: "login-submit-btn"
+- extendedWaitUntil:
+    visible: "STAFF"
+    timeout: 10000
+- assertVisible: "You do not have access to this"
+- assertNotVisible: "All (0)"
+- assertNotVisible: "Expiries (0)"
+- assertNotVisible: "Overdue (0)"
+- assertNotVisible: "Members"
+- assertNotVisible: "Settings"
+- tapOn:
+    id: "header-menu-btn"
+- assertNotVisible: "Members Directory"
+- assertNotVisible: "Supplements"
+- assertNotVisible: "Staff Management"
+- assertNotVisible: "Settings & Config"
+- tapOn: "Invoices & Expenses"
+- extendedWaitUntil:
+    visible: "You do not have access to this"
+    timeout: 10000
+- assertNotVisible: "Invoices (0)"
+- assertNotVisible: "Expenses (0)"

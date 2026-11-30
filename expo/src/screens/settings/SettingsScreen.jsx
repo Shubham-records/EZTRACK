@@ -17,6 +17,7 @@ import Header from '../../components/Header';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
 import MobileDrawer from '../../components/MobileDrawer';
+import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
 
 export default function SettingsScreen({ navigation }) {
@@ -78,6 +79,9 @@ export default function SettingsScreen({ navigation }) {
         currentRoute="Settings"
       />
 
+      {userRole === 'STAFF' ? (
+        <AccessDenied detail="Settings are only available to managers and owners." />
+      ) : (
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         {/* Profile Card */}
         <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
@@ -118,37 +122,39 @@ export default function SettingsScreen({ navigation }) {
           ) : null}
         </View>
 
-        {/* Server & Network Configuration */}
-        <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Server & API Configuration</Text>
-          <Text style={[styles.sectionDesc, { color: theme.colors.textDim }]}>
-            Change the backend host if testing on physical phone or emulator:
-          </Text>
+        {/* Server & Network Configuration (OWNER only) */}
+        {userRole === 'OWNER' && (
+          <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Server & API Configuration</Text>
+            <Text style={[styles.sectionDesc, { color: theme.colors.textDim }]}>
+              Change the backend host if testing on physical phone or emulator:
+            </Text>
 
-          <Input
-            label="Backend API Base URL"
-            value={apiUrl}
-            onChangeText={setApiUrlState}
-            placeholder="http://192.168.1.X:8000"
-            autoCapitalize="none"
-            hint="e.g. http://10.0.2.2:8000 for Android or http://192.168.X.X:8000 for physical device"
-          />
+            <Input
+              label="Backend API Base URL"
+              value={apiUrl}
+              onChangeText={setApiUrlState}
+              placeholder="http://192.168.1.X:8000"
+              autoCapitalize="none"
+              hint="e.g. http://10.0.2.2:8000 for Android or http://192.168.X.X:8000 for physical device"
+            />
 
-          <View style={styles.buttonRow}>
-            <Button
-              title="Save URL"
-              onPress={handleSaveApiUrl}
-              style={{ flex: 1, marginRight: 8 }}
-            />
-            <Button
-              title="Test Ping"
-              variant="outline"
-              loading={testingConnection}
-              onPress={handleTestConnection}
-              style={{ flex: 1 }}
-            />
+            <View style={styles.buttonRow}>
+              <Button
+                title="Save URL"
+                onPress={handleSaveApiUrl}
+                style={{ flex: 1, marginRight: 8 }}
+              />
+              <Button
+                title="Test Ping"
+                variant="outline"
+                loading={testingConnection}
+                onPress={handleTestConnection}
+                style={{ flex: 1 }}
+              />
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Preferences */}
         <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
@@ -183,6 +189,7 @@ export default function SettingsScreen({ navigation }) {
           EZTRACK Mobile v1.0.0 • iOS & Android
         </Text>
       </ScrollView>
+      )}
     </View>
   );
 }

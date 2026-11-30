@@ -6,10 +6,26 @@ import {
   storeTokens,
   clearAuthStorage,
   getAccessToken,
+  getRefreshToken,
   initBaseUrl,
   onUnauthorized,
+  logoutRequest,
   extractErrorMessage,
 } from '../services/api';
+
+const decodeJwtPayload = (token) => {
+  try {
+    if (!token || typeof token !== 'string') return null;
+    const segment = token.split('.')[1];
+    if (!segment) return null;
+    const base64 = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (base64.length % 4)) % 4;
+    const padded = base64 + '='.repeat(padLen);
+    return JSON.parse(atob(padded));
+  } catch (_) {
+    return null;
+  }
+};
 
 const AuthContext = createContext();
 
@@ -18,6 +34,7 @@ export const AuthProvider = ({ children }) => {
   const [userRole, setUserRole] = useState(null);
   const [gymId, setGymId] = useState(null);
   const [userId, setUserId] = useState(null);
+  const [isPrimaryOwner, setIsPrimaryOwner] = useState(false);
   const [gymInfo, setGymInfo] = useState({ gymName: 'EZTRACK', slogan: '' });
   const [gymLogoUrl, setGymLogoUrl] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -31,6 +48,7 @@ export const AuthProvider = ({ children }) => {
         setUserRole(null);
         setGymId(null);
         setUserId(null);
+        setIsPrimaryOwner(false);
         setIsLoading(false);
         return false;
       }
@@ -41,6 +59,8 @@ export const AuthProvider = ({ children }) => {
         if (rawMeta) storedMeta = JSON.parse(rawMeta);
       } catch (_) {}
 
+      const jwtPayload = decodeJwtPayload(token);
+
       // Fetch user profile and branch info
       const [userRes, branchRes] = await Promise.all([
         api.get('/api/auth/me'),
@@ -48,10 +68,18 @@ export const AuthProvider = ({ children }) => {
       ]);
 
       if (userRes.ok && userRes.data) {
+        const resolvedRole = (userRes.data.role || storedMeta?.role || jwtPayload?.role || 'STAFF').toUpperCase();
+        const resolvedGymId = userRes.data.gym_id ?? userRes.data.gymId ?? storedMeta?.gym_id ?? jwtPayload?.gymId ?? jwtPayload?.sub ?? null;
+        const resolvedUserId = userRes.data.user_id ?? userRes.data.userId ?? storedMeta?.user_id ?? jwtPayload?.userId ?? null;
+        // Least privilege: if JWT decoding failed, treat user as NOT primary owner
+        const resolvedIsPrimaryOwner = Boolean(
+          jwtPayload && resolvedRole === 'OWNER' && !resolvedUserId
+        );
         setCurrentUser(userRes.data);
-        setUserRole(userRes.data.role || storedMeta?.role || null);
-        setGymId(userRes.data.gym_id ?? userRes.data.gymId ?? storedMeta?.gym_id ?? null);
-        setUserId(userRes.data.user_id ?? userRes.data.userId ?? storedMeta?.user_id ?? null);
+        setUserRole(resolvedRole);
+        setGymId(resolvedGymId);
+        setUserId(resolvedUserId);
+        setIsPrimaryOwner(resolvedIsPrimaryOwner);
 
         if (branchRes.ok && branchRes.data) {
           setGymInfo({
@@ -69,6 +97,7 @@ export const AuthProvider = ({ children }) => {
         setUserRole(null);
         setGymId(null);
         setUserId(null);
+        setIsPrimaryOwner(false);
         return false;
       }
     } catch (e) {
@@ -91,6 +120,8 @@ export const AuthProvider = ({ children }) => {
       setUserRole(null);
       setGymId(null);
       setUserId(null);
+      setIsPrimaryOwner(false);
+      setGymLogoUrl(null);
     });
 
     return () => unsubscribe();
@@ -127,15 +158,18 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
-    try {
-      await api.post('/api/auth/logout', {});
-    } catch (_) {}
+    const [token, refreshToken] = await Promise.all([
+      getAccessToken(),
+      getRefreshToken(),
+    ]);
     await clearAuthStorage();
     setCurrentUser(null);
     setUserRole(null);
     setGymId(null);
     setUserId(null);
+    setIsPrimaryOwner(false);
     setGymLogoUrl(null);
+    logoutRequest({ token, refreshToken });
   };
 
   const refreshProfile = async () => {
@@ -149,6 +183,7 @@ export const AuthProvider = ({ children }) => {
         userRole,
         gymId,
         userId,
+        isPrimaryOwner,
         gymInfo,
         gymLogoUrl,
         isLoading,

@@ -60,17 +60,24 @@ export default function MobileDrawer({
     }
   }, [isOpen, slideAnim, fadeAnim]);
 
+  const isStaff = userRole === 'STAFF';
   const navItems = [
     { name: 'Dashboard', label: 'Dashboard', icon: 'grid-outline', route: 'Dashboard' },
-    { name: 'Members', label: 'Members Directory', icon: 'people-outline', route: 'Members' },
+    ...(!isStaff
+      ? [{ name: 'Members', label: 'Members Directory', icon: 'people-outline', route: 'Members' }]
+      : []),
     { name: 'Billing', label: 'Billing & POS', icon: 'card-outline', route: 'Billing' },
-    { name: 'Supplements', label: 'Supplements', icon: 'cube-outline', route: 'Supplements' },
+    ...(!isStaff
+      ? [{ name: 'Supplements', label: 'Supplements', icon: 'cube-outline', route: 'Supplements' }]
+      : []),
     { name: 'Finance', label: 'Invoices & Expenses', icon: 'cash-outline', route: 'Finance' },
     { name: 'BMI', label: 'BMI & Diet Calc', icon: 'fitness-outline', route: 'BmiCalculator' },
     ...(userRole === 'OWNER' || userRole === 'MANAGER'
       ? [{ name: 'Staff', label: 'Staff Management', icon: 'shield-checkmark-outline', route: 'Staff' }]
       : []),
-    { name: 'Settings', label: 'Settings & Config', icon: 'settings-outline', route: 'Settings' },
+    ...(!isStaff
+      ? [{ name: 'Settings', label: 'Settings & Config', icon: 'settings-outline', route: 'Settings' }]
+      : []),
   ];
 
   const TAB_ROUTES = ['Dashboard', 'Members', 'Billing', 'Finance', 'Settings'];
@@ -174,6 +181,7 @@ export default function MobileDrawer({
             return (
               <TouchableOpacity
                 key={item.name}
+                testID={`drawer-nav-${item.name.toLowerCase()}`}
                 activeOpacity={0.7}
                 onPress={() => handleNavigate(item.route)}
                 style={[
@@ -226,6 +234,7 @@ export default function MobileDrawer({
           </TouchableOpacity>
 
           <TouchableOpacity
+            testID="drawer-logout-btn"
             style={[styles.footerButton, { marginTop: 8 }]}
             onPress={handleLogout}
             activeOpacity={0.7}

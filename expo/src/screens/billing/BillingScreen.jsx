@@ -10,21 +10,29 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
 import MobileDrawer from '../../components/MobileDrawer';
+import AccessDenied from '../../components/AccessDenied';
+import PendingBalancesTab from './PendingBalancesTab';
+import ReAdmissionTab from './ReAdmissionTab';
 import { colors } from '../../theme/colors';
 
-export default function BillingScreen({ navigation }) {
+export default function BillingScreen({ navigation, route }) {
   const { theme } = useTheme();
+  const { userRole } = useAuth();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState('admission'); // 'admission' | 'renewal' | 'supplement'
+  const isStaff = userRole === 'STAFF';
+  const [activeTab, setActiveTab] = useState('admission'); // 'admission' | 'readmission' | 'renewal' | 'pending' | 'supplement'
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [supplementsForbidden, setSupplementsForbidden] = useState(false);
+  const [supplementsForbiddenDetail, setSupplementsForbiddenDetail] = useState('');
 
   // New Admission State
   const [admissionForm, setAdmissionForm] = useState({
@@ -61,11 +69,31 @@ export default function BillingScreen({ navigation }) {
   });
 
   useEffect(() => {
+    if (route?.params?.tab || route?.params?.action) {
+      if (route?.params?.tab) {
+        const requested = route.params.tab;
+        if (requested === 'pending' && isStaff) {
+          setActiveTab('admission');
+        } else {
+          setActiveTab(requested);
+        }
+      }
+      navigation?.setParams?.({ tab: undefined, action: undefined });
+    }
+  }, [route?.params?.tab, route?.params?.action, isStaff, navigation]);
+
+  useEffect(() => {
     // Load supplements for sale tab
     const fetchSupplements = async () => {
       try {
         const res = await api.get('/api/proteins/?page=1&page_size=50');
+        if (res.status === 403) {
+          setSupplementsForbidden(true);
+          setSupplementsForbiddenDetail(api.extractErrorMessage(res.data, ''));
+          return;
+        }
         if (res.ok && res.data) {
+          setSupplementsForbidden(false);
           const list = Array.isArray(res.data) ? res.data : res.data.data || [];
           setSupplements(list);
         }
@@ -107,11 +135,18 @@ export default function BillingScreen({ navigation }) {
 
     setSubmitting(true);
     try {
+      const ageNum = parseInt(admissionForm.Age, 10);
+      const amountNum = parseFloat(admissionForm.LastPaymentAmount);
+      const planPeriodStr = String(admissionForm.PlanPeriod ?? '1').trim() || '1';
       const res = await api.post('/api/members', {
         ...admissionForm,
-        Age: admissionForm.Age ? parseInt(admissionForm.Age, 10) : undefined,
-        PlanPeriod: parseInt(admissionForm.PlanPeriod, 10) || 1,
-        LastPaymentAmount: parseFloat(admissionForm.LastPaymentAmount) || 0,
+        Name: admissionForm.Name.trim(),
+        Mobile: admissionForm.Mobile.trim(),
+        Age: !isNaN(ageNum) && ageNum > 0 ? ageNum : null,
+        PlanPeriod: planPeriodStr,
+        LastPaymentAmount: !isNaN(amountNum) ? amountNum : 0,
+        paymentMode: admissionForm.Billtype || 'CASH',
+        Remark: admissionForm.Remark?.trim() || null,
       });
 
       if (res.ok) {
@@ -244,45 +279,50 @@ export default function BillingScreen({ navigation }) {
       />
 
       {/* Segmented Tab Navigation */}
-      <View style={[styles.tabBar, { backgroundColor: theme.colors.surface, borderBottomColor: theme.colors.border }]}>
-        {[
-          { id: 'admission', label: 'Admission', icon: 'person-add-outline' },
-          { id: 'renewal', label: 'Renewal', icon: 'refresh-outline' },
-          { id: 'supplement', label: 'Supplement', icon: 'cube-outline' },
-        ].map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <TouchableOpacity
-              key={tab.id}
-              onPress={() => setActiveTab(tab.id)}
-              style={[
-                styles.tabItem,
-                isActive && {
-                  backgroundColor: colors.primaryMuted,
-                  borderColor: colors.primary,
-                },
-              ]}
-            >
-              <Ionicons
-                name={tab.icon}
-                size={16}
-                color={isActive ? colors.primary : theme.colors.textMuted}
-                style={{ marginRight: 6 }}
-              />
-              <Text
+      <View style={[styles.tabBarWrapper, { backgroundColor: theme.colors.surface, borderBottomColor: theme.colors.border }]}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabBar}>
+          {[
+            { id: 'admission', label: 'Admission', icon: 'person-add-outline' },
+            { id: 'readmission', label: 'Re-Admission', icon: 'person-outline' },
+            { id: 'renewal', label: 'Renewal', icon: 'refresh-outline' },
+            ...(!isStaff ? [{ id: 'pending', label: 'Pending', icon: 'time-outline' }] : []),
+            { id: 'supplement', label: 'Supplement', icon: 'cube-outline' },
+          ].map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                testID={`billing-tab-${tab.id}`}
+                onPress={() => setActiveTab(tab.id)}
                 style={[
-                  styles.tabLabel,
-                  {
-                    color: isActive ? colors.primary : theme.colors.textMuted,
-                    fontWeight: isActive ? '700' : '500',
+                  styles.tabItem,
+                  isActive && {
+                    backgroundColor: colors.primaryMuted,
+                    borderColor: colors.primary,
                   },
                 ]}
               >
-                {tab.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+                <Ionicons
+                  name={tab.icon}
+                  size={16}
+                  color={isActive ? colors.primary : theme.colors.textMuted}
+                  style={{ marginRight: 6 }}
+                />
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    {
+                      color: isActive ? colors.primary : theme.colors.textMuted,
+                      fontWeight: isActive ? '700' : '500',
+                    },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
 
       <KeyboardAvoidingView
@@ -390,7 +430,10 @@ export default function BillingScreen({ navigation }) {
             </View>
           )}
 
-          {/* TAB 2: RENEWAL */}
+          {/* TAB 2: RE-ADMISSION */}
+          {activeTab === 'readmission' && <ReAdmissionTab />}
+
+          {/* TAB 3: RENEWAL */}
           {activeTab === 'renewal' && (
             <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
               <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Membership Renewal</Text>
@@ -472,8 +515,16 @@ export default function BillingScreen({ navigation }) {
             </View>
           )}
 
-          {/* TAB 3: SUPPLEMENT SALE */}
+          {/* TAB 4: PENDING BALANCES */}
+          {activeTab === 'pending' && (
+            isStaff ? <AccessDenied /> : <PendingBalancesTab />
+          )}
+
+          {/* TAB 5: SUPPLEMENT SALE */}
           {activeTab === 'supplement' && (
+            supplementsForbidden ? (
+              <AccessDenied detail={supplementsForbiddenDetail} />
+            ) : (
             <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
               <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Supplement POS</Text>
               <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
@@ -549,6 +600,7 @@ export default function BillingScreen({ navigation }) {
                 </View>
               )}
             </View>
+            )
           )}
         </ScrollView>
       </KeyboardAvoidingView>
@@ -560,17 +612,20 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  tabBarWrapper: {
+    borderBottomWidth: 1,
+  },
   tabBar: {
     flexDirection: 'row',
     padding: 8,
-    borderBottomWidth: 1,
+    paddingHorizontal: 10,
   },
   tabItem: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: 'transparent',

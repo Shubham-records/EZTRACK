@@ -24,6 +24,7 @@ export default function Input({
   containerStyle,
   inputStyle,
   required = false,
+  testID,
 }) {
   const { theme } = useTheme();
   const [isFocused, setIsFocused] = useState(false);
@@ -52,9 +53,6 @@ export default function Input({
             {label}
             {required && <Text style={{ color: colors.danger }}> *</Text>}
           </Text>
-          {hint && !showError && (
-            <Text style={[styles.hint, { color: theme.colors.textDim }]}>{hint}</Text>
-          )}
         </View>
       )}
 
@@ -75,6 +73,7 @@ export default function Input({
         {leftIcon && <View style={styles.leftIconContainer}>{leftIcon}</View>}
 
         <TextInput
+          testID={testID}
           value={value}
           onChangeText={(text) => {
             setHasInteracted(true);
@@ -118,6 +117,11 @@ export default function Input({
         ) : null}
       </View>
 
+      {/* Hint message below input so long hints wrap cleanly */}
+      {hint && !showError && (
+        <Text style={[styles.hint, { color: theme.colors.textDim }]}>{hint}</Text>
+      )}
+
       {/* Accessible error message with icon */}
       {showError && (
         <View style={styles.errorContainer}>
@@ -147,6 +151,8 @@ const styles = StyleSheet.create({
   },
   hint: {
     fontSize: 11,
+    lineHeight: 16,
+    marginTop: 5,
   },
   inputContainer: {
     flexDirection: 'row',
