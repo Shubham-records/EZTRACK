@@ -614,7 +614,7 @@ async def reconcile_payments(
         inv_id, stored_paid, actual_paid = row
         update_stmt = (
             update(Invoice)
-            .where(Invoice.id == inv_id)
+            .where(Invoice.id == inv_id, Invoice.gymId == current_gym.id)
             .values(paidAmount=float(actual_paid))
         )
         await db.execute(update_stmt)

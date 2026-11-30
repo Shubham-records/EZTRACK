@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   api,
+  STORAGE_KEYS,
   storeTokens,
   clearAuthStorage,
   getAccessToken,
@@ -15,6 +16,8 @@ const AuthContext = createContext();
 export const AuthProvider = ({ children }) => {
   const [currentUser, setCurrentUser] = useState(null);
   const [userRole, setUserRole] = useState(null);
+  const [gymId, setGymId] = useState(null);
+  const [userId, setUserId] = useState(null);
   const [gymInfo, setGymInfo] = useState({ gymName: 'EZTRACK', slogan: '' });
   const [gymLogoUrl, setGymLogoUrl] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -26,9 +29,17 @@ export const AuthProvider = ({ children }) => {
       if (!token) {
         setCurrentUser(null);
         setUserRole(null);
+        setGymId(null);
+        setUserId(null);
         setIsLoading(false);
         return false;
       }
+
+      let storedMeta = null;
+      try {
+        const rawMeta = await AsyncStorage.getItem(STORAGE_KEYS.USER_DATA);
+        if (rawMeta) storedMeta = JSON.parse(rawMeta);
+      } catch (_) {}
 
       // Fetch user profile and branch info
       const [userRes, branchRes] = await Promise.all([
@@ -38,7 +49,9 @@ export const AuthProvider = ({ children }) => {
 
       if (userRes.ok && userRes.data) {
         setCurrentUser(userRes.data);
-        setUserRole(userRes.data.role);
+        setUserRole(userRes.data.role || storedMeta?.role || null);
+        setGymId(userRes.data.gym_id ?? userRes.data.gymId ?? storedMeta?.gym_id ?? null);
+        setUserId(userRes.data.user_id ?? userRes.data.userId ?? storedMeta?.user_id ?? null);
 
         if (branchRes.ok && branchRes.data) {
           setGymInfo({
@@ -54,6 +67,8 @@ export const AuthProvider = ({ children }) => {
         await clearAuthStorage();
         setCurrentUser(null);
         setUserRole(null);
+        setGymId(null);
+        setUserId(null);
         return false;
       }
     } catch (e) {
@@ -74,34 +89,17 @@ export const AuthProvider = ({ children }) => {
     const unsubscribe = onUnauthorized(() => {
       setCurrentUser(null);
       setUserRole(null);
+      setGymId(null);
+      setUserId(null);
     });
 
     return () => unsubscribe();
   }, [loadUserData]);
 
-  // Owner login
-  const login = async (username, password) => {
-    const res = await api.post('/api/auth/login', { username, password });
-    if (res.ok && res.data) {
-      await storeTokens({
-        access_token: res.data.access_token,
-        refresh_token: res.data.refresh_token,
-        csrf_token: res.data.csrf_token,
-      });
-      await loadUserData();
-      return { success: true, message: res.data.message || 'Login successful' };
-    }
-    return {
-      success: false,
-      error: extractErrorMessage(res.data, 'Login failed. Please check credentials.'),
-    };
-  };
-
-  // Staff login
-  const staffLogin = async (gymSlug, username, password) => {
-    const res = await api.post('/api/auth/staff-login', {
-      gym_slug: gymSlug.trim(),
-      username,
+  // Unified login (username or email)
+  const login = async (identifier, password) => {
+    const res = await api.post('/api/auth/login', {
+      identifier: identifier.trim(),
       password,
     });
     if (res.ok && res.data) {
@@ -110,12 +108,21 @@ export const AuthProvider = ({ children }) => {
         refresh_token: res.data.refresh_token,
         csrf_token: res.data.csrf_token,
       });
+      const authMeta = {
+        role: res.data.role ?? null,
+        gym_id: res.data.gym_id ?? null,
+        user_id: res.data.user_id ?? null,
+      };
+      await AsyncStorage.setItem(STORAGE_KEYS.USER_DATA, JSON.stringify(authMeta));
+      if (authMeta.role) setUserRole(authMeta.role);
+      setGymId(authMeta.gym_id);
+      setUserId(authMeta.user_id);
       await loadUserData();
       return { success: true, message: res.data.message || 'Login successful' };
     }
     return {
       success: false,
-      error: extractErrorMessage(res.data, 'Staff login failed. Check slug and credentials.'),
+      error: extractErrorMessage(res.data, 'Login failed. Please check credentials.'),
     };
   };
 
@@ -126,6 +133,8 @@ export const AuthProvider = ({ children }) => {
     await clearAuthStorage();
     setCurrentUser(null);
     setUserRole(null);
+    setGymId(null);
+    setUserId(null);
     setGymLogoUrl(null);
   };
 
@@ -138,12 +147,13 @@ export const AuthProvider = ({ children }) => {
       value={{
         currentUser,
         userRole,
+        gymId,
+        userId,
         gymInfo,
         gymLogoUrl,
         isLoading,
         isAuthenticated: !!currentUser,
         login,
-        staffLogin,
         logout,
         refreshProfile,
       }}

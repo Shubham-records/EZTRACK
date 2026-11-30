@@ -35,19 +35,14 @@ class AuditLog(Base):
         Index("idx_audit_gym_created_desc", "gymId", text('"createdAt" DESC')),
         # Secondary: entity-level lookup (e.g. 'show all changes to Member abc123')
         Index("ix_audit_gym_entity",  "gymId", "entityType", "entityId"),
-        # P13: createdAt-only index for partition pruning and cleanup queries
+        # createdAt-only index for retention/cleanup queries
         Index("ix_audit_created_at",  "createdAt"),
-        # SW-02: Native PostgreSQL range partitioning by month
-        {"postgresql_partition_by": 'RANGE ("createdAt")'}
     )
 
-    # SW-10: Composite PK (id, createdAt) is required by PostgreSQL range partitioning.
-    # NEVER add a single-column FK to AuditLog.id from another table —
-    # any referencing table must include both columns in the FK.
     id        = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    createdAt = Column(DateTime(timezone=True), primary_key=True, default=func.now())
+    createdAt = Column(DateTime(timezone=True), nullable=False, default=func.now())
     
-    gymId  = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
+    gymId  = Column(UUID(as_uuid=True), ForeignKey("Gym.id", ondelete="CASCADE"), nullable=False)
 
     entityType = Column(String, nullable=False)   # Member | ProteinStock | Invoice | Expense
     entityId   = Column(String, nullable=False)

@@ -24,18 +24,20 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status, Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import update, delete
 
+from core import identity
 from core.database import get_async_db
 from core.dependencies import get_current_gym, get_jwt_payload
 from core.security import verify_password, verify_password_async, create_access_token, get_password_hash, DUMMY_HASH
 from core.csrf import generate_csrf_token
 from core.config import settings
 from models import Gym, Branch, WhatsAppTemplate, RefreshToken, User
-from schemas.auth import LoginRequest, LoginResponse, SignupRequest, RefreshRequest, StaffLoginRequest, RequestOTPRequest, VerifySignupRequest, VerifyOTPRequest, ResetPasswordRequest
+from schemas.auth import LoginRequest, LoginResponse, RefreshRequest, RequestOTPRequest, VerifySignupRequest, VerifyOTPRequest, ResetPasswordRequest
 from routers.whatsapp_templates import DEFAULT_TEMPLATES
 
 logger = logging.getLogger(__name__)
@@ -77,7 +79,7 @@ async def _create_refresh_token(
 
 
 async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str | None = None):
-    """Revoke ALL active refresh tokens for this gym (optionally scoped to one user).
+    """Revoke ALL active refresh tokens for a single account (owner or one staff user).
 
     Called only by password reset to invalidate every active session after a
     credential change.  Login no longer revokes existing sessions — tokens expire
@@ -91,8 +93,10 @@ async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str
     from sqlalchemy import and_
 
     filters = [RefreshToken.gymId == gym_id, RefreshToken.isRevoked == False]
-    if user_id:
+    if user_id is not None:
         filters.append(RefreshToken.userId == user_id)
+    else:
+        filters.append(RefreshToken.userId.is_(None))
 
     await db.execute(
         update(RefreshToken)
@@ -101,18 +105,86 @@ async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str
     )
 
 
+def _set_auth_cookies(response: Response, access_token: str, raw_refresh: str) -> str:
+    """Set HttpOnly refresh/access cookies plus readable CSRF cookie and return csrf_token."""
+    response.set_cookie(
+        key="refresh_token",
+        value=raw_refresh,
+        httponly=True,
+        secure=settings.SECURE_COOKIES,
+        samesite="none",
+        max_age=6 * 60 * 60,
+    )
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        secure=settings.SECURE_COOKIES,
+        samesite="none",
+        max_age=30 * 60,
+    )
+    csrf_token = generate_csrf_token(access_token)
+    response.set_cookie(
+        key="csrf_token",
+        value=csrf_token,
+        httponly=False,
+        secure=settings.SECURE_COOKIES,
+        samesite="none",
+        max_age=6 * 60 * 60,
+    )
+    return csrf_token
+
+
 from core.rate_limit import rate_limit
 
 
-async def _issue_otp(db: AsyncSession, email: str, discard: bool = False, background_tasks: BackgroundTasks = None) -> str:
-    """
-    Generate, store, and send an OTP for `email`. Returns the lookup token.
-    Shared by request_signup_otp and request_otp — callers handle the
-    pre-check (email must/must-not exist) before calling this.
+async def _hash_otp_async(otp: str) -> str:
+    """Hash a 6-digit OTP off the event loop with bcrypt."""
+    import asyncio
+    return await asyncio.to_thread(get_password_hash, otp)
 
-    MED-SEC-02: When discard=True, stores tokenType="otp_discarded" so SMTP
-    latency is equalised for existing vs new emails, but the token cannot be
-    redeemed by any verification endpoint (all filter tokenType == "otp").
+
+async def _run_dummy_otp_work() -> str:
+    """Run the same bcrypt/hash work as _issue_otp without DB or email side-effects."""
+    dummy_otp = str(secrets.randbelow(1000000)).zfill(6)
+    await _hash_otp_async(dummy_otp)
+    raw_token = secrets.token_urlsafe(32)
+    hashlib.sha256(raw_token.encode()).hexdigest()
+    return raw_token
+
+
+def _check_and_mark_otp_throttle(
+    scope: str,
+    identifier: str | None,
+    *,
+    window_seconds: int = 60,
+) -> bool:
+    """Return True if `identifier` is within the per-identifier 60s throttle window."""
+    if not identifier:
+        return False
+    import time
+    from core import rate_limit as rl_mod
+
+    key = (scope, identifier)
+    now = time.time()
+    recent = [t for t in rl_mod._login_attempts.get(key, []) if now - t < window_seconds]
+    if recent:
+        rl_mod._login_attempts[key] = recent
+        return True
+    rl_mod._login_attempts[key] = [now]
+    return False
+
+
+async def _issue_otp(
+    db: AsyncSession,
+    email: str,
+    background_tasks: BackgroundTasks = None,
+    *,
+    raise_on_throttle: bool = True,
+) -> str | None:
+    """
+    Generate, store, and send an OTP for `email`. Returns the lookup token, or
+    None when throttled within 60 seconds and `raise_on_throttle=False`.
     """
     from core.notification_utils import send_otp_email, OTP_EXPIRY_MINUTES
     from models.auth import OTPStore
@@ -127,14 +199,15 @@ async def _issue_otp(db: AsyncSession, email: str, discard: bool = False, backgr
         )
         existing = (await db.execute(lock_stmt)).scalars().first()
         if existing and existing.createdAt > datetime.now(timezone.utc) - timedelta(seconds=60):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="A verification code was recently sent. Please wait 60 seconds before requesting a new one.",
-            )
+            if raise_on_throttle:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="A verification code was recently sent. Please wait 60 seconds before requesting a new one.",
+                )
+            return None
 
         otp = str(secrets.randbelow(1000000)).zfill(6)
-        otp_hash = get_password_hash(otp)
-        token_type = "otp_discarded" if discard else "otp"
+        otp_hash = await _hash_otp_async(otp)
 
         # HIGH-02: delete prior OTP/discarded rows for this email before inserting a new one
         await db.execute(delete(OTPStore).where(OTPStore.email == email, OTPStore.tokenType.in_(["otp", "otp_discarded"])))
@@ -144,7 +217,7 @@ async def _issue_otp(db: AsyncSession, email: str, discard: bool = False, backgr
             email=email,
             otpHash=otp_hash,
             lookupTokenHash=otp_lookup_hash,
-            tokenType=token_type,
+            tokenType="otp",
             expiresAt=datetime.now(timezone.utc) + timedelta(minutes=OTP_EXPIRY_MINUTES),
         ))
     await db.commit()
@@ -169,74 +242,52 @@ async def login_for_access_token(
     response: Response,
     db: AsyncSession = Depends(get_async_db),
 ):
-    """
-    Authenticate gym owner and return access/refresh tokens via HttpOnly cookies.
-    """
+    """Unified login for gym owners and staff (username or email)."""
     from core.rate_limit import check_login_rate_limit
-    check_login_rate_limit(request, body.username)
-    
-    stmt = select(Gym).where(Gym.username == body.username, Gym.isDeleted == False)
-    result = await db.execute(stmt)
-    gym = result.scalars().first()
+
+    norm_identifier = identity.normalize(body.identifier) or ""
+    check_login_rate_limit(request, norm_identifier)
+
+    resolved = await identity.resolve(db, norm_identifier)
+    gym, user = resolved if resolved else (None, None)
 
     # SEC-V-05: Always run a bcrypt comparison to equalize response time.
-    # If gym not found, verify against DUMMY_HASH (always False) — same cost as real verify.
-    stored_hash = gym.password if gym else DUMMY_HASH
+    # If account not found/inactive, verify against DUMMY_HASH (always False).
+    account = user if user is not None else gym
+    stored_hash = account.password if account else DUMMY_HASH
     password_ok = await verify_password_async(body.password, stored_hash)
 
     if not gym or not password_ok:
-        # SEC-03: Use generic error — don't reveal whether username exists
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid username or password.",
+            detail="Invalid username/email or password.",
         )
 
-    from sqlalchemy import text
-    # SW-04: Set session variable now that we know the gym
-    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": str(gym.id)})
+    if user is not None:
+        role = user.role or "STAFF"
+        user_id_str = str(user.id)
+        token_data = {
+            "sub": str(gym.id),
+            "gymId": str(gym.id),
+            "userId": user_id_str,
+            "role": role,
+        }
+        raw_refresh = await _create_refresh_token(db, gym.id, user_id=user.id)
+    else:
+        role = "OWNER"
+        user_id_str = None
+        token_data = {
+            "sub": str(gym.id),
+            "gymId": str(gym.id),
+            "role": "OWNER",
+        }
+        raw_refresh = await _create_refresh_token(db, gym.id)
 
-    # DATA-04: Store gym.id in both 'sub' and 'gymId' for backward compatibility while dropping 'username'
-    access_token = create_access_token(data={"sub": str(gym.id), "gymId": str(gym.id), "role": "OWNER"})
-
-    # Issue new refresh token — no revocation of existing sessions.
-    # Refresh tokens already expire after 6 h; SEC-12 rotation detects theft.
-    raw_refresh = await _create_refresh_token(db, gym.id)
+    access_token = create_access_token(data=token_data)
     await db.commit()
 
-    logger.info("Gym '%s' logged in", body.username)
-    
-    # AUDIT-FIX (P1-4): Set HttpOnly cookie for refresh token
-    response.set_cookie(
-        key="refresh_token",
-        value=raw_refresh,
-        httponly=True,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=6 * 60 * 60
-    )
-    
-    # DATA-05: Move access token to HttpOnly cookie for XSS protection
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        httponly=True,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=30 * 60
-    )
-    
-    # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
-    csrf_token = generate_csrf_token(access_token)
-    response.set_cookie(
-        key="csrf_token",
-        value=csrf_token,
-        httponly=False,  # JavaScript must be able to read this to set the header
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=6 * 60 * 60
-    )
-    
-
+    logger.info("Account logged in (gym=%s, role=%s)", gym.id, role)
+    csrf_token = _set_auth_cookies(response, access_token, raw_refresh)
 
     return {
         "message": "Login successful!",
@@ -244,143 +295,25 @@ async def login_for_access_token(
         "refresh_token": raw_refresh,
         "csrf_token": csrf_token,
         "gym_id": str(gym.id),
+        "role": role,
+        "user_id": user_id_str,
     }
 
 
 @router.get("/gym-by-slug/{slug}")
-async def gym_by_slug(slug: str, db: AsyncSession = Depends(get_async_db)):
-    """
-    Public endpoint — resolves a gym slug to its display name.
-    Used by the staff login page to show 'Logging in to: Iron Temple' after the user
-    enters their gym slug. No auth required.
-    """
-    stmt = select(Gym).where(Gym.slug == slug.lower().strip(), Gym.isDeleted == False)
-    result = await db.execute(stmt)
-    gym = result.scalars().first()
-    if not gym:
-        raise HTTPException(status_code=404, detail="No gym found with that slug.")
-    return {"gymName": gym.gymname, "slug": gym.slug}
+async def gym_by_slug(slug: str):
+    raise HTTPException(status_code=status.HTTP_410_GONE, detail="Use /api/auth/login")
 
 
 @router.get("/check-slug/{slug}")
-async def check_slug(slug: str, db: AsyncSession = Depends(get_async_db)):
-    """
-    Public endpoint — checks if a slug is available for registration.
-    Used by the signup form for real-time availability feedback.
-    """
-    import re
-    slug = slug.lower().strip()
-    pattern = re.compile(r'^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$')
-    if not pattern.match(slug):
-        return {"available": False, "reason": "Invalid format"}
-    stmt = select(Gym.id).where(Gym.slug == slug)
-    result = await db.execute(stmt)
-    taken = result.scalars().first() is not None
-    return {"available": not taken}
+async def check_slug(slug: str):
+    raise HTTPException(status_code=status.HTTP_410_GONE, detail="Use /api/auth/login")
 
 
 @router.post("/staff-login")
 @router.post("/staff-login/", include_in_schema=False)
-async def staff_login(
-    body: StaffLoginRequest,
-    request: Request,
-    response: Response,
-    db: AsyncSession = Depends(get_async_db),
-):
-    """
-    SEC-NEW-01: Authenticate staff member. Returns JWT that includes both gymId AND userId.
-    SEC-V-05: Always runs bcrypt comparison regardless of whether gym/user exists.
-    """
-    from core.rate_limit import check_login_rate_limit
-    check_login_rate_limit(request, body.username)
-    
-    stmt = select(Gym).where(Gym.slug == body.gym_slug, Gym.isDeleted == False)
-    result = await db.execute(stmt)
-    gym = result.scalars().first()
-
-    if gym:
-        from sqlalchemy import text
-        await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": str(gym.id)})
-
-    user = None
-    if gym:
-        user_stmt = select(User).where(
-            User.gymId == gym.id,
-            User.username == body.username,
-            User.isActive == True
-        )
-        user_result = await db.execute(user_stmt)
-        user = user_result.scalars().first()
-
-    # SEC-V-05: Always run bcrypt — use DUMMY_HASH when gym or user not found.
-    stored_hash = user.password if user else DUMMY_HASH
-    password_ok = await verify_password_async(body.password, stored_hash)
-
-    if not gym or not user or not password_ok:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials"
-        )
-
-    # Issue access token with userId — this is what makes RBAC work in get_caller_role()
-    # DATA-04: Removed 'username' to prevent plaintext PII leaks in base64 payload
-    access_token = create_access_token(data={
-        "sub": str(gym.id),
-        "gymId": str(gym.id),
-        "userId": str(user.id),
-        "role": "STAFF",
-    })
-
-    # Issue new refresh token scoped to this staff user — no revocation of existing sessions.
-    # Refresh tokens already expire after 6 h; SEC-12 rotation detects theft.
-    raw_refresh = await _create_refresh_token(db, gym.id, user_id=user.id)
-    gym_id = gym.id
-    user_role = user.role
-    gym_username = gym.username
-    await db.commit()
-
-    logger.info("Staff '%s' (role=%s) logged into gym '%s'", body.username, user_role, gym_username)
-    
-    # AUDIT-FIX (P1-4): Set HttpOnly cookie for refresh token
-    response.set_cookie(
-        key="refresh_token",
-        value=raw_refresh,
-        httponly=True,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=6 * 60 * 60
-    )
-
-    # HIGH-SEC-09: access_token cookie was missing from staff_login — staff could not
-    # authenticate subsequent requests without it.
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        httponly=True,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=30 * 60
-    )
-
-    # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
-    csrf_token = generate_csrf_token(access_token)
-    response.set_cookie(
-        key="csrf_token",
-        value=csrf_token,
-        httponly=False,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=6 * 60 * 60
-    )
-
-
-    return {
-        "message": "Login successful!",
-        "access_token": access_token,
-        "refresh_token": raw_refresh,
-        "role": user_role,
-        "csrf_token": csrf_token,
-    }
+async def staff_login():
+    raise HTTPException(status_code=status.HTTP_410_GONE, detail="Use /api/auth/login")
 
 
 @router.post("/refresh")
@@ -419,6 +352,7 @@ async def refresh_access_token(
         await db.execute(
             update(RefreshToken).where(
                 RefreshToken.tokenFamily == rt.tokenFamily,
+                RefreshToken.gymId == rt.gymId,
             ).values(isRevoked=True)
         )
         await db.commit()
@@ -449,9 +383,6 @@ async def refresh_access_token(
     if not gym:
         raise HTTPException(status_code=401, detail="Gym not found or has been deactivated.")
 
-    from sqlalchemy import text
-    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": str(gym.id)})
-
     # Rotate: revoke old token, issue new pair in the SAME family
     rt.isRevoked = True
 
@@ -474,7 +405,7 @@ async def refresh_access_token(
                 "sub": str(gym.id),
                 "gymId": str(gym.id),
                 "userId": str(user.id),
-                "role": "STAFF",
+                "role": user.role or "STAFF",
             })
             new_refresh_raw = await _create_refresh_token(db, gym.id, user_id=user.id, token_family=rt.tokenFamily)
         else:
@@ -490,36 +421,7 @@ async def refresh_access_token(
 
     await db.commit()
 
-    # AUDIT-FIX (P1-4): Set HttpOnly cookie for new refresh token
-    response.set_cookie(
-        key="refresh_token",
-        value=new_refresh_raw,
-        httponly=True,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=6 * 60 * 60
-    )
-
-    # Update the access_token HttpOnly cookie with the new access token
-    response.set_cookie(
-        key="access_token",
-        value=new_access,
-        httponly=True,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=30 * 60,
-    )
-
-    # SEC-VULN-10: Set CSRF double-submit token cookie (Not HttpOnly)
-    csrf_token = generate_csrf_token(new_access)
-    response.set_cookie(
-        key="csrf_token",
-        value=csrf_token,
-        httponly=False,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=6 * 60 * 60
-    )
+    csrf_token = _set_auth_cookies(response, new_access, new_refresh_raw)
 
     return {
         "access_token": new_access,
@@ -560,25 +462,50 @@ async def logout(
         await db.execute(
             update(RefreshToken).where(
                 RefreshToken.tokenFamily == rt.tokenFamily,
+                RefreshToken.gymId == rt.gymId,
             ).values(isRevoked=True)
         )
         await db.commit()
     return {"message": "Logged out successfully"}
 
 
+async def _otp_matches_identifier(db: AsyncSession, stored_email: str, raw_identifier: str) -> bool:
+    """Return True if raw_identifier matches stored_email directly or via its resolved account email."""
+    norm = identity.normalize(raw_identifier)
+    if not norm:
+        return False
+    if stored_email == norm:
+        return True
+    resolved = await identity.resolve(db, norm)
+    if not resolved:
+        return False
+    gym, user = resolved
+    account_email = identity.normalize(user.email if user else gym.email)
+    return account_email is not None and stored_email == account_email
+
+
 @router.post("/request_signup_otp")
 @rate_limit("5/minute")
 async def request_signup_otp(body: RequestOTPRequest, request: Request, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_async_db)):
-    # MED-SEC-02: Always call _issue_otp so SMTP latency equalises response time
-    # for existing vs new email addresses (prevents timing oracle enumeration).
-    # For existing accounts the OTP is written with tokenType="otp_discarded" —
-    # the signup verification rejects that type, so the token never grants access.
-    email_result = await db.execute(select(Gym).where(Gym.email == body.email))
-    email_exists = email_result.scalars().first() is not None
+    # MED-SEC-02: Equalise bcrypt timing and per-identifier throttling without
+    # mutating OTPStore or sending emails when the email already exists.
+    norm_email = identity.normalize(body.identifier)
+    if not norm_email:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is required.")
 
-    otp_token = await _issue_otp(db, body.email, discard=email_exists, background_tasks=background_tasks)
+    if _check_and_mark_otp_throttle("signup_otp_req", norm_email):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="A verification code was recently sent. Please wait 60 seconds before requesting a new one.",
+        )
+
+    email_exists = await identity.exists(db, norm_email)
     if email_exists:
-        logger.info("Signup OTP requested for existing email (enumeration probe): %s", body.email)
+        logger.info("Signup OTP requested for existing email (enumeration probe): %s", norm_email)
+        otp_token = await _run_dummy_otp_work()
+        return {"message": "OTP sent to email.", "otp_token": otp_token}
+
+    otp_token = await _issue_otp(db, norm_email, background_tasks=background_tasks)
     return {"message": "OTP sent to email.", "otp_token": otp_token}
 
 
@@ -620,30 +547,21 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
     await db.delete(otp_record)
     await db.commit()
 
-    # SW-2: only email is globally unique — username is a local display name
-    email_stmt = select(Gym).where(Gym.email == body.EMAILID)
-    email_result = await db.execute(email_stmt)
-    if email_result.scalars().first():
-        raise HTTPException(status_code=400, detail="Could not complete registration. Please verify your details.")
-
-    # Slug uniqueness check
-    slug_stmt = select(Gym).where(Gym.slug == body.slug)
-    slug_result = await db.execute(slug_stmt)
-    if slug_result.scalars().first():
-        raise HTTPException(status_code=409, detail="This gym slug is already taken. Please choose another.")
-
     new_gym = Gym(
         gymname=body.GYMNAME,
         email=body.EMAILID,
         username=body.username,
         password=get_password_hash(body.password),
-        slug=body.slug,
     )
-    db.add(new_gym)
-    await db.flush()
+    try:
+        db.add(new_gym)
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already taken") from exc
 
-    from sqlalchemy import text
-    await db.execute(text("SELECT set_config('app.current_gym_id', :gym_id, true)"), {"gym_id": str(new_gym.id)})
+    await identity.claim(db, body.username, "username", new_gym.id)
+    await identity.claim(db, body.EMAILID, "email", new_gym.id)
 
     default_branch = Branch(
         gymId=new_gym.id,
@@ -671,44 +589,59 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
 @router.post("/request_otp")
 @rate_limit("5/minute")
 async def request_otp(body: RequestOTPRequest, request: Request, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_async_db)):
-    # MED-SEC-02 / LOW-D-02: Always call _issue_otp so SMTP latency equalises timing
-    # for existing vs non-existing emails — prevents enumeration via response-time diff.
-    # For non-existent emails the OTP is discarded (tokenType="otp_discarded") and the
-    # returned token is unusable. Response message is always generic.
-    result = await db.execute(select(Gym).where(Gym.email == body.email, Gym.isDeleted == False))
-    email_exists = result.scalars().first() is not None
-    otp_token = await _issue_otp(db, body.email, discard=not email_exists, background_tasks=background_tasks)
+    # MED-SEC-02 / LOW-D-02: Always return the same generic 200 response,
+    # equalize bcrypt timing, and apply the 60s throttle equally per normalized
+    # identifier without deleting/overwriting pending OTP rows for unknown identifiers.
+    norm_identifier = identity.normalize(body.identifier)
+    if _check_and_mark_otp_throttle("otp_req", norm_identifier):
+        otp_token = await _run_dummy_otp_work()
+        return {"message": "If that email exists, an OTP has been sent.", "otp_token": otp_token}
+
+    resolved = await identity.resolve(db, norm_identifier)
+    if resolved is None:
+        otp_token = await _run_dummy_otp_work()
+        return {"message": "If that email exists, an OTP has been sent.", "otp_token": otp_token}
+
+    gym, user = resolved
+    account_email = identity.normalize(user.email if user is not None else gym.email)
+    if not account_email:
+        # Staff user without a configured email: return the same generic 200 without sending.
+        otp_token = await _run_dummy_otp_work()
+        return {"message": "If that email exists, an OTP has been sent.", "otp_token": otp_token}
+
+    otp_token = await _issue_otp(
+        db,
+        account_email,
+        background_tasks=background_tasks,
+        raise_on_throttle=False,
+    )
+    if otp_token is None:
+        otp_token = await _run_dummy_otp_work()
     return {"message": "If that email exists, an OTP has been sent.", "otp_token": otp_token}
 
 
 @router.post("/verify_otp")
 @rate_limit("10/minute")
 async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession = Depends(get_async_db)):
-    # Wait, the body needs an otp_token to be completely stateless!
-    # I will assume the frontend sends it as a field or header.
-    # Actually, VerifyOTPRequest doesn't have otp_token yet. Let me read it from body if available, or just throw error.
-    # I updated the VerifyOTPRequest schema to include `otp_token`.
     from core.security import verify_password
-    from datetime import timedelta
     from models.auth import OTPStore
-    
-    # Read otp_token from body (need to add to schema in frontend first)
+
     token = getattr(body, "otp_token", None)
     if not token:
         raise HTTPException(status_code=400, detail="Missing OTP token")
-        
+
     _lookup_hash = hashlib.sha256(str(token).encode()).hexdigest()
     otp_stmt = select(OTPStore).where(OTPStore.lookupTokenHash == _lookup_hash, OTPStore.tokenType == "otp")
     otp_result = await db.execute(otp_stmt)
     otp_record = otp_result.scalars().first()
 
-    if not otp_record or otp_record.email != body.email:
+    if not otp_record or not await _otp_matches_identifier(db, otp_record.email, body.email):
         raise HTTPException(status_code=400, detail="OTP Token expired or invalid.")
-        
+
     now_utc = datetime.now(timezone.utc)
     if otp_record.expiresAt < now_utc:
         raise HTTPException(status_code=400, detail="OTP Token expired.")
-        
+
     if otp_record.attempts >= 3:
         raise HTTPException(status_code=400, detail="Too many failed attempts. Request a new OTP.")
 
@@ -716,8 +649,9 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
         otp_record.attempts += 1
         await db.commit()
         raise HTTPException(status_code=400, detail="Invalid OTP code.")
-        
+
     # Valid OTP — delete the used OTP record
+    target_email = otp_record.email
     await db.delete(otp_record)
 
     # SEC-09: Issue a single-use reset token via OTPStore (not JWT) — 2-min window
@@ -725,7 +659,7 @@ async def verify_otp(body: VerifyOTPRequest, request: Request, db: AsyncSession 
     reset_lookup_raw = secrets.token_urlsafe(32)
     reset_lookup_hash = hashlib.sha256(reset_lookup_raw.encode()).hexdigest()
     reset_record = OTPStore(
-        email=body.email,
+        email=target_email,
         tokenType="reset",
         otpHash=None,
         lookupTokenHash=reset_lookup_hash,
@@ -754,7 +688,7 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
     reset_result = await db.execute(reset_stmt)
     reset_record = reset_result.scalars().first()
 
-    if not reset_record or reset_record.email != body.email:
+    if not reset_record:
         raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
 
     if reset_record.expiresAt < datetime.now(timezone.utc):
@@ -762,19 +696,28 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
         await db.commit()
         raise HTTPException(status_code=400, detail="Reset token expired.")
 
-    # AUDIT-FIX (RATE-03): Exclude soft-deleted gyms from password reset
-    stmt = select(Gym).where(Gym.email == body.email, Gym.isDeleted == False)
-    result = await db.execute(stmt)
-    gym = result.scalars().first()
-    if not gym:
+    norm_identifier = identity.normalize(body.identifier)
+    resolved = await identity.resolve(db, norm_identifier)
+    if not resolved:
+        if reset_record.email != norm_identifier:
+            raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
         raise HTTPException(status_code=400, detail="User not found.")
+
+    gym, user = resolved
+    account_email = identity.normalize(user.email if user is not None else gym.email)
+    if reset_record.email != norm_identifier and reset_record.email != account_email:
+        raise HTTPException(status_code=400, detail="Reset token expired or invalid.")
 
     # Consume the reset token + update password atomically so a failed password
     # commit doesn't burn the user's token.
     async with db.begin_nested():
         await db.delete(reset_record)
-        await _revoke_all_refresh_tokens(db, gym.id)
-        gym.password = get_password_hash(body.password)
+        if user is not None:
+            await _revoke_all_refresh_tokens(db, gym.id, user_id=user.id)
+            user.password = get_password_hash(body.password)
+        else:
+            await _revoke_all_refresh_tokens(db, gym.id, user_id=None)
+            gym.password = get_password_hash(body.password)
     await db.commit()
 
     return {"message": "Password reset successfully!"}
@@ -791,8 +734,31 @@ async def get_me(
 
     # Determine caller role from JWT: staff tokens carry userId, owner tokens do not.
     user_id = payload.get("userId")
-
     is_owner = user_id is None
+
+    user = None
+    if not is_owner:
+        try:
+            parsed_user_id = uuid.UUID(str(user_id))
+        except (ValueError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Could not validate credentials",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        stmt_user = select(User).where(
+            User.id == parsed_user_id,
+            User.gymId == current_gym.id,
+            User.isActive == True,
+        )
+        user_res = await db.execute(stmt_user)
+        user = user_res.scalars().first()
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Could not validate credentials",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     # SEC-LOW-02: Gate full branch topology behind OWNER role.
     # Staff see only their assigned branches — prevents reconnaissance of the
@@ -807,7 +773,8 @@ async def get_me(
             select(Branch)
             .join(UserBranchAccess, UserBranchAccess.branchId == Branch.id)
             .where(
-                UserBranchAccess.userId == user_id,
+                UserBranchAccess.userId == user.id,
+                UserBranchAccess.gymId == current_gym.id,
                 Branch.gymId == current_gym.id,
                 Branch.isActive == True,
             )
@@ -821,24 +788,21 @@ async def get_me(
     access_token = request.cookies.get("access_token")
     csrf_token = generate_csrf_token(access_token) if access_token else None
 
-    email = current_gym.email
-    username = current_gym.username
-    role = "OWNER"
-    fullName = None
-    photoUrl = None
-
-    if not is_owner:
-        stmt_user = select(User).where(User.id == user_id, User.gymId == current_gym.id)
-        user_res = await db.execute(stmt_user)
-        user = user_res.scalars().first()
-        if user:
-            role = user.role or "STAFF"
-            username = user.username
-            email = user.email or current_gym.email
-            fullName = user.fullName
-            if user.photoUrl:
-                from core.storage import get_signed_url_or_none
-                photoUrl = get_signed_url_or_none(user.photoUrl)
+    if is_owner:
+        email = current_gym.email
+        username = current_gym.username
+        role = "OWNER"
+        fullName = None
+        photoUrl = None
+    else:
+        role = user.role or "STAFF"
+        username = user.username
+        email = user.email or current_gym.email
+        fullName = user.fullName
+        photoUrl = None
+        if user.photoUrl:
+            from core.storage import get_signed_url_or_none
+            photoUrl = get_signed_url_or_none(user.photoUrl)
 
     return {
         "id": str(current_gym.id),
@@ -848,7 +812,6 @@ async def get_me(
         "role": role,
         "fullName": fullName,
         "photoUrl": photoUrl,
-        "slug": current_gym.slug,
         "branches": branch_list,
         "activeBranchId": default_branch["id"] if default_branch else None,
         "isMultiBranch": len(branch_list) > 1 if is_owner else None,

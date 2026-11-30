@@ -134,7 +134,7 @@ async def get_current_gym(
     db: AsyncSession = Depends(get_async_db),
 ) -> Gym:
     """
-    Validate the JWT gymId, set RLS context, and return the Gym entity.
+    Validate the JWT gymId and return the Gym entity.
     SEC-02: Auto-validates branchId query param for STAFF — 403 if accessing an unauthorized branch.
     HIGH-S-06: JWT already decoded once by Depends(get_jwt_payload).
     """
@@ -143,38 +143,16 @@ async def get_current_gym(
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    from sqlalchemy import text
     gymId: str | None = payload.get("sub") or payload.get("gymId")
     if gymId is None:
         raise credentials_exception
 
-    # WA-RLS-FIX: On cache hit the RLS set_config is the only DB call — fast but still
-    # a round-trip.  On cache miss we combine set_config + SELECT Gym into one query
-    # (reduces cold-gym from 2 round-trips to 1).  Full elimination of the per-request
-    # set_config round-trip on cache hits requires a contextvars + session-event approach
-    # (M-complexity deferred; tracked in audit section 4).
     _cached_gym = _gym_cache.get(gymId)
     if _cached_gym:
-        # Cache hit: set RLS variable (unavoidable on transaction-mode pooler)
-        await db.execute(
-            text("SELECT set_config('app.current_gym_id', :gym_id, true)"),
-            {"gym_id": gymId},
-        )
         gym = SimpleNamespace(**_cached_gym["data"])
     else:
-        # Cache miss: two separate queries.
-        # The combined-query optimization was abandoned because asyncpg's type handling
-        # and SQLAlchemy's text() named-param parser conflict when mixing text and UUID
-        # parameters in a single statement. The gym is cached after the first miss so
-        # the extra round-trip is irrelevant in practice.
         import uuid as _uuid
 
-        # 1. Set RLS variable (set_config expects text — plain str is correct here)
-        await db.execute(
-            text("SELECT set_config('app.current_gym_id', :gid, true)"),
-            {"gid": gymId},
-        )
-        # 2. Fetch the Gym row — ORM handles UUID type automatically, no casting needed
         gym_res = await db.execute(
             select(Gym).where(
                 Gym.id == _uuid.UUID(gymId),
@@ -411,15 +389,12 @@ async def get_branch_filter(
     """
     from models import UserBranchAccess
 
-    role = payload.get("role")
     user_id = payload.get("userId")
     gym_id = payload.get("sub") or payload.get("gymId")
 
-    if role == "OWNER" or (role is None and not user_id):
-        return None  # gym-owner token — all branches
-    
+    # Gym-owner tokens have no userId; never trust role=="OWNER" when userId is present.
     if not user_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token: missing user ID for staff")
+        return None  # gym-owner token — all branches
 
     stmt_user = select(User).where(
         User.id == user_id,

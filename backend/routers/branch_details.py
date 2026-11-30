@@ -33,7 +33,7 @@ router = APIRouter()
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
-def _to_response(b: Branch, resolved_logo_url: str | None = None, gym_slug: str | None = None) -> dict:
+def _to_response(b: Branch, resolved_logo_url: str | None = None) -> dict:
     """
     Build a branch detail response dict.
 
@@ -50,7 +50,6 @@ def _to_response(b: Branch, resolved_logo_url: str | None = None, gym_slug: str 
         "gymId": str(b.gymId),
         "branchId": str(b.id),
         "gymName": b.displayName or b.name,
-        "gymSlug": gym_slug,
         "phone": b.phone,
         "whatsapp": b.whatsapp,
         "email": b.email,
@@ -111,7 +110,7 @@ async def get_gym_details(
     """
     branch = await _get_default_branch(current_gym.id, db)
     logo_url = await async_get_signed_url_or_none(branch.logoUrl) if include_logo else None
-    return _to_response(branch, resolved_logo_url=logo_url, gym_slug=current_gym.slug)
+    return _to_response(branch, resolved_logo_url=logo_url)
 
 
 @router.get("/all")
@@ -136,7 +135,7 @@ async def get_all_branch_details(
         logo_urls = await asyncio.gather(*[async_get_signed_url_or_none(b.logoUrl) for b in branches])
     else:
         logo_urls = [None] * len(branches)
-    return [_to_response(b, resolved_logo_url=u, gym_slug=current_gym.slug) for b, u in zip(branches, logo_urls)]
+    return [_to_response(b, resolved_logo_url=u) for b, u in zip(branches, logo_urls)]
 
 
 @router.get("/for-invoice")
@@ -159,11 +158,11 @@ async def get_details_for_invoice(
         branch = res.scalars().first()
         if branch:
             logo_url = await async_get_signed_url_or_none(branch.logoUrl) if include_logo else None
-            return _to_response(branch, resolved_logo_url=logo_url, gym_slug=current_gym.slug)
+            return _to_response(branch, resolved_logo_url=logo_url)
 
     default_branch = await _get_default_branch(current_gym.id, db)
     logo_url = await async_get_signed_url_or_none(default_branch.logoUrl) if include_logo else None
-    return _to_response(default_branch, resolved_logo_url=logo_url, gym_slug=current_gym.slug)
+    return _to_response(default_branch, resolved_logo_url=logo_url)
 
 
 @router.get("/branch/{branch_id}")
@@ -186,7 +185,7 @@ async def get_branch_details(
     if not branch:
         raise HTTPException(status_code=404, detail="Branch not found")
     logo_url = await async_get_signed_url_or_none(branch.logoUrl) if include_logo else None
-    return _to_response(branch, resolved_logo_url=logo_url, gym_slug=current_gym.slug)
+    return _to_response(branch, resolved_logo_url=logo_url)
 
 
 # ─── POST endpoints ──────────────────────────────────────────────────────────
@@ -224,7 +223,7 @@ async def create_branch(
     await db.commit()
     invalidate_plan_limit_cache(current_gym.id, "branches")
     await db.refresh(branch)
-    return _to_response(branch, gym_slug=current_gym.slug)
+    return _to_response(branch)
 
 
 # ─── PUT endpoints ────────────────────────────────────────────────────────────
@@ -248,7 +247,7 @@ async def update_gym_details(
     await db.commit()
     await db.refresh(branch)
     logo_url = await async_get_signed_url_or_none(branch.logoUrl)
-    return _to_response(branch, resolved_logo_url=logo_url, gym_slug=current_gym.slug)
+    return _to_response(branch, resolved_logo_url=logo_url)
 
 
 @router.put("/branch/{branch_id}")
@@ -294,7 +293,7 @@ async def update_branch_details(
 
     await db.commit()
     await db.refresh(branch)
-    return _to_response(branch, gym_slug=current_gym.slug)
+    return _to_response(branch)
 
 
 # ─── Logo upload endpoints ────────────────────────────────────────────────────

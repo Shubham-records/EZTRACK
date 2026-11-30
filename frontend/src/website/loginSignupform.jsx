@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import axios from "axios";
@@ -40,15 +40,6 @@ function checkPasswordStrength(password) {
     return "Password must contain at least one digit.";
   }
   return null;
-}
-
-function gymNameToSlug(name) {
-  return (name || "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
 }
 
 const containerVariants = {
@@ -189,62 +180,12 @@ export function Signupform() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [slug, setSlug] = useState("");
-  const [slugStatus, setSlugStatus] = useState(null); // null | 'checking' | 'available' | 'taken' | 'invalid'
   const [otp, setOtp] = useState("");
   const [otpToken, setOtpToken] = useState("");
   const [showOtpInput, setShowOtpInput] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
   const { showToast } = useToast();
-  const slugCheckTimer = useRef(null);
-
-  // Auto-generate slug from gym name
-  function gymNameToSlug(name) {
-    return (name || "")
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 48);
-  }
-
-  function handleGymNameChange(value) {
-    setGYMNAME(value);
-    const generated = gymNameToSlug(value);
-    setSlug(generated);
-    debouncedCheckSlug(generated);
-  }
-
-  function handleSlugChange(value) {
-    // Only allow valid slug chars while typing
-    const sanitized = value.toLowerCase().replace(/[^a-z0-9-]/g, '');
-    setSlug(sanitized);
-    debouncedCheckSlug(sanitized);
-  }
-
-  function debouncedCheckSlug(value) {
-    if (!value || value.length < 3) {
-      setSlugStatus(value ? 'invalid' : null);
-      return;
-    }
-    setSlugStatus('checking');
-    clearTimeout(slugCheckTimer.current);
-    slugCheckTimer.current = setTimeout(() => checkSlugAvailability(value), 500);
-  }
-
-  async function checkSlugAvailability(value) {
-    if (!value || value.length < 3) {
-      setSlugStatus('invalid');
-      return;
-    }
-    try {
-      const res = await api.get(`/api/auth/check-slug/${value}`);
-      setSlugStatus(res.data.available ? 'available' : 'taken');
-    } catch {
-      setSlugStatus(null);
-    }
-  }
 
   useEffect(() => {
     const token = localStorage.getItem("eztracker_jwt_access_control_token");
@@ -253,15 +194,17 @@ export function Signupform() {
     }
   }, [router]);
 
+  const usernameHasInvalidChars = /[@\s]/.test(username);
+
   async function handleRequestSignupOtp(event) {
     event.preventDefault();
+    if (usernameHasInvalidChars) {
+      showToast("Username cannot contain '@' or spaces.", "error");
+      return;
+    }
     const passwordError = checkPasswordStrength(password);
     if (passwordError) {
       showToast(passwordError, "error");
-      return;
-    }
-    if (slugStatus !== 'available') {
-      showToast("Please choose a valid and available gym slug.", "error");
       return;
     }
     setIsLoading(true);
@@ -282,20 +225,20 @@ export function Signupform() {
 
   async function handleVerifySignup(event) {
     event.preventDefault();
+    if (usernameHasInvalidChars) {
+      showToast("Username cannot contain '@' or spaces.", "error");
+      return;
+    }
     const passwordError = checkPasswordStrength(password);
     if (passwordError) {
       showToast(passwordError, "error");
-      return;
-    }
-    if (slugStatus !== 'available') {
-      showToast("Please choose a valid and available gym slug.", "error");
       return;
     }
     setIsLoading(true);
     try {
       const response = await api.post(
         "/api/auth/signup",
-        { username, password, GYMNAME, EMAILID, slug, otp: otp || "000000", otp_token: otpToken || "dummy" }
+        { username, password, GYMNAME, EMAILID, otp: otp || "000000", otp_token: otpToken || "dummy" }
       );
 
       showToast(response.data.message || response.data || "Registration successful! Welcome to EZTRACK.", "success");
@@ -372,49 +315,20 @@ export function Signupform() {
             </form>
           ) : (
             <form onSubmit={handleRequestSignupOtp} className="space-y-3.5">
-              {/* Gym Name & Gym Slug in 2 columns */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div className="space-y-1.5 w-full">
-                  <label className="text-sm font-medium text-white block">
-                    Gym Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    readOnly={isLoading}
-                    placeholder="The Iron Temple"
-                    value={GYMNAME}
-                    onChange={(e) => handleGymNameChange(e.target.value)}
-                    className="bg-brand-gray border-none rounded-xl h-11 px-4 text-white placeholder:text-white/20 focus:ring-2 focus:ring-white/20 outline-none w-full transition-all"
-                  />
-                </div>
-
-                <div className="space-y-1.5 w-full">
-                  <div className="flex justify-between items-center">
-                    <label className="text-sm font-medium text-white block">
-                      Gym Slug <span className="text-white/40 text-xs font-normal">(Staff ID)</span>
-                    </label>
-                    {slugStatus === 'checking' && <span className="text-xs text-white/40 animate-pulse font-mono">Checking...</span>}
-                    {slugStatus === 'available' && <span className="text-xs text-emerald-400 font-mono">Available ✓</span>}
-                    {slugStatus === 'taken' && <span className="text-xs text-rose-400 font-mono">Taken ✗</span>}
-                    {slugStatus === 'invalid' && <span className="text-xs text-amber-400 font-mono">Too short</span>}
-                  </div>
-                  <input
-                    type="text"
-                    required
-                    readOnly={isLoading}
-                    placeholder="iron-temple"
-                    value={slug}
-                    onChange={(e) => handleSlugChange(e.target.value)}
-                    className={`bg-brand-gray border rounded-xl h-11 px-4 text-white placeholder:text-white/20 focus:ring-2 outline-none w-full transition-all font-mono text-sm ${
-                      slugStatus === 'available' 
-                        ? 'border-emerald-500/50 focus:ring-emerald-500/30' 
-                        : slugStatus === 'taken' 
-                        ? 'border-rose-500/50 focus:ring-rose-500/30' 
-                        : 'border-transparent focus:ring-white/20'
-                    }`}
-                  />
-                </div>
+              {/* Gym Name */}
+              <div className="space-y-1.5 w-full">
+                <label className="text-sm font-medium text-white block">
+                  Gym Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  readOnly={isLoading}
+                  placeholder="The Iron Temple"
+                  value={GYMNAME}
+                  onChange={(e) => setGYMNAME(e.target.value)}
+                  className="bg-brand-gray border-none rounded-xl h-11 px-4 text-white placeholder:text-white/20 focus:ring-2 focus:ring-white/20 outline-none w-full transition-all"
+                />
               </div>
 
               {/* Email Address & Admin Username in 2 columns */}
@@ -447,6 +361,11 @@ export function Signupform() {
                     onChange={(e) => setUsername(e.target.value)}
                     className="bg-brand-gray border-none rounded-xl h-11 px-4 text-white placeholder:text-white/20 focus:ring-2 focus:ring-white/20 outline-none w-full transition-all"
                   />
+                  {usernameHasInvalidChars && (
+                    <p className="text-xs text-rose-400 pt-0.5">
+                      Username cannot contain &apos;@&apos; or spaces.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -508,12 +427,8 @@ export function Signupform() {
    ========================================================================== */
 
 export function Loginform() {
-  const [loginMode, setLoginMode] = useState("owner"); // 'owner' | 'staff'
-  const [username, setUsername] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-  const [gymSlug, setGymSlug] = useState("");
-  const [gymName, setGymName] = useState("");
-  const [slugLookupState, setSlugLookupState] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
@@ -542,26 +457,7 @@ export function Loginform() {
     e.preventDefault();
     setIsLoading(true);
     try {
-      let response;
-      if (loginMode === "owner") {
-        response = await api.post("/api/auth/login", { username, password });
-      } else {
-        if (!gymSlug.trim()) {
-          showToast("Please enter your Gym Slug.", "error");
-          setIsLoading(false);
-          return;
-        }
-        if (slugLookupState === "not_found") {
-          showToast("No gym found with that slug.", "error");
-          setIsLoading(false);
-          return;
-        }
-        response = await api.post("/api/auth/staff-login", {
-          gym_slug: gymSlug.trim(),
-          username,
-          password,
-        });
-      }
+      const response = await api.post("/api/auth/login", { identifier, password });
 
       showToast(response.data.message || "Logged in successfully", "success");
 
@@ -617,97 +513,13 @@ export function Loginform() {
             </p>
           </div>
 
-          {/* Role Toggle: Owner vs Staff */}
-          <div className="flex rounded-xl bg-brand-gray p-1 border border-white/5">
-            <button
-              type="button"
-              onClick={() => {
-                setLoginMode("owner");
-                setUsername("");
-                setPassword("");
-                setGymSlug("");
-                setGymName("");
-                setSlugLookupState(null);
-              }}
-              className={`flex-1 py-2.5 rounded-lg text-xs sm:text-sm font-medium transition-all cursor-pointer ${
-                loginMode === "owner"
-                  ? "bg-white text-black shadow-sm font-semibold"
-                  : "text-white/60 hover:text-white"
-              }`}
-            >
-              Gym Owner
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLoginMode("staff");
-                setUsername("");
-                setPassword("");
-                setGymSlug("");
-                setGymName("");
-                setSlugLookupState(null);
-              }}
-              className={`flex-1 py-2.5 rounded-lg text-xs sm:text-sm font-medium transition-all cursor-pointer ${
-                loginMode === "staff"
-                  ? "bg-white text-black shadow-sm font-semibold"
-                  : "text-white/60 hover:text-white"
-              }`}
-            >
-              Staff Member
-            </button>
-          </div>
-
           <form onSubmit={handleLogin} className="space-y-4">
-            {loginMode === "staff" && (
-              <div className="space-y-1.5 w-full">
-                <div className="flex justify-between items-center">
-                  <label className="text-sm font-medium text-white block">
-                    Gym Slug
-                  </label>
-                  {slugLookupState === "found" && (
-                    <span className="text-xs text-emerald-400 font-mono">{gymName} ✓</span>
-                  )}
-                  {slugLookupState === "not_found" && (
-                    <span className="text-xs text-rose-400 font-mono">Gym not found</span>
-                  )}
-                </div>
-                <input
-                  type="text"
-                  placeholder="iron-gym"
-                  value={gymSlug}
-                  onChange={(e) => setGymSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
-                  onBlur={async () => {
-                    if (!gymSlug.trim()) return;
-                    try {
-                      const res = await api.get(`/api/auth/gym-by-slug/${gymSlug.trim()}`);
-                      setGymName(res.data.gymName);
-                      setSlugLookupState("found");
-                    } catch {
-                      setGymName("");
-                      setSlugLookupState("not_found");
-                    }
-                  }}
-                  className="bg-brand-gray border-none rounded-xl h-11 px-4 text-white placeholder:text-white/20 focus:ring-2 focus:ring-white/20 outline-none w-full transition-all font-mono text-sm"
-                  required
-                />
-                {slugLookupState === "found" && (
-                  <p className="text-xs text-emerald-400 font-medium">Logging in to: <strong>{gymName}</strong></p>
-                )}
-                {slugLookupState === "not_found" && (
-                  <p className="text-xs text-rose-400">No gym found with this slug. Check with your admin.</p>
-                )}
-                {!slugLookupState && (
-                  <p className="text-[11px] text-white/40">Your gym&apos;s short login name. Ask your admin if unsure.</p>
-                )}
-              </div>
-            )}
-
             <InputGroup
               label="Username or Email"
-              placeholder={loginMode === "owner" ? "admin" : "staff_username"}
+              placeholder="admin or you@example.com"
               type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
               required
             />
 
@@ -716,14 +528,12 @@ export function Loginform() {
                 <label className="text-sm font-medium text-white block">
                   Password
                 </label>
-                {loginMode === "owner" && (
-                  <Link
-                    href="/forgotpassword"
-                    className="text-xs text-white/50 hover:text-white transition-colors"
-                  >
-                    Forgot password?
-                  </Link>
-                )}
+                <Link
+                  href="/forgotpassword"
+                  className="text-xs text-white/50 hover:text-white transition-colors"
+                >
+                  Forgot password?
+                </Link>
               </div>
               <div className="relative">
                 <input
@@ -750,7 +560,7 @@ export function Loginform() {
               disabled={isLoading}
               className="w-full h-14 bg-white text-black font-semibold rounded-xl hover:bg-white/90 active:scale-[0.98] mt-4 flex items-center justify-center transition-all cursor-pointer disabled:opacity-50"
             >
-              {isLoading ? "Signing In..." : loginMode === "staff" ? "Sign In as Staff" : "Sign In"}
+              {isLoading ? "Signing In..." : "Sign In"}
             </button>
           </form>
 
@@ -772,7 +582,7 @@ export function Loginform() {
    ========================================================================== */
 
 export function ForgotPassword() {
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [otp, setOtp] = useState("");
   const [otpToken, setOtpToken] = useState("");
   const [resetToken, setResetToken] = useState("");
@@ -796,7 +606,7 @@ export function ForgotPassword() {
     e.preventDefault();
     setIsLoading(true);
     try {
-      const response = await api.post("/api/auth/request_otp", { email });
+      const response = await api.post("/api/auth/request_otp", { identifier });
       showToast(response.data.message || "OTP sent to email.", "success");
       setOtpToken(response.data.otp_token);
       setShowOtpInput(true);
@@ -813,7 +623,7 @@ export function ForgotPassword() {
     setIsLoading(true);
     try {
       const response = await api.post("/api/auth/verify_otp", {
-        email,
+        identifier,
         otp,
         otp_token: otpToken,
       });
@@ -843,7 +653,7 @@ export function ForgotPassword() {
     setIsLoading(true);
     try {
       const response = await api.post("/api/auth/reset_password", {
-        email,
+        identifier,
         password,
         reset_token: resetToken,
       });
@@ -883,8 +693,8 @@ export function ForgotPassword() {
               {showPasswordInputs
                 ? "Enter your new password below."
                 : showOtpInput
-                ? `Enter the 6-digit verification code sent to ${email}`
-                : "Enter your registered email to receive a reset code."}
+                ? `Enter the 6-digit verification code sent for ${identifier}`
+                : "Enter your registered username or email to receive a reset code."}
             </p>
           </div>
 
@@ -957,17 +767,17 @@ export function ForgotPassword() {
                 onClick={() => setShowOtpInput(false)}
                 className="w-full text-center text-sm text-white/50 hover:text-white pt-2 cursor-pointer transition-colors"
               >
-                ← Back to email input
+                ← Back to username or email
               </button>
             </form>
           ) : (
             <form onSubmit={handleRequestOtp} className="space-y-4">
               <InputGroup
-                label="Gym Administrator Email"
-                placeholder="owner@example.com"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                label="Username or Email"
+                placeholder="username or owner@example.com"
+                type="text"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
                 required
               />
 

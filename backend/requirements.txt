@@ -7,8 +7,9 @@ pydantic-settings
 passlib[bcrypt]
 python-jose[cryptography]
 python-multipart
-httpx
-pytest
+httpx==0.28.1
+pytest==9.1.1
+pytest-asyncio==1.5.0
 bcrypt==4.0.1
 slowapi
 Pillow

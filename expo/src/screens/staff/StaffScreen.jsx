@@ -112,8 +112,14 @@ export default function StaffScreen({ navigation }) {
   };
 
   const handleAddStaff = async () => {
-    if (!form.fullName.trim() || !form.username.trim() || !form.password.trim()) {
+    const cleanFullName = form.fullName.trim();
+    const cleanUsername = form.username.trim();
+    if (!cleanFullName || !cleanUsername || !form.password.trim()) {
       showToast('Name, username, and password are required', 'error');
+      return;
+    }
+    if (/[@\s]/.test(cleanUsername)) {
+      showToast('Username cannot contain @ or spaces', 'error');
       return;
     }
     if (form.password.length < 6) {
@@ -123,7 +129,13 @@ export default function StaffScreen({ navigation }) {
 
     setIsSubmitting(true);
     try {
-      const res = await api.post('/api/staff', form);
+      const payload = {
+        ...form,
+        fullName: cleanFullName,
+        username: cleanUsername,
+        email: form.email.trim() || null,
+      };
+      const res = await api.post('/api/staff', payload);
       if (res.ok) {
         showToast('Staff member added successfully!', 'success');
         setIsAddModalOpen(false);
@@ -137,7 +149,11 @@ export default function StaffScreen({ navigation }) {
         });
         fetchStaff();
       } else {
-        showToast(res.error || 'Failed to add staff member', 'error');
+        const detail =
+          typeof res.data?.detail === 'string'
+            ? res.data.detail
+            : res.error || 'Failed to add staff member';
+        showToast(detail, 'error');
       }
     } catch (e) {
       showToast('Network error while creating staff', 'error');
@@ -411,7 +427,9 @@ export default function StaffScreen({ navigation }) {
             placeholder="e.g. alex_trainer"
             autoCapitalize="none"
             value={form.username}
-            onChangeText={(t) => setForm((p) => ({ ...p, username: t }))}
+            onChangeText={(t) =>
+              setForm((p) => ({ ...p, username: t.replace(/[@\s]/g, '') }))
+            }
             required
           />
 

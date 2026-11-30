@@ -2,8 +2,7 @@
 main.py  (v2 — clean slate)
 ============================
 Architecture decisions:
-  - APScheduler REMOVED — dashboard updates delivered via SSE (GET /api/dashboard/stream).
-    Pushes fresh stats every 60s only for gyms actively on the dashboard.
+  - APScheduler REMOVED — dashboard stats are fetched on demand.
   - Payment reconciliation is on-demand: POST /api/dashboard/reconcile-payments.
   - Redis REMOVED — in-process GymSettings cache is sufficient (core/cache.py).
   - CORS wildcard '*' blocked — set ALLOWED_ORIGINS in .env.

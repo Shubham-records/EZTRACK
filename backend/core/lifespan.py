@@ -55,10 +55,6 @@ async def _periodic_token_cleanup():
                 )
                 await db.commit()
             
-            # SW-MED-1: Ensure audit partitions are pre-created for the next two months
-            from core.audit_utils import ensure_audit_partitions
-            await ensure_audit_partitions()
-            
             logger.info(
                 "HIGH-13: Token cleanup: deleted %d expired RefreshToken rows, %d OTPStore rows",
                 result_rt.rowcount, result_otp.rowcount,
@@ -103,7 +99,7 @@ async def lifespan(app: FastAPI):
     """Startup: verify DB tables. No background jobs — SSE handles live data."""
     env_name = os.getenv("VERCEL_ENV", "development").lower()
     
-    from core.audit_utils import audit_worker, ensure_audit_partitions
+    from core.audit_utils import audit_worker
     from core.cache import gym_settings_cache_listener
     from core.subscription import _invalidate_plan_limit_local
     from core.config import settings as app_settings
@@ -178,17 +174,6 @@ async def lifespan(app: FastAPI):
             logger.info("MED-34: Reaped %d BackgroundJob rows older than 30 days", reap_result.rowcount)
     except Exception as exc:
         logger.error("BN-BULK: Orphan-claim startup check failed (non-fatal): %s", exc)
-
-    # SW-02: Ensure AuditLog partitions exist for current/next month
-    try:
-        await ensure_audit_partitions()
-    except Exception as e:
-        logger.warning(
-            "SW-02: ensure_audit_partitions failed (non-fatal): %s. "
-            "Partition creation will be retried by pg_cron. "
-            "AuditLog inserts may fail if the current-month partition is missing.",
-            e
-        )
     
     if env_name != "production":
         async with async_engine.begin() as conn:

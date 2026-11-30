@@ -19,4 +19,5 @@ ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8000
 
-CMD uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 2
+# Migrate first; if migration fails the container exits and Render keeps the previous deploy live.
+CMD python scripts/migrate.py && uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 2

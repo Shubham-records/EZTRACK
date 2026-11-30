@@ -1,14 +1,35 @@
-import re
-from schemas.base import AppBaseModel as BaseModel
-from pydantic import field_validator
-from core.validators import validate_password
+from typing import Any
 
-SLUG_RE = re.compile(r'^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$')
+from pydantic import Field, field_validator, model_validator
+
+from core.identity import is_valid_username
+from core.validators import validate_password
+from schemas.base import AppBaseModel as BaseModel
+
+
+def _alias_legacy_field(data: Any, target: str, legacy: str) -> Any:
+    if isinstance(data, dict) and not data.get(target) and data.get(legacy) is not None:
+        return {**data, target: data[legacy]}
+    return data
+
+
+def _validate_username_value(v: str) -> str:
+    cleaned = v.strip()
+    if not is_valid_username(cleaned):
+        raise ValueError(
+            "Username must be 3–50 characters and cannot contain '@' or spaces."
+        )
+    return cleaned
 
 
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    identifier: str
+    password: str = Field(..., max_length=128)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_username(cls, data: Any) -> Any:
+        return _alias_legacy_field(data, "identifier", "username")
 
 
 class LoginResponse(BaseModel):
@@ -18,6 +39,7 @@ class LoginResponse(BaseModel):
     csrf_token: str
     gym_id: str | None = None
     role: str | None = None
+    user_id: str | None = None
 
 
 class SignupRequest(BaseModel):
@@ -26,7 +48,12 @@ class SignupRequest(BaseModel):
     GYMNAME: str
     EMAILID: str
 
-    @field_validator('password')
+    @field_validator("username")
+    @classmethod
+    def validate_username_format(cls, v: str) -> str:
+        return _validate_username_value(v)
+
+    @field_validator("password")
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
         return validate_password(v)
@@ -36,86 +63,96 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
-class StaffLoginRequest(BaseModel):
-    """Staff login credentials — uses human-readable gym slug, not UUID."""
-    gym_slug: str
-    username: str
-    password: str
-
 class RequestOTPRequest(BaseModel):
-    email: str
+    identifier: str
 
-    @field_validator('email')
+    @model_validator(mode="before")
     @classmethod
-    def clean_email(cls, v: str) -> str:
+    def accept_legacy_email(cls, data: Any) -> Any:
+        return _alias_legacy_field(data, "identifier", "email")
+
+    @field_validator("identifier")
+    @classmethod
+    def clean_identifier(cls, v: str) -> str:
         return v.strip().lower()
+
 
 class VerifySignupRequest(BaseModel):
     username: str
     password: str
     GYMNAME: str
     EMAILID: str
-    slug: str
     otp: str
     otp_token: str
 
-    @field_validator('otp')
+    @field_validator("username")
+    @classmethod
+    def validate_username_format(cls, v: str) -> str:
+        return _validate_username_value(v)
+
+    @field_validator("otp")
     @classmethod
     def clean_otp(cls, v: str) -> str:
         return v.strip()
 
-    @field_validator('EMAILID')
+    @field_validator("EMAILID")
     @classmethod
     def clean_email(cls, v: str) -> str:
         return v.strip().lower()
 
-    @field_validator('otp_token')
+    @field_validator("otp_token")
     @classmethod
     def clean_token(cls, v: str) -> str:
         return v.strip()
 
-    @field_validator('password')
+    @field_validator("password")
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
         return validate_password(v)
 
-    @field_validator('slug')
-    @classmethod
-    def validate_slug_format(cls, v: str) -> str:
-        v = v.strip().lower()
-        if not SLUG_RE.match(v):
-            raise ValueError(
-                'Slug must be 3–50 characters, lowercase letters, numbers and hyphens only, '
-                'and cannot start or end with a hyphen.'
-            )
-        return v
 
 class VerifyOTPRequest(BaseModel):
     email: str
     otp: str
     otp_token: str
 
-    @field_validator('otp')
+    @model_validator(mode="before")
+    @classmethod
+    def accept_identifier_as_email(cls, data: Any) -> Any:
+        return _alias_legacy_field(data, "email", "identifier")
+
+    @field_validator("otp")
     @classmethod
     def clean_otp(cls, v: str) -> str:
         return v.strip()
 
-    @field_validator('email')
+    @field_validator("email")
     @classmethod
     def clean_email(cls, v: str) -> str:
         return v.strip().lower()
 
-    @field_validator('otp_token')
+    @field_validator("otp_token")
     @classmethod
     def clean_token(cls, v: str) -> str:
         return v.strip()
 
+
 class ResetPasswordRequest(BaseModel):
-    email: str
+    identifier: str
     password: str
     reset_token: str
 
-    @field_validator('password')
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_email(cls, data: Any) -> Any:
+        return _alias_legacy_field(data, "identifier", "email")
+
+    @field_validator("identifier")
+    @classmethod
+    def clean_identifier(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @field_validator("password")
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
         return validate_password(v)

@@ -108,8 +108,6 @@ class User(Base):
     __tablename__ = "User"
     __table_args__ = (
         Index("ix_user_gym_id",       "gymId"),
-        # Prevent two staff members with the same username in the same gym.
-        Index("uq_user_gym_username", "gymId", "username", unique=True),
         # SCH-NEW-05: Enforce valid role values at DB level
         CheckConstraint("role IN ('OWNER', 'MANAGER', 'STAFF')", name="ck_user_role"),
         # Issue-7 fix: composite unique so UserBranchAccess can FK reference (id, gymId).
@@ -257,6 +255,33 @@ class RefreshToken(Base):
 
     gym  = relationship("Gym")
     user = relationship("User")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# LoginIdentity  (Global case-insensitive username/email uniqueness & lookup)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class LoginIdentity(Base):
+    """Global case-insensitive login identifier registry (username or email)."""
+    __tablename__ = "LoginIdentity"
+    __table_args__ = (
+        CheckConstraint("kind IN ('username', 'email')", name="ck_login_identity_kind"),
+        Index("ix_login_identity_gym_id", "gymId"),
+        Index("ix_login_identity_user_id", "userId"),
+    )
+
+    identifier = Column(String, primary_key=True)
+    kind       = Column(String(16), nullable=False)  # "username" | "email"
+    gymId      = Column(UUID(as_uuid=True), ForeignKey("Gym.id", ondelete="CASCADE"), nullable=False)
+    userId     = Column(UUID(as_uuid=True), ForeignKey("User.id", ondelete="CASCADE"), nullable=True)
+    createdAt  = Column(DateTime(timezone=True), default=func.now(), nullable=False)
+
+    gym  = relationship("Gym")
+    user = relationship("User")
+
+    @validates("identifier")
+    def _normalize_identifier(self, _key: str, value: str) -> str:
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 # ─────────────────────────────────────────────────────────────────────────────

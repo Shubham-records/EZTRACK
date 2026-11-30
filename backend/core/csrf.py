@@ -19,7 +19,7 @@ Why this works:
     matching X-CSRF-Token header.
 
 Exempt paths:
-  - /api/auth/login, /api/auth/signup, /api/auth/staff-login — no cookie
+  - /api/auth/login, /api/auth/signup — no cookie
     exists yet at login time.
   - /api/auth/request_signup_otp, /api/auth/request_otp, /api/auth/verify_otp,
     /api/auth/reset_password — unauthenticated OTP flows.
@@ -54,8 +54,6 @@ CSRF_EXEMPT_PATHS = frozenset({
     "/api/auth/login/",
     "/api/auth/signup",
     "/api/auth/signup/",
-    "/api/auth/staff-login",
-    "/api/auth/staff-login/",
     "/api/auth/refresh",
     "/api/auth/refresh/",
     "/api/auth/request_signup_otp",
@@ -65,6 +63,10 @@ CSRF_EXEMPT_PATHS = frozenset({
     "/api/auth/reset_password/",
     "/api/auth/logout",
     "/api/auth/logout/",
+    # Legacy 410 shim: old mobile builds must receive the "Use /api/auth/login" hint, not a CSRF 403.
+    # Remove together with the shim route in rollout step 4.
+    "/api/auth/staff-login",
+    "/api/auth/staff-login/",
     "/",
     "/health",
     "/health/",
@@ -111,6 +113,22 @@ class CSRFMiddleware(BaseHTTPMiddleware):
             path = path.replace("//", "/")
         path = path.rstrip("/")
         if path in CSRF_EXEMPT_PATHS or f"{path}/" in CSRF_EXEMPT_PATHS:
+            return await call_next(request)
+
+        # Mobile / pure-Bearer requests with no auth cookies are immune to browser
+        # CSRF; skip validation only when neither access_token nor refresh_token
+        # cookie is present. Cookie-authenticated requests must always pass CSRF.
+        auth_header = request.headers.get("Authorization", "")
+        bearer_parts = auth_header.split(" ", 1)
+        has_bearer = (
+            len(bearer_parts) == 2
+            and bearer_parts[0] == "Bearer"
+            and bool(bearer_parts[1].strip())
+        )
+        has_auth_cookies = bool(
+            request.cookies.get("access_token") or request.cookies.get("refresh_token")
+        )
+        if has_bearer and not has_auth_cookies:
             return await call_next(request)
 
         # Validate CSRF token

@@ -148,33 +148,6 @@ class ProteinPricing(Base):
     gym = relationship("Gym", backref="proteinPricing")
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# AuditLog  (append-only change tracking)
-#
-# P13 PARTITIONING PLAN:
-# At 2,500 writes/day × 365 days = 912,500 rows/year.
-# After ~6 months, queries without a createdAt filter will scan all rows.
-#
-# When ready to partition (6-12 months of data):
-# 1. Run: `alembic revision --autogenerate -m "partition_auditlog_by_month"`
-# 2. In the migration, use:
-#    op.execute("""
-#        CREATE TABLE "AuditLog_partitioned" (LIKE "AuditLog" INCLUDING ALL)
-#        PARTITION BY RANGE ("createdAt");
-#        -- Create monthly child partitions
-#        CREATE TABLE "AuditLog_2026_03" PARTITION OF "AuditLog_partitioned"
-#            FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');
-#        -- ... etc.
-#        -- Then: INSERT INTO "AuditLog_partitioned" SELECT * FROM "AuditLog";
-#        -- Then: DROP TABLE "AuditLog"; ALTER TABLE "AuditLog_partitioned" RENAME TO "AuditLog";
-#    """)
-# 3. Use a pg_cron job to CREATE monthly partitions 30 days in advance.
-#
-# The (gymId, createdAt) composite index below is designed for the partition key.
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-
 class TermsAndConditions(Base):
     __tablename__ = "TermsAndConditions"
     __table_args__ = (

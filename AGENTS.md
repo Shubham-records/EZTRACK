@@ -1,3 +1,17 @@
+<!-- Project workflow: see CLAUDE.md sections 'Git workflow & deployment', 'Testing' and 'Auth model'. Summary for agents that don't read CLAUDE.md: -->
+
+## Git workflow (all agents)
+
+- Only branches: main (production; push auto-deploys Cloudflare Pages + Render), webapp (web+backend), mobile (Expo). Do not create others.
+
+- Commit on webapp/mobile, push, merge into main, push main.
+
+- No Co-Authored-By lines or AI/Claude/Antigravity attribution in commits or PRs.
+
+- Backend migrations run automatically on Render deploy (backend/scripts/migrate.py).
+
+
+
 <!-- code-review-graph MCP tools -->
 ## MCP Tools: code-review-graph
 

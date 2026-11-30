@@ -141,10 +141,11 @@ async def process_invoice_creation(
     AUDIT-FIX (P0-2 / CLIENT-01): Server-side total recomputation.
     The backend NEVER trusts client-sent total/subTotal. It recomputes from items.
     """
-    # SCH-NORM-01: Cross-tenant guard
+    # SCH-NORM-01: Cross-tenant guard (filter in SQL to avoid leaking member existence)
     if member_id:
         stmt = select(Member).where(
             Member.id == member_id,
+            Member.gymId == gym_id,
             Member.isDeleted == False,
         )
         mem_res = await db.execute(stmt)
@@ -152,8 +153,6 @@ async def process_invoice_creation(
         
         if not member:
             raise ValueError("Member not found")
-        if member.gymId != gym_id:
-            raise ValueError("Member does not belong to this gym")
 
     # AUDIT-FIX (P0-2 / CLIENT-01): Server-side total recomputation.
     # Never trust client-sent total/subTotal — recompute from line items.

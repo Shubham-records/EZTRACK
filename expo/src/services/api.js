@@ -105,6 +105,7 @@ export const handleUnauthorized = async () => {
     if (token) {
       fetch(`${currentBaseUrl}/api/auth/logout`, {
         method: 'POST',
+        credentials: 'omit',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
     }
@@ -129,6 +130,7 @@ export const attemptRefresh = async () => {
 
       const res = await fetch(`${currentBaseUrl}/api/auth/refresh`, {
         method: 'POST',
+        credentials: 'omit',
         headers,
         body: JSON.stringify({ refresh_token: refreshToken }),
       });
@@ -207,6 +209,7 @@ export const apiFetch = async (url, options = {}) => {
   try {
     let response = await fetch(fullUrl, {
       ...options,
+      credentials: 'omit',
       headers,
     });
 
@@ -227,6 +230,7 @@ export const apiFetch = async (url, options = {}) => {
 
         const retryResponse = await fetch(fullUrl, {
           ...options,
+          credentials: 'omit',
           headers,
         });
 
@@ -305,6 +309,7 @@ export const api = {
     try {
       const response = await fetch(fullUrl, {
         method: 'POST',
+        credentials: 'omit',
         headers,
         body: formData,
       });

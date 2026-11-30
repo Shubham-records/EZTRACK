@@ -2,7 +2,17 @@ from pydantic import field_validator
 from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import List, Optional, Literal, Any
 from datetime import datetime
+from core.identity import is_valid_username, normalize
 from core.validators import validate_password
+
+
+def _clean_username(v: str) -> str:
+    cleaned = normalize(v)
+    if not is_valid_username(cleaned):
+        raise ValueError(
+            "Username must be 3–50 characters and cannot contain '@' or spaces."
+        )
+    return cleaned
 
 
 class UserBase(BaseModel):
@@ -30,6 +40,16 @@ class UserCreate(UserBase):
     password: str
     gymId: Optional[str] = None  # Optional — inferred from JWT in create_staff()
 
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, v: str) -> str:
+        return _clean_username(v)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: Optional[str]) -> Optional[str]:
+        return normalize(v)
+
     @field_validator("password")
     @classmethod
     def password_strength(cls, v):
@@ -42,6 +62,7 @@ class UserUpdate(BaseModel):
     Only explicitly listed safe fields are accepted.
     Role is validated as a Literal to prevent garbage values like 'SUPERADMIN'.
     """
+    username: Optional[str] = None
     role: Optional[Literal["OWNER", "MANAGER", "STAFF"]] = None
     permissions: Optional[List[str]] = None
     branchIds: Optional[List[UUIDStr]] = None
@@ -58,13 +79,24 @@ class UserUpdate(BaseModel):
     documentType: Optional[str] = None
     documentNumber: Optional[str] = None
 
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return _clean_username(v)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: Optional[str]) -> Optional[str]:
+        return normalize(v)
+
     @field_validator("password")
     @classmethod
     def password_strength(cls, v):
         return validate_password(v)
 
-    # NOTE: username, gymId, id are NOT accepted here.
-    # Username changes require a separate endpoint with duplicate checking.
+    # NOTE: gymId, id are NOT accepted here.
 
 
 class UserResponse(UserBase):

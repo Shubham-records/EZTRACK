@@ -8,8 +8,7 @@ A mobile application for **EZTRACK Gym Management System**, built with React Nat
 
 - **Cross-Platform**: Runs natively on both **iOS** and **Android** (and compatible with web).
 - **Authentication**:
-  - Owner login (`username` + `password`).
-  - Staff login with Gym Slug auto-verification (`gym_slug` + `username` + `password`).
+  - Unified owner & staff login (`identifier` username or email + `password`).
   - Silent token refresh using refresh tokens stored in secure async storage.
 - **Executive Dashboard**:
   - Real-time KPI Stat Cards: Active Members, Today's Collection, Month's Collection, Expiring Members, Pending Balance, Net Profit, Low Stock.

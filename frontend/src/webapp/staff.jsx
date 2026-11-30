@@ -49,7 +49,7 @@ export default function StaffComponent() {
         branchIds: [],
         fullName: '',
         phone: '',
-        email: '',
+        email: null,
         address: '',
         gender: '',
         dob: '',
@@ -113,7 +113,7 @@ export default function StaffComponent() {
             branchIds: branches.length === 1 ? [branches[0].id] : branches.filter(b => b.isDefault).map(b => b.id), // default to default branch or single branch
             fullName: '',
             phone: '',
-            email: '',
+            email: null,
             address: '',
             gender: 'Male',
             dob: '',
@@ -141,7 +141,7 @@ export default function StaffComponent() {
                 : (branches.length === 1 ? [branches[0].id] : []),
             fullName: member.fullName || '',
             phone: member.phone || '',
-            email: member.email || '',
+            email: member.email || null,
             address: member.address || '',
             gender: member.gender || 'Male',
             dob: member.dob || '',
@@ -209,6 +209,13 @@ export default function StaffComponent() {
     const handleSaveStaff = async (e) => {
         e.preventDefault();
         
+        // Legacy usernames may not satisfy the new rule; only validate when it is new or changed.
+        const usernameChanged = !selectedStaff || formData.username !== selectedStaff.username;
+        if (usernameChanged && /[@\s]/.test(formData.username)) {
+            showToast("Username cannot contain '@' or spaces.", "error");
+            return;
+        }
+
         if (!selectedStaff && !formData.password) {
             showToast("Password is required for new staff members", "error");
             return;
@@ -218,8 +225,12 @@ export default function StaffComponent() {
         try {
             let response;
             // Clean payload
-            const payload = { ...formData };
+            const payload = {
+                ...formData,
+                email: formData.email && formData.email.trim() ? formData.email.trim() : null,
+            };
             if (!payload.password) delete payload.password; // don't send empty pwd on update
+            if (!usernameChanged) delete payload.username; // unchanged legacy usernames must not hit the strict validator
 
             if (selectedStaff) {
                 response = await api.put(`/api/staff/${selectedStaff.id}`, payload);
@@ -242,7 +253,13 @@ export default function StaffComponent() {
                 fetchStaff();
                 closeModal();
             } else {
-                showToast(api.extractErrorMessage(response.data, "Failed to save staff member"), "error");
+                showToast(
+                    api.extractErrorMessage(
+                        response.data,
+                        response.status === 409 ? "Username or email already taken" : "Failed to save staff member"
+                    ),
+                    "error"
+                );
             }
         } catch (error) {
             console.error("Save error:", error);
@@ -804,6 +821,9 @@ export default function StaffComponent() {
                                                     className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm disabled:opacity-50"
                                                     placeholder="Enter username"
                                                 />
+                                                {formData.username && /[@\s]/.test(formData.username) && (
+                                                    <p className="text-xs text-red-500 mt-1">Username cannot contain '@' or spaces.</p>
+                                                )}
                                             </div>
                                             <div>
                                                 <label className="block text-xs font-semibold uppercase opacity-60 mb-1.5">
@@ -882,8 +902,8 @@ export default function StaffComponent() {
                                                 <label className="block text-xs font-semibold uppercase opacity-60 mb-1.5">Email Address</label>
                                                 <input
                                                     type="email"
-                                                    value={formData.email}
-                                                    onChange={e => handleInputChange('email', e.target.value)}
+                                                    value={formData.email || ''}
+                                                    onChange={e => handleInputChange('email', e.target.value.trim() ? e.target.value : null)}
                                                     className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm"
                                                     placeholder="email@example.com"
                                                 />

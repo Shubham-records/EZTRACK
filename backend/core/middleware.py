@@ -161,9 +161,6 @@ class RequestTimeoutMiddleware(BaseHTTPMiddleware):
     SW-05: Enforce a 60s hard timeout on every request.
     """
     async def dispatch(self, request: Request, call_next):
-        if "/dashboard/stream" in request.url.path:
-            return await call_next(request)
-            
         try:
             return await asyncio.wait_for(call_next(request), timeout=60.0)
         except asyncio.TimeoutError:

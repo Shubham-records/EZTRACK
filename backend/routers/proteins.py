@@ -24,11 +24,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-async def _resync_protein_quantity(db: AsyncSession, protein_id: str, delta: int = None) -> None:
+async def _resync_protein_quantity(db: AsyncSession, protein_id: str, gym_id: str, delta: int = None) -> None:
     """WA-4: Lock the ProteinStock row and update Quantity by delta (or recompute).
     Replaces the DB trigger — eliminates hot-row contention from concurrent lot inserts."""
     locked = await db.execute(
-        select(ProteinStock).where(ProteinStock.id == protein_id).with_for_update()
+        select(ProteinStock).where(
+            ProteinStock.id == protein_id,
+            ProteinStock.gymId == gym_id,
+        ).with_for_update()
     )
     protein = locked.scalars().first()
     if protein is None:
@@ -39,7 +42,8 @@ async def _resync_protein_quantity(db: AsyncSession, protein_id: str, delta: int
     else:
         sum_res = await db.execute(
             select(func.coalesce(func.sum(ProteinLot.quantity), 0)).where(
-                ProteinLot.proteinId == protein_id
+                ProteinLot.proteinId == protein_id,
+                ProteinLot.gymId == gym_id,
             )
         )
         protein.Quantity = int(sum_res.scalar())
@@ -791,7 +795,7 @@ async def adjust_protein_stock(
         )
         db.add(lot)
         await db.flush()
-        await _resync_protein_quantity(db, protein.id)
+        await _resync_protein_quantity(db, protein.id, current_gym.id)
     else:
         # Deduct from existing lots (FIFO)
         lots_res = await db.execute(
@@ -823,7 +827,7 @@ async def adjust_protein_stock(
             protein.Quantity = max(0, (protein.Quantity or 0) - qty_to_deduct)
             db.add(protein)
         else:
-            await _resync_protein_quantity(db, protein.id)
+            await _resync_protein_quantity(db, protein.id, current_gym.id)
 
     log_audit(db, current_gym.id, "ProteinStock", protein_id, "ADJUST_STOCK",
               {"adjustment": adjustment, "new_qty": new_qty, "reason": reason},
@@ -910,7 +914,7 @@ async def create_protein_lot(
 
     db.add(lot)
     await db.flush()
-    await _resync_protein_quantity(db, protein_id, delta=data.quantity)
+    await _resync_protein_quantity(db, protein_id, current_gym.id, delta=data.quantity)
     await db.commit()
     await db.refresh(lot)
 
@@ -962,7 +966,7 @@ async def update_protein_lot(
 
     if 'quantity' in update_data:
         delta = lot.quantity - old_quantity
-        await _resync_protein_quantity(db, lot.proteinId, delta=delta)
+        await _resync_protein_quantity(db, lot.proteinId, current_gym.id, delta=delta)
     await db.commit()
     await db.refresh(lot)
 
@@ -998,8 +1002,8 @@ async def delete_protein_lot(
     
     protein_id = lot.proteinId
     delta = -lot.quantity
-    await db.execute(delete(ProteinLot).where(ProteinLot.id == lot.id))
-    await _resync_protein_quantity(db, protein_id, delta=delta)
+    await db.execute(delete(ProteinLot).where(ProteinLot.id == lot.id, ProteinLot.gymId == current_gym.id))
+    await _resync_protein_quantity(db, protein_id, current_gym.id, delta=delta)
     await db.commit()
 
     return None

@@ -412,11 +412,6 @@ export default function WebappMain() {
                 <p className="text-sm font-semibold text-zinc-900 dark:text-white">
                   {currentUser?.role === 'STAFF' ? (currentUser.fullName || currentUser.username) : 'Admin'}
                 </p>
-                {currentUser?.role === 'STAFF' && currentUser?.slug && (
-                  <p className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-tighter">
-                    {currentUser.slug}
-                  </p>
-                )}
               </div>
               <div className="h-9 w-9 rounded-full bg-gradient-to-tr from-[#20b2aa] to-primary p-[2px]">
                 <div className="h-full w-full rounded-full border-2 border-white dark:border-zinc-800 bg-zinc-200 overflow-hidden flex items-center justify-center">

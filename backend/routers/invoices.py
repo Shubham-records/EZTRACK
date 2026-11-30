@@ -228,7 +228,7 @@ async def create_invoice(
               current_gym.username, background_tasks=background_tasks)
     await db.commit()
     # Eagerly load lineItems to prevent lazy-loading MissingGreenlet errors
-    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == new_invoice.id)
+    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == new_invoice.id, Invoice.gymId == current_gym.id)
     res = await db.execute(stmt)
     new_invoice = res.scalars().first()
     return map_invoice_response(new_invoice)
@@ -353,181 +353,6 @@ async def bulk_delete_invoices(
         await db.rollback()
         logger.error(str(e))
         raise HTTPException(status_code=500, detail="Operation failed. Please try again.")
-
-
-@router.get("/{invoice_id}")
-async def get_invoice(
-    invoice_id: str, 
-    current_gym: Gym = Depends(get_current_gym), 
-    db: AsyncSession = Depends(get_async_db),
-    background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager)
-):
-    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
-    res = await db.execute(stmt)
-    invoice = res.scalars().first()
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
-    return map_invoice_response(invoice)
-
-
-@router.patch("/update")
-@rate_limit("10/minute")
-async def update_invoice(
-    data: InvoiceUpdateRequest,   # SEC-04: typed schema, not raw dict
-    request: Request,
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db),
-    background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),
-    ):
-    invoice_id = data.id
-    if not invoice_id:
-        raise HTTPException(status_code=400, detail="Invoice ID required")
-    
-    stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
-    res = await db.execute(stmt)
-    invoice = res.scalars().first()
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
-    
-    # SEC-04: Only safe, explicitly listed fields can be changed.
-    # Financial fields (total, subTotal, tax, discount, paidAmount, gymId) are NOT here.
-    if data.status is not None:
-        invoice.status = data.status
-    if data.paymentMode is not None:
-        invoice.paymentMode = data.paymentMode
-    if data.dueDate is not None:
-        invoice.dueDate = data.dueDate
-    if data.customerName is not None:
-        invoice.customerName = data.customerName
-    if data.items is not None:
-        from models import InvoiceLineItem
-        await db.execute(
-            delete(InvoiceLineItem).where(InvoiceLineItem.invoiceId == invoice.id)
-        )
-        for item in data.items:
-            db.add(InvoiceLineItem(
-                invoiceId=invoice.id,
-                description=item.description,
-                quantity=item.quantity,
-                rate=item.rate,
-                amount=item.amount,
-            ))
-
-    invoice.lastEditedBy = current_gym.username
-    invoice.editReason = data.editReason or 'Invoice Updated'
-    
-    await db.commit()
-    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice.id)
-    res = await db.execute(stmt)
-    invoice = res.scalars().first()
-    return map_invoice_response(invoice)
-
-
-@router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_invoice(
-    invoice_id: str,
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db),
-    background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager),   # SEC-02: MANAGER+ only
-    ):
-    stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
-    res = await db.execute(stmt)
-    invoice = res.scalars().first()
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
-
-    # SCH-08: Soft-delete — preserves PaymentEvent history and audit trail
-    from datetime import datetime, timezone
-    invoice.isDeleted = True
-    invoice.deletedAt = datetime.now(timezone.utc)
-    await db.commit()
-    from routers.dashboard import invalidate_dashboard_stats
-    await invalidate_dashboard_stats(current_gym.id)
-    return None
-
-
-# MISSING-2: Payment history endpoint
-@router.get("/{invoice_id}/payment-history")
-async def get_payment_history(
-    invoice_id: str,
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db),
-    background_tasks: BackgroundTasks = None,
-    _rbac=Depends(require_owner_or_manager)
-    ):
-    stmt = select(Invoice).where(
-        Invoice.id == invoice_id,
-        Invoice.gymId == current_gym.id
-    )
-    res = await db.execute(stmt)
-    invoice = res.scalars().first()
-    if not invoice:
-        raise HTTPException(status_code=404, detail="Invoice not found")
-
-    p_stmt = select(PaymentEvent).where(
-        PaymentEvent.invoiceId == invoice_id
-    ).order_by(PaymentEvent.createdAt.asc())
-    p_res = await db.execute(p_stmt)
-    events = p_res.scalars().all()
-
-    return [{
-        "id": e.id,
-        "amount": e.amount,
-        "paymentMode": e.paymentMode,
-        "notes": e.notes,
-        "recordedBy": e.recordedBy,
-        "createdAt": e.createdAt.isoformat() if e.createdAt else None,
-    } for e in events]
-
-
-
-@router.post("/{invoice_id}/pay")
-async def pay_invoice(
-    invoice_id: str,
-    data: PaymentRequest,
-    current_gym: Gym = Depends(get_current_gym),
-    db: AsyncSession = Depends(get_async_db),
-    background_tasks: BackgroundTasks = None,
-    ):
-    amount = float(data.amount)
-    mode   = str(data.paymentMode).upper()
-    notes  = data.notes or ""
-
-    # SW-04: Delegate core business logic
-    try:
-        invoice = await process_invoice_payment(
-            db=db,
-            invoice_id=invoice_id,
-            gym_id=current_gym.id,
-            gym_username=current_gym.username,
-            amount=amount,
-            payment_mode=mode,
-            notes=notes
-        )
-    except ValueError as e:
-        error_msg = str(e)
-        if "not found" in error_msg.lower():
-            raise HTTPException(status_code=404, detail=error_msg)
-        elif "belong" in error_msg.lower():
-            raise HTTPException(status_code=403, detail=error_msg)
-        else:
-            raise HTTPException(status_code=400, detail=error_msg)
-
-    log_audit(db, current_gym.id, "Invoice", invoice.id, "UPDATE",
-              {"action": "Payment", "amount": amount, "paymentMode": mode, "newStatus": invoice.status},
-              current_gym.username, background_tasks=background_tasks)
-
-    await db.commit()
-    from routers.dashboard import invalidate_dashboard_stats
-    await invalidate_dashboard_stats(current_gym.id)
-    
-    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice.id)
-    res = await db.execute(stmt)
-    invoice = res.scalars().first()
-    return map_invoice_response(invoice)
 
 
 # ─── Pending Sub-Router ───────────────────────────────────────────────────────
@@ -793,3 +618,178 @@ async def get_whatsapp_reminder_link(
     }
 
 router.include_router(pending_router)
+
+
+@router.get("/{invoice_id}")
+async def get_invoice(
+    invoice_id: str, 
+    current_gym: Gym = Depends(get_current_gym), 
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
+    _rbac=Depends(require_owner_or_manager)
+):
+    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
+    res = await db.execute(stmt)
+    invoice = res.scalars().first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    return map_invoice_response(invoice)
+
+
+@router.patch("/update")
+@rate_limit("10/minute")
+async def update_invoice(
+    data: InvoiceUpdateRequest,   # SEC-04: typed schema, not raw dict
+    request: Request,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
+    _rbac=Depends(require_owner_or_manager),
+    ):
+    invoice_id = data.id
+    if not invoice_id:
+        raise HTTPException(status_code=400, detail="Invoice ID required")
+    
+    stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
+    res = await db.execute(stmt)
+    invoice = res.scalars().first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    
+    # SEC-04: Only safe, explicitly listed fields can be changed.
+    # Financial fields (total, subTotal, tax, discount, paidAmount, gymId) are NOT here.
+    if data.status is not None:
+        invoice.status = data.status
+    if data.paymentMode is not None:
+        invoice.paymentMode = data.paymentMode
+    if data.dueDate is not None:
+        invoice.dueDate = data.dueDate
+    if data.customerName is not None:
+        invoice.customerName = data.customerName
+    if data.items is not None:
+        from models import InvoiceLineItem
+        await db.execute(
+            delete(InvoiceLineItem).where(InvoiceLineItem.invoiceId == invoice.id)
+        )
+        for item in data.items:
+            db.add(InvoiceLineItem(
+                invoiceId=invoice.id,
+                description=item.description,
+                quantity=item.quantity,
+                rate=item.rate,
+                amount=item.amount,
+            ))
+
+    invoice.lastEditedBy = current_gym.username
+    invoice.editReason = data.editReason or 'Invoice Updated'
+    
+    await db.commit()
+    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice.id, Invoice.gymId == current_gym.id)
+    res = await db.execute(stmt)
+    invoice = res.scalars().first()
+    return map_invoice_response(invoice)
+
+
+@router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_invoice(
+    invoice_id: str,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
+    _rbac=Depends(require_owner_or_manager),   # SEC-02: MANAGER+ only
+    ):
+    stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
+    res = await db.execute(stmt)
+    invoice = res.scalars().first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    # SCH-08: Soft-delete — preserves PaymentEvent history and audit trail
+    from datetime import datetime, timezone
+    invoice.isDeleted = True
+    invoice.deletedAt = datetime.now(timezone.utc)
+    await db.commit()
+    from routers.dashboard import invalidate_dashboard_stats
+    await invalidate_dashboard_stats(current_gym.id)
+    return None
+
+
+# MISSING-2: Payment history endpoint
+@router.get("/{invoice_id}/payment-history")
+async def get_payment_history(
+    invoice_id: str,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
+    _rbac=Depends(require_owner_or_manager)
+    ):
+    stmt = select(Invoice).where(
+        Invoice.id == invoice_id,
+        Invoice.gymId == current_gym.id
+    )
+    res = await db.execute(stmt)
+    invoice = res.scalars().first()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    p_stmt = select(PaymentEvent).where(
+        PaymentEvent.invoiceId == invoice_id
+    ).order_by(PaymentEvent.createdAt.asc())
+    p_res = await db.execute(p_stmt)
+    events = p_res.scalars().all()
+
+    return [{
+        "id": e.id,
+        "amount": e.amount,
+        "paymentMode": e.paymentMode,
+        "notes": e.notes,
+        "recordedBy": e.recordedBy,
+        "createdAt": e.createdAt.isoformat() if e.createdAt else None,
+    } for e in events]
+
+
+
+@router.post("/{invoice_id}/pay")
+async def pay_invoice(
+    invoice_id: str,
+    data: PaymentRequest,
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    background_tasks: BackgroundTasks = None,
+    ):
+    amount = float(data.amount)
+    mode   = str(data.paymentMode).upper()
+    notes  = data.notes or ""
+
+    # SW-04: Delegate core business logic
+    try:
+        invoice = await process_invoice_payment(
+            db=db,
+            invoice_id=invoice_id,
+            gym_id=current_gym.id,
+            gym_username=current_gym.username,
+            amount=amount,
+            payment_mode=mode,
+            notes=notes
+        )
+    except ValueError as e:
+        error_msg = str(e)
+        if "not found" in error_msg.lower():
+            raise HTTPException(status_code=404, detail=error_msg)
+        elif "belong" in error_msg.lower():
+            raise HTTPException(status_code=403, detail=error_msg)
+        else:
+            raise HTTPException(status_code=400, detail=error_msg)
+
+    log_audit(db, current_gym.id, "Invoice", invoice.id, "UPDATE",
+              {"action": "Payment", "amount": amount, "paymentMode": mode, "newStatus": invoice.status},
+              current_gym.username, background_tasks=background_tasks)
+
+    await db.commit()
+    from routers.dashboard import invalidate_dashboard_stats
+    await invalidate_dashboard_stats(current_gym.id)
+    
+    stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice.id, Invoice.gymId == current_gym.id)
+    res = await db.execute(stmt)
+    invoice = res.scalars().first()
+    return map_invoice_response(invoice)

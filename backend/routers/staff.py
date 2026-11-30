@@ -15,6 +15,7 @@ P14: create_staff() now enforces GymSubscription.maxStaff.
 P12: update_staff() syncs UserBranchAccess junction table in addition to branchIds JSON.
 """
 import logging
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, status, Request, BackgroundTasks, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +23,7 @@ from sqlalchemy.future import select
 from sqlalchemy import update, delete, func
 from typing import List
 
+from core import identity
 from core.database import get_async_db
 from core.dependencies import (
     get_current_gym, require_owner, require_owner_or_manager, get_caller_role, ROLE_RANK
@@ -29,7 +31,7 @@ from core.dependencies import (
 from core.cache import broadcast_user_role_invalidation
 from core.security import get_password_hash
 from core.rate_limit import rate_limit
-from models import Gym, User, UserBranchAccess, RefreshToken
+from models import Gym, LoginIdentity, User, UserBranchAccess, RefreshToken, Branch
 from schemas.staff import UserCreate, UserUpdate, UserResponse
 from schemas.bulk import BulkDeleteRequest
 from core.storage import upload_image, upload_document, delete_image, async_get_signed_url, StorageFolder
@@ -49,6 +51,95 @@ async def broadcast_staff_invalidation(gym_id: str, db: AsyncSession | None = No
     _invalidate_staff_list_cache_local(gym_id)
     from core.cache import broadcast_gym_changed
     await broadcast_gym_changed("staff", gym_id, db=db)
+
+
+def _assert_staff_authz(
+    caller: tuple,
+    *,
+    target_role: str | None = None,
+    new_role: str | None = None,
+) -> None:
+    """Enforce rank-based RBAC on staff mutations.
+
+    Gym OWNER (token without userId) is unrestricted.
+    Any other caller may only target users with strictly lower rank, and may
+    only assign roles strictly below their own rank.
+    """
+    caller_role, _caller_username, caller_user_id = caller
+    if caller_user_id is None and caller_role == "OWNER":
+        return
+
+    caller_rank = ROLE_RANK.get(caller_role, 0)
+    if target_role is not None:
+        target_rank = ROLE_RANK.get(target_role, 0)
+        if target_rank >= caller_rank:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions to modify a user of equal or higher rank.",
+            )
+    if new_role is not None:
+        new_rank = ROLE_RANK.get(new_role, 0)
+        if new_rank >= caller_rank:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot assign a role equal to or higher than your own.",
+            )
+
+
+async def _validate_branch_ids(
+    db: AsyncSession,
+    gym_id,
+    branch_ids: list[str] | None,
+) -> list[uuid.UUID]:
+    """Validate that every branchId belongs to gym_id and is not deleted."""
+    if not branch_ids:
+        return []
+    parsed_bids: list[uuid.UUID] = []
+    for bid in branch_ids:
+        try:
+            parsed_bids.append(uuid.UUID(str(bid)))
+        except (ValueError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Branch not found",
+            )
+    unique_bids = list(dict.fromkeys(parsed_bids))
+    stmt = select(Branch.id).where(
+        Branch.id.in_(unique_bids),
+        Branch.gymId == gym_id,
+        Branch.isDeleted == False,
+    )
+    found_ids = set((await db.execute(stmt)).scalars().all())
+    if len(found_ids) != len(unique_bids):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Branch not found",
+        )
+    return unique_bids
+
+
+async def _ensure_user_identity(
+    db: AsyncSession,
+    identifier: str | None,
+    kind: identity.IdentityKind,
+    gym_id,
+    user_id,
+) -> None:
+    """Keep an existing LoginIdentity owned by this user or claim it if absent."""
+    norm = identity.normalize(identifier)
+    if not norm:
+        return
+    existing = (
+        await db.execute(
+            select(LoginIdentity).where(LoginIdentity.identifier == norm)
+        )
+    ).scalars().first()
+    if existing is not None:
+        if existing.userId == user_id and existing.gymId == gym_id:
+            return
+        detail = "Username already taken" if kind == "username" else "Email already taken"
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+    await identity.claim(db, norm, kind, gym_id, user_id=user_id)
 
 
 @router.get("", response_model=List[UserResponse])
@@ -90,25 +181,30 @@ async def create_staff(
     data: UserCreate,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    caller: tuple = Depends(get_caller_role),
     _rbac=Depends(require_owner), # SEC-01: OWNER only
     background_tasks: BackgroundTasks = None
 ):
     """Create a new staff account. Only gym OWNERs can create staff.
     P14: Enforces GymSubscription.maxStaff limit.
     """
+    _assert_staff_authz(caller, new_role=data.role or "STAFF")
+    validated_branch_ids = await _validate_branch_ids(db, current_gym.id, data.branchIds)
+
     # P14: Enforce maxStaff subscription limit
     from core.subscription import check_plan_limit, invalidate_plan_limit_cache
     await check_plan_limit(db, current_gym.id, "staff")
 
-    # Check for duplicate username within this gym
-    exist_stmt = select(User).where(
-        User.gymId == current_gym.id,
-        User.username == data.username
-    )
-    exist_res = await db.execute(exist_stmt)
-    existing = exist_res.scalars().first()
-    if existing:
-        raise HTTPException(status_code=400, detail="Username already exists in this gym")
+    if await identity.exists(db, data.username):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username already taken",
+        )
+    if data.email and await identity.exists(db, data.email):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email already taken",
+        )
 
     hashed_password = get_password_hash(data.password)
     new_user = User(
@@ -133,15 +229,18 @@ async def create_staff(
     db.add(new_user)
     await db.flush()  # assign new_user.id
 
+    await identity.claim(db, new_user.username, "username", current_gym.id, user_id=new_user.id)
+    if new_user.email:
+        await identity.claim(db, new_user.email, "email", current_gym.id, user_id=new_user.id)
+
     # Sync UserBranchAccess junction table
-    if data.branchIds:
-        for bid in data.branchIds:
-            uba = UserBranchAccess(
-                userId=new_user.id,
-                branchId=bid,
-                gymId=current_gym.id,
-            )
-            db.add(uba)
+    for bid in validated_branch_ids:
+        uba = UserBranchAccess(
+            userId=new_user.id,
+            branchId=bid,
+            gymId=current_gym.id,
+        )
+        db.add(uba)
 
     from core.audit_utils import log_audit
     # Note: log_audit uses a synchronous write, which is okay as long as it's quick, 
@@ -189,35 +288,33 @@ async def update_staff(
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
 
-    # SEC-MEDIUM: MANAGER cannot edit an OWNER row at all — not just promotions.
-    # This blocks a MANAGER from clearing an OWNER's branchIds (service-denial).
-    if caller_role != "OWNER" and getattr(user, "role", None) == "OWNER":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only OWNERs can modify other OWNER accounts.",
-        )
+    _assert_staff_authz(
+        caller,
+        target_role=getattr(user, "role", None) or "STAFF",
+        new_role=data.role,
+    )
 
-    # SEC-NEW-05: MANAGER cannot promote anyone to OWNER
+    validated_branch_ids = (
+        await _validate_branch_ids(db, current_gym.id, data.branchIds)
+        if data.branchIds is not None
+        else None
+    )
+
     if data.role is not None:
-        if (
-            ROLE_RANK.get(caller_role, 0) < ROLE_RANK["OWNER"]
-            and data.role == "OWNER"
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only OWNERs can assign the OWNER role.",
-            )
         user.role = data.role
 
     if data.permissions is not None:
         user.permissions = data.permissions
-    if data.branchIds is not None:
+    if validated_branch_ids is not None:
         # P2-9: Smart branch update diff-based
-        ba_stmt = select(UserBranchAccess).where(UserBranchAccess.userId == user.id)
+        ba_stmt = select(UserBranchAccess).where(
+            UserBranchAccess.userId == user.id,
+            UserBranchAccess.gymId == current_gym.id,
+        )
         ba_res = await db.execute(ba_stmt)
         existing_access = ba_res.scalars().all()
         existing_bids = {ba.branchId for ba in existing_access}
-        new_bids = set(data.branchIds)
+        new_bids = set(validated_branch_ids)
         
         bids_to_remove = existing_bids - new_bids
         bids_to_add = new_bids - existing_bids
@@ -225,7 +322,8 @@ async def update_staff(
         if bids_to_remove:
             del_stmt = delete(UserBranchAccess).where(
                 UserBranchAccess.userId == user.id,
-                UserBranchAccess.branchId.in_(bids_to_remove)
+                UserBranchAccess.gymId == current_gym.id,
+                UserBranchAccess.branchId.in_(bids_to_remove),
             )
             await db.execute(del_stmt)
             
@@ -236,12 +334,29 @@ async def update_staff(
                 gymId=current_gym.id,
             ))
 
+    if data.username is not None:
+        old_username_norm = identity.normalize(user.username)
+        if data.username != old_username_norm:
+            await identity.claim(db, data.username, "username", current_gym.id, user_id=user.id)
+            await identity.release(db, old_username_norm, user_id=user.id)
+        user.username = data.username
+
+    if "email" in data.model_fields_set:
+        old_email_norm = identity.normalize(user.email)
+        new_email = data.email
+        if new_email != old_email_norm:
+            if new_email is not None:
+                await identity.claim(db, new_email, "email", current_gym.id, user_id=user.id)
+            if old_email_norm is not None:
+                await identity.release(db, old_email_norm, user_id=user.id)
+        user.email = new_email
+
     if data.password:
         user.password = get_password_hash(data.password)
 
     # Profile updates
     for field in [
-        "fullName", "phone", "email", "address", "gender", 
+        "fullName", "phone", "address", "gender",
         "dob", "joiningDate", "documentType", "documentNumber"
     ]:
         val = getattr(data, field, None)
@@ -269,6 +384,7 @@ async def delete_staff(
     user_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    caller: tuple = Depends(get_caller_role),
     _rbac=Depends(require_owner), # OWNER only for deletions
     background_tasks: BackgroundTasks = None
 ):
@@ -285,10 +401,29 @@ async def delete_staff(
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
 
+    _assert_staff_authz(caller, target_role=getattr(user, "role", None) or "STAFF")
+
     if not user.isActive:
         # Permanently delete from DB
-        await db.execute(delete(User).where(User.id == user.id))
-        await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId == user.id))
+        await identity.release_all_for_user(db, user.id, gym_id=current_gym.id)
+        await db.execute(
+            delete(RefreshToken).where(
+                RefreshToken.userId == user.id,
+                RefreshToken.gymId == current_gym.id,
+            )
+        )
+        await db.execute(
+            delete(UserBranchAccess).where(
+                UserBranchAccess.userId == user.id,
+                UserBranchAccess.gymId == current_gym.id,
+            )
+        )
+        await db.execute(
+            delete(User).where(
+                User.id == user.id,
+                User.gymId == current_gym.id,
+            )
+        )
         
         from core.audit_utils import log_audit
         log_audit(db, current_gym.id, "Staff", user.id, "HARD_DELETE",
@@ -301,18 +436,24 @@ async def delete_staff(
         logger.info("Staff '%s' (id=%s) permanently hard-deleted by OWNER from gym %s.", user.username, user.id, current_gym.id)
         return None
 
-    # Soft-delete (archive) active user
+    # Soft-delete (archive) active user (keeps LoginIdentity rows reserved)
     from datetime import datetime, timezone
     user.isActive = False
     user.deletedAt = datetime.now(timezone.utc)
 
     # Remove their branch access immediately
-    await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId == user.id))
+    await db.execute(
+        delete(UserBranchAccess).where(
+            UserBranchAccess.userId == user.id,
+            UserBranchAccess.gymId == current_gym.id,
+        )
+    )
 
     # Revoke refresh tokens
     rt_result = await db.execute(
         update(RefreshToken).where(
             RefreshToken.userId == user.id,
+            RefreshToken.gymId == current_gym.id,
             RefreshToken.isRevoked == False,
         ).values(isRevoked=True)
     )
@@ -339,6 +480,7 @@ async def bulk_delete_staff(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
+    caller: tuple = Depends(get_caller_role),
     _rbac=Depends(require_owner)
 ):
     """Bulk delete staff members. Hard-deletes if already archived, else soft-deletes. OWNER only."""
@@ -350,6 +492,8 @@ async def bulk_delete_staff(
     stmt = select(User).where(User.id.in_(ids), User.gymId == current_gym.id)
     res = await db.execute(stmt)
     users = res.scalars().all()
+    for u in users:
+        _assert_staff_authz(caller, target_role=getattr(u, "role", None) or "STAFF")
 
     active_ids = [u.id for u in users if u.isActive]
     inactive_ids = [u.id for u in users if not u.isActive]
@@ -358,25 +502,48 @@ async def bulk_delete_staff(
 
     # 1. Hard-delete already archived
     if inactive_ids:
-        hard_del = delete(User).where(User.id.in_(inactive_ids))
+        for uid in inactive_ids:
+            await identity.release_all_for_user(db, uid, gym_id=current_gym.id)
+        await db.execute(
+            delete(RefreshToken).where(
+                RefreshToken.userId.in_(inactive_ids),
+                RefreshToken.gymId == current_gym.id,
+            )
+        )
+        await db.execute(
+            delete(UserBranchAccess).where(
+                UserBranchAccess.userId.in_(inactive_ids),
+                UserBranchAccess.gymId == current_gym.id,
+            )
+        )
+        hard_del = delete(User).where(
+            User.id.in_(inactive_ids),
+            User.gymId == current_gym.id,
+        )
         hard_res = await db.execute(hard_del)
         deleted_count += hard_res.rowcount
-        await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId.in_(inactive_ids)))
 
-    # 2. Soft-delete active
+    # 2. Soft-delete active (keeps LoginIdentity rows reserved)
     if active_ids:
         from datetime import datetime, timezone
         soft_del = update(User).where(
-            User.id.in_(active_ids)
+            User.id.in_(active_ids),
+            User.gymId == current_gym.id,
         ).values(isActive=False, deletedAt=datetime.now(timezone.utc))
         soft_res = await db.execute(soft_del)
         deleted_count += soft_res.rowcount
 
-        await db.execute(delete(UserBranchAccess).where(UserBranchAccess.userId.in_(active_ids)))
+        await db.execute(
+            delete(UserBranchAccess).where(
+                UserBranchAccess.userId.in_(active_ids),
+                UserBranchAccess.gymId == current_gym.id,
+            )
+        )
 
         await db.execute(
             update(RefreshToken).where(
                 RefreshToken.userId.in_(active_ids),
+                RefreshToken.gymId == current_gym.id,
                 RefreshToken.isRevoked == False,
             ).values(isRevoked=True)
         )
@@ -400,6 +567,7 @@ async def restore_staff(
     user_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    caller: tuple = Depends(get_caller_role),
     _rbac=Depends(require_owner), # OWNER only to restore/reactivate
     background_tasks: BackgroundTasks = None
 ):
@@ -413,6 +581,12 @@ async def restore_staff(
     user = result.scalars().first()
     if not user:
         raise HTTPException(status_code=404, detail="Archived staff member not found")
+
+    _assert_staff_authz(caller, target_role=getattr(user, "role", None) or "STAFF")
+
+    await _ensure_user_identity(db, user.username, "username", current_gym.id, user.id)
+    if user.email:
+        await _ensure_user_identity(db, user.email, "email", current_gym.id, user.id)
 
     user.isActive = True
     user.deletedAt = None

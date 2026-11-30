@@ -34,40 +34,6 @@ SELECT cron.schedule(
          AND "updatedAt" < NOW() - INTERVAL '7 days'; $$
 );
 
--- SW-02 / WA-audit: Nightly AuditLog partition pre-creation at 02:30 UTC
--- Pre-creates partitions for the current month and the next two months so
--- INSERT never fails due to a missing partition during a month rollover.
--- The application also calls ensure_audit_partitions() at startup, but
--- this cron guarantees the partitions are ready without requiring a deploy.
-SELECT cron.schedule(
-    'ensure-audit-partitions',
-    '30 2 * * *',
-    $$
-    DO $$
-    DECLARE
-        t DATE;
-        partition_name TEXT;
-        start_dt TEXT;
-        end_dt TEXT;
-    BEGIN
-        FOREACH t IN ARRAY ARRAY[
-            DATE_TRUNC('month', NOW())::DATE,
-            DATE_TRUNC('month', NOW() + INTERVAL '1 month')::DATE,
-            DATE_TRUNC('month', NOW() + INTERVAL '2 months')::DATE
-        ] LOOP
-            partition_name := 'AuditLog_' || TO_CHAR(t, 'YYYY_MM');
-            start_dt       := TO_CHAR(t, 'YYYY-MM-DD');
-            end_dt         := TO_CHAR(t + INTERVAL '1 month', 'YYYY-MM-DD');
-            EXECUTE format(
-                'CREATE TABLE IF NOT EXISTS %I PARTITION OF "AuditLog" FOR VALUES FROM (%L) TO (%L)',
-                partition_name, start_dt, end_dt
-            );
-        END LOOP;
-    END;
-    $$ LANGUAGE plpgsql;
-    $$
-);
-
 -- WA-ARCHIVE: Nightly soft-delete archive at 03:00 UTC
 -- Moves rows soft-deleted > 90 days ago from hot tables into SoftDeleteArchives,
 -- then hard-deletes them. This prevents tombstone bloat in GIN trigram indexes
@@ -125,41 +91,11 @@ SELECT cron.schedule(
     $cron$
 );
 
--- MED-S-17: Monthly AuditLog partition cleanup at 04:00 UTC on the 1st of each month.
--- Detaches and drops partitions older than 13 months (keeps 12 full months + current).
--- DETACH removes the partition from the inheritance tree; DROP reclaims disk space.
--- Idempotent — skips months where the partition does not exist.
+-- AuditLog retention: delete rows older than 12 months daily at 04:00 UTC
 SELECT cron.schedule(
-    'cleanup-audit-partitions',
-    '0 4 1 * *',
-    $cron$
-    DO $fn$
-    DECLARE
-        partition_name TEXT;
-        t DATE;
-    BEGIN
-        FOR t IN
-            SELECT generate_series(
-                DATE_TRUNC('month', NOW()) - INTERVAL '24 months',
-                DATE_TRUNC('month', NOW()) - INTERVAL '13 months',
-                INTERVAL '1 month'
-            )::DATE
-        LOOP
-            partition_name := 'AuditLog_' || TO_CHAR(t, 'YYYY_MM');
-            IF EXISTS (
-                SELECT 1 FROM pg_inherits i
-                JOIN pg_class c ON c.oid = i.inhrelid
-                JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE c.relname = partition_name AND n.nspname = 'public'
-            ) THEN
-                EXECUTE format('ALTER TABLE "AuditLog" DETACH PARTITION %I', partition_name);
-                EXECUTE format('DROP TABLE %I', partition_name);
-                RAISE NOTICE 'Dropped audit partition: %', partition_name;
-            END IF;
-        END LOOP;
-    END;
-    $fn$ LANGUAGE plpgsql;
-    $cron$
+    'cleanup-audit-logs',
+    '0 4 * * *',
+    $$ DELETE FROM "AuditLog" WHERE "createdAt" < NOW() - INTERVAL '12 months'; $$
 );
 
 -- Verify the jobs were created:

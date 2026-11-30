@@ -30,7 +30,6 @@ async def bulk_runner(
     """
     from core.database import AsyncSessionLocal
     from core.background import update_job, complete_job, fail_job
-    from sqlalchemy import text
 
     created_count = 0
     failed_count = 0
@@ -51,10 +50,6 @@ async def bulk_runner(
 
     try:
         async with AsyncSessionLocal() as bg_db:
-            await bg_db.execute(
-                text("SELECT set_config('app.current_gym_id', :gym_id, true)"),
-                {"gym_id": str(gym_id)},
-            )
             for i in range(0, len(items), batch_size):
                 batch = items[i : i + batch_size]
                 try:
