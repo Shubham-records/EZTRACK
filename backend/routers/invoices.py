@@ -7,6 +7,7 @@ from sqlalchemy import update, delete, func, or_
 from sqlalchemy.orm import selectinload
 from typing import List, Optional
 from datetime import datetime, date
+from decimal import Decimal
 from pydantic import BaseModel, Field, field_validator
 
 from core.database import get_async_db
@@ -17,7 +18,12 @@ from schemas.invoice import InvoiceCreate, InvoiceResponse, PendingCreate, Invoi
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
 from core.queries import invoice_overdue_filters
-from services.invoice_service import process_invoice_creation, process_invoice_payment
+from services.invoice_service import (
+    process_invoice_creation,
+    process_invoice_payment,
+    _to_decimal,
+    _quantize_money,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -87,8 +93,8 @@ def map_invoice_response(invoice: Invoice):
         {
             "description": li.description,
             "quantity": li.quantity,
-            "rate": float(li.rate),
-            "amount": float(li.amount)
+            "rate": float(_quantize_money(_to_decimal(li.rate))),
+            "amount": float(_quantize_money(_to_decimal(li.amount)))
         } for li in line_arr
     ]
 
@@ -96,12 +102,12 @@ def map_invoice_response(invoice: Invoice):
     # FIX: trust Invoice.paidAmount directly — the authoritative column.
     # Removed the regex fallback that parsed "Paid: ₹NNN" from editReason;
     # that was a v1 workaround and could silently corrupt balances.
-    paid_amount = invoice.paidAmount or 0
-    total       = invoice.total or 0
-    balance     = max(total - paid_amount, 0)
+    paid_amount = _quantize_money(_to_decimal(invoice.paidAmount))
+    total       = _quantize_money(_to_decimal(invoice.total))
+    balance     = max(total - paid_amount, Decimal("0.00"))
 
-    i_dict["paidAmount"] = round(paid_amount, 2)
-    i_dict["balance"]    = round(balance, 2)
+    i_dict["paidAmount"] = float(paid_amount)
+    i_dict["balance"]    = float(_quantize_money(balance))
 
     return InvoiceResponse.model_validate(i_dict).model_dump(by_alias=True)
 
@@ -204,13 +210,13 @@ async def create_invoice(
             member_id=data.memberId,
             customer_name=data.customerName,
             customer_phone=data.customerPhone,
-            tax=data.tax or 0.0,
-            discount=data.discount or 0.0,
+            tax=Decimal(str(data.tax)) if data.tax is not None else Decimal("0.00"),
+            discount=Decimal(str(data.discount)) if data.discount is not None else Decimal("0.00"),
             status=data.status,
             payment_mode=data.paymentMode,
             invoice_date=data.invoiceDate,
             due_date=data.dueDate,
-            paid_amount_input=data.paidAmount,
+            paid_amount_input=Decimal(str(data.paidAmount)) if data.paidAmount is not None else None,
             invoice_type=getattr(data, 'invoiceType', None),
         )
     except ValueError as e:
@@ -224,7 +230,7 @@ async def create_invoice(
             raise HTTPException(status_code=400, detail=error_msg)
 
     log_audit(db, current_gym.id, "Invoice", new_invoice.id, "CREATE",
-              {"customerName": data.customerName, "total": new_invoice.total, "status": data.status},
+              {"customerName": data.customerName, "total": float(new_invoice.total or 0), "status": data.status},
               current_gym.username, background_tasks=background_tasks)
     await db.commit()
     # Eagerly load lineItems to prevent lazy-loading MissingGreenlet errors
@@ -254,33 +260,34 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
             customer_name = invoice_data.get("CustomerName") or invoice_data.get("customerName")
             if not customer_name:
                 continue
-            total_amount = float(invoice_data.get("Total") or invoice_data.get("total") or 0)
+            total_amount = _quantize_money(_to_decimal(invoice_data.get("Total") or invoice_data.get("total") or 0))
             items = invoice_data.get("Items") or invoice_data.get("items")
             if not items:
                 items = [{"description": "Imported Item", "quantity": 1, "rate": total_amount, "amount": total_amount}]
             line_models = [InvoiceLineItem(
                 description=it.get("description", "Item"),
                 quantity=it.get("quantity", 1),
-                rate=it.get("rate", total_amount),
-                amount=it.get("amount", total_amount),
+                rate=_quantize_money(_to_decimal(it.get("rate", total_amount))),
+                amount=_quantize_money(_to_decimal(it.get("amount", total_amount))),
             ) for it in items]
             date_str = invoice_data.get("InvoiceDate") or invoice_data.get("invoiceDate")
             status_val = (invoice_data.get("Status") or invoice_data.get("status") or "PAID").upper()
             new_invoice = Invoice(
                 gymId=gym_id, customerName=customer_name, lineItems=line_models,
-                subTotal=total_amount, tax=0, discount=0, total=total_amount, status=status_val,
+                subTotal=total_amount, tax=Decimal("0.00"), discount=Decimal("0.00"), total=total_amount, status=status_val,
                 paymentMode=(invoice_data.get("PaymentMode") or invoice_data.get("paymentMode") or "CASH").upper(),
                 invoiceDate=date_str or date.today(),
                 dueDate=invoice_data.get("DueDate") or invoice_data.get("dueDate"),
-                paidAmount=total_amount if status_val == "PAID" else 0,
+                paidAmount=total_amount if status_val == "PAID" else Decimal("0.00"),
                 lastEditedBy=gym_username, editReason='Bulk Import',
             )
             bg_db.add(new_invoice)
             await bg_db.flush()
-            if new_invoice.paidAmount and new_invoice.paidAmount > 0:
+            if new_invoice.paidAmount and _to_decimal(new_invoice.paidAmount) > Decimal("0"):
                 bg_db.add(PaymentEvent(
                     invoiceId=new_invoice.id,
-                    amount=new_invoice.paidAmount, paymentMode=new_invoice.paymentMode or "CASH",
+                    amount=_quantize_money(_to_decimal(new_invoice.paidAmount)),
+                    paymentMode=new_invoice.paymentMode or "CASH",
                     notes="Bulk import", recordedBy=gym_username,
                 ))
         await bg_db.flush()
@@ -362,9 +369,10 @@ import urllib.parse
 pending_router = APIRouter(prefix="/pending")
 
 def map_invoice_to_pending(invoice: Invoice):
-    paid_amt = getattr(invoice, "paidAmount", 0) or 0
+    total_amt = _quantize_money(_to_decimal(invoice.total))
+    paid_amt = _quantize_money(_to_decimal(getattr(invoice, "paidAmount", None)))
     if invoice.status == "PAID":
-        paid_amt = invoice.total
+        paid_amt = total_amt
         
     phone = None
     if invoice.member and hasattr(invoice.member, 'Mobile') and invoice.member.Mobile:
@@ -381,8 +389,8 @@ def map_invoice_to_pending(invoice: Invoice):
         "entityType": "member" if invoice.memberId else "external",
         "entityName": invoice.customerName or "Unknown",
         "phone": phone,
-        "amount": invoice.total or 0,
-        "paidAmount": paid_amt,
+        "amount": float(total_amt),
+        "paidAmount": float(paid_amt),
         "dueDate": invoice.dueDate.strftime('%Y-%m-%d') if invoice.dueDate else None,
         "status": invoice.status.lower() if invoice.status else "pending",
         "notes": invoice.editReason
@@ -437,6 +445,7 @@ async def create_pending_balance(
     # Simply create an invoice with one item representing the generic balance
     # We store the "EntityName" in customerName on the Invoice
     try:
+        pending_amount = _quantize_money(Decimal(str(data.amount)))
         new_invoice = await process_invoice_creation(
             db=db,
             gym_id=current_gym.id,
@@ -444,8 +453,8 @@ async def create_pending_balance(
             items=[{
                 "description": f"Pending Balance ({data.entityType})",
                 "quantity": 1,
-                "rate": float(data.amount),
-                "amount": float(data.amount)
+                "rate": pending_amount,
+                "amount": pending_amount
             }],
             member_id=None,
             customer_name=data.entityName,
@@ -453,14 +462,14 @@ async def create_pending_balance(
             payment_mode="CASH",
             invoice_date=datetime.now(),
             due_date=data.dueDate,
-            paid_amount_input=0.0,
+            paid_amount_input=Decimal("0.00"),
             edit_reason=data.notes or f"Manual pending entry for {data.entityType}"
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     
     log_audit(db, current_gym.id, "Invoice", new_invoice.id, "CREATE_PENDING", 
-              {"name": data.entityName, "amount": data.amount}, 
+              {"name": data.entityName, "amount": float(pending_amount)}, 
               current_gym.username, background_tasks=background_tasks)
     
     await db.commit()
@@ -568,7 +577,8 @@ async def record_payment(
         invoice_id=pending_id,
         data=data,
         current_gym=current_gym,
-        db=db
+        db=db,
+        background_tasks=background_tasks,
     )
 
 @pending_router.get("/{pending_id}/whatsapp-link")
@@ -601,7 +611,7 @@ async def get_whatsapp_reminder_link(
     if not phone.startswith("91"):
         phone = "91" + phone
     
-    remaining = invoice.total - getattr(invoice, "paidAmount", 0)
+    remaining = max(_to_decimal(invoice.total) - _to_decimal(getattr(invoice, "paidAmount", None)), Decimal("0.00"))
     customer_name = invoice.customerName or "Customer"
     
     message = f"Hi {customer_name}, this is a friendly reminder about your pending balance of ₹{remaining:.2f} at our gym."
@@ -676,8 +686,8 @@ async def update_invoice(
                 invoiceId=invoice.id,
                 description=item.description,
                 quantity=item.quantity,
-                rate=item.rate,
-                amount=item.amount,
+                rate=_quantize_money(_to_decimal(item.rate)),
+                amount=_quantize_money(_to_decimal(item.amount)),
             ))
 
     invoice.lastEditedBy = current_gym.username
@@ -740,7 +750,7 @@ async def get_payment_history(
 
     return [{
         "id": e.id,
-        "amount": e.amount,
+        "amount": float(_quantize_money(_to_decimal(e.amount))),
         "paymentMode": e.paymentMode,
         "notes": e.notes,
         "recordedBy": e.recordedBy,
@@ -757,7 +767,7 @@ async def pay_invoice(
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None,
     ):
-    amount = float(data.amount)
+    amount = Decimal(str(data.amount))
     mode   = str(data.paymentMode).upper()
     notes  = data.notes or ""
 
@@ -782,7 +792,7 @@ async def pay_invoice(
             raise HTTPException(status_code=400, detail=error_msg)
 
     log_audit(db, current_gym.id, "Invoice", invoice.id, "UPDATE",
-              {"action": "Payment", "amount": amount, "paymentMode": mode, "newStatus": invoice.status},
+              {"action": "Payment", "amount": float(amount), "paymentMode": mode, "newStatus": invoice.status},
               current_gym.username, background_tasks=background_tasks)
 
     await db.commit()
