@@ -170,6 +170,29 @@ function AuthHeroColumn({
   );
 }
 
+function AuthFormPanel({ children }) {
+  return (
+    <div className="flex-1 min-w-0 flex flex-col py-4 sm:py-6 px-4 sm:px-12 lg:px-16 xl:px-24 overflow-y-auto overflow-x-hidden lg:overflow-y-auto">
+      <div className="w-full flex items-center justify-start shrink-0 pb-6 lg:pb-4">
+        <Link
+          href="/"
+          className="group inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-sm font-medium text-white/80 hover:text-white hover:bg-white/10 hover:border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 transition-all max-w-full"
+        >
+          <ArrowLeft
+            size={16}
+            aria-hidden="true"
+            className="shrink-0 transition-transform group-hover:-translate-x-0.5"
+          />
+          <span>Back to website</span>
+        </Link>
+      </div>
+      <div className="flex-1 flex items-center justify-center w-full">
+        {children}
+      </div>
+    </div>
+  );
+}
+
 /* ==========================================================================
    EZTRACK Sign Up Form
    ========================================================================== */
@@ -261,7 +284,7 @@ export function Signupform() {
       />
 
       {/* Right Column (Sign Up Form) */}
-      <div className="flex-1 flex flex-col items-center justify-center py-12 lg:py-6 px-4 sm:px-12 lg:px-16 xl:px-24 overflow-y-auto lg:overflow-hidden">
+      <AuthFormPanel>
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -417,7 +440,7 @@ export function Signupform() {
             </Link>
           </div>
         </motion.div>
-      </div>
+      </AuthFormPanel>
     </main>
   );
 }
@@ -496,7 +519,7 @@ export function Loginform() {
       />
 
       {/* Right Column (Sign In Form) */}
-      <div className="flex-1 flex flex-col items-center justify-center py-12 lg:py-6 px-4 sm:px-12 lg:px-16 xl:px-24 overflow-y-auto lg:overflow-hidden">
+      <AuthFormPanel>
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -572,7 +595,7 @@ export function Loginform() {
             </Link>
           </div>
         </motion.div>
-      </div>
+      </AuthFormPanel>
     </main>
   );
 }
@@ -677,7 +700,7 @@ export function ForgotPassword() {
       />
 
       {/* Right Column */}
-      <div className="flex-1 flex flex-col items-center justify-center py-12 lg:py-6 px-4 sm:px-12 lg:px-16 xl:px-24 overflow-y-auto lg:overflow-hidden">
+      <AuthFormPanel>
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -799,7 +822,7 @@ export function ForgotPassword() {
             </Link>
           </div>
         </motion.div>
-      </div>
+      </AuthFormPanel>
     </main>
   );
 }

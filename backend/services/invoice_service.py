@@ -1,8 +1,24 @@
 from datetime import datetime, date
-from typing import Optional, List, Dict, Any
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Optional, List, Dict, Any, Union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from models import Invoice, PaymentEvent, Member
+
+_TWO_PLACES = Decimal("0.01")
+
+
+def _to_decimal(value: Any) -> Decimal:
+    """Convert numeric inputs to Decimal without binary float drift."""
+    if value is None:
+        return Decimal("0")
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
+
+
+def _quantize_money(value: Decimal) -> Decimal:
+    return value.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
 
 async def create_membership_invoice(
     db: AsyncSession,
@@ -12,12 +28,12 @@ async def create_membership_invoice(
     member_name: str,
     plan_type: str,
     plan_period: str,
-    last_payment_amount: float,
-    paid_amount: float,
+    last_payment_amount: Union[Decimal, float],
+    paid_amount: Union[Decimal, float],
     payment_mode: str,
-    admission_price: float = 0.0,
-    extra_amount: float = 0.0,
-    pt_amount: float = 0.0,
+    admission_price: Union[Decimal, float] = Decimal("0.00"),
+    extra_amount: Union[Decimal, float] = Decimal("0.00"),
+    pt_amount: Union[Decimal, float] = Decimal("0.00"),
     pt_plan_type: Optional[str] = None,
     pt_plan_period: Optional[str] = None,
     invoice_type: str = "New Admission"
@@ -29,8 +45,12 @@ async def create_membership_invoice(
     items = []
         
     # Calculate base plan price
-    base_plan_price = float(last_payment_amount)
-    base_plan_price = base_plan_price - admission_price - extra_amount - pt_amount
+    total_amount = _quantize_money(_to_decimal(last_payment_amount))
+    paid_dec = _quantize_money(_to_decimal(paid_amount))
+    admission_dec = _quantize_money(_to_decimal(admission_price))
+    extra_dec = _quantize_money(_to_decimal(extra_amount))
+    pt_dec = _quantize_money(_to_decimal(pt_amount))
+    base_plan_price = total_amount - admission_dec - extra_dec - pt_dec
         
     # Add items
     if base_plan_price > 0:
@@ -41,38 +61,37 @@ async def create_membership_invoice(
             "amount": base_plan_price
         })
 
-    if admission_price > 0:
+    if admission_dec > 0:
         items.append({
             "description": "Admission Fee",
             "quantity": 1,
-            "rate": admission_price,
-            "amount": admission_price
+            "rate": admission_dec,
+            "amount": admission_dec
         })
         
-    if extra_amount > 0:
+    if extra_dec > 0:
         items.append({
             "description": "Extra Charges",
             "quantity": 1,
-            "rate": extra_amount,
-            "amount": extra_amount
+            "rate": extra_dec,
+            "amount": extra_dec
         })
 
-    if pt_amount > 0:
+    if pt_dec > 0:
         pt_desc = f"Personal Training - {pt_plan_type or 'PT'}" + (f" ({pt_plan_period})" if pt_plan_period else "")
         items.append({
             "description": pt_desc,
             "quantity": 1,
-            "rate": pt_amount,
-            "amount": pt_amount
+            "rate": pt_dec,
+            "amount": pt_dec
         })
 
     # Calculate payment details
-    total_amount = float(last_payment_amount)
-    balance = max(0.0, total_amount - paid_amount)  # both floats — avoids int/float overload mismatch
+    balance = max(Decimal("0.00"), total_amount - paid_dec)
     
     payment_status = 'PAID'
     if balance > 0:
-        payment_status = 'PARTIAL' if paid_amount > 0 else 'PENDING'
+        payment_status = 'PARTIAL' if paid_dec > 0 else 'PENDING'
 
     from models import InvoiceLineItem
     line_models = [
@@ -94,20 +113,20 @@ async def create_membership_invoice(
         total=total_amount,
         status=payment_status,
         paymentMode=payment_mode,
-        tax=0.0,
-        discount=0.0,
-        paidAmount=paid_amount,
+        tax=Decimal("0.00"),
+        discount=Decimal("0.00"),
+        paidAmount=paid_dec,
         lastEditedBy=gym_username,
-        editReason=f"{invoice_type} | Paid: ₹{paid_amount:.0f} | Balance: ₹{balance:.0f}" if payment_status != 'PAID' else invoice_type
+        editReason=f"{invoice_type} | Paid: ₹{paid_dec:.0f} | Balance: ₹{balance:.0f}" if payment_status != 'PAID' else invoice_type
     )
     db.add(new_invoice)
     await db.flush()
 
     # Insert PaymentEvent for invoice paidAmount sync
-    if paid_amount > 0:
+    if paid_dec > 0:
         db.add(PaymentEvent(
             invoiceId=new_invoice.id,
-            amount=paid_amount,
+            amount=paid_dec,
             paymentMode=payment_mode or "CASH",
             notes=invoice_type,
             recordedBy=gym_username,
@@ -123,13 +142,13 @@ async def process_invoice_creation(
     member_id: Optional[str] = None,
     customer_name: Optional[str] = None,
     customer_phone: Optional[str] = None,
-    tax: float = 0.0,
-    discount: float = 0.0,
+    tax: Union[Decimal, float] = Decimal("0.00"),
+    discount: Union[Decimal, float] = Decimal("0.00"),
     status: str = "PAID",
     payment_mode: str = "CASH",
     invoice_date: Optional[datetime] = None,
     due_date: Optional[date] = None,
-    paid_amount_input: Optional[float] = None,
+    paid_amount_input: Optional[Union[Decimal, float]] = None,
     invoice_type: Optional[str] = None,
     edit_reason: Optional[str] = None,
 ) -> Invoice:
@@ -160,11 +179,13 @@ async def process_invoice_creation(
         raise ValueError("Invoice must have at least one line item")
 
     validated_items = []
-    sub_total = 0.0
+    sub_total = Decimal("0.00")
     for item in items:
         qty = max(int(item.get("quantity", 1) or 1), 1)
-        rate = float(item.get("rate", 0) or 0)
-        computed_amount = round(qty * rate, 2)
+        rate_raw = _to_decimal(item.get("rate", 0) or 0)
+        # Multiply first, round once (matches previous round(qty * rate, 2) behaviour).
+        computed_amount = _quantize_money(_to_decimal(qty) * rate_raw)
+        rate = _quantize_money(rate_raw)
         validated_items.append({
             "description": str(item.get("description", "Item")),
             "quantity": qty,
@@ -173,19 +194,19 @@ async def process_invoice_creation(
         })
         sub_total += computed_amount
 
-    sub_total = round(sub_total, 2)
-    tax = max(round(float(tax), 2), 0.0)
-    discount = max(round(float(discount), 2), 0.0)
-    total = round(sub_total + tax - discount, 2)
-    total = max(total, 0.0)  # Prevent negative totals
+    sub_total = _quantize_money(sub_total)
+    tax_dec = max(_quantize_money(_to_decimal(tax)), Decimal("0.00"))
+    discount_dec = max(_quantize_money(_to_decimal(discount)), Decimal("0.00"))
+    total = _quantize_money(sub_total + tax_dec - discount_dec)
+    total = max(total, Decimal("0.00"))  # Prevent negative totals
     
-    paid = float(paid_amount_input) if paid_amount_input is not None else total
+    paid = _quantize_money(_to_decimal(paid_amount_input)) if paid_amount_input is not None else total
     if status == "PENDING":
-        paid = 0.0
+        paid = Decimal("0.00")
     elif status == "PAID":
         paid = total
     # Cap paid at total to prevent overpayment
-    paid = min(paid, total)
+    paid = min(max(paid, Decimal("0.00")), total)
         
     # SCH-06: invoiceDate is Date — coerce invoice_date to a date object
     _raw_date = invoice_date or datetime.now()
@@ -209,8 +230,8 @@ async def process_invoice_creation(
         customerPhone=customer_phone,
         lineItems=line_models,  # Use relational objects instead of JSON
         subTotal=sub_total,     # Server-computed
-        tax=tax,
-        discount=discount,
+        tax=tax_dec,
+        discount=discount_dec,
         total=total,            # Server-computed
         status=status,
         paymentMode=payment_mode,
@@ -243,7 +264,7 @@ async def process_invoice_payment(
     invoice_id: str,
     gym_id: str,
     gym_username: str,
-    amount: float,
+    amount: Union[Decimal, float, int],
     payment_mode: str = "CASH",
     notes: str = ""
 ) -> Invoice:
@@ -264,7 +285,8 @@ async def process_invoice_payment(
     if not invoice:
         raise ValueError("Invoice not found")
 
-    if amount <= 0:
+    amount_dec = _quantize_money(_to_decimal(amount))
+    if amount_dec <= Decimal("0"):
         raise ValueError("Invalid amount")
 
     # SCH-NORM-02: Explicit cross-tenant guard
@@ -274,7 +296,7 @@ async def process_invoice_payment(
     # Insert the PaymentEvent row (append-only)
     payment_event = PaymentEvent(
         invoiceId   = invoice.id,
-        amount      = amount,
+        amount      = amount_dec,
         paymentMode = payment_mode,
         notes       = notes,
         recordedBy  = gym_username,
@@ -284,15 +306,15 @@ async def process_invoice_payment(
     # HIGH-B-09: Increment paidAmount in-memory under the FOR UPDATE lock instead of
     # re-running SUM(PaymentEvent.amount). Avoids O(n) aggregate over payment history.
     # dashboard.reconcile_payments does a full SUM periodically as a correctness sweep.
-    total     = float(invoice.total or 0)
-    new_paid  = float(invoice.paidAmount or 0) + float(amount)
+    total     = _quantize_money(_to_decimal(invoice.total))
+    new_paid  = _quantize_money(_to_decimal(invoice.paidAmount) + amount_dec)
 
     if new_paid >= total:
         invoice.status     = "PAID"
         invoice.paidAmount = total          # cap at total; no overpayment drift
     else:
         invoice.status     = "PARTIAL"
-        invoice.paidAmount = round(new_paid, 2)
+        invoice.paidAmount = new_paid
 
     invoice.lastEditedBy = gym_username
     return invoice

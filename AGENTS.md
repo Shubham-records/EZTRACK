@@ -10,6 +10,14 @@
 
 - Backend migrations run automatically on Render deploy (backend/scripts/migrate.py).
 
+## Testing policy (all agents)
+
+- New features: an AI agent explores with agent-browser (web) or adb on the phone (mobile), then converts that check into a script in the same change.
+- Fixes and regressions: run scripts, no AI per run: Playwright Test (frontend/tests/e2e/) for web, Maestro (expo/.maestro/) for mobile. Add a script reproducing every bug you fix.
+- Use AI only to write or repair scripts and to investigate failures. Prefer text snapshots (agent-browser snapshot, uiautomator dump) over screenshots.
+
+
+
 
 
 <!-- code-review-graph MCP tools -->

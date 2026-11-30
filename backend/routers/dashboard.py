@@ -19,6 +19,7 @@ Architecture note:
 
 import logging
 from datetime import datetime, timedelta, date
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,7 @@ from models import (
 )
 from core.rate_limit import rate_limit
 from core.queries import low_stock_predicate, invoice_overdue_filters
+from services.invoice_service import _to_decimal, _quantize_money
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -203,25 +205,25 @@ async def _compute_stats(gym_id: str, db: AsyncSession, branch_filter: list | No
     active_members     = int(getattr(stats_row, "active_members", 0)     or 0)
     expiring_today     = int(getattr(stats_row, "expiring_today", 0)     or 0)
     expiring_this_week = int(getattr(stats_row, "expiring_this_week", 0) or 0)
-    today_collection   = float(getattr(stats_row, "today_collection", 0) or 0.0)
-    week_collection    = float(getattr(stats_row, "week_collection", 0)  or 0.0)
-    month_collection   = float(getattr(stats_row, "month_collection", 0) or 0.0)
-    pending_balance    = float(getattr(stats_row, "pending_balance", 0)  or 0.0)
-    today_expenses     = float(getattr(stats_row, "today_expenses", 0)   or 0.0)
-    month_expenses     = float(getattr(stats_row, "month_expenses", 0)   or 0.0)
+    today_collection   = _to_decimal(getattr(stats_row, "today_collection", 0))
+    week_collection    = _to_decimal(getattr(stats_row, "week_collection", 0))
+    month_collection   = _to_decimal(getattr(stats_row, "month_collection", 0))
+    pending_balance    = _to_decimal(getattr(stats_row, "pending_balance", 0))
+    today_expenses     = _to_decimal(getattr(stats_row, "today_expenses", 0))
+    month_expenses     = _to_decimal(getattr(stats_row, "month_expenses", 0))
     low_stock_count    = int(getattr(stats_row, "low_stock_count", 0)    or 0)
 
     return {
         "activeMembers":    active_members,
         "expiringToday":    expiring_today,
         "expiringThisWeek": expiring_this_week,
-        "todayCollection":  round(today_collection, 2),
-        "weekCollection":   round(week_collection, 2),
-        "monthCollection":  round(month_collection, 2),
-        "pendingBalance":   round(pending_balance, 2),
-        "todayExpenses":    round(today_expenses, 2),
-        "monthExpenses":    round(month_expenses, 2),
-        "netProfit":        round(month_collection - month_expenses, 2),
+        "todayCollection":  float(_quantize_money(today_collection)),
+        "weekCollection":   float(_quantize_money(week_collection)),
+        "monthCollection":  float(_quantize_money(month_collection)),
+        "pendingBalance":   float(_quantize_money(pending_balance)),
+        "todayExpenses":    float(_quantize_money(today_expenses)),
+        "monthExpenses":    float(_quantize_money(month_expenses)),
+        "netProfit":        float(_quantize_money(month_collection - month_expenses)),
         "lowStockItems":    low_stock_count,
         "lastUpdated":      datetime.now().isoformat(),
     }
@@ -402,7 +404,7 @@ async def get_dashboard_alerts(
     pending = res_pending.scalars().all()
 
     for pb in pending:
-        balance = float(pb.total or 0) - float(pb.paidAmount or 0)
+        balance = float(_quantize_money(max(_to_decimal(pb.total) - _to_decimal(pb.paidAmount), Decimal("0.00"))))
         alerts.append(make_overdue_balance_alert(pb.id, pb.customerName, balance))
 
     sort_alerts(alerts)
@@ -600,7 +602,7 @@ async def reconcile_payments(
             Invoice.status.in_(["PENDING", "PARTIAL"])
         )
         .group_by(Invoice.id, Invoice.paidAmount)
-        .having(func.abs(Invoice.paidAmount - func.coalesce(func.sum(PaymentEvent.amount), 0)) > 0.01)
+        .having(func.abs(func.coalesce(Invoice.paidAmount, 0) - func.coalesce(func.sum(PaymentEvent.amount), 0)) > Decimal("0.01"))
         # MED-21: cap at 1000 per call to prevent a malicious OWNER from triggering
         # a full-table scan across 500K invoices via the 10/min rate-limited endpoint.
         .limit(1000)
@@ -612,16 +614,18 @@ async def reconcile_payments(
     corrected = []
     for row in rows:
         inv_id, stored_paid, actual_paid = row
+        actual_dec = _quantize_money(_to_decimal(actual_paid))
+        stored_dec = _quantize_money(_to_decimal(stored_paid))
         update_stmt = (
             update(Invoice)
             .where(Invoice.id == inv_id, Invoice.gymId == current_gym.id)
-            .values(paidAmount=float(actual_paid))
+            .values(paidAmount=actual_dec)
         )
         await db.execute(update_stmt)
         corrected.append({
             "invoiceId": inv_id,
-            "was": float(stored_paid),
-            "correctedTo": float(actual_paid),
+            "was": float(stored_dec),
+            "correctedTo": float(actual_dec),
         })
         logger.warning(
             "Reconciliation: Invoice %s corrected %s -> %s (gym %s)",
