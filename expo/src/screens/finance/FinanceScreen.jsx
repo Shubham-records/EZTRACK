@@ -93,6 +93,7 @@ export default function FinanceScreen({ navigation, route }) {
   const [selectedInvoice, setSelectedInvoice] = useState(null);
 
   // Payment form state inside Invoice detail modal
+  const [initialPayAmount, setInitialPayAmount] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState('CASH');
   const [payNotes, setPayNotes] = useState('');
@@ -377,11 +378,26 @@ export default function FinanceScreen({ navigation, route }) {
     return { all: allInvoices.length, paid, partial, unpaid };
   }, [allInvoices]);
 
+  const isPayDirty =
+    !!selectedInvoice &&
+    getPayableBalance(selectedInvoice) > 0 &&
+    !!(payAmount !== initialPayAmount || payNotes);
+
+  const closeInvoiceModal = () => {
+    setSelectedInvoice(null);
+    setInitialPayAmount('');
+    setPayAmount('');
+    setPayMode('CASH');
+    setPayNotes('');
+  };
+
   // Open Detail Modal
   const handleOpenInvoiceDetail = (invoice) => {
     setSelectedInvoice(invoice);
     const balance = getPayableBalance(invoice);
-    setPayAmount(balance > 0 ? String(balance) : '');
+    const initialAmt = balance > 0 ? String(balance) : '';
+    setInitialPayAmount(initialAmt);
+    setPayAmount(initialAmt);
     setPayMode(invoice.paymentMode || 'CASH');
     setPayNotes('');
   };
@@ -409,7 +425,7 @@ export default function FinanceScreen({ navigation, route }) {
 
       if (res.ok) {
         showToast(res.queued ? 'Saved offline, will sync' : 'Payment recorded successfully!', 'success');
-        setSelectedInvoice(null);
+        closeInvoiceModal();
         await fetchInvoices();
       } else {
         showToast(res.error || 'Failed to record payment', 'error');
@@ -1078,7 +1094,8 @@ export default function FinanceScreen({ navigation, route }) {
       {/* ------------------------------------------------------------- */}
       <Modal
         visible={!!selectedInvoice}
-        onClose={() => setSelectedInvoice(null)}
+        onClose={closeInvoiceModal}
+        isDirty={isPayDirty}
         title={
           selectedInvoice?.receiptNumber
             ? `Invoice #${selectedInvoice.receiptNumber}`
@@ -1277,7 +1294,7 @@ export default function FinanceScreen({ navigation, route }) {
             <Button
               title="Close"
               variant="outline"
-              onPress={() => setSelectedInvoice(null)}
+              onPress={() => confirmCloseModal(isPayDirty, closeInvoiceModal)}
               style={{ marginTop: 12 }}
             />
           </View>

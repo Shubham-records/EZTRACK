@@ -92,3 +92,9 @@ Opus check: no duplicate members, 0 idempotency keys stuck in progress.
 - Tests: backend 191 passed; Haiku phone test scenarios 1–9 PASS incl. double-payment conflict; Maestro `offline/phase2_online_billing.yaml` + `form_validation_and_back.yaml` PASS.
 - Local ports moved to 9xxx (backend 9000, Expo 9081, web 9030).
 - Open: fresh-DB `alembic upgrade head` fails (pre-existing; prod is stamped); Back on Record Payment sheet closes it without the discard prompt; Renewal inputs lack testIDs; queued renewals/re-admissions show only in Sync Status.
+
+## 2026-12-01 — Open items + Phase 4 code
+- Payment forms (Record/Collect Payment) confirm "Discard changes?" on Back; Renewal/Re-Admission testIDs; renewal payment-mode picker; "Waiting to sync" rows for queued renewals/re-admissions. Phone test PASS.
+- Phase 4 background sync (expo-background-task + expo-task-manager, ~15 min). App starts fine in Expo Go (sync shows "unavailable in Expo Go"). Needs a dev/release build to test the task itself.
+- Maestro: `offline/run_offline.ps1` runner (port 9000 only), saved-password dismiss ("No, thanks"), `common/go_members_directory.yaml`. offline_add_member saves offline but the full runner flow is not yet passing; offline_expense_sync / offline_conflict_stock and regression flows not re-run (test interrupted by a phone call + adb hang).
+- e2e owner password on eztrack_e2e: see scratchpad seed script (README's OwnerPassword1 is stale).

@@ -1,6 +1,6 @@
-# Planned Offline Sync Maestro Flows (Phase 1)
+# Offline Sync Maestro Flows
 
-> Status: Planned (not yet executed; requires a physical Android device over `adb` against a local backend on port `9000`).
+> Requires a physical Android device over `adb`, Expo Go on Metro port `9081`, and a local backend on port `9000` (throwaway test DB).
 
 ## Prerequisites
 
@@ -10,7 +10,7 @@
   adb reverse tcp:9000 tcp:9000
   adb reverse tcp:9081 tcp:9081
   ```
-- Expo started with `EXPO_PUBLIC_API_URL=http://localhost:9000` (never test against production `expo/.env`).
+- Expo started with `EXPO_PUBLIC_API_URL=http://localhost:9000` on port `9081` (`npx expo start --port 9081`; never test against production `expo/.env`).
 - Key `testID`s available for Maestro selectors:
   - `offline-banner` — top banner displayed whenever NetInfo reports offline
   - `sync-badge` — header badge `"N waiting to sync"` (navigates to Sync Queue)
@@ -20,18 +20,35 @@
   - `sync-retry-<id>` — retry button on failed/conflict/needs_review/pending item
   - `sync-discard-<id>` — discard button on queued item
 
-## Toggling Airplane Mode in Flows
+## Running Offline Flows with `run_offline.ps1`
 
-Enable offline mode before performing writes:
-```bash
-adb shell cmd connectivity airplane-mode enable
-```
-Restore connectivity to verify automatic flush:
-```bash
-adb shell cmd connectivity airplane-mode disable
+Because Maestro cannot toggle device connectivity mid-flow, the offline flows are split into `PHASE`s and orchestrated by [`run_offline.ps1`](run_offline.ps1).
+
+Between phases, `run_offline.ps1`:
+- Goes offline with `adb reverse --remove tcp:9000` (keeping Metro on `9081` alive, never using `--remove-all`).
+- Goes online with `adb reverse tcp:9000 tcp:9000` and waits `-SyncWaitSeconds` (default `8` s) for the outbox to flush.
+- Restores `tcp:9000` and `tcp:9081` (and disables airplane mode if `-AirplaneMode` was set) even if a phase fails, and exits non-zero on failure.
+
+Pass `-AirplaneMode` to also toggle `adb shell cmd connectivity airplane-mode enable|disable` (sets `REQUIRE_BANNER=true` so the flow asserts `offline-banner`).
+
+### Examples
+
+```powershell
+$env:OWNER_IDENTIFIER = "owner_e2e"
+$env:OWNER_PASSWORD   = "OwnerPassword1"
+
+# 1. Offline add member (server-unreachable mode)
+.\expo\.maestro\offline\run_offline.ps1 offline_add_member
+
+# 2. Offline expense + background/foreground (with airplane mode + custom sync wait)
+.\expo\.maestro\offline\run_offline.ps1 -Flow offline_expense_sync -SyncWaitSeconds 12 -AirplaneMode
+
+# 3. Offline supplement stock conflict + server restock + retry
+$env:PRODUCT_NAME = "Gold Standard Whey"
+.\expo\.maestro\offline\run_offline.ps1 -Flow offline_conflict_stock -SaleQty 1
 ```
 
-*(Note: because `adb reverse` tunnels localhost over USB, `@react-native-community/netinfo` checks connectivity state before `fetch` in `expo/src/services/api.js`, so enabling airplane mode immediately routes whitelisted Phase 1 writes to the SQLite outbox.)*
+Optional parameters / env vars: `-SyncWaitSeconds` (default `8`), `-AirplaneMode`, `-OwnerIdentifier` (`OWNER_IDENTIFIER`), `-OwnerPassword` (`OWNER_PASSWORD`), `-MemberName` (`MEMBER_NAME`), `-MemberMobile` (`MEMBER_MOBILE`), `-ExpenseDesc` (`EXPENSE_DESC`), `-ExpenseAmount` (`EXPENSE_AMOUNT`), `-ProductName` (`PRODUCT_NAME`), `-SaleQty` (`SALE_QTY`), `-CustomerName` (`CUSTOMER_NAME`).
 
 ---
 

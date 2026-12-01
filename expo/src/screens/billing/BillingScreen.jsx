@@ -133,6 +133,19 @@ export default function BillingScreen({ navigation, route }) {
     );
   }, [outboxItems]);
 
+  const queuedRenewals = useMemo(() => {
+    return (outboxItems || []).filter(
+      (item) => item.entity_type === 'member_renewal' && item.status !== OUTBOX_STATUS.DONE
+    );
+  }, [outboxItems]);
+
+  const getQueuedBadgeProps = (status) => {
+    if (status === OUTBOX_STATUS.CONFLICT) return { label: 'Conflict', type: 'danger' };
+    if (status === OUTBOX_STATUS.FAILED) return { label: 'Sync failed', type: 'danger' };
+    if (status === OUTBOX_STATUS.NEEDS_REVIEW) return { label: 'Needs Review', type: 'warning' };
+    return { label: 'Pending sync', type: 'warning' };
+  };
+
   // Search member for renewal
   const handleSearchRenewal = async (term) => {
     setRenewalSearch(term);
@@ -527,7 +540,7 @@ export default function BillingScreen({ navigation, route }) {
           )}
 
           {/* TAB 2: RE-ADMISSION */}
-          {activeTab === 'readmission' && <ReAdmissionTab />}
+          {activeTab === 'readmission' && <ReAdmissionTab navigation={navigation} />}
 
           {/* TAB 3: RENEWAL */}
           {activeTab === 'renewal' && (
@@ -540,6 +553,7 @@ export default function BillingScreen({ navigation, route }) {
               {!selectedRenewalMember ? (
                 <>
                   <Input
+                    testID="renewal-search-input"
                     placeholder="Search member by name or phone..."
                     value={renewalSearch}
                     onChangeText={handleSearchRenewal}
@@ -548,9 +562,10 @@ export default function BillingScreen({ navigation, route }) {
 
                   {searchedMembers.length > 0 && (
                     <View style={styles.searchResultsBox}>
-                      {searchedMembers.map((m) => (
+                      {searchedMembers.map((m, index) => (
                         <TouchableOpacity
-                          key={m.id}
+                          key={m.id || index}
+                          testID={`renewal-result-${index}`}
                           onPress={() => setSelectedRenewalMember(m)}
                           style={[styles.memberSearchItem, { borderBottomColor: theme.colors.border }]}
                         >
@@ -582,6 +597,7 @@ export default function BillingScreen({ navigation, route }) {
 
                   <View style={styles.twoCol}>
                     <Input
+                      testID="renewal-months-input"
                       label="Renew Duration (Months)"
                       placeholder="1, 3, 6, 12"
                       keyboardType="numeric"
@@ -590,6 +606,7 @@ export default function BillingScreen({ navigation, route }) {
                       containerStyle={{ flex: 1, marginRight: 8 }}
                     />
                     <Input
+                      testID="renewal-amount-input"
                       label="Renewal Fee (₹)"
                       placeholder="e.g. 1500"
                       keyboardType="numeric"
@@ -600,12 +617,84 @@ export default function BillingScreen({ navigation, route }) {
                     />
                   </View>
 
+                  <View style={styles.paymentModeSection}>
+                    <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>
+                    <View testID="renewal-payment-mode" style={styles.modePillRow}>
+                      {['CASH', 'UPI', 'CARD', 'BANK'].map((mode) => (
+                        <TouchableOpacity
+                          key={mode}
+                          onPress={() => setRenewalForm((p) => ({ ...p, PaymentMode: mode }))}
+                          style={[
+                            styles.modePill,
+                            {
+                              backgroundColor:
+                                renewalForm.PaymentMode === mode ? colors.primary : theme.colors.surfaceElevated,
+                              borderColor:
+                                renewalForm.PaymentMode === mode ? colors.primary : theme.colors.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.modePillText,
+                              {
+                                color: renewalForm.PaymentMode === mode ? '#fff' : theme.colors.text,
+                                fontWeight: renewalForm.PaymentMode === mode ? '700' : '500',
+                              },
+                            ]}
+                          >
+                            {mode}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+
                   <Button
+                    testID="renewal-submit-btn"
                     title="Confirm Renewal"
                     loading={submitting}
                     onPress={handleSubmitRenewal}
                     style={{ marginTop: 8 }}
                   />
+                </View>
+              )}
+
+              {queuedRenewals.length > 0 && (
+                <View style={{ marginTop: 18 }}>
+                  <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>
+                    Waiting to sync
+                  </Text>
+                  {queuedRenewals.map((item) => {
+                    const body = item.parsedBody || {};
+                    const amount = Number(body.LastPaymentAmount ?? body.paidAmount) || 0;
+                    const badge = getQueuedBadgeProps(item.status);
+                    return (
+                      <TouchableOpacity
+                        key={item.id}
+                        testID="queued-renewal-row"
+                        activeOpacity={0.8}
+                        onPress={() => navigation?.navigate?.('SyncStatus')}
+                        style={[
+                          styles.pendingSaleRow,
+                          {
+                            backgroundColor: theme.colors.surfaceElevated,
+                            borderColor: 'rgba(245, 158, 11, 0.4)',
+                          },
+                        ]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.pendingSaleTitle, { color: theme.colors.text }]} numberOfLines={1}>
+                            {body.Name || 'Member'} • ₹{amount.toLocaleString('en-IN')}
+                          </Text>
+                          <Text style={[styles.pendingSaleSub, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                            {body.PlanPeriod || 'Renewal'} • {body.paymentMode || 'CASH'}
+                          </Text>
+                        </View>
+                        <Badge label={badge.label} type={badge.type} size="sm" />
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               )}
             </View>
@@ -729,6 +818,7 @@ export default function BillingScreen({ navigation, route }) {
                   </Text>
                   {pendingSupplementSales.map((sale) => {
                     const body = sale.parsedBody || {};
+                    const badge = getQueuedBadgeProps(sale.status);
                     return (
                       <TouchableOpacity
                         key={sale.id}
@@ -751,8 +841,8 @@ export default function BillingScreen({ navigation, route }) {
                           </Text>
                         </View>
                         <Badge
-                          label={sale.status === OUTBOX_STATUS.CONFLICT ? 'Conflict' : sale.status === OUTBOX_STATUS.FAILED ? 'Sync failed' : 'Pending sync'}
-                          type={sale.status === OUTBOX_STATUS.CONFLICT || sale.status === OUTBOX_STATUS.FAILED ? 'danger' : 'warning'}
+                          label={badge.label}
+                          type={badge.type}
                           size="sm"
                         />
                       </TouchableOpacity>

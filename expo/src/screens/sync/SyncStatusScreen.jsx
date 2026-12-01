@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -13,6 +13,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useSync } from '../../context/SyncContext';
 import { useToast } from '../../context/ToastContext';
 import { OUTBOX_STATUS, isOutcomeUnknown } from '../../services/outbox';
+import { getBackgroundSyncStatus } from '../../services/backgroundSync';
 import Header from '../../components/Header';
 import Badge from '../../components/Badge';
 import Button from '../../components/Button';
@@ -87,6 +88,22 @@ export default function SyncStatusScreen({ navigation }) {
   const [editingItem, setEditingItem] = useState(null);
   const [editFields, setEditFields] = useState({});
   const [savingEdit, setSavingEdit] = useState(false);
+  const [bgSyncLabel, setBgSyncLabel] = useState('Background sync: checking...');
+
+  const refreshBgSyncStatus = useCallback(async () => {
+    const status = await getBackgroundSyncStatus();
+    setBgSyncLabel(status.label);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getBackgroundSyncStatus().then((status) => {
+      if (active) setBgSyncLabel(status.label);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const groupStats = useMemo(() => {
     const map = {};
@@ -133,7 +150,7 @@ export default function SyncStatusScreen({ navigation }) {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshOutbox();
+      await Promise.all([refreshOutbox(), refreshBgSyncStatus()]);
       if (isOnline && pendingCount > 0) {
         await flush({ ignoreBackoff: true });
       }
@@ -535,6 +552,21 @@ export default function SyncStatusScreen({ navigation }) {
           </View>
         </View>
 
+        <View style={styles.bgSyncRow}>
+          <Ionicons
+            name="time-outline"
+            size={13}
+            color={theme.colors.textDim}
+            style={{ marginRight: 5 }}
+          />
+          <Text
+            testID="background-sync-status"
+            style={[styles.bgSyncText, { color: theme.colors.textDim }]}
+          >
+            {bgSyncLabel}
+          </Text>
+        </View>
+
         <View style={styles.summaryActions}>
           <Button
             title={isSyncing ? 'Syncing...' : 'Sync Now'}
@@ -748,7 +780,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  bgSyncRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     marginBottom: 10,
+  },
+  bgSyncText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   connectionPill: {
     flexDirection: 'row',

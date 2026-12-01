@@ -2,9 +2,19 @@ appId: host.exp.exponent
 ---
 - runFlow: common/open_app.yaml
 - runFlow: common/ensure_logged_out.yaml
+- runFlow:
+    when:
+      visible: "(?i).*use your saved password.*"
+    commands:
+      - tapOn: "(?i)(no, thanks|not now|dismiss|cancel)"
 - assertVisible: "Username or Email"
 - tapOn:
     id: "login-identifier-input"
+- runFlow:
+    when:
+      visible: "(?i).*use your saved password.*"
+    commands:
+      - tapOn: "(?i)(no, thanks|not now|dismiss|cancel)"
 - eraseText: 120
 - inputText: "${OWNER_IDENTIFIER}"
 - tapOn:
@@ -14,6 +24,11 @@ appId: host.exp.exponent
 - hideKeyboard
 - tapOn:
     id: "login-submit-btn"
+- runFlow:
+    when:
+      visible: "(?i).*use your saved password.*"
+    commands:
+      - tapOn: "(?i)(no, thanks|not now|dismiss|cancel)"
 - extendedWaitUntil:
     visible: "Overview & Metrics"
     timeout: 15000

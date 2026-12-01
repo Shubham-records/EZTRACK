@@ -79,6 +79,13 @@ export default function PendingBalancesTab() {
     paymentMode: 'CASH',
     notes: '',
   });
+  const [initialPayAmount, setInitialPayAmount] = useState('');
+  const isPayDirty = !!(paymentData.amount !== initialPayAmount || paymentData.notes);
+  const closePayModal = () => {
+    setPayTarget(null);
+    setInitialPayAmount('');
+    setPaymentData({ amount: '', paymentMode: 'CASH', notes: '' });
+  };
 
   const fetchBalances = useCallback(async () => {
     try {
@@ -218,8 +225,7 @@ export default function PendingBalancesTab() {
 
       if (res.ok) {
         showToast(res.queued ? 'Saved offline, will sync' : 'Payment recorded', 'success');
-        setPayTarget(null);
-        setPaymentData({ amount: '', paymentMode: 'CASH', notes: '' });
+        closePayModal();
         fetchBalances();
       } else {
         showToast(api.extractErrorMessage(res.data, 'Failed to record payment'), 'error');
@@ -478,8 +484,10 @@ export default function PendingBalancesTab() {
                   <TouchableOpacity
                     testID="pending-record-payment-btn"
                     onPress={() => {
+                      const initialAmt = String(payable);
+                      setInitialPayAmount(initialAmt);
                       setPaymentData({
-                        amount: String(payable),
+                        amount: initialAmt,
                         paymentMode: 'CASH',
                         notes: '',
                       });
@@ -598,7 +606,8 @@ export default function PendingBalancesTab() {
       {/* Record Payment Modal */}
       <Modal
         visible={!!payTarget}
-        onClose={() => setPayTarget(null)}
+        onClose={closePayModal}
+        isDirty={isPayDirty}
         title="Record Payment"
         subtitle={payTarget?.entityName || ''}
       >

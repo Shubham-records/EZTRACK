@@ -1,0 +1,11 @@
+appId: host.exp.exponent
+---
+# Opens Members Directory from the drawer. A plain tapOn "Members" can hit the
+# dashboard quick-action text instead of the screen, so navigate through the drawer.
+- tapOn:
+    id: "header-menu-btn"
+- tapOn: "Members Directory"
+- extendedWaitUntil:
+    visible:
+      id: "members-add-btn"
+    timeout: 15000

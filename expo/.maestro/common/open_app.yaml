@@ -8,3 +8,8 @@ appId: host.exp.exponent
 - extendedWaitUntil:
     visible: "(Sign In|Open Navigation Menu|Back to Sign In)"
     timeout: 60000
+- runFlow:
+    when:
+      visible: "(?i).*use your saved password.*"
+    commands:
+      - tapOn: "(?i)(no, thanks|not now|dismiss|cancel)"

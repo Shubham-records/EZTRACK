@@ -12,7 +12,11 @@ import {
   logoutRequest,
   extractErrorMessage,
 } from '../services/api';
-import { rememberAuthScope } from '../services/httpClient';
+import { rememberAuthScope, getStoredAuthScope } from '../services/httpClient';
+import {
+  registerBackgroundSync,
+  unregisterBackgroundSync,
+} from '../services/backgroundSync';
 
 const decodeJwtPayload = (token) => {
   try {
@@ -135,10 +139,15 @@ export const AuthProvider = ({ children }) => {
     const initialize = async () => {
       await initBaseUrl();
       await loadUserData();
+      const scope = await getStoredAuthScope();
+      if (scope) {
+        registerBackgroundSync().catch(() => {});
+      }
     };
     initialize();
 
     const unsubscribe = onUnauthorized(() => {
+      unregisterBackgroundSync().catch(() => {});
       setCurrentUser(null);
       setUserRole(null);
       setGymId(null);
@@ -173,6 +182,7 @@ export const AuthProvider = ({ children }) => {
       setGymId(authMeta.gym_id);
       setUserId(authMeta.user_id);
       await loadUserData();
+      registerBackgroundSync().catch(() => {});
       return { success: true, message: res.data.message || 'Login successful' };
     }
     return {
@@ -187,6 +197,7 @@ export const AuthProvider = ({ children }) => {
       getRefreshToken(),
     ]);
     await clearAuthStorage();
+    unregisterBackgroundSync().catch(() => {});
     setCurrentUser(null);
     setUserRole(null);
     setGymId(null);

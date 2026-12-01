@@ -14,7 +14,7 @@ appId: host.exp.exponent
       true: ${PHASE == 'setup'}
     commands:
       - runFlow: ../login_owner.yaml
-      - tapOn: "Members"
+      - runFlow: ../common/go_members_directory.yaml
       - extendedWaitUntil:
           visible:
             id: "members-add-btn"
@@ -33,7 +33,7 @@ appId: host.exp.exponent
                 visible:
                   id: "offline-banner"
                 timeout: 15000
-      - tapOn: "Members"
+      - runFlow: ../common/go_members_directory.yaml
       - extendedWaitUntil:
           visible:
             id: "members-add-btn"
@@ -69,7 +69,7 @@ appId: host.exp.exponent
       - tapOn:
           id: "member-create-submit-btn"
       - extendedWaitUntil:
-          visible: "Saved offline, will sync"
+          visible: "Pending sync"
           timeout: 8000
       - extendedWaitUntil:
           visible:

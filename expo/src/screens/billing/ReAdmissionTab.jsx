@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -11,11 +11,14 @@ import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
+import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
 import { saveBillingCache, loadBillingCache } from '../../services/billingCache';
 import { loadMembersCache } from '../../services/membersCache';
+import { OUTBOX_STATUS } from '../../services/outbox';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
+import Badge from '../../components/Badge';
 import { colors } from '../../theme/colors';
 
 const DEFAULT_PERIODS = ['Monthly', 'Quarterly', 'HalfYearly', 'Yearly', 'Daily'];
@@ -54,10 +57,26 @@ const EMPTY_FORM = () => ({
   ptAmount: '0',
 });
 
-export default function ReAdmissionTab() {
+export default function ReAdmissionTab({ navigation }) {
   const { theme } = useTheme();
   const { showToast } = useToast();
   const { gymId, userId } = useAuth();
+  const { items: outboxItems } = useSync();
+
+  const queuedReadmissions = useMemo(
+    () =>
+      (outboxItems || []).filter(
+        (item) => item.entity_type === 'member_readmission' && item.status !== OUTBOX_STATUS.DONE
+      ),
+    [outboxItems]
+  );
+
+  const getQueuedBadgeProps = (status) => {
+    if (status === OUTBOX_STATUS.CONFLICT) return { label: 'Conflict', type: 'danger' };
+    if (status === OUTBOX_STATUS.FAILED) return { label: 'Sync failed', type: 'danger' };
+    if (status === OUTBOX_STATUS.NEEDS_REVIEW) return { label: 'Needs Review', type: 'warning' };
+    return { label: 'Pending sync', type: 'warning' };
+  };
 
   const [clientNumber, setClientNumber] = useState('');
   const [searching, setSearching] = useState(false);
@@ -441,6 +460,7 @@ export default function ReAdmissionTab() {
       <View style={styles.searchRow}>
         <View style={{ flex: 1, marginRight: 8 }}>
           <Input
+            testID="readmission-client-input"
             label="Client ID (Receipt #)"
             placeholder="e.g. 101"
             keyboardType="numeric"
@@ -674,11 +694,51 @@ export default function ReAdmissionTab() {
       </View>
 
       <Button
+        testID="readmission-submit-btn"
         title="Save Re-Admission"
         loading={submitting}
         onPress={handleSubmit}
         style={{ marginTop: 10 }}
       />
+
+      {queuedReadmissions.length > 0 && (
+        <View style={{ marginTop: 18 }}>
+          <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>
+            Waiting to sync
+          </Text>
+          {queuedReadmissions.map((item) => {
+            const body = item.parsedBody || {};
+            const amount = Number(body.LastPaymentAmount ?? body.paidAmount) || 0;
+            const badge = getQueuedBadgeProps(item.status);
+            return (
+              <TouchableOpacity
+                key={item.id}
+                testID="queued-readmission-row"
+                activeOpacity={0.8}
+                onPress={() => navigation?.navigate?.('SyncStatus')}
+                style={[
+                  styles.pendingRow,
+                  {
+                    backgroundColor: theme.colors.surfaceElevated,
+                    borderColor: 'rgba(245, 158, 11, 0.4)',
+                  },
+                ]}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.pendingTitle, { color: theme.colors.text }]} numberOfLines={1}>
+                    {body.Name || 'Member'} • ₹{amount.toLocaleString('en-IN')}
+                  </Text>
+                  <Text style={[styles.pendingSub, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                    {body.PlanType ? `${body.PlanType} • ` : ''}
+                    {body.PlanPeriod || 'Re-Admission'}
+                  </Text>
+                </View>
+                <Badge label={badge.label} type={badge.type} size="sm" />
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
     </View>
   );
 }
@@ -784,5 +844,23 @@ const styles = StyleSheet.create({
   termsText: {
     fontSize: 13,
     flex: 1,
+  },
+  pendingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 8,
+    gap: 8,
+  },
+  pendingTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  pendingSub: {
+    fontSize: 11,
+    marginTop: 2,
   },
 });

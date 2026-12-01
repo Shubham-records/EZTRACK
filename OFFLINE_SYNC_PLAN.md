@@ -50,7 +50,12 @@ When the phone has no internet, the user can still record work (add member, bill
 | 1 | Outbox + NetInfo + idempotency backend + UI banner/badge/sync screen; queue: add member, add expense, supplement sale | Medium |
 | 2 | Billing: admission/renewal/re-admission invoices, pending balance create + payments | High (money, numbering) — needs conflict rules + extra tests |
 | 3 | Offline read cache (members, stock, plans/pricing) for lookups | Medium |
-| 4 | Background sync while app closed | Low priority |
+| 4 | Background sync while app closed (`expo-background-task` + `expo-task-manager`, ~15 min minimum interval, scoped to stored auth, no-op if empty/logged out) | Low — built; requires dev/release build to test (unavailable in Expo Go) |
+
+## Phase 4 notes
+- **Build requirement:** `expo-background-task` returns `BackgroundTaskStatus.Restricted` in Expo Go and registration is skipped quietly. Testing or running background sync requires a development build (`expo-dev-client`) or a release/EAS build, not Expo Go.
+- **How it works:** `expo/src/services/backgroundSync.js` defines `eztrack-background-sync` at module top level (imported before `registerRootComponent` in `expo/index.js` so headless launches have it defined), registers with `minimumInterval: 15` minutes on login and app start when a stored auth scope exists, and unregisters on logout/unauthorized without touching the outbox.
+- **How to trigger for testing:** In debug/dev builds (`__DEV__`), call `triggerBackgroundSyncForTesting()` exported from `expo/src/services/backgroundSync.js`, which invokes `BackgroundTask.triggerTaskWorkerForTestingAsync()` (returns `false` in production builds and in Expo Go).
 
 ## Files likely touched
 - Mobile: `expo/package.json` (netinfo, expo-sqlite), `expo/src/services/api.js`, new `expo/src/services/outbox.js`, `expo/src/context/SyncContext.js`, new `SyncStatusScreen.jsx`, `AppNavigator.jsx`, screens with writes (Members, Billing, Finance, Supplements, Staff).
