@@ -1,0 +1,30 @@
+appId: host.exp.exponent
+---
+# POS sale of 1 unit (checks proteinStockId link + stock -1 in DB afterwards).
+- runFlow: login.yaml
+- tapOn: "Sell Supplement"
+- extendedWaitUntil:
+    visible:
+      id: "supplement-search-input"
+    timeout: 10000
+- tapOn:
+    id: "supplement-product-[0-9a-f-]{36}"
+- extendedWaitUntil:
+    visible:
+      id: "supplement-cart-item-.*"
+    timeout: 10000
+- tapOn:
+    id: "supplement-customer-name-input"
+- inputText: "Pos Buyer"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-submit-btn"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "supplement-submit-btn"
+- extendedWaitUntil:
+    notVisible:
+      id: "supplement-cart-item-.*"
+    timeout: 15000

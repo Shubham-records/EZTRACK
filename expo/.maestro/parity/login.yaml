@@ -27,4 +27,14 @@ appId: host.exp.exponent
     optional: true
 - extendedWaitUntil:
     visible: "Quick Actions"
+    timeout: 5000
+    optional: true
+- runFlow:
+    when:
+      notVisible: "Quick Actions"
+    commands:
+      - tapOn:
+          id: "login-submit-btn"
+- extendedWaitUntil:
+    visible: "Quick Actions"
     timeout: 15000

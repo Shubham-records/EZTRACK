@@ -1,0 +1,17 @@
+appId: host.exp.exponent
+---
+# Dashboard global search: type part of a member name, pick the member result, member detail opens.
+# Searches "Overpay" (live member E2E Overpay Member in the owner gym; Parity Test One is soft-deleted).
+- runFlow: login.yaml
+- tapOn:
+    id: "global-search-input"
+- inputText: "Overpay"
+- hideKeyboard
+- tapOn:
+    id: "global-search-cat-member"
+- tapOn:
+    id: "search-result-0"
+- extendedWaitUntil:
+    visible:
+      id: "member-detail-screen"
+    timeout: 10000

@@ -9,7 +9,7 @@ appId: host.exp.exponent
     timeout: 10000
 - tapOn:
     id: "admission-name-input"
-- inputText: "P3 Upi"
+- inputText: "Upi Member"
 - hideKeyboard
 - scrollUntilVisible:
     element:
@@ -58,7 +58,7 @@ appId: host.exp.exponent
     timeout: 15000
 - tapOn:
     id: "admission-address-input"
-- inputText: "P3 Addr"
+- inputText: "Upi Addr"
 - hideKeyboard
 - scrollUntilVisible:
     element:
@@ -100,9 +100,8 @@ appId: host.exp.exponent
 - hideKeyboard
 - scrollUntilVisible:
     element:
-      id: "admission-agree-terms-switch"
+      text: "(?i)I agree to the terms.*"
     direction: DOWN
-    visibilityPercentage: 50
     timeout: 15000
 - tapOn:
     id: "admission-agree-terms-switch"

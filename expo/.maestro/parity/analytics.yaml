@@ -1,0 +1,19 @@
+appId: host.exp.exponent
+---
+# Owner: open Analytics from the drawer, check the revenue and protein tabs load with no error text.
+- runFlow: login.yaml
+- extendedWaitUntil:
+    visible: "Quick Actions"
+    timeout: 10000
+- tapOn:
+    id: "header-menu-btn"
+- tapOn: "Analytics"
+- extendedWaitUntil:
+    visible:
+      id: "analytics-screen"
+    timeout: 10000
+- tapOn:
+    id: "analytics-tab-revenue"
+- tapOn:
+    id: "analytics-tab-protein"
+- assertNotVisible: "(?i)(something went wrong|error|failed to load)"
