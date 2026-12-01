@@ -8,7 +8,15 @@ appId: host.exp.exponent
 - runFlow: ../login_owner.yaml
 
 # ---------- Scenario 1: renew an existing member online ----------
-- tapOn: "Billing"
+# A single tap on the bottom-nav "Billing" is sometimes swallowed right after login, so retry it (bounded).
+- repeat:
+    times: 3
+    while:
+      notVisible: "Admission"
+    commands:
+      - tapOn: "Billing"
+      - waitForAnimationToEnd:
+          timeout: 1500
 - extendedWaitUntil:
     visible: "Admission"
     timeout: 15000
@@ -77,6 +85,13 @@ appId: host.exp.exponent
 - eraseText: 12
 - inputText: "600"
 - hideKeyboard
+# hideKeyboard can shift the sheet; scroll the submit button into view so the tap does not land on the
+# backdrop (a backdrop tap closes the sheet without paying, which the close check below would miss)
+- scrollUntilVisible:
+    element:
+      id: "pending-pay-submit-btn"
+    direction: DOWN
+    timeout: 8000
 - tapOn:
     id: "pending-pay-submit-btn"
 # the payment sheet closes once the online payment succeeds

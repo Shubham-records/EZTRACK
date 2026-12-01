@@ -1,23 +1,86 @@
 appId: host.exp.exponent
 ---
+# Idempotent: leaves the app on the login screen ("Username or Email") whatever state it was left in:
+# already signed out, on the login screen with a saved-password dialog, a drawer open, a modal or
+# sub-screen open over the dashboard, or signed in on the dashboard. Each step is gated on what is
+# visible, so nothing fails just because a previous run left a different screen behind.
+
+# 1. Saved-password dialog from a previous sign-in
+- runFlow:
+    when:
+      visible: "(?i).*use your saved password.*"
+    commands:
+      - tapOn: "(?i)(no, thanks|not now|dismiss|cancel)"
+
+# 2. Forgot-password screen
 - runFlow:
     when:
       visible: "Back to Sign In"
     commands:
       - tapOn: "Back to Sign In"
       - extendedWaitUntil:
-          visible: "Sign In"
+          visible: "Username or Email"
           timeout: 10000
+
+# 3. Drawer already open
+- runFlow:
+    when:
+      visible: "Log Out"
+    commands:
+      - tapOn: "Log Out"
+      - extendedWaitUntil:
+          visible: "Username or Email"
+          timeout: 15000
+
+# 4. Signed in: wait for the dashboard header to settle, open the drawer and log out.
+#    The dashboard can still be loading right after openLink, so wait for the menu instead of
+#    checking it once (a missed check used to fall through to Back and leave the user signed in).
+- extendedWaitUntil:
+    visible: "(?i)(Open Navigation Menu|Back to Sign In|Username or Email|Log Out)"
+    timeout: 20000
 - runFlow:
     when:
       visible: "Open Navigation Menu"
     commands:
-      - tapOn: "Open Navigation Menu"
+      # The first tap on the header menu is sometimes swallowed right after the app is reopened,
+      # so retry it (bounded) until the drawer shows "Log Out".
+      - repeat:
+          times: 3
+          while:
+            notVisible: "Log Out"
+          commands:
+            - tapOn: "Open Navigation Menu"
+            - waitForAnimationToEnd:
+                timeout: 1500
       - extendedWaitUntil:
           visible: "Log Out"
           timeout: 5000
       - tapOn: "Log Out"
       - extendedWaitUntil:
-          visible: "Sign In"
+          visible: "Username or Email"
           timeout: 15000
-- assertVisible: "Sign In"
+
+# 5. Still not on the login screen (a modal or sub-screen is covering the header):
+#    Back closes it, then reopen the app. Only the modal/sub-screen case reaches this step.
+- runFlow:
+    when:
+      notVisible: "Username or Email"
+    commands:
+      - pressKey: Back
+      - waitForAnimationToEnd
+      - runFlow: open_app.yaml
+      - runFlow:
+          when:
+            visible: "Open Navigation Menu"
+          commands:
+            - tapOn: "Open Navigation Menu"
+            - waitForAnimationToEnd
+            - runFlow:
+                when:
+                  visible: "Log Out"
+                commands:
+                  - tapOn: "Log Out"
+
+- extendedWaitUntil:
+    visible: "Username or Email"
+    timeout: 15000

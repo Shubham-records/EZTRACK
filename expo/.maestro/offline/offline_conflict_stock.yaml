@@ -64,9 +64,8 @@ appId: host.exp.exponent
           direction: DOWN
           timeout: 8000
       - tapOn: "Generate Invoice & Sell"
-      - extendedWaitUntil:
-          visible: "Saved offline, will sync"
-          timeout: 8000
+      # The "Saved offline, will sync" toast is transient and gone before Maestro can assert it,
+      # so the durable queued state (badge count) is asserted instead.
       - extendedWaitUntil:
           visible:
             id: "sync-badge"
@@ -79,22 +78,29 @@ appId: host.exp.exponent
       true: ${PHASE == 'conflict'}
     commands:
       - extendedWaitUntil:
-          visible: "Conflict"
-          timeout: 60000
+          visible:
+            id: "sync-badge"
+          timeout: 15000
       - tapOn:
           id: "sync-badge"
       - extendedWaitUntil:
           visible:
             id: "sync-status-screen"
           timeout: 10000
-      - assertVisible: "Conflict"
-      - assertVisible: ".*Stock cannot be negative.*"
+      - extendedWaitUntil:
+          visible: "(?i)conflict"
+          timeout: 90000
+      - assertVisible: "(?i).*stock cannot be negative.*"
 
 # --- PHASE=retry: after the helper restocked the product, Retry succeeds once ---
 - runFlow:
     when:
       true: ${PHASE == 'retry'}
     commands:
+      - extendedWaitUntil:
+          visible:
+            id: "sync-status-screen"
+          timeout: 10000
       - tapOn: "Retry"
       - extendedWaitUntil:
           notVisible:

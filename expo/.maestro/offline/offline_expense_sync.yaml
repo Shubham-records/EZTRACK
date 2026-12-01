@@ -41,8 +41,9 @@ appId: host.exp.exponent
           visible: "Add Expense"
           timeout: 10000
       - tapOn: "Add Expense"
+      # The form opens with "Save Expense" below the fold, so wait for a field first.
       - extendedWaitUntil:
-          visible: "Save Expense"
+          visible: "Category.*"
           timeout: 8000
       - tapOn: "Rent"
       - tapOn: "Amount (₹)"
@@ -50,17 +51,20 @@ appId: host.exp.exponent
       - tapOn: "Description"
       - inputText: "${EXPENSE_DESC}"
       - hideKeyboard
-      - tapOn: "Save Expense"
-      - extendedWaitUntil:
-          visible: "Saved offline, will sync"
+      - scrollUntilVisible:
+          element: "Save Expense"
+          direction: DOWN
           timeout: 8000
+      - tapOn: "Save Expense"
+      # The "Saved offline, will sync" toast is transient (the Maestro tap-to-assert gap is longer than
+      # the toast), so assert the durable queued state instead of the toast.
       - extendedWaitUntil:
           visible:
             id: "sync-badge"
           timeout: 8000
       - assertVisible: "1 waiting to sync"
       - extendedWaitUntil:
-          visible: "Pending sync"
+          visible: "(?i)pending sync"
           timeout: 8000
 
 # --- PHASE=background: item survives a trip to the home screen while still offline ---
@@ -94,6 +98,6 @@ appId: host.exp.exponent
                   id: "offline-banner"
                 timeout: 30000
       - extendedWaitUntil:
-          notVisible: "Pending sync"
+          notVisible: "(?i)pending sync"
           timeout: 30000
       - assertVisible: "${EXPENSE_DESC}"

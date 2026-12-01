@@ -33,7 +33,6 @@ appId: host.exp.exponent
     visible: "Overview & Metrics"
     timeout: 15000
 - assertVisible: "OWNER"
-- scrollUntilVisible:
-    element: "Action Required"
-    direction: "DOWN"
-    timeout: 10000
+# "Action Required" only appears when the account has pending actions, so it is not a stable
+# post-login marker. "Quick Actions" is always on the dashboard.
+- assertVisible: "Quick Actions"
