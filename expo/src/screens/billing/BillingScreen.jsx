@@ -1007,6 +1007,7 @@ export default function BillingScreen({ navigation, route }) {
           quantity: i.quantity,
           rate: i.price,
           amount: i.price * i.quantity,
+          proteinStockId: i.id,
         })),
         subTotal: supplementSubtotal,
         tax: 0,

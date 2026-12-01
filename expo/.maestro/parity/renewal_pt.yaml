@@ -1,0 +1,21 @@
+appId: host.exp.exponent
+---
+# Check 8: Renewal PT select is visible when enablePersonalTraining is on and the PT matrix is not empty.
+# Run with -e RENEW_MEMBER="<existing member>". Enable and seed PT via the API first.
+- runFlow: login.yaml
+- tapOn: "Collect Payment"
+- extendedWaitUntil:
+    visible:
+      id: "billing-tab-renewal"
+    timeout: 10000
+- tapOn:
+    id: "billing-tab-renewal"
+- tapOn:
+    id: "renewal-search-input"
+- inputText: "${RENEW_MEMBER}"
+- tapOn:
+    id: "renewal-result-0"
+- extendedWaitUntil:
+    visible:
+      id: "renewal-pt-select"
+    timeout: 10000

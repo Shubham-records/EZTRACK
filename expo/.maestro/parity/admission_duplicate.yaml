@@ -1,0 +1,96 @@
+appId: host.exp.exponent
+---
+# Check 4: existing member's mobile (9000000005 = E2E Overpay Member) shows the duplicate modal. Cancel creates nothing.
+- runFlow: login.yaml
+- tapOn: "New Admission"
+- extendedWaitUntil:
+    visible:
+      id: "admission-name-input"
+    timeout: 10000
+- tapOn:
+    id: "admission-name-input"
+- inputText: "P4 Dup"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-gender-select"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-gender-select"
+- tapOn: "Male"
+- scrollUntilVisible:
+    element:
+      id: "admission-age-input"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-age-input"
+- inputText: "30"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-mobile-input"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-mobile-input"
+- inputText: "9000000005"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-whatsapp-input"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-whatsapp-input"
+- inputText: "9000000005"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-plan-select"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-plan-select"
+- tapOn: "Strength"
+- scrollUntilVisible:
+    element:
+      id: "admission-period-select"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-period-select"
+- tapOn: "Monthly"
+- scrollUntilVisible:
+    element:
+      id: "admission-agree-terms-switch"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-agree-terms-switch"
+- scrollUntilVisible:
+    element:
+      id: "admission-submit-btn"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-submit-btn"
+- extendedWaitUntil:
+    visible:
+      id: "admission-dup-cancel-btn"
+    timeout: 10000
+- tapOn:
+    id: "admission-dup-cancel-btn"
+- extendedWaitUntil:
+    notVisible:
+      id: "admission-dup-cancel-btn"
+    timeout: 5000

@@ -17,13 +17,17 @@ import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
 import Header from '../../components/Header';
 import StatCard from '../../components/StatCard';
+import GlobalSearchBar from '../../components/GlobalSearchBar';
+import DashboardKpis from '../../components/dashboard/DashboardKpis';
+import IncomeExpenseFlow from '../../components/dashboard/IncomeExpenseFlow';
+import RevenueGrowthChart from '../../components/dashboard/RevenueGrowthChart';
 import Badge from '../../components/Badge';
 import MobileDrawer from '../../components/MobileDrawer';
 import { colors } from '../../theme/colors';
 
 export default function DashboardScreen({ navigation }) {
   const { theme } = useTheme();
-  const { currentUser, userRole, gymInfo } = useAuth();
+  const { currentUser, userRole, gymInfo, gymId } = useAuth();
   const { showToast } = useToast();
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -349,6 +353,12 @@ export default function DashboardScreen({ navigation }) {
         }
         showsVerticalScrollIndicator={false}
       >
+        <GlobalSearchBar
+          navigation={navigation}
+          categories={userRole === 'STAFF' ? ['Member'] : undefined}
+          style={{ marginBottom: 16 }}
+        />
+
         {/* Welcome Banner */}
         <View style={styles.welcomeBanner}>
           <View>
@@ -546,6 +556,10 @@ export default function DashboardScreen({ navigation }) {
                 style={[styles.statGridItem, { minWidth: '100%' }]}
               />
             </View>
+
+            <DashboardKpis gymId={gymId} />
+            <IncomeExpenseFlow gymId={gymId} />
+            <RevenueGrowthChart gymId={gymId} />
           </>
         )}
 

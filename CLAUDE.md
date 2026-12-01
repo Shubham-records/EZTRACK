@@ -9,6 +9,7 @@
 - **Commit/PR messages:** do NOT add `Co-Authored-By` lines or any "generated with/by Claude / Antigravity / AI" attribution.
 - **Database migrations run automatically on Render deploy:** the Docker CMD runs `python scripts/migrate.py` (Alembic `upgrade head`) before uvicorn. If it fails the container exits and Render keeps the previous deploy. It refuses to run on a DB without an `alembic_version` table. New migrations go in `backend/alembic/versions/` and must chain from the current head (`alembic heads` → single head).
 - Before deploying a migration that adds a unique constraint, run `python backend/scripts/report_login_duplicates.py` against production (read-only).
+- **Testing phase (as of 2026-12-01):** the product is not live yet — the production DB holds no real customer data. Schema changes and migrations are low-risk; no data backfill or preservation is needed. Still chain migrations from the single head and keep them idempotent so deploys don't fail. Remove this note before real gyms start using the app.
 
 ## Agent roles
 

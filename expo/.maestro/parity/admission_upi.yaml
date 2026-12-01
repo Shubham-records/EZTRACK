@@ -1,0 +1,116 @@
+appId: host.exp.exponent
+---
+# Check 3: admission with UPI and partial payment (total 1200, paid 500).
+- runFlow: login.yaml
+- tapOn: "New Admission"
+- extendedWaitUntil:
+    visible:
+      id: "admission-name-input"
+    timeout: 10000
+- tapOn:
+    id: "admission-name-input"
+- inputText: "P3 Upi"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-gender-select"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-gender-select"
+- tapOn: "Male"
+- scrollUntilVisible:
+    element:
+      id: "admission-age-input"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-age-input"
+- inputText: "30"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-mobile-input"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-mobile-input"
+- inputText: "9123400003"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-whatsapp-input"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-whatsapp-input"
+- inputText: "9123400003"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-address-input"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-address-input"
+- inputText: "P3 Addr"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-plan-select"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-plan-select"
+- tapOn: "Strength"
+- scrollUntilVisible:
+    element:
+      id: "admission-period-select"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-period-select"
+- tapOn: "Monthly"
+- scrollUntilVisible:
+    element:
+      id: "admission-payment-mode-UPI"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-payment-mode-UPI"
+- scrollUntilVisible:
+    element:
+      id: "admission-paid-amount-input"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-paid-amount-input"
+- eraseText: 120
+- inputText: "500"
+- hideKeyboard
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-agree-terms-switch"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-agree-terms-switch"
+- scrollUntilVisible:
+    element:
+      id: "admission-submit-btn"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-submit-btn"

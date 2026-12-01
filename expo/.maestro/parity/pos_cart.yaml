@@ -1,0 +1,15 @@
+appId: host.exp.exponent
+---
+# Check 7: a single tap on a product adds it to the cart.
+- runFlow: login.yaml
+- tapOn: "Sell Supplement"
+- extendedWaitUntil:
+    visible:
+      id: "supplement-search-input"
+    timeout: 10000
+- tapOn:
+    id: "supplement-product-[0-9a-f-]{36}"
+- extendedWaitUntil:
+    visible:
+      id: "supplement-cart-item-.*"
+    timeout: 10000

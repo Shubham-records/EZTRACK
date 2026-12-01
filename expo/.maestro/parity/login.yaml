@@ -1,0 +1,30 @@
+appId: host.exp.exponent
+---
+# Parity login (used by every parity flow). Opens Expo Go on Metro, logs out if signed in, then signs in.
+# Google's "Use your saved password for Expo Go?" dialog appears a moment after each field is focused,
+# so each step dismisses it with an optional tap (it is skipped when the dialog is not shown).
+- runFlow: ../common/open_app.yaml
+- runFlow: ../common/ensure_logged_out.yaml
+- tapOn:
+    id: "login-identifier-input"
+- tapOn:
+    text: "(?i)(no, thanks|not now|dismiss|cancel)"
+    optional: true
+- eraseText: 120
+- inputText: "${OWNER_IDENTIFIER}"
+- tapOn:
+    id: "login-password-input"
+- tapOn:
+    text: "(?i)(no, thanks|not now|dismiss|cancel)"
+    optional: true
+- eraseText: 120
+- inputText: "${OWNER_PASSWORD}"
+- hideKeyboard
+- tapOn:
+    id: "login-submit-btn"
+- tapOn:
+    text: "(?i)(no, thanks|not now|dismiss|cancel)"
+    optional: true
+- extendedWaitUntil:
+    visible: "Quick Actions"
+    timeout: 15000

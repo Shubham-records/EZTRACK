@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
+import BmiScale from '../../components/BmiScale';
 import MobileDrawer from '../../components/MobileDrawer';
 import { colors } from '../../theme/colors';
 
@@ -203,12 +204,9 @@ export default function BmiCalculatorScreen({ navigation }) {
                 </View>
               </View>
 
-              <View style={styles.bmiScaleReference}>
-                <Text style={[styles.scaleText, { color: theme.colors.textDim }]}>Normal: 18.5 – 24.9</Text>
-                <Text style={[styles.scaleText, { color: theme.colors.textDim }]}>Overweight: 25 – 29.9</Text>
-                <Text style={[styles.scaleText, { color: theme.colors.textDim }]}>Obese: ≥ 30</Text>
-              </View>
             </View>
+
+            <BmiScale bmi={bmi} />
 
             <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
 

@@ -1,0 +1,18 @@
+appId: host.exp.exponent
+---
+# Check 1: Settings > General opens with no error toast. GET /api/settings is checked in the backend log.
+- runFlow: login.yaml
+- tapOn:
+    id: "header-menu-btn"
+- tapOn: "Settings & Config"
+- extendedWaitUntil:
+    visible:
+      id: "settings-nav-general"
+    timeout: 10000
+- tapOn:
+    id: "settings-nav-general"
+- extendedWaitUntil:
+    visible:
+      id: "settings-general-currency"
+    timeout: 10000
+- assertNotVisible: "(?i).*(failed to load|could not load|something went wrong|request failed).*"

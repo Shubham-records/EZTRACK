@@ -1,0 +1,56 @@
+appId: host.exp.exponent
+---
+# Check 2: paid amount above total shows error-admission-paid. Nothing is submitted.
+- runFlow: login.yaml
+- tapOn: "New Admission"
+- extendedWaitUntil:
+    visible:
+      id: "admission-name-input"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "admission-plan-select"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-plan-select"
+- tapOn: "Strength"
+- scrollUntilVisible:
+    element:
+      id: "admission-period-select"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-period-select"
+- tapOn: "Monthly"
+- scrollUntilVisible:
+    element:
+      id: "admission-paid-amount-input"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-paid-amount-input"
+- eraseText: 120
+- inputText: "99999"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-submit-btn"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- tapOn:
+    id: "admission-submit-btn"
+- scrollUntilVisible:
+    element:
+      id: "error-admission-paid"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
+- extendedWaitUntil:
+    visible:
+      id: "error-admission-paid"
+    timeout: 10000

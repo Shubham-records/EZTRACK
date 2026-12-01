@@ -1,0 +1,29 @@
+appId: host.exp.exponent
+---
+# Check 5: edit a member's Address and save. Run with -e MEMBER_NAME="<existing member>".
+- runFlow: login.yaml
+- runFlow: ../common/go_members_directory.yaml
+- tapOn: "${MEMBER_NAME}"
+- extendedWaitUntil:
+    visible:
+      id: "member-detail-edit-btn"
+    timeout: 10000
+- tapOn:
+    id: "member-detail-edit-btn"
+- extendedWaitUntil:
+    visible:
+      id: "edit-member-address-input"
+    timeout: 10000
+- tapOn:
+    id: "edit-member-address-input"
+- eraseText: 120
+- inputText: "P5 New Addr"
+- hideKeyboard
+- tapOn:
+    id: "member-edit-save-btn"
+- extendedWaitUntil:
+    notVisible:
+      id: "member-edit-save-btn"
+    timeout: 10000
+- assertNotVisible:
+    id: "error-edit-save"

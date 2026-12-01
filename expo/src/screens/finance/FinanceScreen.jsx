@@ -539,7 +539,13 @@ export default function FinanceScreen({ navigation, route }) {
   useEffect(() => {
     const requestedTab = route?.params?.tab;
     const requestedAction = route?.params?.action;
-    if (!requestedTab && !requestedAction) return;
+    const requestedSearch = route?.params?.search;
+    if (!requestedTab && !requestedAction && !requestedSearch) return;
+
+    if (requestedSearch) {
+      if (requestedTab === 'expenses') setExpenseSearch(String(requestedSearch));
+      else setInvoiceSearch(String(requestedSearch));
+    }
 
     if (requestedTab === 'invoices' && canViewInvoices) {
       setActiveTab('invoices');
@@ -557,8 +563,9 @@ export default function FinanceScreen({ navigation, route }) {
       setIsAddExpenseModalOpen(true);
     }
 
-    navigation?.setParams?.({ tab: undefined, action: undefined });
+    navigation?.setParams?.({ tab: undefined, action: undefined, search: undefined, invoiceId: undefined });
   }, [
+    route?.params?.search,
     route?.params?.tab,
     route?.params?.action,
     userRole,

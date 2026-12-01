@@ -14,6 +14,8 @@ import SupplementsScreen from '../screens/supplements/SupplementsScreen';
 import SupplementDetailScreen from '../screens/supplements/SupplementDetailScreen';
 import BmiCalculatorScreen from '../screens/bmi/BmiCalculatorScreen';
 import StaffScreen from '../screens/staff/StaffScreen';
+import AnalyticsScreen from '../screens/analytics/AnalyticsScreen';
+import SearchResultsScreen from '../screens/search/SearchResultsScreen';
 import SyncStatusScreen from '../screens/sync/SyncStatusScreen';
 import MemberDetailScreen from '../screens/members/MemberDetailScreen';
 import AuditLogsScreen from '../screens/audit/AuditLogsScreen';
@@ -64,6 +66,18 @@ export default function AppNavigator() {
         ) : (
           <>
             <Stack.Screen name="MainTabs" component={MainTabNavigator} />
+            <Stack.Screen
+              name="SearchResults"
+              component={SearchResultsScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            {!isStaff && (
+              <Stack.Screen
+                name="Analytics"
+                component={AnalyticsScreen}
+                options={{ animation: 'slide_from_right' }}
+              />
+            )}
             {!isStaff && (
               <>
                 <Stack.Screen

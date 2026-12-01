@@ -78,6 +78,9 @@ export default function MobileDrawer({
     ...(canViewFinance
       ? [{ name: 'Finance', label: 'Invoices & Expenses', icon: 'cash-outline', route: 'Finance' }]
       : []),
+    ...(userRole === 'OWNER' || userRole === 'MANAGER'
+      ? [{ name: 'Analytics', label: 'Analytics', icon: 'stats-chart-outline', route: 'Analytics' }]
+      : []),
     { name: 'BMI', label: 'BMI & Diet Calc', icon: 'fitness-outline', route: 'BmiCalculator' },
     { name: 'SyncStatus', label: 'Sync Queue', icon: 'cloud-upload-outline', route: 'SyncStatus' },
     ...(userRole === 'OWNER' || userRole === 'MANAGER'

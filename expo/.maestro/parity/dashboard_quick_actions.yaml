@@ -1,0 +1,18 @@
+appId: host.exp.exponent
+---
+# Check 6: dashboard quick actions land on the Billing tabs.
+- runFlow: login.yaml
+- tapOn: "New Admission"
+- extendedWaitUntil:
+    visible:
+      id: "admission-name-input"
+    timeout: 10000
+- pressKey: Back
+- extendedWaitUntil:
+    visible: "Quick Actions"
+    timeout: 10000
+- tapOn: "Sell Supplement"
+- extendedWaitUntil:
+    visible:
+      id: "supplement-search-input"
+    timeout: 10000
