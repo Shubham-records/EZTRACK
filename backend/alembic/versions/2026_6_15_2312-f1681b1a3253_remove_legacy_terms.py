@@ -17,10 +17,22 @@ depends_on = None
 
 def upgrade() -> None:
     conn = op.get_bind()
-    conn.execute(sa.text('ALTER TABLE "GymSettings" DROP COLUMN IF EXISTS "invoiceTermsText"'))
-    conn.execute(sa.text('ALTER TABLE "GymSettings" DROP COLUMN IF EXISTS "showTermsOnInvoice"'))
+    insp = sa.inspect(conn)
+    if not insp.has_table("GymSettings"):
+        return
+    cols = {c["name"] for c in insp.get_columns("GymSettings")}
+    if "invoiceTermsText" in cols:
+        conn.execute(sa.text('ALTER TABLE "GymSettings" DROP COLUMN IF EXISTS "invoiceTermsText"'))
+    if "showTermsOnInvoice" in cols:
+        conn.execute(sa.text('ALTER TABLE "GymSettings" DROP COLUMN IF EXISTS "showTermsOnInvoice"'))
 
 
 def downgrade() -> None:
-    op.add_column('GymSettings', sa.Column('showTermsOnInvoice', sa.BOOLEAN(), autoincrement=False, nullable=True, server_default='true'))
-    op.add_column('GymSettings', sa.Column('invoiceTermsText', sa.TEXT(), autoincrement=False, nullable=True))
+    insp = sa.inspect(op.get_bind())
+    if not insp.has_table("GymSettings"):
+        return
+    cols = {c["name"] for c in insp.get_columns("GymSettings")}
+    if "showTermsOnInvoice" not in cols:
+        op.add_column('GymSettings', sa.Column('showTermsOnInvoice', sa.BOOLEAN(), autoincrement=False, nullable=True, server_default='true'))
+    if "invoiceTermsText" not in cols:
+        op.add_column('GymSettings', sa.Column('invoiceTermsText', sa.TEXT(), autoincrement=False, nullable=True))

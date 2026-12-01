@@ -32,6 +32,7 @@ Both CREATE INDEX statements are CONCURRENT to avoid locking production writes.
 """
 
 from alembic import op
+import sqlalchemy as sa
 
 
 # revision identifiers used by Alembic
@@ -42,49 +43,49 @@ depends_on = None
 
 
 def upgrade() -> None:
+    insp = sa.inspect(op.get_bind())
+    if not insp.has_table("Member"):
+        return
+
+    member_cols = {c["name"] for c in insp.get_columns("Member")}
+    if not {"gymId", "NextDuedate", "isDeleted"}.issubset(member_cols):
+        return
+
+    member_indexes = {idx["name"] for idx in insp.get_indexes("Member")}
+
     # ── ix_member_status_active ───────────────────────────────────────────────
     # Covers: WHERE computed_status = 'Active' (i.e. NextDuedate >= CURRENT_DATE)
     # Used by: dashboard stats, member list filters, automation expiring-memberships
-    op.execute(
-        """
-        DO $$
-        BEGIN
-          IF NOT EXISTS (
-            SELECT 1 FROM pg_indexes
-            WHERE tablename = 'Member'
-              AND indexname  = 'ix_member_status_active'
-          ) THEN
+    if "ix_member_status_active" not in member_indexes:
+        op.execute(
+            """
             CREATE INDEX ix_member_status_active
               ON "Member" ("gymId", "NextDuedate")
               WHERE "NextDuedate" IS NOT NULL
                 AND "isDeleted" = false;
-          END IF;
-        END $$;
-        """
-    )
+            """
+        )
 
     # ── ix_member_status_expired ──────────────────────────────────────────────
     # Covers: WHERE computed_status = 'Expired' (i.e. NextDuedate < CURRENT_DATE)
     # Used by: overdue/grace period reports, bulk renewal reminders
-    op.execute(
-        """
-        DO $$
-        BEGIN
-          IF NOT EXISTS (
-            SELECT 1 FROM pg_indexes
-            WHERE tablename = 'Member'
-              AND indexname  = 'ix_member_status_expired'
-          ) THEN
+    if "ix_member_status_expired" not in member_indexes:
+        op.execute(
+            """
             CREATE INDEX ix_member_status_expired
               ON "Member" ("gymId", "NextDuedate")
               WHERE "NextDuedate" IS NOT NULL
                 AND "isDeleted" = false;
-          END IF;
-        END $$;
-        """
-    )
+            """
+        )
 
 
 def downgrade() -> None:
-    op.execute("DROP INDEX IF EXISTS ix_member_status_active;")
-    op.execute("DROP INDEX IF EXISTS ix_member_status_expired;")
+    insp = sa.inspect(op.get_bind())
+    if not insp.has_table("Member"):
+        return
+    member_indexes = {idx["name"] for idx in insp.get_indexes("Member")}
+    if "ix_member_status_active" in member_indexes:
+        op.execute("DROP INDEX IF EXISTS ix_member_status_active;")
+    if "ix_member_status_expired" in member_indexes:
+        op.execute("DROP INDEX IF EXISTS ix_member_status_expired;")

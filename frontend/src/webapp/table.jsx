@@ -494,12 +494,9 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       message: 'Are you sure you want to delete this row? This action is permanent.',
       action: async () => {
         try {
-          const jwtToken = localStorage.getItem('eztracker_jwt_access_control_token')
-          const url = dataType === 'member'
-            ? `/api/members/${_id}`
-            : `/api/proteins/${_id}`
-
-          const response = await api.delete(url);
+          const response = dataType === 'member'
+            ? await api.post('/api/members/bulk-delete', { ids: [_id] })
+            : await api.delete(`/api/proteins/${_id}`);
 
           if (!response.ok) {
             throw new Error(api.extractErrorMessage(response.data, 'Failed to delete data'));

@@ -27,6 +27,7 @@ Performance impact (10K members per gym):
 """
 
 from alembic import op
+import sqlalchemy as sa
 
 
 revision = "005_member_status_column"
@@ -36,22 +37,31 @@ depends_on = None
 
 
 def upgrade() -> None:
+    insp = sa.inspect(op.get_bind())
+    if not insp.has_table("Member"):
+        return
+
+    member_cols = {c["name"] for c in insp.get_columns("Member")}
+    member_indexes = {idx["name"] for idx in insp.get_indexes("Member")}
+
     # ── 1. Add the column ─────────────────────────────────────────────────────
-    op.execute("""
-        ALTER TABLE "Member"
-        ADD COLUMN IF NOT EXISTS status_computed VARCHAR(10)
-            DEFAULT 'Inactive';
-    """)
+    if "status_computed" not in member_cols:
+        op.execute("""
+            ALTER TABLE "Member"
+            ADD COLUMN IF NOT EXISTS status_computed VARCHAR(10)
+                DEFAULT 'Inactive';
+        """)
 
     # ── 2. Backfill existing rows ─────────────────────────────────────────────
-    op.execute("""
-        UPDATE "Member"
-        SET status_computed = CASE
-            WHEN "NextDuedate" IS NULL THEN 'Inactive'
-            WHEN "NextDuedate" >= CURRENT_DATE THEN 'Active'
-            ELSE 'Expired'
-        END;
-    """)
+    if "NextDuedate" in member_cols:
+        op.execute("""
+            UPDATE "Member"
+            SET status_computed = CASE
+                WHEN "NextDuedate" IS NULL THEN 'Inactive'
+                WHEN "NextDuedate" >= CURRENT_DATE THEN 'Active'
+                ELSE 'Expired'
+            END;
+        """)
 
     # ── 3. Trigger function: recompute on every INSERT/UPDATE ─────────────────
     op.execute("""
@@ -68,14 +78,15 @@ def upgrade() -> None:
         $$ LANGUAGE plpgsql;
     """)
 
-    op.execute("""
-        DROP TRIGGER IF EXISTS trg_member_status_computed ON "Member";
-        CREATE TRIGGER trg_member_status_computed
-            BEFORE INSERT OR UPDATE OF "NextDuedate"
-            ON "Member"
-            FOR EACH ROW
-            EXECUTE FUNCTION trg_member_status_computed();
-    """)
+    if "NextDuedate" in member_cols:
+        op.execute("""
+            DROP TRIGGER IF EXISTS trg_member_status_computed ON "Member";
+            CREATE TRIGGER trg_member_status_computed
+                BEFORE INSERT OR UPDATE OF "NextDuedate"
+                ON "Member"
+                FOR EACH ROW
+                EXECUTE FUNCTION trg_member_status_computed();
+        """)
 
     # ── 4. Nightly maintenance function ───────────────────────────────────────
     # Call via pg_cron or external cron: SELECT refresh_member_status_computed();
@@ -97,25 +108,26 @@ def upgrade() -> None:
     """)
 
     # ── 5. Index on the new stored column ─────────────────────────────────────
-    op.execute("""
-        DO $$
-        BEGIN
-          IF NOT EXISTS (
-            SELECT 1 FROM pg_indexes
-            WHERE tablename = 'Member'
-              AND indexname  = 'ix_member_gym_status_computed'
-          ) THEN
+    if (
+        "ix_member_gym_status_computed" not in member_indexes
+        and {"gymId", "isDeleted"}.issubset(member_cols)
+    ):
+        op.execute("""
             CREATE INDEX ix_member_gym_status_computed
               ON "Member" ("gymId", status_computed)
               WHERE "isDeleted" = false;
-          END IF;
-        END $$;
-    """)
+        """)
 
 
 def downgrade() -> None:
-    op.execute('DROP TRIGGER IF EXISTS trg_member_status_computed ON "Member";')
+    insp = sa.inspect(op.get_bind())
+    if insp.has_table("Member"):
+        op.execute('DROP TRIGGER IF EXISTS trg_member_status_computed ON "Member";')
+        member_indexes = {idx["name"] for idx in insp.get_indexes("Member")}
+        if "ix_member_gym_status_computed" in member_indexes:
+            op.execute("DROP INDEX IF EXISTS ix_member_gym_status_computed;")
+        member_cols = {c["name"] for c in insp.get_columns("Member")}
+        if "status_computed" in member_cols:
+            op.execute('ALTER TABLE "Member" DROP COLUMN IF EXISTS status_computed;')
     op.execute("DROP FUNCTION IF EXISTS trg_member_status_computed();")
     op.execute("DROP FUNCTION IF EXISTS refresh_member_status_computed();")
-    op.execute("DROP INDEX IF EXISTS ix_member_gym_status_computed;")
-    op.execute('ALTER TABLE "Member" DROP COLUMN IF EXISTS status_computed;')

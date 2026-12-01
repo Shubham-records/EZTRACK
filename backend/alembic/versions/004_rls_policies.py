@@ -76,17 +76,25 @@ def _create_policy(table_name: str, using_expr: str) -> None:
 
 
 def upgrade():
+    insp = sa.inspect(op.get_bind())
     for table_name in DIRECT_GYM_TABLES:
+        if not insp.has_table(table_name):
+            continue
         _enable_rls(table_name)
         _create_policy(table_name, f'"gymId"::text = current_setting(\'app.current_gym_id\', true)')
 
     for table_name, using_expr in INDIRECT_GYM_TABLES.items():
+        if not insp.has_table(table_name) or not insp.has_table("Invoice"):
+            continue
         _enable_rls(table_name)
         _create_policy(table_name, using_expr)
 
 
 def downgrade():
+    insp = sa.inspect(op.get_bind())
     for table_name in list(DIRECT_GYM_TABLES) + list(INDIRECT_GYM_TABLES):
+        if not insp.has_table(table_name):
+            continue
         op.execute(f'DROP POLICY IF EXISTS gym_isolation ON "{table_name}";')
         op.execute(f'ALTER TABLE "{table_name}" DISABLE ROW LEVEL SECURITY;')
         op.execute(f'ALTER TABLE "{table_name}" NO FORCE ROW LEVEL SECURITY;')

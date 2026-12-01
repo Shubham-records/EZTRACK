@@ -15,10 +15,35 @@ down_revision = '002_member_status_indexes'
 branch_labels = None
 depends_on = None
 
+def _is_auditlog_partitioned(bind) -> bool:
+    return bool(
+        bind.execute(
+            sa.text("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_partitioned_table pt
+                    JOIN pg_class c ON c.oid = pt.partrelid
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public' AND c.relname = 'AuditLog'
+                )
+            """)
+        ).scalar()
+    )
+
+
 def upgrade():
-    # 1. Rename existing table
+    bind = op.get_bind()
+    insp = sa.inspect(bind)
+    if not insp.has_table("AuditLog") or not insp.has_table("Gym"):
+        return
+    if _is_auditlog_partitioned(bind):
+        return
+
+    # 1. Rename existing table and its indexes so names don't collide on recreate
     op.rename_table('AuditLog', 'AuditLog_old')
+    op.execute('ALTER INDEX IF EXISTS "AuditLog_pkey" RENAME TO "AuditLog_old_pkey"')
     op.execute('ALTER INDEX IF EXISTS ix_audit_gym_created RENAME TO ix_audit_gym_created_old')
+    op.execute('ALTER INDEX IF EXISTS idx_audit_gym_created_desc RENAME TO idx_audit_gym_created_desc_old')
     op.execute('ALTER INDEX IF EXISTS ix_audit_gym_entity RENAME TO ix_audit_gym_entity_old')
     op.execute('ALTER INDEX IF EXISTS ix_audit_created_at RENAME TO ix_audit_created_at_old')
     
@@ -95,8 +120,19 @@ def upgrade():
     op.drop_table('AuditLog_old')
 
 def downgrade():
+    bind = op.get_bind()
+    insp = sa.inspect(bind)
+    if not insp.has_table("AuditLog") or not insp.has_table("Gym"):
+        return
+    if not _is_auditlog_partitioned(bind):
+        return
+
     # To downgrade, we recreate the unpartitioned table and move data back.
     op.rename_table('AuditLog', 'AuditLog_temp')
+    op.execute('ALTER INDEX IF EXISTS "AuditLog_pkey" RENAME TO "AuditLog_temp_pkey"')
+    op.execute('ALTER INDEX IF EXISTS ix_audit_gym_created RENAME TO ix_audit_gym_created_temp')
+    op.execute('ALTER INDEX IF EXISTS ix_audit_gym_entity RENAME TO ix_audit_gym_entity_temp')
+    op.execute('ALTER INDEX IF EXISTS ix_audit_created_at RENAME TO ix_audit_created_at_temp')
     
     op.execute("""
         CREATE TABLE "AuditLog" (
