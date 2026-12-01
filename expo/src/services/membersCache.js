@@ -107,8 +107,117 @@ export const filterMembers = (list, term) => {
   const t = (term || '').trim().toLowerCase();
   if (!t) return list;
   return list.filter((m) =>
-    [m.Name, m.Mobile, m.MembershipReceiptnumber].some((v) =>
+    [m.Name, m.Mobile, m.Whatsapp, m.MembershipReceiptnumber].some((v) =>
       String(v || '').toLowerCase().includes(t)
     )
   );
+};
+
+export const getCachedMemberById = async (id, scopeArg = null) => {
+  if (!id) return null;
+  const cached = await loadMembersCache(scopeArg);
+  if (!cached?.list) return null;
+  return cached.list.find((m) => String(m.id || m._id) === String(id)) || null;
+};
+
+export const upsertMemberInCache = async (member, scopeArg = null) => {
+  if (!member) return false;
+  const id = member.id || member._id;
+  if (!id) return false;
+  const cached = await loadMembersCache(scopeArg);
+  const currentList = Array.isArray(cached?.list) ? cached.list : [];
+  const idx = currentList.findIndex((m) => String(m.id || m._id) === String(id));
+  const nextList =
+    idx >= 0
+      ? currentList.map((m, i) => (i === idx ? { ...m, ...member } : m))
+      : [member, ...currentList];
+  return await saveMembersCache(nextList, scopeArg);
+};
+
+export const removeMemberFromCache = async (id, scopeArg = null) => {
+  if (!id) return false;
+  const cached = await loadMembersCache(scopeArg);
+  if (!cached?.list) return false;
+  const nextList = cached.list.filter((m) => String(m.id || m._id) !== String(id));
+  return await saveMembersCache(nextList, scopeArg);
+};
+
+const extractMemberIdFromPath = (path) => {
+  const clean = String(path || '').split('?')[0].replace(/\/+$/, '');
+  const match = clean.match(/^\/api\/members\/([^/]+)(?:\/image)?$/);
+  return match ? match[1] : null;
+};
+
+/** Map group_id -> local fileUri for pending member creations that also queued a photo. */
+export const getPendingMemberCreatePhotoMap = (outboxItems = []) => {
+  const map = {};
+  for (const item of outboxItems || []) {
+    if (
+      item.status !== 'done' &&
+      item.group_id &&
+      item.entity_type === 'member_photo_upload' &&
+      item.parsedBody?.fileUri
+    ) {
+      map[item.group_id] = item.parsedBody.fileUri;
+    }
+  }
+  return map;
+};
+
+/**
+ * Overlay pending/un-synced outbox mutations (edits, deletes, photo uploads/removals)
+ * onto a cached or server member list so UI stays immediately consistent offline.
+ */
+export const applyMemberOutboxOverlay = (list = [], outboxItems = []) => {
+  if (!Array.isArray(list) || !Array.isArray(outboxItems) || outboxItems.length === 0) {
+    return list;
+  }
+
+  const pendingItems = outboxItems
+    .filter((item) => item && item.status !== 'done')
+    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+
+  const deletedIds = new Set();
+  const updatesById = {};
+  const photoUpdatesById = {};
+
+  for (const item of pendingItems) {
+    const memberId = extractMemberIdFromPath(item.path);
+    if (!memberId) continue;
+
+    if (item.entity_type === 'member_delete') {
+      deletedIds.add(String(memberId));
+    } else if (item.entity_type === 'member_update' && item.parsedBody) {
+      updatesById[String(memberId)] = {
+        ...(updatesById[String(memberId)] || {}),
+        ...item.parsedBody,
+      };
+    } else if (item.entity_type === 'member_photo_upload' && item.parsedBody?.fileUri) {
+      photoUpdatesById[String(memberId)] = {
+        imageUrl: item.parsedBody.fileUri,
+        hasImage: true,
+        _hasPendingPhoto: true,
+      };
+    } else if (item.entity_type === 'member_photo_delete') {
+      photoUpdatesById[String(memberId)] = {
+        imageUrl: null,
+        hasImage: false,
+        _hasPendingPhoto: true,
+      };
+    }
+  }
+
+  return list
+    .filter((m) => !deletedIds.has(String(m.id || m._id)))
+    .map((m) => {
+      const key = String(m.id || m._id);
+      const pendingEdit = updatesById[key];
+      const pendingPhoto = photoUpdatesById[key];
+      if (!pendingEdit && !pendingPhoto) return m;
+      return {
+        ...m,
+        ...(pendingEdit ? { ...pendingEdit, _hasPendingEdit: true } : {}),
+        ...(pendingPhoto || {}),
+      };
+    });
 };

@@ -69,48 +69,59 @@ export const ToastProvider = ({ children }) => {
   };
 
   return (
-    <ToastContext.Provider value={{ showToast, hideToast }}>
+    <ToastContext.Provider
+      value={{ showToast, hideToast, toast, fadeAnim, slideAnim, getToastIcon }}
+    >
       {children}
-      {toast && (
-        <SafeAreaView pointerEvents="box-none" style={styles.safeArea}>
-          <Animated.View
-            style={[
-              styles.toastContainer,
-              {
-                opacity: fadeAnim,
-                transform: [{ translateY: slideAnim }],
-              },
-            ]}
-          >
-            <TouchableOpacity
-              activeOpacity={0.9}
-              onPress={hideToast}
-              style={[
-                styles.toastContent,
-                toast.type === 'error' && styles.errorToast,
-                toast.type === 'success' && styles.successToast,
-                toast.type === 'warning' && styles.warningToast,
-              ]}
-              accessibilityRole="alert"
-              accessibilityLiveRegion="assertive"
-            >
-              <Ionicons
-                name={getToastIcon(toast.type).name}
-                size={22}
-                color={getToastIcon(toast.type).color}
-                style={styles.icon}
-              />
-              <Text style={styles.messageText} numberOfLines={3}>
-                {toast.message}
-              </Text>
-              <TouchableOpacity onPress={hideToast} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                <Ionicons name="close" size={18} color="#a1a1aa" />
-              </TouchableOpacity>
-            </TouchableOpacity>
-          </Animated.View>
-        </SafeAreaView>
-      )}
+      <ToastViewport />
     </ToastContext.Provider>
+  );
+};
+
+export const ToastViewport = () => {
+  const ctx = useContext(ToastContext);
+  if (!ctx?.toast) return null;
+  const { toast, fadeAnim, slideAnim, hideToast, getToastIcon } = ctx;
+
+  return (
+    <SafeAreaView pointerEvents="box-none" style={styles.safeArea}>
+      <Animated.View
+        style={[
+          styles.toastContainer,
+          {
+            opacity: fadeAnim,
+            transform: [{ translateY: slideAnim }],
+          },
+        ]}
+      >
+        <TouchableOpacity
+          testID="app-toast"
+          activeOpacity={0.9}
+          onPress={hideToast}
+          style={[
+            styles.toastContent,
+            toast.type === 'error' && styles.errorToast,
+            toast.type === 'success' && styles.successToast,
+            toast.type === 'warning' && styles.warningToast,
+          ]}
+          accessibilityRole="alert"
+          accessibilityLiveRegion="assertive"
+        >
+          <Ionicons
+            name={getToastIcon(toast.type).name}
+            size={22}
+            color={getToastIcon(toast.type).color}
+            style={styles.icon}
+          />
+          <Text testID="app-toast-message" style={styles.messageText} numberOfLines={3}>
+            {toast.message}
+          </Text>
+          <TouchableOpacity onPress={hideToast} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Ionicons name="close" size={18} color="#a1a1aa" />
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Animated.View>
+    </SafeAreaView>
   );
 };
 

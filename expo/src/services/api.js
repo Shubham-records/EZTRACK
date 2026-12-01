@@ -15,9 +15,11 @@ import {
   handleUnauthorized,
   attemptRefresh,
   extractErrorMessage,
-  parseResponseBody,
-  buildFullUrl,
   sendNetworkRequest,
+  isBackendReachable,
+  setBackendReachable,
+  onReachabilityChange,
+  probeBackendReachability,
 } from './httpClient';
 import {
   enqueue,
@@ -26,6 +28,11 @@ import {
   normalizePath,
   computeBackoffMs,
 } from './outbox';
+import {
+  persistUploadFile,
+  deleteLocalUploadFile,
+  sendMultipartRequest,
+} from './uploadQueue';
 
 export {
   STORAGE_KEYS,
@@ -42,10 +49,26 @@ export {
   handleUnauthorized,
   attemptRefresh,
   extractErrorMessage,
+  isBackendReachable,
+  setBackendReachable,
+  onReachabilityChange,
+  probeBackendReachability,
 };
 
 const ADJUST_STOCK_REGEX = /^\/api\/proteins\/[^/]+\/adjust-stock$/;
 const PAYMENT_REGEX = /^\/api\/invoices\/(?:pending\/)?[^/]+\/pay$/;
+const MEMBER_ITEM_REGEX = /^\/api\/members\/[^/]+$/;
+const MEMBER_IMAGE_REGEX = /^\/api\/members\/[^/]+\/image$/;
+// Real server ids only: never queue a write against a fake offline-created id
+// (outbox-*) or an unresolved '{id}' placeholder unless it belongs to a group after its create.
+const REAL_ID = '(?!outbox-)[^/{]+';
+const INVOICE_ITEM_REGEX = new RegExp(`^/api/invoices/(?!pending$|bulk-)${REAL_ID}$`);
+const EXPENSE_ITEM_REGEX = new RegExp(`^/api/expenses/(?!bulk-|summary$|categories$)${REAL_ID}$`);
+const EXPENSE_RECEIPT_REGEX = new RegExp(`^/api/expenses/${REAL_ID}/receipt$`);
+const PROTEIN_ITEM_REGEX = new RegExp(
+  `^/api/proteins/(?!bulk-|brands$|low-stock$|summary$|lots$)${REAL_ID}$`
+);
+const PROTEIN_IMAGE_REGEX = new RegExp(`^/api/proteins/${REAL_ID}/image$`);
 
 /**
  * Phase 1 offline write whitelist:
@@ -57,20 +80,46 @@ const PAYMENT_REGEX = /^\/api\/invoices\/(?:pending\/)?[^/]+\/pay$/;
  * - POST /api/members/renewal, /api/members/re-admission
  * - POST /api/invoices/pending
  * - POST /api/invoices/pending/{id}/pay, /api/invoices/{id}/pay
+ * Phase 3 (member parity):
+ * - PUT /api/members/{id}
+ * - POST /api/members/bulk-delete (single delete; backend has no DELETE /api/members/{id})
+ * - DELETE /api/members/{id}/image
+ * Phase 4 (finance & supplements parity):
+ * - DELETE /api/invoices/{id}, DELETE /api/expenses/{id}
+ * - POST /api/proteins, PUT/DELETE /api/proteins/{id}
+ * - DELETE /api/proteins/{id}/image
+ * (multipart uploads go through postGroup / uploadFile; bulk deletes stay online-only)
  */
 export const isWhitelistedOfflineWrite = (method, url) => {
-  if ((method || '').toUpperCase() !== 'POST') return false;
+  const upperMethod = (method || '').toUpperCase();
   const path = normalizePath(url);
-  return (
-    path === '/api/members' ||
-    path === '/api/expenses' ||
-    path === '/api/invoices' ||
-    path === '/api/members/renewal' ||
-    path === '/api/members/re-admission' ||
-    path === '/api/invoices/pending' ||
-    PAYMENT_REGEX.test(path) ||
-    ADJUST_STOCK_REGEX.test(path)
-  );
+  if (upperMethod === 'POST') {
+    return (
+      path === '/api/members' ||
+      path === '/api/expenses' ||
+      path === '/api/proteins' ||
+      path === '/api/invoices' ||
+      path === '/api/members/renewal' ||
+      path === '/api/members/re-admission' ||
+      path === '/api/members/bulk-delete' ||
+      path === '/api/invoices/pending' ||
+      PAYMENT_REGEX.test(path) ||
+      ADJUST_STOCK_REGEX.test(path)
+    );
+  }
+  if (upperMethod === 'PUT') {
+    return MEMBER_ITEM_REGEX.test(path) || PROTEIN_ITEM_REGEX.test(path);
+  }
+  if (upperMethod === 'DELETE') {
+    return (
+      MEMBER_IMAGE_REGEX.test(path) ||
+      INVOICE_ITEM_REGEX.test(path) ||
+      EXPENSE_ITEM_REGEX.test(path) ||
+      PROTEIN_ITEM_REGEX.test(path) ||
+      PROTEIN_IMAGE_REGEX.test(path)
+    );
+  }
+  return false;
 };
 
 let lastNetState = null;
@@ -222,7 +271,8 @@ export const api = {
   extractErrorMessage,
 
   /**
-   * Execute an ordered sequence of whitelisted Phase 1 writes (e.g. supplement stock adjustment + invoice).
+   * Execute an ordered sequence of whitelisted writes (e.g. supplement stock adjustment + invoice,
+   * or member create + photo upload).
    * If offline or a network failure occurs, queues the remaining steps as one ordered group.
    * Stops immediately on server validation/conflict errors so subsequent steps do not run.
    */
@@ -231,15 +281,36 @@ export const api = {
       return { ok: false, queued: false, data: null, status: 0, error: 'No steps provided' };
     }
 
-    const preparedSteps = steps.map((step, idx) => ({
-      method: (step.method || 'POST').toUpperCase(),
-      path: step.path,
-      body: step.body,
-      entity_type: step.entityType,
-      label: step.label,
-      idempotency_key: step.idempotencyKey || generateUuid(),
-      seq: idx,
-    }));
+    const preparedSteps = [];
+    for (let idx = 0; idx < steps.length; idx++) {
+      const step = steps[idx];
+      const isMultipart =
+        step.requestType === 'multipart' ||
+        (step.body && step.body.__type === 'multipart');
+      let body = step.body;
+      if (isMultipart && body?.fileUri) {
+        const persistedUri = await persistUploadFile(
+          body.fileUri,
+          body.fileName || 'photo.jpg',
+          body.mimeType || 'image/jpeg'
+        );
+        body = {
+          ...body,
+          __type: 'multipart',
+          fileUri: persistedUri,
+        };
+      }
+      preparedSteps.push({
+        method: (step.method || 'POST').toUpperCase(),
+        path: step.path,
+        body,
+        request_type: isMultipart ? 'multipart' : 'json',
+        entity_type: step.entityType,
+        label: step.label,
+        idempotency_key: step.idempotencyKey || generateUuid(),
+        seq: idx,
+      });
+    }
 
     const online = await isDeviceOnline();
     if (!online) {
@@ -263,32 +334,66 @@ export const api = {
     }
 
     let lastResponse = null;
+    let lastEntityId = null;
+    const stepResponses = [];
+
     for (let i = 0; i < preparedSteps.length; i++) {
       const step = preparedSteps[i];
-      const res = await sendNetworkRequest(step.path, {
-        method: step.method,
-        headers: { 'Idempotency-Key': step.idempotency_key },
-        body: JSON.stringify(step.body),
-      });
+      let resolvedPath = step.path || '';
+      if (
+        (resolvedPath.includes('{memberId}') || resolvedPath.includes('{id}')) &&
+        lastEntityId
+      ) {
+        resolvedPath = resolvedPath
+          .replace('{memberId}', lastEntityId)
+          .replace('{id}', lastEntityId);
+      }
 
-      if (res.status === 0) {
+      const res =
+        step.request_type === 'multipart'
+          ? await sendMultipartRequest(resolvedPath, {
+              method: step.method,
+              fileUri: step.body?.fileUri,
+              fileName: step.body?.fileName || 'photo.jpg',
+              mimeType: step.body?.mimeType || 'image/jpeg',
+              fieldName: step.body?.fieldName || 'file',
+              idempotencyKey: step.idempotency_key,
+            })
+          : await sendNetworkRequest(resolvedPath, {
+              method: step.method,
+              headers: { 'Idempotency-Key': step.idempotency_key },
+              body: JSON.stringify(step.body),
+            });
+
+      if (res.status === 0 && !res.authFailed) {
         try {
           const scope = await getStoredAuthScope();
           if (!scope) {
             return { ok: false, queued: false, data: null, status: 0, error: OFFLINE_SAVE_ERROR };
           }
           const nextRetryAt = new Date(Date.now() + computeBackoffMs(1)).toISOString();
-          const remaining = preparedSteps.slice(i).map((rem, offset) => ({
-            ...rem,
-            seq: offset,
-            ...(offset === 0
-              ? {
-                  last_status_code: 0,
-                  last_error: res.error || 'Network unavailable',
-                  next_retry_at: nextRetryAt,
-                }
-              : {}),
-          }));
+          const remaining = preparedSteps.slice(i).map((rem, offset) => {
+            const remPath =
+              lastEntityId &&
+              rem.path &&
+              (rem.path.includes('{memberId}') || rem.path.includes('{id}'))
+                ? rem.path
+                    .replace('{memberId}', lastEntityId)
+                    .replace('{id}', lastEntityId)
+                : rem.path;
+            return {
+              ...rem,
+              path: remPath,
+              seq: offset,
+              ...(offset === 0
+                ? {
+                    last_status_code: 0,
+                    last_error: res.error || 'Network unavailable',
+                    next_retry_at: nextRetryAt,
+                  }
+                : {}),
+            };
+          });
           const queueItems =
             remaining.length > 1
               ? await enqueueGroup(remaining, scope)
@@ -296,7 +401,8 @@ export const api = {
           return {
             ok: true,
             queued: true,
-            data: null,
+            data: lastResponse?.data ?? null,
+            results: stepResponses,
             status: 0,
             error: null,
             partialCompletedCount: i,
@@ -319,11 +425,22 @@ export const api = {
           ok: false,
           queued: false,
           data: res.data,
+          results: stepResponses,
           status: res.status,
           error: res.error,
           failedStepIndex: i,
         };
       }
+
+      if (step.request_type === 'multipart' && step.body?.fileUri) {
+        await deleteLocalUploadFile(step.body.fileUri);
+      }
+
+      const entityId = res.data?.id || res.data?._id || res.data?.data?.id || null;
+      if (entityId) {
+        lastEntityId = String(entityId);
+      }
+      stepResponses.push(res);
       lastResponse = res;
     }
 
@@ -331,55 +448,132 @@ export const api = {
       ok: true,
       queued: false,
       data: lastResponse?.data ?? null,
+      results: stepResponses,
       status: lastResponse?.status ?? 200,
       error: null,
     };
   },
 
   /**
-   * Upload a file (e.g. member avatar, receipt, or protein image) in React Native
+   * Upload a file (e.g. member avatar, receipt, or protein image) in React Native.
+   * Member photo uploads (/api/members/{id}/image) persist locally and queue in the outbox if offline.
    */
-  uploadFile: async (url, fileUri, fileName = 'upload.jpg', mimeType = 'image/jpeg', fieldName = 'file') => {
-    const fullUrl = buildFullUrl(url);
-    const token = await getAccessToken();
-    const csrfToken = await getCsrfToken();
+  uploadFile: async (
+    url,
+    fileUri,
+    fileName = 'upload.jpg',
+    mimeType = 'image/jpeg',
+    fieldName = 'file',
+    options = {}
+  ) => {
+    const cleanUrl = (url || '').trim();
+    const path = normalizePath(cleanUrl);
+    const canQueueOffline =
+      !options.skipOfflineQueue &&
+      (MEMBER_IMAGE_REGEX.test(path) ||
+        EXPENSE_RECEIPT_REGEX.test(path) ||
+        PROTEIN_IMAGE_REGEX.test(path));
+    const defaultUploadType = MEMBER_IMAGE_REGEX.test(path)
+      ? 'member_photo_upload'
+      : EXPENSE_RECEIPT_REGEX.test(path)
+      ? 'expense_receipt_upload'
+      : 'protein_photo_upload';
+    const idempotencyKey = options.idempotencyKey || generateUuid();
 
-    const formData = new FormData();
-    formData.append(fieldName, {
-      uri: fileUri,
-      name: fileName,
-      type: mimeType,
-    });
-
-    const headers = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-
-    try {
-      const response = await fetch(fullUrl, {
-        method: 'POST',
-        credentials: 'omit',
-        headers,
-        body: formData,
-      });
-
-      if (response.status === 401) {
-        await handleUnauthorized();
-        return { ok: false, data: null, status: 401, error: 'Unauthorized' };
+    if (canQueueOffline) {
+      let persistedUri = fileUri;
+      try {
+        persistedUri = await persistUploadFile(fileUri, fileName, mimeType);
+      } catch (e) {
+        return {
+          ok: false,
+          queued: false,
+          data: null,
+          status: 0,
+          error: `Could not prepare photo for upload: ${e?.message || 'file error'}`,
+        };
       }
 
-      const data = await parseResponseBody(response);
-
-      return {
-        ok: response.ok,
-        data,
-        status: response.status,
-        error: response.ok ? null : extractErrorMessage(data),
+      const multipartItem = {
+        method: 'POST',
+        path,
+        request_type: 'multipart',
+        body: {
+          __type: 'multipart',
+          fileUri: persistedUri,
+          fileName,
+          mimeType,
+          fieldName,
+          memberName: options.memberName || null,
+        },
+        idempotency_key: idempotencyKey,
+        entity_type: options.entityType || defaultUploadType,
+        label:
+          options.label ||
+          (options.memberName ? `Upload photo: ${options.memberName}` : 'Upload photo'),
       };
-    } catch (error) {
-      console.error('File Upload Error:', error);
-      return { ok: false, data: null, status: 0, error: error.message };
+
+      const online = await isDeviceOnline();
+      if (!online) {
+        const queuedRes = await queueSingle(multipartItem);
+        if (!queuedRes.ok) {
+          await deleteLocalUploadFile(persistedUri);
+        } else {
+          queuedRes.data = { localUri: persistedUri };
+        }
+        return queuedRes;
+      }
+
+      const res = await sendMultipartRequest(cleanUrl, {
+        method: 'POST',
+        fileUri: persistedUri,
+        fileName,
+        mimeType,
+        fieldName,
+        idempotencyKey,
+      });
+
+      if (res.status === 0 && !res.authFailed) {
+        const nextRetryAt = new Date(Date.now() + computeBackoffMs(1)).toISOString();
+        const queuedRes = await queueSingle({
+          ...multipartItem,
+          last_status_code: 0,
+          last_error: res.error || 'Network unavailable',
+          next_retry_at: nextRetryAt,
+        });
+        if (!queuedRes.ok) {
+          await deleteLocalUploadFile(persistedUri);
+        } else {
+          queuedRes.data = { localUri: persistedUri };
+        }
+        return queuedRes;
+      }
+
+      await deleteLocalUploadFile(persistedUri);
+      return {
+        ok: res.ok,
+        queued: false,
+        data: res.data,
+        status: res.status,
+        error: res.error,
+      };
     }
+
+    const res = await sendMultipartRequest(cleanUrl, {
+      method: 'POST',
+      fileUri,
+      fileName,
+      mimeType,
+      fieldName,
+      idempotencyKey,
+    });
+    return {
+      ok: res.ok,
+      queued: false,
+      data: res.data,
+      status: res.status,
+      error: res.error,
+    };
   },
 };
 

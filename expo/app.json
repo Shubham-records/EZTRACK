@@ -31,7 +31,9 @@
       "expo-asset",
       "expo-font",
       "expo-sqlite",
-      "expo-background-task"
+      "expo-background-task",
+      "expo-sharing",
+      "@react-native-community/datetimepicker"
     ]
   }
 }

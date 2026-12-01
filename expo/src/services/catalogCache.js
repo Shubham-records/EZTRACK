@@ -114,3 +114,127 @@ export const filterProducts = (list, term) => {
     [p.Brand, p.ProductName, p.Flavour].some((v) => String(v || '').toLowerCase().includes(t))
   );
 };
+
+export const getCachedProductById = async (id, gymId = null) => {
+  if (!id) return null;
+  const cached = await loadProductsCache(gymId);
+  if (!cached?.list) return null;
+  return cached.list.find((p) => String(p.id || p._id) === String(id)) || null;
+};
+
+export const upsertProductInCache = async (product, gymId = null) => {
+  if (!product) return false;
+  const id = product.id || product._id;
+  if (!id) return false;
+  const cached = await loadProductsCache(gymId);
+  const currentList = Array.isArray(cached?.list) ? cached.list : [];
+  const idx = currentList.findIndex((p) => String(p.id || p._id) === String(id));
+  const nextList =
+    idx >= 0
+      ? currentList.map((p, i) => (i === idx ? { ...p, ...product } : p))
+      : [product, ...currentList];
+  return await saveProductsCache(nextList, gymId);
+};
+
+export const removeProductFromCache = async (id, gymId = null) => {
+  if (!id) return false;
+  const cached = await loadProductsCache(gymId);
+  if (!cached?.list) return false;
+  const nextList = cached.list.filter((p) => String(p.id || p._id) !== String(id));
+  return await saveProductsCache(nextList, gymId);
+};
+
+const extractProteinIdFromPath = (path) => {
+  const clean = String(path || '').split('?')[0].replace(/\/+$/, '');
+  const match = clean.match(/^\/api\/proteins\/([^/]+)(?:\/image)?$/);
+  if (!match) return null;
+  if (match[1] === 'bulk-delete' || match[1] === 'bulk-create' || match[1] === 'brands') {
+    return null;
+  }
+  return match[1];
+};
+
+/** Map group_id -> local fileUri for pending supplement creations that also queued a photo. */
+export const getPendingProductCreatePhotoMap = (outboxItems = []) => {
+  const map = {};
+  for (const item of outboxItems || []) {
+    if (
+      item.status !== 'done' &&
+      item.group_id &&
+      item.entity_type === 'protein_photo_upload' &&
+      item.parsedBody?.fileUri
+    ) {
+      map[item.group_id] = item.parsedBody.fileUri;
+    }
+  }
+  return map;
+};
+
+/**
+ * Overlay pending/un-synced outbox mutations (edits, deletes, photo uploads/removals)
+ * onto a cached or server supplement list so UI stays immediately consistent offline.
+ */
+export const applyProductOutboxOverlay = (list = [], outboxItems = []) => {
+  if (!Array.isArray(list) || !Array.isArray(outboxItems) || outboxItems.length === 0) {
+    return list;
+  }
+
+  const pendingItems = outboxItems
+    .filter((item) => item && item.status !== 'done')
+    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+
+  const deletedIds = new Set();
+  const updatesById = {};
+  const photoUpdatesById = {};
+
+  for (const item of pendingItems) {
+    const proteinId = extractProteinIdFromPath(item.path);
+    if (!proteinId) continue;
+
+    if (item.entity_type === 'protein_delete') {
+      deletedIds.add(String(proteinId));
+    } else if (item.entity_type === 'protein_update' && item.parsedBody) {
+      updatesById[String(proteinId)] = {
+        ...(updatesById[String(proteinId)] || {}),
+        ...item.parsedBody,
+      };
+    } else if (item.entity_type === 'protein_photo_upload' && item.parsedBody?.fileUri) {
+      photoUpdatesById[String(proteinId)] = {
+        imageUrl: item.parsedBody.fileUri,
+        hasImage: true,
+        _hasPendingPhoto: true,
+      };
+    } else if (item.entity_type === 'protein_photo_delete') {
+      photoUpdatesById[String(proteinId)] = {
+        imageUrl: null,
+        hasImage: false,
+        _hasPendingPhoto: true,
+      };
+    }
+  }
+
+  return list
+    .filter((p) => !deletedIds.has(String(p.id || p._id)))
+    .map((p) => {
+      const key = String(p.id || p._id);
+      const pendingEdit = updatesById[key];
+      const pendingPhoto = photoUpdatesById[key];
+      if (!pendingEdit && !pendingPhoto) return p;
+
+      const merged = {
+        ...p,
+        ...(pendingEdit ? { ...pendingEdit, _hasPendingEdit: true } : {}),
+        ...(pendingPhoto || {}),
+      };
+
+      if (pendingEdit) {
+        const qty = parseFloat(merged.Quantity) || 0;
+        const landing = parseFloat(merged.LandingPrice) || 0;
+        const selling = parseFloat(merged.SellingPrice) || 0;
+        merged.TotalPrice = Number((qty * landing).toFixed(2));
+        merged.ProfitAmount = Number((selling - landing).toFixed(2));
+      }
+
+      return merged;
+    });
+};

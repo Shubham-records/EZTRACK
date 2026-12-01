@@ -7,21 +7,34 @@ import {
   Switch,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
+import { format, parse } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
-import { saveBillingCache, loadBillingCache } from '../../services/billingCache';
 import { loadMembersCache } from '../../services/membersCache';
 import { OUTBOX_STATUS } from '../../services/outbox';
+import {
+  loadPricingContext,
+  loadTermsFor,
+  getPlanTypes,
+  getPlanPeriods,
+  getPlanPrice,
+  getPtPlans,
+  getPtPrice,
+  computeExtraAmount,
+  computeNextDueDate,
+  computeExpiryDate,
+} from '../../services/pricing';
 import Input from '../../components/Input';
+import DateField from '../../components/DateField';
+import SelectField from '../../components/SelectField';
 import Button from '../../components/Button';
 import Badge from '../../components/Badge';
 import { colors } from '../../theme/colors';
 
-const DEFAULT_PERIODS = ['Monthly', 'Quarterly', 'HalfYearly', 'Yearly', 'Daily'];
+const DEFAULT_PERIODS = ['Monthly', 'Quaterly', 'HalfYearly', 'Yearly', 'Daily'];
 const PAYMENT_MODES = ['CASH', 'UPI', 'CARD', 'BANK'];
 
 const EMPTY_FORM = () => ({
@@ -48,7 +61,7 @@ const EMPTY_FORM = () => ({
   Remark: '',
   Mobile: '',
   extraDays: '0',
-  agreeTerms: true,
+  agreeTerms: false,
   admissionPrice: '0',
   extraAmount: '0',
   paymentMode: 'CASH',
@@ -81,6 +94,7 @@ export default function ReAdmissionTab({ navigation }) {
   const [clientNumber, setClientNumber] = useState('');
   const [searching, setSearching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [paidError, setPaidError] = useState('');
   const [formData, setFormData] = useState(EMPTY_FORM);
 
   const [plans, setPlans] = useState([]);
@@ -91,6 +105,7 @@ export default function ReAdmissionTab({ navigation }) {
   const [applyAdmissionFee, setApplyAdmissionFee] = useState(true);
   const [isAdmissionActive, setIsAdmissionActive] = useState(false);
   const [showingSavedConfig, setShowingSavedConfig] = useState(false);
+  const [termsPoints, setTermsPoints] = useState([]);
   const [gymSettings, setGymSettings] = useState({
     admissionFee: 0,
     reAdmissionFee: 0,
@@ -98,97 +113,62 @@ export default function ReAdmissionTab({ navigation }) {
     admissionExpiryDays: 365,
   });
 
-  // Load pricing matrix and gym settings on mount
+  // Load pricing matrices, settings, and terms on mount (with billingCache offline fallback)
   useEffect(() => {
-    const applyConfig = ({ pricing, pt, settings }) => {
-      if (pricing) {
-        setPricingMatrix(pricing);
-        setPlans(Object.keys(pricing));
-      }
-      if (pt) {
-        setPtPricingMatrix(pt);
-        setPtPlans(Object.keys(pt));
-      }
-      if (settings) {
-        const sv = {
-          admissionFee: parseFloat(settings.admissionFee) || 0,
-          reAdmissionFee: parseFloat(settings.reAdmissionFee) || 0,
-          readmissionDiscount: parseFloat(settings.readmissionDiscount) || 50,
-          admissionExpiryDays: parseInt(settings.admissionExpiryDays, 10) || 365,
-        };
-        setGymSettings(sv);
-        setFormData((prev) => ({ ...prev, admissionPrice: String(sv.reAdmissionFee) }));
-        if (settings.enablePersonalTraining) {
-          setEnablePersonalTraining(true);
-        }
-      }
-    };
-
+    let cancelled = false;
     const loadConfig = async () => {
       try {
-        const [pricingRes, settingsRes, ptRes] = await Promise.all([
-          api.get('/api/settings/pricing/member-matrix'),
-          api.get('/api/settings'),
-          api.get('/api/settings/pricing/pt-matrix'),
+        const [{ memberMatrix, ptMatrix, settings, fromCache }, terms] = await Promise.all([
+          loadPricingContext({ gymId }),
+          loadTermsFor('Re-Admission', { gymId }),
         ]);
+        if (cancelled) return;
 
-        const fresh = {
-          pricing: pricingRes.ok && pricingRes.data ? pricingRes.data : null,
-          pt: ptRes.ok && ptRes.data ? ptRes.data : null,
-          settings: settingsRes.ok && settingsRes.data ? settingsRes.data : null,
-        };
+        setPricingMatrix(memberMatrix || {});
+        setPlans(getPlanTypes(memberMatrix));
+        setPtPricingMatrix(ptMatrix || {});
+        setPtPlans(getPtPlans(ptMatrix));
+        setShowingSavedConfig(Boolean(fromCache));
+        setTermsPoints(Array.isArray(terms) ? terms : []);
 
-        if (fresh.pricing && fresh.pt && fresh.settings) {
-          applyConfig(fresh);
-          setShowingSavedConfig(false);
-          saveBillingCache('readmission_config', fresh, gymId);
-          return;
-        }
-
-        // Offline / unreachable: use the last saved config for this gym.
-        const cached = await loadBillingCache('readmission_config', gymId);
-        if (cached?.data) {
-          applyConfig(cached.data);
-          setShowingSavedConfig(true);
-        } else {
-          applyConfig(fresh);
+        if (settings && Object.keys(settings).length > 0) {
+          const sv = {
+            admissionFee: parseFloat(settings.admissionFee) || 0,
+            reAdmissionFee: parseFloat(settings.reAdmissionFee) || 0,
+            readmissionDiscount: parseFloat(settings.readmissionDiscount) || 50,
+            admissionExpiryDays: Number.isNaN(parseInt(settings.admissionExpiryDays, 10))
+              ? 365
+              : parseInt(settings.admissionExpiryDays, 10),
+          };
+          setGymSettings(sv);
+          setFormData((prev) => ({ ...prev, admissionPrice: String(sv.reAdmissionFee) }));
+          if (settings.enablePersonalTraining) {
+            setEnablePersonalTraining(true);
+          }
         }
       } catch (_) {}
     };
     loadConfig();
+    return () => {
+      cancelled = true;
+    };
   }, [gymId]);
 
   const computeBasePrice = useCallback(
-    (planType, planPeriod) => {
-      if (!planType || !planPeriod) return 0;
-      const cfg = pricingMatrix[planType]?.[planPeriod];
-      return cfg && cfg.price ? parseFloat(cfg.price) || 0 : 0;
-    },
+    (planType, planPeriod) => getPlanPrice(pricingMatrix, planType, planPeriod),
     [pricingMatrix]
   );
 
   // Recompute PT amount
   useEffect(() => {
-    if (!formData.ptPlanType || !formData.PlanPeriod) {
-      setFormData((prev) => ({ ...prev, ptAmount: '0' }));
-      return;
-    }
-    const cfg = ptPricingMatrix[formData.ptPlanType]?.[formData.PlanPeriod];
-    const amt = cfg && cfg.price ? parseFloat(cfg.price) || 0 : 0;
+    const amt = getPtPrice(ptPricingMatrix, formData.ptPlanType, formData.PlanPeriod);
     setFormData((prev) => ({ ...prev, ptAmount: String(amt) }));
   }, [formData.ptPlanType, formData.PlanPeriod, ptPricingMatrix]);
 
   // Recompute extra amount when extraDays / plan changes
   useEffect(() => {
     const base = computeBasePrice(formData.PlanType, formData.PlanPeriod);
-    const days = parseInt(formData.extraDays, 10) || 0;
-    if (days <= 0 || base <= 0) {
-      setFormData((prev) => ({ ...prev, extraAmount: '0' }));
-      return;
-    }
-    const durationMap = { Monthly: 30, Quarterly: 90, HalfYearly: 180, Yearly: 365 };
-    const duration = durationMap[formData.PlanPeriod] || 30;
-    const calc = Math.round((base / duration) * days);
+    const calc = computeExtraAmount(base, formData.PlanPeriod, formData.extraDays);
     setFormData((prev) => ({ ...prev, extraAmount: String(calc) }));
   }, [formData.extraDays, formData.PlanType, formData.PlanPeriod, computeBasePrice]);
 
@@ -220,51 +200,22 @@ export default function ReAdmissionTab({ navigation }) {
   // Recompute NextDuedate & MembershipExpiryDate
   useEffect(() => {
     if (!formData.PlanPeriod || !formData.DateOfReJoin) return;
-    try {
-      const joinDate = parse(formData.DateOfReJoin, 'yyyy-MM-dd', new Date());
-      if (isNaN(joinDate.getTime())) return;
-
-      let expiryDate = joinDate;
-      switch (formData.PlanPeriod) {
-        case 'Monthly':
-          expiryDate = subDays(addMonths(joinDate, 1), 1);
-          break;
-        case 'Quarterly':
-          expiryDate = subDays(addMonths(joinDate, 3), 1);
-          break;
-        case 'HalfYearly':
-          expiryDate = subDays(addMonths(joinDate, 6), 1);
-          break;
-        case 'Yearly':
-          expiryDate = subDays(addYears(joinDate, 1), 1);
-          break;
-        case 'Daily':
-          expiryDate = joinDate;
-          break;
-        default:
-          break;
-      }
-
-      const extra = parseInt(formData.extraDays, 10) || 0;
-      if (extra > 0) expiryDate = addDays(expiryDate, extra);
-
-      const isDaily = formData.PlanPeriod === 'Daily';
-      const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
-
-      let admissionExpiryDate = '';
-      if (!isDaily) {
-        admissionExpiryDate = format(
-          addDays(nextDueDate, gymSettings.admissionExpiryDays || 365),
-          'yyyy-MM-dd'
-        );
-      }
-
-      setFormData((prev) => ({
-        ...prev,
-        MembershipExpiryDate: admissionExpiryDate,
-        NextDuedate: format(nextDueDate, 'yyyy-MM-dd'),
-      }));
-    } catch (_) {}
+    const nextDue = computeNextDueDate(
+      formData.DateOfReJoin,
+      formData.PlanPeriod,
+      formData.extraDays
+    );
+    const admissionExpiry = computeExpiryDate(
+      formData.DateOfReJoin,
+      formData.PlanPeriod,
+      formData.extraDays,
+      gymSettings.admissionExpiryDays
+    );
+    setFormData((prev) => ({
+      ...prev,
+      MembershipExpiryDate: admissionExpiry,
+      NextDuedate: nextDue,
+    }));
   }, [formData.PlanPeriod, formData.DateOfReJoin, formData.extraDays, gymSettings.admissionExpiryDays]);
 
   const fetchClientData = async () => {
@@ -332,13 +283,23 @@ export default function ReAdmissionTab({ navigation }) {
         DateOfReJoin: format(new Date(), 'yyyy-MM-dd'),
         admissionPrice: String(computedAdmissionPrice),
         paymentMode: prev.paymentMode || 'CASH',
-        agreeTerms: true,
+        agreeTerms: prev.agreeTerms,
       }));
     } catch (_) {
       showToast('Network error while searching client', 'error');
     } finally {
       setSearching(false);
     }
+  };
+
+  const handlePlanChange = (plan) => {
+    const nextPeriods = getPlanPeriods(pricingMatrix, plan);
+    setFormData((p) => ({
+      ...p,
+      PlanType: plan,
+      PlanPeriod:
+        nextPeriods.length === 0 || nextPeriods.includes(p.PlanPeriod) ? p.PlanPeriod : '',
+    }));
   };
 
   const handleSubmit = async () => {
@@ -348,6 +309,10 @@ export default function ReAdmissionTab({ navigation }) {
     }
     if (!formData.PlanType || !formData.PlanPeriod) {
       showToast('Please select a Plan and Duration', 'error');
+      return;
+    }
+    if (!formData.DateOfReJoin) {
+      showToast('Please select a Re-Join Date', 'error');
       return;
     }
     if (!formData.agreeTerms) {
@@ -363,6 +328,16 @@ export default function ReAdmissionTab({ navigation }) {
 
     const totalNum = parseFloat(formData.LastPaymentAmount) || 0;
     const paidNum = formData.paidAmount === '' ? totalNum : parseFloat(formData.paidAmount) || 0;
+    if (paidNum < 0 || paidNum > totalNum) {
+      const msg =
+        paidNum < 0
+          ? 'Paid amount cannot be negative'
+          : `Paid amount cannot exceed total (₹${totalNum.toLocaleString('en-IN')})`;
+      setPaidError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    setPaidError('');
     const ageNum = formData.Age ? parseInt(formData.Age, 10) : NaN;
     const heightNum = formData.height ? parseFloat(formData.height) : NaN;
     const weightNum = formData.weight ? parseInt(formData.weight, 10) : NaN;
@@ -387,6 +362,7 @@ export default function ReAdmissionTab({ navigation }) {
         Mobile: formData.Mobile ? String(formData.Mobile) : null,
         PlanType: String(formData.PlanType),
         PlanPeriod: String(formData.PlanPeriod),
+        MembershipExpiryDate: formData.MembershipExpiryDate || null,
         LastPaymentDate: formData.DateOfReJoin || null,
         NextDuedate: formData.NextDuedate || null,
         LastPaymentAmount: totalNum,
@@ -431,22 +407,39 @@ export default function ReAdmissionTab({ navigation }) {
     }
   };
 
+  const matrixPeriods = getPlanPeriods(pricingMatrix, formData.PlanType);
   const durationOptions =
-    formData.PlanType && pricingMatrix[formData.PlanType]
-      ? Object.keys(pricingMatrix[formData.PlanType])
+    matrixPeriods.length > 0
+      ? matrixPeriods
       : DEFAULT_PERIODS;
 
   const planOptions = plans.length > 0 ? plans : ['Gym', 'Gym & Cardio', 'Personal Training'];
+  const basePrice = computeBasePrice(formData.PlanType, formData.PlanPeriod);
   const totalPayable = parseFloat(formData.LastPaymentAmount) || 0;
   const paidNum = formData.paidAmount === '' ? totalPayable : parseFloat(formData.paidAmount) || 0;
   const pendingAmt = Math.max(0, totalPayable - paidNum);
+  const ptAmtNum = formData.ptPlanType ? parseFloat(formData.ptAmount) || 0 : 0;
 
   return (
     <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
-      <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Member Re-Admission</Text>
-      <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
-        Look up an existing client by ID and process re-admission billing
-      </Text>
+      <View style={styles.cardHeaderRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Member Re-Admission</Text>
+          <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
+            Look up an existing client by ID and process re-admission billing
+          </Text>
+        </View>
+        <View
+          testID="readmission-client-no"
+          style={[styles.clientBadge, { backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border }]}
+        >
+          <Text style={[styles.clientBadgeLabel, { color: theme.colors.textDim }]}>CLIENT NO</Text>
+          <Text style={[styles.clientBadgeValue, { color: colors.primary }]}>
+            {formData.MembershipReceiptnumber || '-'}
+          </Text>
+        </View>
+      </View>
+
       {showingSavedConfig && (
         <Text
           testID="readmission-cached-note"
@@ -465,11 +458,21 @@ export default function ReAdmissionTab({ navigation }) {
             placeholder="e.g. 101"
             keyboardType="numeric"
             value={clientNumber}
-            onChangeText={setClientNumber}
+            onChangeText={(t) => {
+              setClientNumber(t);
+              if (!t.trim() && formData.Name) {
+                setFormData({
+                  ...EMPTY_FORM(),
+                  admissionPrice: String(gymSettings.reAdmissionFee || 0),
+                });
+                setIsAdmissionActive(false);
+              }
+            }}
             containerStyle={{ marginBottom: 0 }}
           />
         </View>
         <Button
+          testID="readmission-search-btn"
           title="Search"
           size="md"
           loading={searching}
@@ -479,7 +482,10 @@ export default function ReAdmissionTab({ navigation }) {
       </View>
 
       {formData.Name ? (
-        <View style={[styles.foundBanner, { backgroundColor: `${colors.success}15`, borderColor: `${colors.success}40` }]}>
+        <View
+          testID="readmission-found-banner"
+          style={[styles.foundBanner, { backgroundColor: `${colors.success}15`, borderColor: `${colors.success}40` }]}
+        >
           <Ionicons name="checkmark-circle" size={20} color={colors.success} style={{ marginRight: 8 }} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.foundName, { color: theme.colors.text }]}>{formData.Name}</Text>
@@ -490,93 +496,98 @@ export default function ReAdmissionTab({ navigation }) {
         </View>
       ) : null}
 
-      {/* Plan selector */}
-      <Text style={[styles.fieldLabel, { color: theme.colors.text, marginTop: 14 }]}>Plan</Text>
-      <View style={styles.chipWrap}>
-        {planOptions.map((plan) => {
-          const active = formData.PlanType === plan;
-          return (
-            <TouchableOpacity
-              key={plan}
-              onPress={() => setFormData((p) => ({ ...p, PlanType: plan }))}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: active ? colors.primary : theme.colors.surfaceElevated,
-                  borderColor: active ? colors.primary : theme.colors.border,
-                },
-              ]}
-            >
-              <Text style={{ color: active ? '#fff' : theme.colors.text, fontSize: 12, fontWeight: '600' }}>
-                {plan}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {/* Duration selector */}
-      <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Duration</Text>
-      <View style={styles.chipWrap}>
-        {durationOptions.map((period) => {
-          const active = formData.PlanPeriod === period;
-          return (
-            <TouchableOpacity
-              key={period}
-              onPress={() => setFormData((p) => ({ ...p, PlanPeriod: period }))}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: active ? colors.primary : theme.colors.surfaceElevated,
-                  borderColor: active ? colors.primary : theme.colors.border,
-                },
-              ]}
-            >
-              <Text style={{ color: active ? '#fff' : theme.colors.text, fontSize: 12, fontWeight: '600' }}>
-                {period}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {enablePersonalTraining && ptPlans.length > 0 && (
-        <>
-          <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Personal Training</Text>
-          <View style={styles.chipWrap}>
-            {['', ...ptPlans].map((pt) => {
-              const active = formData.ptPlanType === pt;
-              return (
-                <TouchableOpacity
-                  key={pt || 'none'}
-                  onPress={() => setFormData((p) => ({ ...p, ptPlanType: pt }))}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? colors.primary : theme.colors.surfaceElevated,
-                      borderColor: active ? colors.primary : theme.colors.border,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: active ? '#fff' : theme.colors.text, fontSize: 12, fontWeight: '600' }}>
-                    {pt || 'None'}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </>
-      )}
-
-      <View style={styles.twoCol}>
+      {/* Missing member metrics & receipt number from web ReAdmission.jsx */}
+      <View style={[styles.twoCol, { marginTop: 14 }]}>
         <Input
-          label="Re-Join Date"
-          placeholder="YYYY-MM-DD"
-          value={formData.DateOfReJoin}
-          onChangeText={(t) => setFormData((p) => ({ ...p, DateOfReJoin: t }))}
+          testID="readmission-age-input"
+          label="Age"
+          placeholder="Years"
+          keyboardType="numeric"
+          value={formData.Age}
+          onChangeText={(t) => setFormData((p) => ({ ...p, Age: t }))}
           containerStyle={{ flex: 1, marginRight: 8 }}
         />
         <Input
+          testID="readmission-height-input"
+          label="Height (ft)"
+          placeholder="e.g. 5.7"
+          keyboardType="decimal-pad"
+          value={formData.height}
+          onChangeText={(t) => setFormData((p) => ({ ...p, height: t }))}
+          containerStyle={{ flex: 1 }}
+        />
+      </View>
+
+      <View style={styles.twoCol}>
+        <Input
+          testID="readmission-weight-input"
+          label="Weight (kg)"
+          placeholder="e.g. 65"
+          keyboardType="numeric"
+          value={formData.weight}
+          onChangeText={(t) => setFormData((p) => ({ ...p, weight: t }))}
+          containerStyle={{ flex: 1, marginRight: 8 }}
+        />
+        <Input
+          testID="readmission-receipt-input"
+          label="Receipt No."
+          placeholder="Ref#"
+          keyboardType="numeric"
+          value={formData.RenewalReceiptNumber}
+          onChangeText={(t) => setFormData((p) => ({ ...p, RenewalReceiptNumber: t }))}
+          containerStyle={{ flex: 1 }}
+        />
+      </View>
+
+      {/* Plan & Duration selectors */}
+      <View style={styles.twoCol}>
+        <SelectField
+          testID="readmission-plan-select"
+          label="Plan"
+          placeholder="Select Plan"
+          value={formData.PlanType}
+          options={planOptions.map((p) => ({ label: p, value: p }))}
+          onChange={handlePlanChange}
+          required
+          containerStyle={{ flex: 1, marginRight: 8 }}
+        />
+        <SelectField
+          testID="readmission-period-select"
+          label="Duration"
+          placeholder="Select Duration"
+          value={formData.PlanPeriod}
+          options={durationOptions.map((p) => ({ label: p, value: p }))}
+          onChange={(period) => setFormData((p) => ({ ...p, PlanPeriod: period }))}
+          required
+          containerStyle={{ flex: 1 }}
+        />
+      </View>
+
+      {enablePersonalTraining && ptPlans.length > 0 && (
+        <SelectField
+          testID="readmission-pt-select"
+          label="Personal Training"
+          placeholder="None"
+          value={formData.ptPlanType}
+          options={[
+            { label: 'None', value: '' },
+            ...ptPlans.map((pt) => ({ label: pt, value: pt })),
+          ]}
+          onChange={(pt) => setFormData((p) => ({ ...p, ptPlanType: pt }))}
+        />
+      )}
+
+      <View style={styles.twoCol}>
+        <DateField
+          testID="readmission-rejoin-date"
+          label="Re-Join Date"
+          value={formData.DateOfReJoin}
+          onChange={(d) => setFormData((p) => ({ ...p, DateOfReJoin: d }))}
+          required
+          containerStyle={{ flex: 1, marginRight: 8 }}
+        />
+        <Input
+          testID="readmission-extra-days-input"
           label="Extra Days"
           keyboardType="numeric"
           value={formData.extraDays}
@@ -585,8 +596,29 @@ export default function ReAdmissionTab({ navigation }) {
         />
       </View>
 
-      {/* Admission Fee Toggle + Amount */}
+      <View
+        testID="readmission-expiry-date"
+        style={[styles.readonlyField, { backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border }]}
+      >
+        <Text style={[styles.readonlyLabel, { color: theme.colors.textDim }]}>Admission Expiry Date</Text>
+        <Text style={[styles.readonlyValue, { color: theme.colors.text }]}>
+          {formData.MembershipExpiryDate || (formData.PlanPeriod === 'Daily' ? 'N/A (Daily)' : '—')}
+        </Text>
+      </View>
+
+      {/* Bill Summary */}
       <View style={[styles.summaryBox, { backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border }]}>
+        <Text style={[styles.summaryHeading, { color: theme.colors.text }]}>BILL SUMMARY</Text>
+
+        <View style={styles.summaryLineRow}>
+          <Text style={[styles.summaryLineLabel, { color: theme.colors.textMuted }]}>
+            Base Plan Price {formData.PlanType ? `(${formData.PlanType} - ${formData.PlanPeriod || '-'})` : ''}
+          </Text>
+          <Text testID="readmission-base-price" style={[styles.summaryLineValue, { color: theme.colors.text }]}>
+            ₹{basePrice.toLocaleString('en-IN')}
+          </Text>
+        </View>
+
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.fieldLabel, { color: theme.colors.text, marginBottom: 0 }]}>
@@ -594,11 +626,12 @@ export default function ReAdmissionTab({ navigation }) {
             </Text>
             {isAdmissionActive && (
               <Text style={{ color: colors.success, fontSize: 11, fontWeight: '600', marginTop: 2 }}>
-                Active discount: {gymSettings.readmissionDiscount}% of ₹{gymSettings.admissionFee}
+                Active: ₹{gymSettings.admissionFee} × {gymSettings.readmissionDiscount}%
               </Text>
             )}
           </View>
           <Switch
+            testID="readmission-apply-admission-switch"
             value={applyAdmissionFee}
             onValueChange={setApplyAdmissionFee}
             thumbColor={applyAdmissionFee ? colors.primary : '#f4f3f4'}
@@ -608,6 +641,7 @@ export default function ReAdmissionTab({ navigation }) {
 
         <View style={styles.twoCol}>
           <Input
+            testID="readmission-admission-fee-input"
             label="Admission Fee (₹)"
             keyboardType="numeric"
             editable={applyAdmissionFee}
@@ -616,6 +650,7 @@ export default function ReAdmissionTab({ navigation }) {
             containerStyle={{ flex: 1, marginRight: 8 }}
           />
           <Input
+            testID="readmission-extra-amount-input"
             label="Extra Charges (₹)"
             keyboardType="numeric"
             value={formData.extraAmount}
@@ -624,26 +659,40 @@ export default function ReAdmissionTab({ navigation }) {
           />
         </View>
 
-        <View style={styles.twoCol}>
-          <Input
-            label="Total Payable (₹)"
-            keyboardType="numeric"
-            value={formData.LastPaymentAmount}
-            onChangeText={(t) => setFormData((p) => ({ ...p, LastPaymentAmount: t }))}
-            required
-            containerStyle={{ flex: 1, marginRight: 8 }}
-          />
-          <Input
-            label="Paid Amount (₹)"
-            keyboardType="numeric"
-            value={formData.paidAmount}
-            onChangeText={(t) => setFormData((p) => ({ ...p, paidAmount: t }))}
-            containerStyle={{ flex: 1 }}
-          />
+        {formData.ptPlanType && ptAmtNum > 0 && (
+          <View style={[styles.summaryLineRow, { marginBottom: 10 }]}>
+            <Text style={[styles.summaryLineLabel, { color: theme.colors.textMuted }]}>
+              Personal Training ({formData.ptPlanType})
+            </Text>
+            <Text testID="readmission-pt-amount" style={[styles.summaryLineValue, { color: theme.colors.text }]}>
+              ₹{ptAmtNum.toLocaleString('en-IN')}
+            </Text>
+          </View>
+        )}
+
+        <View style={[styles.totalRow, { borderTopColor: theme.colors.border }]}>
+          <Text style={[styles.totalLabel, { color: theme.colors.text }]}>Total Payable</Text>
+          <Text testID="readmission-total-payable" style={[styles.totalValue, { color: colors.primary }]}>
+            ₹{totalPayable.toLocaleString('en-IN')}
+          </Text>
         </View>
 
+        <Input
+          testID="readmission-paid-amount-input"
+          label="Paid Amount (₹)"
+          keyboardType="numeric"
+          value={formData.paidAmount}
+          onChangeText={(t) => {
+            setFormData((p) => ({ ...p, paidAmount: t }));
+            setPaidError('');
+          }}
+          error={paidError}
+          errorTestID="error-readmission-paid"
+          containerStyle={{ marginTop: 10, marginBottom: pendingAmt > 0 ? 8 : 0 }}
+        />
+
         {pendingAmt > 0 && (
-          <Text style={[styles.pendingNotice, { color: colors.danger }]}>
+          <Text testID="readmission-pending-balance" style={[styles.pendingNotice, { color: colors.danger }]}>
             Pending Balance: ₹{pendingAmt.toLocaleString('en-IN')}
           </Text>
         )}
@@ -651,12 +700,13 @@ export default function ReAdmissionTab({ navigation }) {
 
       {/* Payment Mode */}
       <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>
-      <View style={styles.modePillRow}>
+      <View testID="readmission-payment-mode" style={styles.modePillRow}>
         {PAYMENT_MODES.map((mode) => {
           const active = formData.paymentMode === mode;
           return (
             <TouchableOpacity
               key={mode}
+              testID={`readmission-payment-mode-${mode}`}
               onPress={() => setFormData((p) => ({ ...p, paymentMode: mode }))}
               style={[
                 styles.modePill,
@@ -675,21 +725,39 @@ export default function ReAdmissionTab({ navigation }) {
       </View>
 
       <Input
+        testID="readmission-remarks-input"
         label="Remarks"
         placeholder="Optional notes"
         value={formData.Remark || ''}
         onChangeText={(t) => setFormData((p) => ({ ...p, Remark: t }))}
       />
 
+      {termsPoints.length > 0 && (
+        <View
+          testID="readmission-terms-list"
+          style={[styles.termsBox, { backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border }]}
+        >
+          <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Terms & Conditions</Text>
+          {termsPoints.map((term, idx) => (
+            <Text key={term.id || idx} style={[styles.termItem, { color: theme.colors.textMuted }]}>
+              • {term.text}
+            </Text>
+          ))}
+        </View>
+      )}
+
       <View style={styles.termsRow}>
         <Switch
+          testID="readmission-agree-terms-switch"
           value={!!formData.agreeTerms}
           onValueChange={(v) => setFormData((p) => ({ ...p, agreeTerms: v }))}
           thumbColor={formData.agreeTerms ? colors.primary : '#f4f3f4'}
           trackColor={{ false: '#767577', true: `${colors.primary}50` }}
         />
         <Text style={[styles.termsText, { color: theme.colors.textMuted }]}>
-          I agree to the terms and conditions.
+          {termsPoints.length > 0
+            ? 'I agree to the terms and conditions outlined above.'
+            : 'I agree to the terms and conditions.'}
         </Text>
       </View>
 
@@ -754,6 +822,13 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 3,
   },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 10,
+  },
   cardTitle: {
     fontSize: 18,
     fontWeight: '700',
@@ -762,7 +837,22 @@ const styles = StyleSheet.create({
   cardSubtitle: {
     fontSize: 12,
     marginTop: 2,
-    marginBottom: 16,
+  },
+  clientBadge: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignItems: 'flex-end',
+  },
+  clientBadgeLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  clientBadgeValue: {
+    fontSize: 15,
+    fontWeight: '800',
   },
   searchRow: {
     flexDirection: 'row',
@@ -789,20 +879,26 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginBottom: 6,
   },
-  chipWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 14,
-  },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
   twoCol: {
     flexDirection: 'row',
+  },
+  readonlyField: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginBottom: 14,
+  },
+  readonlyLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  readonlyValue: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   summaryBox: {
     borderRadius: 12,
@@ -810,17 +906,53 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: 14,
   },
+  summaryHeading: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+    marginBottom: 10,
+  },
+  summaryLineRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  summaryLineLabel: {
+    fontSize: 13,
+    flex: 1,
+    marginRight: 8,
+  },
+  summaryLineValue: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 10,
   },
+  totalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    paddingTop: 10,
+  },
+  totalLabel: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  totalValue: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
   pendingNotice: {
     fontSize: 13,
     fontWeight: '700',
     textAlign: 'right',
-    marginTop: -6,
+    marginTop: 2,
   },
   modePillRow: {
     flexDirection: 'row',
@@ -834,6 +966,17 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 10,
     borderWidth: 1,
+  },
+  termsBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 12,
+  },
+  termItem: {
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 4,
   },
   termsRow: {
     flexDirection: 'row',

@@ -5,6 +5,7 @@ import {
   getStoredAuthScope,
   extractErrorMessage,
 } from './httpClient';
+import { sendMultipartRequest, deleteLocalUploadFile } from './uploadQueue';
 
 export const OUTBOX_DB_NAME = 'eztrack_outbox.db';
 export const MAX_ATTEMPTS = 8;
@@ -120,7 +121,9 @@ const getDb = async () => {
           label TEXT,
           group_id TEXT,
           seq INTEGER NOT NULL DEFAULT 0,
-          next_retry_at TEXT
+          next_retry_at TEXT,
+          request_type TEXT NOT NULL DEFAULT 'json',
+          result_entity_id TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_outbox_scope_status
           ON outbox (gym_id, user_id, status, created_at, seq);
@@ -129,6 +132,8 @@ const getDb = async () => {
       await ensureColumnExists(db, cols, 'network_attempts', 'INTEGER NOT NULL DEFAULT 0');
       await ensureColumnExists(db, cols, 'last_status_code', 'INTEGER');
       await ensureColumnExists(db, cols, 'completed_at', 'TEXT');
+      await ensureColumnExists(db, cols, 'request_type', "TEXT NOT NULL DEFAULT 'json'");
+      await ensureColumnExists(db, cols, 'result_entity_id', 'TEXT');
       // Reset any rows left in 'syncing' from an unexpected app termination
       await db.runAsync(
         `UPDATE outbox SET status = ? WHERE status = ?`,
@@ -183,9 +188,14 @@ const serializeBodyField = (body) => {
 
 const normalizeRow = (row) => {
   if (!row) return null;
+  const parsedBody = parseBodyField(row.body);
+  const requestType =
+    row.request_type ||
+    (parsedBody && parsedBody.__type === 'multipart' ? 'multipart' : 'json');
   return {
     ...row,
-    parsedBody: parseBodyField(row.body),
+    request_type: requestType,
+    parsedBody,
   };
 };
 
@@ -210,6 +220,14 @@ export const normalizePath = (urlOrPath) => {
 
 // POST /api/invoices/{id}/pay and /api/invoices/pending/{id}/pay
 const PAYMENT_PATH_REGEX = /^\/api\/invoices\/(?:pending\/)?([^/]+)\/pay$/;
+const MEMBER_ITEM_PATH_REGEX = /^\/api\/members\/[^/]+$/;
+const MEMBER_IMAGE_PATH_REGEX = /^\/api\/members\/[^/]+\/image$/;
+const INVOICE_ITEM_PATH_REGEX = /^\/api\/invoices\/(?!pending$|bulk-)[^/]+$/;
+const EXPENSE_ITEM_PATH_REGEX = /^\/api\/expenses\/(?!bulk-|summary$|categories$)[^/]+$/;
+const EXPENSE_RECEIPT_PATH_REGEX = /^\/api\/expenses\/[^/]+\/receipt$/;
+const PROTEIN_ITEM_PATH_REGEX =
+  /^\/api\/proteins\/(?!bulk-|brands$|low-stock$|summary$|lots$)[^/]+$/;
+const PROTEIN_IMAGE_PATH_REGEX = /^\/api\/proteins\/[^/]+\/image$/;
 
 export const buildLabelForRequest = (method, path, bodyObj) => {
   const norm = normalizePath(path);
@@ -217,6 +235,50 @@ export const buildLabelForRequest = (method, path, bodyObj) => {
   if (method === 'POST' && norm === '/api/members') {
     const name = parsed?.Name ? `: ${parsed.Name}` : '';
     return `Add member${name}`;
+  }
+  if (method === 'PUT' && MEMBER_ITEM_PATH_REGEX.test(norm)) {
+    const name = parsed?.Name ? `: ${parsed.Name}` : '';
+    return `Update member${name}`;
+  }
+  if (method === 'POST' && norm === '/api/members/bulk-delete') {
+    const n = Array.isArray(parsed?.ids) ? parsed.ids.length : 0;
+    return n > 1 ? `Delete ${n} members` : 'Delete member';
+  }
+  if (method === 'POST' && MEMBER_IMAGE_PATH_REGEX.test(norm)) {
+    const name = parsed?.memberName ? `: ${parsed.memberName}` : '';
+    return `Upload photo${name}`;
+  }
+  if (method === 'DELETE' && MEMBER_IMAGE_PATH_REGEX.test(norm)) {
+    const name = parsed?.memberName ? `: ${parsed.memberName}` : '';
+    return `Remove photo${name}`;
+  }
+  if (method === 'DELETE' && INVOICE_ITEM_PATH_REGEX.test(norm)) {
+    return 'Delete invoice';
+  }
+  if (method === 'DELETE' && EXPENSE_ITEM_PATH_REGEX.test(norm)) {
+    return 'Delete expense';
+  }
+  if (method === 'POST' && EXPENSE_RECEIPT_PATH_REGEX.test(norm)) {
+    const d = parsed?.expenseDescription ? `: ${parsed.expenseDescription}` : '';
+    return `Upload receipt${d}`;
+  }
+  if (method === 'POST' && norm === '/api/proteins') {
+    const name = parsed?.ProductName ? `: ${parsed.ProductName}` : '';
+    return `Add supplement${name}`;
+  }
+  if (method === 'PUT' && PROTEIN_ITEM_PATH_REGEX.test(norm)) {
+    const name = parsed?.ProductName ? `: ${parsed.ProductName}` : '';
+    return `Update supplement${name}`;
+  }
+  if (method === 'DELETE' && PROTEIN_ITEM_PATH_REGEX.test(norm)) {
+    return 'Delete supplement';
+  }
+  if (method === 'POST' && PROTEIN_IMAGE_PATH_REGEX.test(norm)) {
+    const name = parsed?.productName ? `: ${parsed.productName}` : '';
+    return `Upload supplement photo${name}`;
+  }
+  if (method === 'DELETE' && PROTEIN_IMAGE_PATH_REGEX.test(norm)) {
+    return 'Remove supplement photo';
   }
   if (method === 'POST' && norm === '/api/expenses') {
     const cat = parsed?.category || 'Expense';
@@ -252,7 +314,19 @@ export const buildLabelForRequest = (method, path, bodyObj) => {
 export const inferEntityType = (method, path) => {
   const norm = normalizePath(path);
   if (method === 'POST' && norm === '/api/members') return 'member';
+  if (method === 'PUT' && MEMBER_ITEM_PATH_REGEX.test(norm)) return 'member_update';
+  if (method === 'POST' && norm === '/api/members/bulk-delete') return 'member_delete';
+  if (method === 'POST' && MEMBER_IMAGE_PATH_REGEX.test(norm)) return 'member_photo_upload';
+  if (method === 'DELETE' && MEMBER_IMAGE_PATH_REGEX.test(norm)) return 'member_photo_delete';
   if (method === 'POST' && norm === '/api/expenses') return 'expense';
+  if (method === 'DELETE' && INVOICE_ITEM_PATH_REGEX.test(norm)) return 'invoice_delete';
+  if (method === 'DELETE' && EXPENSE_ITEM_PATH_REGEX.test(norm)) return 'expense_delete';
+  if (method === 'POST' && EXPENSE_RECEIPT_PATH_REGEX.test(norm)) return 'expense_receipt_upload';
+  if (method === 'POST' && norm === '/api/proteins') return 'protein';
+  if (method === 'PUT' && PROTEIN_ITEM_PATH_REGEX.test(norm)) return 'protein_update';
+  if (method === 'DELETE' && PROTEIN_ITEM_PATH_REGEX.test(norm)) return 'protein_delete';
+  if (method === 'POST' && PROTEIN_IMAGE_PATH_REGEX.test(norm)) return 'protein_photo_upload';
+  if (method === 'DELETE' && PROTEIN_IMAGE_PATH_REGEX.test(norm)) return 'protein_photo_delete';
   if (method === 'POST' && /^\/api\/proteins\/[^/]+\/adjust-stock$/.test(norm)) {
     return 'supplement_stock';
   }
@@ -391,13 +465,19 @@ export const enqueue = async (itemOrItems, scopeArg = null) => {
       const lastStatusCode =
         item.last_status_code !== undefined ? item.last_status_code : null;
       const nextRetryAt = item.next_retry_at || item.nextRetryAt || null;
+      const parsedForType = parseBodyField(bodyStr);
+      const requestType =
+        item.request_type ||
+        item.requestType ||
+        (parsedForType && parsedForType.__type === 'multipart' ? 'multipart' : 'json');
 
       await txn.runAsync(
         `INSERT INTO outbox (
           id, created_at, gym_id, user_id, method, path, body,
           idempotency_key, status, attempts, network_attempts, last_error,
-          last_status_code, completed_at, entity_type, label, group_id, seq, next_retry_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          last_status_code, completed_at, entity_type, label, group_id, seq,
+          next_retry_at, request_type, result_entity_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           createdAt,
@@ -418,6 +498,8 @@ export const enqueue = async (itemOrItems, scopeArg = null) => {
           groupId,
           seq,
           nextRetryAt,
+          requestType,
+          null,
         ]
       );
 
@@ -429,7 +511,7 @@ export const enqueue = async (itemOrItems, scopeArg = null) => {
         method,
         path,
         body: bodyStr,
-        parsedBody: parseBodyField(bodyStr),
+        parsedBody: parsedForType,
         idempotency_key: idempotencyKey,
         status: OUTBOX_STATUS.PENDING,
         attempts: 0,
@@ -442,6 +524,8 @@ export const enqueue = async (itemOrItems, scopeArg = null) => {
         group_id: groupId,
         seq,
         next_retry_at: nextRetryAt,
+        request_type: requestType,
+        result_entity_id: null,
       });
     }
   });
@@ -567,6 +651,10 @@ const classifyFailure = (item, response) => {
     return { action: 'terminal', status: OUTBOX_STATUS.CONFLICT, detail };
   }
 
+  if (status === 404 && (item.method || '').toUpperCase() === 'DELETE') {
+    return { action: 'done', detail: null };
+  }
+
   if (status === 402 || status === 403 || status === 404) {
     return { action: 'terminal', status: OUTBOX_STATUS.FAILED, detail };
   }
@@ -633,6 +721,7 @@ const runFlushPass = async (scopeArg, options, summary) => {
   }
 
   const nowMs = Date.now();
+  const groupEntityIds = new Map();
 
   for (const item of pendingItems) {
     if (item.group_id && blockedGroups.has(item.group_id)) {
@@ -685,34 +774,102 @@ const runFlushPass = async (scopeArg, options, summary) => {
 
       summary.processed += 1;
 
+      const parsedBody = parseBodyField(item.body);
+      const isMultipart =
+        item.request_type === 'multipart' ||
+        (parsedBody && parsedBody.__type === 'multipart');
+
+      let resolvedPath = item.path || parsedBody?.pathTemplate || '';
+      if (resolvedPath.includes('{memberId}') || resolvedPath.includes('{id}')) {
+        let resolvedId = item.group_id ? groupEntityIds.get(item.group_id) : null;
+        if (!resolvedId && item.group_id) {
+          const prevRow = await db.getFirstAsync(
+            `SELECT result_entity_id FROM outbox
+             WHERE gym_id = ? AND user_id = ? AND group_id = ? AND seq < ?
+               AND status = ? AND result_entity_id IS NOT NULL
+             ORDER BY seq DESC LIMIT 1`,
+            [scope.gymId, scope.userId, item.group_id, item.seq, OUTBOX_STATUS.DONE]
+          );
+          if (prevRow?.result_entity_id) {
+            resolvedId = prevRow.result_entity_id;
+          }
+        }
+        if (!resolvedId) {
+          const nextAttempts = (Number(item.attempts) || 0) + 1;
+          await db.runAsync(
+            `UPDATE outbox
+             SET status = ?, attempts = ?, last_error = ?, next_retry_at = NULL
+             WHERE id = ? AND gym_id = ? AND user_id = ?`,
+            [
+              OUTBOX_STATUS.FAILED,
+              nextAttempts,
+              'Missing member ID from previous step',
+              item.id,
+              scope.gymId,
+              scope.userId,
+            ]
+          );
+          summary.failed += 1;
+          if (item.group_id) blockedGroups.add(item.group_id);
+          notifyListeners();
+          continue;
+        }
+        resolvedPath = resolvedPath
+          .replace('{memberId}', String(resolvedId))
+          .replace('{id}', String(resolvedId));
+        await db.runAsync(
+          `UPDATE outbox SET path = ? WHERE id = ? AND gym_id = ? AND user_id = ?`,
+          [resolvedPath, item.id, scope.gymId, scope.userId]
+        );
+      }
+
       const reqHeaders = {
         'Idempotency-Key': item.idempotency_key,
       };
-      const response = await sendNetworkRequest(item.path, {
-        method: item.method,
-        headers: reqHeaders,
-        body: item.body || undefined,
-      });
+      const response = isMultipart
+        ? await sendMultipartRequest(resolvedPath, {
+            method: item.method,
+            fileUri: parsedBody?.fileUri,
+            fileName: parsedBody?.fileName || 'photo.jpg',
+            mimeType: parsedBody?.mimeType || 'image/jpeg',
+            fieldName: parsedBody?.fieldName || 'file',
+            idempotencyKey: item.idempotency_key,
+          })
+        : await sendNetworkRequest(resolvedPath, {
+            method: item.method,
+            headers: reqHeaders,
+            body: item.body || undefined,
+          });
 
       const verdict = classifyFailure(item, response);
       const statusCode = typeof response.status === 'number' ? response.status : null;
 
       if (verdict.action === 'done') {
         const completedAt = new Date().toISOString();
+        const resultEntityId =
+          response.data?.id || response.data?._id || response.data?.data?.id || null;
+        if (item.group_id && resultEntityId) {
+          groupEntityIds.set(item.group_id, String(resultEntityId));
+        }
         await db.runAsync(
           `UPDATE outbox
            SET status = ?, network_attempts = 0, last_error = NULL,
-               last_status_code = ?, completed_at = ?, next_retry_at = NULL
+               last_status_code = ?, completed_at = ?, next_retry_at = NULL,
+               result_entity_id = COALESCE(?, result_entity_id)
            WHERE id = ? AND gym_id = ? AND user_id = ?`,
           [
             OUTBOX_STATUS.DONE,
             statusCode,
             completedAt,
+            resultEntityId ? String(resultEntityId) : null,
             item.id,
             scope.gymId,
             scope.userId,
           ]
         );
+        if (isMultipart && parsedBody?.fileUri) {
+          await deleteLocalUploadFile(parsedBody.fileUri);
+        }
         summary.succeeded += 1;
         notifyListeners();
         continue;
@@ -973,12 +1130,19 @@ export const updateAndRetry = async (id, newBody, scopeArg = null) => {
   return true;
 };
 
+const cleanupRowUploadFile = async (row) => {
+  const parsed = parseBodyField(row?.body);
+  if (parsed?.__type === 'multipart' && parsed?.fileUri) {
+    await deleteLocalUploadFile(parsed.fileUri);
+  }
+};
+
 export const discard = async (id, scopeArg = null) => {
   const scope = await resolveScope(scopeArg);
   if (!scope || !id) return { ok: false, reason: 'invalid' };
   const db = await getDb();
   const row = await db.getFirstAsync(
-    `SELECT id, group_id, status FROM outbox WHERE id = ? AND gym_id = ? AND user_id = ?`,
+    `SELECT id, group_id, status, entity_type, body FROM outbox WHERE id = ? AND gym_id = ? AND user_id = ?`,
     [id, scope.gymId, scope.userId]
   );
   if (!row) return { ok: false, reason: 'not_found' };
@@ -993,7 +1157,7 @@ export const discard = async (id, scopeArg = null) => {
 
   if (row.group_id) {
     const groupRows = await db.getAllAsync(
-      `SELECT id, status, entity_type FROM outbox
+      `SELECT id, status, entity_type, body FROM outbox
        WHERE gym_id = ? AND user_id = ? AND group_id = ?`,
       [scope.gymId, scope.userId, row.group_id]
     );
@@ -1013,11 +1177,25 @@ export const discard = async (id, scopeArg = null) => {
         `DELETE FROM outbox WHERE id = ? AND gym_id = ? AND user_id = ?`,
         [id, scope.gymId, scope.userId]
       );
+      await cleanupRowUploadFile(row);
     } else {
       const hasDoneStep = (groupRows || []).some(
         (g) => g.status === OUTBOX_STATUS.DONE
       );
       if (hasDoneStep) {
+        if (
+          row.entity_type === 'member_photo_upload' ||
+          row.entity_type === 'protein_photo_upload' ||
+          row.entity_type === 'expense_receipt_upload'
+        ) {
+          await db.runAsync(
+            `DELETE FROM outbox WHERE id = ? AND gym_id = ? AND user_id = ?`,
+            [id, scope.gymId, scope.userId]
+          );
+          await cleanupRowUploadFile(row);
+          notifyListeners();
+          return { ok: true };
+        }
         return {
           ok: false,
           reason: 'partial_group_done',
@@ -1031,12 +1209,16 @@ export const discard = async (id, scopeArg = null) => {
          WHERE gym_id = ? AND user_id = ? AND group_id = ?`,
         [scope.gymId, scope.userId, row.group_id]
       );
+      for (const g of groupRows || []) {
+        await cleanupRowUploadFile(g);
+      }
     }
   } else {
     await db.runAsync(
       `DELETE FROM outbox WHERE id = ? AND gym_id = ? AND user_id = ?`,
       [id, scope.gymId, scope.userId]
     );
+    await cleanupRowUploadFile(row);
   }
   notifyListeners();
   return { ok: true };
@@ -1046,6 +1228,15 @@ export const clearForUser = async (scopeArg = null, { onlyDone = false } = {}) =
   const scope = await resolveScope(scopeArg);
   if (!scope) return 0;
   const db = await getDb();
+  const rowsToDelete = onlyDone
+    ? await db.getAllAsync(
+        `SELECT body FROM outbox WHERE gym_id = ? AND user_id = ? AND status = ?`,
+        [scope.gymId, scope.userId, OUTBOX_STATUS.DONE]
+      )
+    : await db.getAllAsync(
+        `SELECT body FROM outbox WHERE gym_id = ? AND user_id = ?`,
+        [scope.gymId, scope.userId]
+      );
   const res = onlyDone
     ? await db.runAsync(
         `DELETE FROM outbox WHERE gym_id = ? AND user_id = ? AND status = ?`,
@@ -1055,6 +1246,9 @@ export const clearForUser = async (scopeArg = null, { onlyDone = false } = {}) =
         `DELETE FROM outbox WHERE gym_id = ? AND user_id = ?`,
         [scope.gymId, scope.userId]
       );
+  for (const r of rowsToDelete || []) {
+    await cleanupRowUploadFile(r);
+  }
   notifyListeners();
   return Number(res?.changes || 0);
 };

@@ -11,6 +11,12 @@ import NetInfo from '@react-native-community/netinfo';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import {
+  isBackendReachable,
+  setBackendReachable,
+  onReachabilityChange,
+  probeBackendReachability,
+} from '../services/httpClient';
+import {
   list as listOutbox,
   counts as getOutboxCounts,
   flush as flushOutbox,
@@ -42,6 +48,7 @@ export const SyncProvider = ({ children }) => {
   const { showToast } = useToast();
 
   const [isOnline, setIsOnline] = useState(true);
+  const [backendReachable, setBackendReachableState] = useState(() => isBackendReachable());
   const [isSyncing, setIsSyncing] = useState(false);
   const [items, setItems] = useState([]);
   const [outboxCounts, setOutboxCounts] = useState(EMPTY_COUNTS);
@@ -211,20 +218,27 @@ export const SyncProvider = ({ children }) => {
       wasOnlineRef.current = online;
       setIsOnline(online);
 
-      if (online && !prevOnline && scopeRef.current) {
-        if (currentUser?.offlineSession && refreshProfile) {
-          refreshProfile();
+      if (online && !prevOnline) {
+        setBackendReachable(true);
+        if (scopeRef.current) {
+          if (currentUser?.offlineSession && refreshProfile) {
+            refreshProfile();
+          }
+          flush({ ignoreBackoff: true }).catch(() => {});
         }
-        flush({ ignoreBackoff: true }).catch(() => {});
       }
     };
 
     NetInfo.fetch().then(handleNetState).catch(() => {});
     const unsubscribe = NetInfo.addEventListener(handleNetState);
+    const unsubReachability = onReachabilityChange((reachable) => {
+      if (active) setBackendReachableState(reachable);
+    });
 
     return () => {
       active = false;
       unsubscribe();
+      unsubReachability();
     };
   }, [flush, currentUser?.offlineSession, refreshProfile]);
 
@@ -294,10 +308,19 @@ export const SyncProvider = ({ children }) => {
   const failedCount = outboxCounts.attention; // failed + conflict + needs_review
   const waitingCount = pendingCount + failedCount;
 
+  const probeReachability = useCallback(async () => {
+    const reachable = await probeBackendReachability();
+    setBackendReachableState(reachable);
+    return reachable;
+  }, []);
+
+  const isBackendUnreachable = !backendReachable;
+
   return (
     <SyncContext.Provider
       value={{
         isOnline,
+        isBackendUnreachable,
         isSyncing,
         items,
         counts: outboxCounts,
@@ -311,6 +334,7 @@ export const SyncProvider = ({ children }) => {
         discard,
         clearCompleted,
         refreshOutbox,
+        probeReachability,
       }}
     >
       {children}

@@ -1,0 +1,247 @@
+import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
+import { api } from './api';
+import { BILLING_CACHE_KEYS, saveBillingCache, loadBillingCache } from './billingCache';
+
+const parseYmdDate = (value) => {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim().split('T')[0];
+    if (!trimmed) return null;
+    const parsed = parse(trimmed, 'yyyy-MM-dd', new Date());
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return null;
+};
+
+const normalizeSettings = (raw) => {
+  if (!raw || typeof raw !== 'object') return {};
+  const copy = { ...raw };
+  if (typeof copy.dateFormat === 'string') {
+    copy.dateFormat = copy.dateFormat.replace(/D/g, 'd').replace(/Y/g, 'y');
+  }
+  return copy;
+};
+
+/**
+ * Fetch pricing matrices & gym settings, persist each in billingCache,
+ * and fall back to cached values when offline or unreachable.
+ */
+export async function loadPricingContext({ gymId = null } = {}) {
+  let memberMatrix = {};
+  let ptMatrix = {};
+  let settings = {};
+  let fromCache = false;
+
+  const [memberRes, ptRes, settingsRes] = await Promise.all([
+    api.get('/api/settings/pricing/member-matrix').catch(() => ({ ok: false, data: null })),
+    api.get('/api/settings/pricing/pt-matrix').catch(() => ({ ok: false, data: null })),
+    api.get('/api/settings').catch(() => ({ ok: false, data: null })),
+  ]);
+
+  if (memberRes?.ok && memberRes.data && typeof memberRes.data === 'object') {
+    memberMatrix = memberRes.data;
+    saveBillingCache(BILLING_CACHE_KEYS.MEMBER_MATRIX, memberMatrix, gymId);
+  } else {
+    const cached = await loadBillingCache(BILLING_CACHE_KEYS.MEMBER_MATRIX, gymId);
+    if (cached?.data && typeof cached.data === 'object') {
+      memberMatrix = cached.data;
+      fromCache = true;
+    }
+  }
+
+  if (ptRes?.ok && ptRes.data && typeof ptRes.data === 'object') {
+    ptMatrix = ptRes.data;
+    saveBillingCache(BILLING_CACHE_KEYS.PT_MATRIX, ptMatrix, gymId);
+  } else {
+    const cached = await loadBillingCache(BILLING_CACHE_KEYS.PT_MATRIX, gymId);
+    if (cached?.data && typeof cached.data === 'object') {
+      ptMatrix = cached.data;
+      fromCache = true;
+    }
+  }
+
+  if (settingsRes?.ok && settingsRes.data && typeof settingsRes.data === 'object') {
+    settings = normalizeSettings(settingsRes.data);
+    saveBillingCache(BILLING_CACHE_KEYS.GYM_SETTINGS, settingsRes.data, gymId);
+  } else {
+    const cached = await loadBillingCache(BILLING_CACHE_KEYS.GYM_SETTINGS, gymId);
+    if (cached?.data && typeof cached.data === 'object') {
+      settings = normalizeSettings(cached.data);
+      fromCache = true;
+    }
+  }
+
+  return { memberMatrix, ptMatrix, settings, fromCache };
+}
+
+/**
+ * Fetch terms for `appliesTo` ('Admission' | 'Re-Admission' | 'Renewal' | 'Protein'),
+ * caching per gym and falling back to cache offline.
+ */
+export async function loadTermsFor(appliesTo, { gymId = null } = {}) {
+  if (!appliesTo) return [];
+  const cacheKey = `${BILLING_CACHE_KEYS.TERMS_PREFIX}${appliesTo}`;
+  try {
+    const res = await api.get(`/api/terms?appliesTo=${encodeURIComponent(appliesTo)}`);
+    if (res?.ok && Array.isArray(res.data)) {
+      saveBillingCache(cacheKey, res.data, gymId);
+      return res.data;
+    }
+  } catch (_) {}
+  const cached = await loadBillingCache(cacheKey, gymId);
+  return Array.isArray(cached?.data) ? cached.data : [];
+}
+
+/**
+ * Fetch branch details (for phoneCountryCode) with cache fallback.
+ */
+export async function loadBranchPhoneCode({ gymId = null } = {}) {
+  try {
+    const res = await api.get('/api/branch-details');
+    if (res?.ok && res.data && typeof res.data === 'object') {
+      saveBillingCache(BILLING_CACHE_KEYS.BRANCH_DETAILS, res.data, gymId);
+      return res.data.phoneCountryCode || '+91';
+    }
+  } catch (_) {}
+  const cached = await loadBillingCache(BILLING_CACHE_KEYS.BRANCH_DETAILS, gymId);
+  return cached?.data?.phoneCountryCode || '+91';
+}
+
+export function getPlanTypes(memberMatrix) {
+  if (!memberMatrix || typeof memberMatrix !== 'object') return [];
+  return Object.keys(memberMatrix);
+}
+
+export function getPlanPeriods(memberMatrix, planType) {
+  if (!memberMatrix || !planType || typeof memberMatrix !== 'object') return [];
+  const periods = memberMatrix[planType];
+  return periods && typeof periods === 'object' ? Object.keys(periods) : [];
+}
+
+export function getPlanPrice(memberMatrix, planType, planPeriod) {
+  if (!memberMatrix || !planType || !planPeriod) return 0;
+  const cfg = memberMatrix[planType]?.[planPeriod];
+  if (cfg && typeof cfg === 'object') {
+    return cfg.price ? parseFloat(cfg.price) || 0 : 0;
+  }
+  return cfg ? parseFloat(cfg) || 0 : 0;
+}
+
+export function getPtPlans(ptMatrix) {
+  if (!ptMatrix || typeof ptMatrix !== 'object') return [];
+  return Object.keys(ptMatrix);
+}
+
+export function getPtPrice(ptMatrix, ptPlanType, planPeriod) {
+  if (!ptMatrix || !ptPlanType || !planPeriod) return 0;
+  const cfg = ptMatrix[ptPlanType]?.[planPeriod];
+  if (cfg && typeof cfg === 'object') {
+    return cfg.price ? parseFloat(cfg.price) || 0 : 0;
+  }
+  return cfg ? parseFloat(cfg) || 0 : 0;
+}
+
+/**
+ * Exact port of frontend/src/webapp/utils/formHelpers.js computeExtraAmount.
+ * Supports both web's 'Quaterly' key and 'Quarterly' if a gym uses standard spelling.
+ */
+export function computeExtraAmount(basePrice, planPeriod, extraDays) {
+  const days = parseInt(extraDays, 10) || 0;
+  if (days <= 0) return 0;
+  const durationMap = {
+    Monthly: 30,
+    Quaterly: 90,
+    Quarterly: 90,
+    HalfYearly: 180,
+    Yearly: 365,
+  };
+  const duration = durationMap[planPeriod] || 30;
+  return Math.round(((parseFloat(basePrice) || 0) / duration) * days);
+}
+
+/**
+ * Exact port of web NewAdmission / Renewal NextDuedate calculation.
+ */
+export function computeNextDueDate(startDate, planPeriod, extraDays = 0) {
+  let rawStart = startDate;
+  let period = planPeriod;
+  let rawExtra = extraDays;
+
+  if (startDate && typeof startDate === 'object' && !(startDate instanceof Date)) {
+    rawStart = startDate.startDate;
+    period = startDate.planPeriod;
+    rawExtra = startDate.extraDays ?? 0;
+  }
+
+  const parsed = parseYmdDate(rawStart);
+  if (!parsed || !period) return '';
+
+  let expiryDate = parsed;
+  switch (period) {
+    case 'Monthly':
+      expiryDate = subDays(addMonths(parsed, 1), 1);
+      break;
+    case 'Quaterly':
+    case 'Quarterly':
+      expiryDate = subDays(addMonths(parsed, 3), 1);
+      break;
+    case 'HalfYearly':
+      expiryDate = subDays(addMonths(parsed, 6), 1);
+      break;
+    case 'Yearly':
+      expiryDate = subDays(addYears(parsed, 1), 1);
+      break;
+    case 'Daily':
+      expiryDate = parsed;
+      break;
+    default:
+      break;
+  }
+
+  const extra = parseInt(rawExtra, 10) || 0;
+  if (extra > 0) {
+    expiryDate = addDays(expiryDate, extra);
+  }
+
+  const isDaily = period === 'Daily';
+  const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
+  return format(nextDueDate, 'yyyy-MM-dd');
+}
+
+/**
+ * Exact port of web NewAdmission / Renewal MembershipExpiryDate (Admission Expiry Date) calculation.
+ * Returns '' for Daily plans.
+ */
+export function computeExpiryDate(
+  startDate,
+  planPeriod,
+  extraDays = 0,
+  admissionExpiryDays = 365
+) {
+  let rawStart = startDate;
+  let explicitNextDue = null;
+  let period = planPeriod;
+  let rawExtra = extraDays;
+  let rawAdmDays = admissionExpiryDays;
+
+  if (startDate && typeof startDate === 'object' && !(startDate instanceof Date)) {
+    rawStart = startDate.startDate;
+    explicitNextDue = startDate.nextDueDate || null;
+    period = startDate.planPeriod;
+    rawExtra = startDate.extraDays ?? 0;
+    rawAdmDays = startDate.admissionExpiryDays ?? 365;
+  }
+
+  if (!period || period === 'Daily') return '';
+
+  const nextDueStr = explicitNextDue || computeNextDueDate(rawStart, period, rawExtra);
+  const parsedNext = parseYmdDate(nextDueStr);
+  if (!parsedNext) return '';
+
+  const parsedDays = parseInt(rawAdmDays, 10);
+  const days = Number.isNaN(parsedDays) ? 365 : parsedDays;
+  return format(addDays(parsedNext, days), 'yyyy-MM-dd');
+}

@@ -86,6 +86,9 @@ export default function MobileDrawer({
     ...(!isStaff
       ? [{ name: 'Settings', label: 'Settings & Config', icon: 'settings-outline', route: 'Settings' }]
       : []),
+    ...(userRole === 'OWNER'
+      ? [{ name: 'AuditLogs', label: 'Audit Logs', icon: 'time-outline', route: 'AuditLogs' }]
+      : []),
   ];
 
   const TAB_ROUTES = ['Dashboard', 'Members', 'Billing', 'Finance', 'Settings'];

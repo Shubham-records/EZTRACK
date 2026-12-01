@@ -13,6 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { ToastViewport } from '../context/ToastContext';
 
 export const confirmCloseModal = (isDirty, onClose) => {
   if (!isDirty) {
@@ -110,6 +111,7 @@ export default function Modal({
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      <ToastViewport />
     </RNModal>
   );
 }

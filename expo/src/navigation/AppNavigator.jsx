@@ -11,9 +11,22 @@ import LoginScreen from '../screens/auth/LoginScreen';
 import ForgotPasswordScreen from '../screens/auth/ForgotPasswordScreen';
 import MainTabNavigator from './MainTabNavigator';
 import SupplementsScreen from '../screens/supplements/SupplementsScreen';
+import SupplementDetailScreen from '../screens/supplements/SupplementDetailScreen';
 import BmiCalculatorScreen from '../screens/bmi/BmiCalculatorScreen';
 import StaffScreen from '../screens/staff/StaffScreen';
 import SyncStatusScreen from '../screens/sync/SyncStatusScreen';
+import MemberDetailScreen from '../screens/members/MemberDetailScreen';
+import AuditLogsScreen from '../screens/audit/AuditLogsScreen';
+import BranchDetailsSettingsScreen from '../screens/settings/BranchDetailsSettingsScreen';
+import GeneralSettingsScreen from '../screens/settings/GeneralSettingsScreen';
+import GstSettingsScreen from '../screens/settings/GstSettingsScreen';
+import MemberPricingSettingsScreen from '../screens/settings/MemberPricingSettingsScreen';
+import PtPricingSettingsScreen from '../screens/settings/PtPricingSettingsScreen';
+import BillingSettingsScreen from '../screens/settings/BillingSettingsScreen';
+import StockSettingsScreen from '../screens/settings/StockSettingsScreen';
+import NotificationSettingsScreen from '../screens/settings/NotificationSettingsScreen';
+import TermsSettingsScreen from '../screens/settings/TermsSettingsScreen';
+import WhatsappTemplatesSettingsScreen from '../screens/settings/WhatsappTemplatesSettingsScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -52,11 +65,73 @@ export default function AppNavigator() {
           <>
             <Stack.Screen name="MainTabs" component={MainTabNavigator} />
             {!isStaff && (
-              <Stack.Screen
-                name="Supplements"
-                component={SupplementsScreen}
-                options={{ animation: 'slide_from_right' }}
-              />
+              <>
+                <Stack.Screen
+                  name="Supplements"
+                  component={SupplementsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SupplementDetail"
+                  component={SupplementDetailScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="MemberDetail"
+                  component={MemberDetailScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsBranchDetails"
+                  component={BranchDetailsSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsGeneral"
+                  component={GeneralSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsGst"
+                  component={GstSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsMemberPricing"
+                  component={MemberPricingSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsPtPricing"
+                  component={PtPricingSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsBilling"
+                  component={BillingSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsStock"
+                  component={StockSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsNotifications"
+                  component={NotificationSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsTerms"
+                  component={TermsSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="SettingsWhatsappTemplates"
+                  component={WhatsappTemplatesSettingsScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+              </>
             )}
             <Stack.Screen
               name="BmiCalculator"
@@ -67,6 +142,13 @@ export default function AppNavigator() {
               <Stack.Screen
                 name="Staff"
                 component={StaffScreen}
+                options={{ animation: 'slide_from_right' }}
+              />
+            )}
+            {userRole === 'OWNER' && (
+              <Stack.Screen
+                name="AuditLogs"
+                component={AuditLogsScreen}
                 options={{ animation: 'slide_from_right' }}
               />
             )}

@@ -195,6 +195,62 @@ export const onUnauthorized = (callback) => {
   return () => unauthorizedListeners.delete(callback);
 };
 
+// Track whether the backend host is reachable (false when requests fail with status 0 even if NetInfo says online)
+let backendReachable = true;
+const reachabilityListeners = new Set();
+
+export const isBackendReachable = () => backendReachable;
+
+export const setBackendReachable = (reachable) => {
+  const next = Boolean(reachable);
+  if (backendReachable === next) return;
+  backendReachable = next;
+  reachabilityListeners.forEach((cb) => {
+    try {
+      cb(next);
+    } catch (_) {}
+  });
+};
+
+export const onReachabilityChange = (callback) => {
+  reachabilityListeners.add(callback);
+  return () => reachabilityListeners.delete(callback);
+};
+
+let probePromise = null;
+/**
+ * Lightweight reachability check against the backend server with a short timeout.
+ * Any HTTP status (> 0) marks backend as reachable; network/timeout marks unreachable.
+ */
+export const probeBackendReachability = async (timeoutMs = 2500) => {
+  if (probePromise) return probePromise;
+  probePromise = (async () => {
+    let timeoutId;
+    const controller = new AbortController();
+    try {
+      const token = await getAccessToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      const res = await fetch(buildFullUrl('/api/settings'), {
+        method: 'GET',
+        credentials: 'omit',
+        headers,
+        signal: controller.signal,
+      });
+      const reachable = Boolean(res && res.status > 0);
+      setBackendReachable(reachable);
+      return reachable;
+    } catch (_) {
+      setBackendReachable(false);
+      return false;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      probePromise = null;
+    }
+  })();
+  return probePromise;
+};
+
 export const logoutRequest = async ({
   token: passedToken,
   refreshToken: passedRefreshToken,
@@ -292,24 +348,41 @@ export const attemptRefresh = async () => {
 
 export const extractErrorMessage = (responseData, defaultMessage = 'An error occurred') => {
   if (!responseData) return defaultMessage;
-  if (typeof responseData === 'string') return responseData;
+  if (typeof responseData === 'string') {
+    const trimmed = responseData.trim();
+    return trimmed || defaultMessage;
+  }
   if (typeof responseData.detail === 'string') {
-    return responseData.detail;
+    const trimmed = responseData.detail.trim();
+    if (trimmed) return trimmed;
   }
   if (Array.isArray(responseData.detail)) {
-    return responseData.detail
+    const joined = responseData.detail
       .map((err) => {
+        if (!err) return '';
+        if (typeof err === 'string') return err.trim();
         const field = err.loc && err.loc.length > 1 ? err.loc.slice(1).join('.') : '';
         return `${field ? field + ': ' : ''}${err.msg || JSON.stringify(err)}`;
       })
+      .filter(Boolean)
       .join(', ');
+    if (joined) return joined;
   }
-  return (
+  const fallbackObjDetail =
+    responseData.detail &&
+    typeof responseData.detail === 'object' &&
+    !Array.isArray(responseData.detail)
+      ? JSON.stringify(responseData.detail)
+      : '';
+  const candidate =
     responseData.message ||
     responseData.error ||
-    (typeof responseData.detail === 'object' ? JSON.stringify(responseData.detail) : responseData.detail) ||
-    defaultMessage
-  );
+    responseData.msg ||
+    fallbackObjDetail;
+  if (typeof candidate === 'string') {
+    return candidate.trim() || defaultMessage;
+  }
+  return candidate || defaultMessage;
 };
 
 export const parseResponseBody = async (response) => {
@@ -379,13 +452,30 @@ export const sendNetworkRequest = async (url, options = {}) => {
     headers['X-CSRF-Token'] = csrfToken;
   }
 
+  const { timeoutMs, ...fetchOptions } = options;
+  let timeoutId = null;
+  let timeoutController = null;
+  if (timeoutMs && !fetchOptions.signal && typeof AbortController !== 'undefined') {
+    timeoutController = new AbortController();
+    fetchOptions.signal = timeoutController.signal;
+    timeoutId = setTimeout(() => timeoutController.abort(), timeoutMs);
+  }
+
   try {
     let response = await fetch(fullUrl, {
-      ...options,
+      ...fetchOptions,
       method,
       credentials: 'omit',
       headers,
     });
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+
+    if (response.status > 0) {
+      setBackendReachable(true);
+    }
 
     if (response.status === 401) {
       if (url.includes('/api/auth/refresh')) {
@@ -410,11 +500,15 @@ export const sendNetworkRequest = async (url, options = {}) => {
         }
 
         const retryResponse = await fetch(fullUrl, {
-          ...options,
+          ...fetchOptions,
           method,
           credentials: 'omit',
           headers,
         });
+
+        if (retryResponse.status > 0) {
+          setBackendReachable(true);
+        }
 
         if (retryResponse.status === 401) {
           await handleUnauthorized();
@@ -440,6 +534,7 @@ export const sendNetworkRequest = async (url, options = {}) => {
         };
       } else {
         // Network error while refreshing token — do not wipe session or outbox
+        setBackendReachable(false);
         return {
           ok: false,
           data: null,
@@ -468,6 +563,8 @@ export const sendNetworkRequest = async (url, options = {}) => {
     };
   } catch (error) {
     // Expected when offline: do not raise a red LogBox for network failures
+    if (timeoutId) clearTimeout(timeoutId);
+    setBackendReachable(false);
     console.log('API Network Error (status 0):', error?.message || error);
     return {
       ok: false,

@@ -31,16 +31,18 @@ async def get_settings(
 
     if not settings:
         # Return in-memory defaults — no DB write on GET (prevents race on first login)
+        from datetime import datetime, timezone
         from schemas.settings import GymSettingsBase
         import uuid
         defaults = GymSettingsBase().model_dump()
+        now = datetime.now(timezone.utc)
         # Construct a minimal response-compatible object
         from types import SimpleNamespace
         fake = SimpleNamespace(
             id=str(uuid.uuid4()),
             gymId=str(current_gym.id),
-            createdAt=None,
-            updatedAt=None,
+            createdAt=now,
+            updatedAt=now,
             **defaults,
         )
         return fake

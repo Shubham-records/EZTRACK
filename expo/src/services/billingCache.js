@@ -2,7 +2,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getStoredAuthScope } from './httpClient';
 
 // Last successful response per gym for lookups used by billing forms
-// (pricing matrices, settings, pending balances). Same pattern as catalogCache.js.
+// (pricing matrices, settings, terms, pending balances). Same pattern as catalogCache.js.
+
+export const BILLING_CACHE_KEYS = {
+  MEMBER_MATRIX: 'member_matrix',
+  PT_MATRIX: 'pt_matrix',
+  GYM_SETTINGS: 'gym_settings',
+  BRANCH_DETAILS: 'branch_details',
+  TERMS_PREFIX: 'terms_',
+};
 
 const keyFor = (gymId, name) => `ezt_billing_${name}_${gymId}`;
 

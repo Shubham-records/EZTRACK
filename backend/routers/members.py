@@ -816,6 +816,7 @@ async def update_member(
         
     await _apply_member_update(member, data, current_gym, db, background_tasks=background_tasks)
     await db.commit()
+    await db.refresh(member)
     invalidate_member_branch_cache(str(member.id))
     await broadcast_member_mutation(str(current_gym.id), db)
     return await asyncio.to_thread(map_member_response, member)

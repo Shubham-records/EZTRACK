@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,9 +7,10 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
+  Switch,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { addMonths, subDays, format } from 'date-fns';
+import { format } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -18,14 +19,143 @@ import { api } from '../../services/api';
 import { loadProductsCache, filterProducts, refreshAllProductsCache } from '../../services/catalogCache';
 import { loadMembersCache, filterMembers } from '../../services/membersCache';
 import { OUTBOX_STATUS, computePendingStockDeductions } from '../../services/outbox';
+import {
+  loadPricingContext,
+  loadTermsFor,
+  loadBranchPhoneCode,
+  getPlanTypes,
+  getPlanPeriods,
+  getPlanPrice,
+  getPtPlans,
+  getPtPrice,
+  computeExtraAmount,
+  computeNextDueDate,
+  computeExpiryDate,
+} from '../../services/pricing';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
+import DateField from '../../components/DateField';
+import SelectField from '../../components/SelectField';
 import Button from '../../components/Button';
 import Badge from '../../components/Badge';
+import Modal from '../../components/Modal';
 import MobileDrawer from '../../components/MobileDrawer';
 import PendingBalancesTab from './PendingBalancesTab';
 import ReAdmissionTab from './ReAdmissionTab';
 import { colors } from '../../theme/colors';
+
+const PAYMENT_MODES = ['CASH', 'UPI', 'CARD', 'BANK'];
+const GENDER_OPTIONS = [
+  { label: 'Male', value: 'M' },
+  { label: 'Female', value: 'F' },
+  { label: 'Other', value: 'O' },
+];
+const SUPPLEMENT_STATUS_OPTIONS = [
+  { label: 'Paid', value: 'PAID' },
+  { label: 'Partial', value: 'PARTIAL' },
+  { label: 'Unpaid', value: 'UNPAID' },
+];
+
+const NAME_REGEX = /^[A-Za-z\s]{2,50}$/;
+const PHONE_REGEX = /^[0-9]{10}$/;
+const AADHAAR_REGEX = /^[0-9]{12}$/;
+
+const createEmptyAdmissionForm = (admissionFee = 0, clientNumber = null) => ({
+  Name: '',
+  MembershipReceiptnumber: clientNumber,
+  Gender: '',
+  Age: '',
+  height: '',
+  weight: '',
+  DateOfJoining: format(new Date(), 'yyyy-MM-dd'),
+  DateOfReJoin: '',
+  Billtype: 'Admission',
+  Address: '',
+  Whatsapp: '',
+  PlanPeriod: '',
+  PlanType: '',
+  MembershipExpiryDate: '',
+  LastPaymentDate: '',
+  NextDuedate: '',
+  LastPaymentAmount: '0',
+  RenewalReceiptNumber: null,
+  Aadhaar: '',
+  Remark: '',
+  Mobile: '',
+  extraDays: '0',
+  agreeTerms: true,
+  admissionPrice: String(admissionFee || 0),
+  extraAmount: '0',
+  paymentMode: 'CASH',
+  paidAmount: '0',
+  ptPlanType: '',
+  ptAmount: '0',
+});
+
+const createEmptyRenewalForm = () => ({
+  PlanType: '',
+  PlanPeriod: '',
+  LastExpiryDate: '',
+  DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
+  MembershipExpiryDate: '',
+  NextDuedate: '',
+  extraDays: '0',
+  extraAmount: '0',
+  RenewalReceiptNumber: '',
+  ptPlanType: '',
+  ptAmount: '0',
+  LastPaymentAmount: '0',
+  paidAmount: '0',
+  paymentMode: 'CASH',
+  agreeTerms: false,
+  Remark: '',
+});
+
+const createEmptySupplementForm = () => ({
+  customerName: '',
+  customerWhatsapp: '',
+  paymentMode: 'CASH',
+  paymentStatus: 'PAID',
+  paidAmount: '',
+  remarks: '',
+});
+
+const formatWeight = (w) => {
+  if (!w) return '';
+  return /^\d+(\.\d+)?$/.test(String(w)) ? `${w} kg` : String(w);
+};
+
+const getProductPrice = (p) =>
+  Number(p?.SellingPrice) || parseFloat(p?.MRPPrice) || parseFloat(p?.LandingPrice) || 0;
+
+const resolveRequestedTab = (requested, isStaff) => {
+  if (!requested) return 'admission';
+  if (requested === 'pending' && isStaff) return 'admission';
+  return requested;
+};
+
+const normalizePhoneForSearch = (raw, code = '+91') => {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith('+')) return cleaned;
+  const digits = cleaned.replace(/\D/g, '');
+  if (!digits) return null;
+  const rawPrefix = String(code || '+91').trim();
+  const prefix = rawPrefix.startsWith('+')
+    ? rawPrefix
+    : `+${rawPrefix.replace(/\D/g, '') || '91'}`;
+  return digits.length === 10 ? `${prefix}${digits}` : `+${digits}`;
+};
+
+const validatePaidAmount = (rawPaid, total) => {
+  if (rawPaid === '' || rawPaid === null || rawPaid === undefined) return null;
+  const num = parseFloat(rawPaid);
+  if (Number.isNaN(num) || num < 0) return 'Paid amount cannot be negative';
+  if (num > total) {
+    return `Paid amount cannot exceed total (₹${(Number(total) || 0).toLocaleString('en-IN')})`;
+  }
+  return null;
+};
 
 export default function BillingScreen({ navigation, route }) {
   const { theme } = useTheme();
@@ -34,64 +164,141 @@ export default function BillingScreen({ navigation, route }) {
   const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
 
   const isStaff = userRole === 'STAFF';
-  const [activeTab, setActiveTab] = useState('admission'); // 'admission' | 'readmission' | 'renewal' | 'pending' | 'supplement'
+  const [activeTab, setActiveTab] = useState(() =>
+    resolveRequestedTab(route?.params?.tab, isStaff)
+  ); // 'admission' | 'readmission' | 'renewal' | 'pending' | 'supplement'
+  const tabBarScrollRef = useRef(null);
+  const tabLayoutsRef = useRef({});
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [supplementsForbidden, setSupplementsForbidden] = useState(false);
 
-  // New Admission State
-  const [admissionForm, setAdmissionForm] = useState({
-    Name: '',
-    Mobile: '',
-    Gender: 'Male',
-    Age: '',
-    PlanType: 'Gym & Cardio',
-    PlanPeriod: '1',
-    LastPaymentAmount: '',
-    Billtype: 'CASH',
-    Remark: '',
+  // Shared pricing / settings / terms / branch state
+  const [memberMatrix, setMemberMatrix] = useState({});
+  const [ptMatrix, setPtMatrix] = useState({});
+  const [gymSettings, setGymSettings] = useState({
+    admissionFee: 0,
+    reAdmissionFee: 0,
+    admissionExpiryDays: 365,
+    enablePersonalTraining: false,
   });
+  const [pricingFromCache, setPricingFromCache] = useState(false);
+  const [countryCode, setCountryCode] = useState('+91');
+  const [admissionTerms, setAdmissionTerms] = useState([]);
+  const [renewalTerms, setRenewalTerms] = useState([]);
+  const [proteinTerms, setProteinTerms] = useState([]);
+
+  // New Admission State
+  const [clientNumber, setClientNumber] = useState(null);
+  const [admissionForm, setAdmissionForm] = useState(() => createEmptyAdmissionForm(0, null));
+  const [applyAdmissionFee, setApplyAdmissionFee] = useState(true);
+  const [admissionErrors, setAdmissionErrors] = useState({});
+  const [showDuplicateModal, setShowDuplicateModal] = useState(false);
+  const [duplicates, setDuplicates] = useState([]);
 
   // Renewal State
   const [renewalSearch, setRenewalSearch] = useState('');
   const [searchedMembers, setSearchedMembers] = useState([]);
   const [selectedRenewalMember, setSelectedRenewalMember] = useState(null);
-  const [renewalForm, setRenewalForm] = useState({
-    PlanPeriod: '1',
-    Amount: '',
-    PaymentMode: 'CASH',
-    Remark: '',
-  });
+  const [renewalForm, setRenewalForm] = useState(createEmptyRenewalForm);
+  const [renewalErrors, setRenewalErrors] = useState({});
 
-  // Supplement Sale State
+  // Supplement POS State
   const [supplements, setSupplements] = useState([]);
   const [showingCache, setShowingCache] = useState(false);
-  const [selectedSupplement, setSelectedSupplement] = useState(null);
-  const [supplementForm, setSupplementForm] = useState({
-    customerName: '',
-    customerMobile: '',
-    quantity: '1',
-    paymentMode: 'CASH',
-  });
+  const [supplementSearch, setSupplementSearch] = useState('');
+  const [cartItems, setCartItems] = useState([]);
+  const [highlightedProduct, setHighlightedProduct] = useState(null);
+  const [discount, setDiscount] = useState('0');
+  const [supplementForm, setSupplementForm] = useState(createEmptySupplementForm);
   const [saleErrors, setSaleErrors] = useState({});
+
+  const planTypes = useMemo(() => getPlanTypes(memberMatrix), [memberMatrix]);
+  const ptPlans = useMemo(() => getPtPlans(ptMatrix), [ptMatrix]);
+  const enablePersonalTraining = Boolean(gymSettings?.enablePersonalTraining);
 
   useEffect(() => {
     if (route?.params?.tab || route?.params?.action) {
       if (route?.params?.tab) {
-        const requested = route.params.tab;
-        if (requested === 'pending' && isStaff) {
-          setActiveTab('admission');
-        } else {
-          setActiveTab(requested);
-        }
+        setActiveTab(resolveRequestedTab(route.params.tab, isStaff));
       }
       navigation?.setParams?.({ tab: undefined, action: undefined });
     }
   }, [route?.params?.tab, route?.params?.action, isStaff, navigation]);
 
+  const scrollActiveTabIntoView = useCallback((tabId) => {
+    const layout = tabLayoutsRef.current[tabId];
+    if (layout && tabBarScrollRef.current?.scrollTo) {
+      tabBarScrollRef.current.scrollTo({
+        x: Math.max(0, layout.x - 16),
+        animated: true,
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    scrollActiveTabIntoView(activeTab);
+    const t = setTimeout(() => scrollActiveTabIntoView(activeTab), 80);
+    return () => clearTimeout(t);
+  }, [activeTab, scrollActiveTabIntoView]);
+
+  const fetchClientNumber = useCallback(async () => {
+    try {
+      const res = await api.get('/api/members/generate-client-number');
+      if (res?.ok && res.data?.clientNumber != null) {
+        const num = res.data.clientNumber;
+        setClientNumber(num);
+        setAdmissionForm((prev) => ({ ...prev, MembershipReceiptnumber: num }));
+        return num;
+      }
+    } catch (_) {}
+    setClientNumber(null);
+    setAdmissionForm((prev) => ({ ...prev, MembershipReceiptnumber: null }));
+    return null;
+  }, []);
+
+  const loadSharedBillingConfig = useCallback(async () => {
+    try {
+      const [pricingCtx, admTerms, renTerms, proTerms, phoneCode] = await Promise.all([
+        loadPricingContext({ gymId }),
+        loadTermsFor('Admission', { gymId }),
+        loadTermsFor('Renewal', { gymId }),
+        loadTermsFor('Protein', { gymId }),
+        loadBranchPhoneCode({ gymId }),
+      ]);
+
+      setMemberMatrix(pricingCtx.memberMatrix || {});
+      setPtMatrix(pricingCtx.ptMatrix || {});
+      setPricingFromCache(Boolean(pricingCtx.fromCache));
+      setAdmissionTerms(Array.isArray(admTerms) ? admTerms : []);
+      setRenewalTerms(Array.isArray(renTerms) ? renTerms : []);
+      setProteinTerms(Array.isArray(proTerms) ? proTerms : []);
+      setCountryCode(phoneCode || '+91');
+
+      const s = pricingCtx.settings || {};
+      const admFee = parseFloat(s.admissionFee) || 0;
+      const admExpiryDays = Number.isNaN(parseInt(s.admissionExpiryDays, 10))
+        ? 365
+        : parseInt(s.admissionExpiryDays, 10);
+
+      setGymSettings({
+        admissionFee: admFee,
+        reAdmissionFee: parseFloat(s.reAdmissionFee) || 0,
+        admissionExpiryDays: admExpiryDays,
+        enablePersonalTraining: Boolean(s.enablePersonalTraining),
+      });
+
+      setAdmissionForm((prev) => ({
+        ...prev,
+        admissionPrice:
+          !prev.Name && prev.admissionPrice === '0' ? String(admFee) : prev.admissionPrice,
+      }));
+    } catch (_) {}
+  }, [gymId]);
+
   const fetchSupplements = useCallback(async () => {
     try {
-      const res = await api.get('/api/proteins/?page=1&page_size=50');
+      const res = await api.get('/api/proteins/?page=1&page_size=200');
       if (res.status === 403) {
         setSupplementsForbidden(true);
         return;
@@ -113,31 +320,233 @@ export default function BillingScreen({ navigation, route }) {
   }, [gymId]);
 
   useEffect(() => {
+    loadSharedBillingConfig();
+    fetchClientNumber();
     fetchSupplements();
-  }, [fetchSupplements]);
+  }, [loadSharedBillingConfig, fetchClientNumber, fetchSupplements]);
+
+  useEffect(() => {
+    if (!navigation?.addListener) return;
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadSharedBillingConfig();
+      fetchSupplements();
+    });
+    return unsubscribe;
+  }, [navigation, loadSharedBillingConfig, fetchSupplements]);
 
   useEffect(() => {
     if (lastSyncedAt && isOnline) {
       fetchSupplements();
+      loadSharedBillingConfig();
+      fetchClientNumber();
     }
-  }, [lastSyncedAt, isOnline, fetchSupplements]);
+  }, [lastSyncedAt, isOnline, fetchSupplements, loadSharedBillingConfig, fetchClientNumber]);
 
+  // ── Admission Auto-Calculations ──────────────────────────────────────────────
+  const admissionBasePrice = useMemo(
+    () => getPlanPrice(memberMatrix, admissionForm.PlanType, admissionForm.PlanPeriod),
+    [memberMatrix, admissionForm.PlanType, admissionForm.PlanPeriod]
+  );
+
+  useEffect(() => {
+    if (admissionForm.PlanPeriod === 'Daily') {
+      setApplyAdmissionFee(false);
+    } else if (admissionForm.PlanPeriod && admissionForm.PlanPeriod !== 'Daily') {
+      setApplyAdmissionFee(true);
+    }
+  }, [admissionForm.PlanPeriod]);
+
+  useEffect(() => {
+    const ptAmt = getPtPrice(ptMatrix, admissionForm.ptPlanType, admissionForm.PlanPeriod);
+    setAdmissionForm((prev) => ({ ...prev, ptAmount: String(ptAmt) }));
+  }, [admissionForm.ptPlanType, admissionForm.PlanPeriod, ptMatrix]);
+
+  useEffect(() => {
+    const extraAmt = computeExtraAmount(
+      admissionBasePrice,
+      admissionForm.PlanPeriod,
+      admissionForm.extraDays
+    );
+    setAdmissionForm((prev) => ({ ...prev, extraAmount: String(extraAmt) }));
+  }, [admissionBasePrice, admissionForm.PlanPeriod, admissionForm.extraDays]);
+
+  useEffect(() => {
+    const admFee = applyAdmissionFee ? parseFloat(admissionForm.admissionPrice) || 0 : 0;
+    const extraAmt = parseFloat(admissionForm.extraAmount) || 0;
+    const ptAmt = admissionForm.ptPlanType ? parseFloat(admissionForm.ptAmount) || 0 : 0;
+    const total = admissionBasePrice + admFee + extraAmt + ptAmt;
+    setAdmissionForm((prev) => ({
+      ...prev,
+      LastPaymentAmount: String(total),
+      paidAmount: String(total),
+    }));
+  }, [
+    admissionBasePrice,
+    admissionForm.admissionPrice,
+    admissionForm.extraAmount,
+    admissionForm.ptPlanType,
+    admissionForm.ptAmount,
+    applyAdmissionFee,
+  ]);
+
+  useEffect(() => {
+    if (!admissionForm.PlanPeriod || !admissionForm.DateOfJoining) {
+      setAdmissionForm((prev) => ({
+        ...prev,
+        NextDuedate: '',
+        MembershipExpiryDate: '',
+      }));
+      return;
+    }
+    const nextDue = computeNextDueDate(
+      admissionForm.DateOfJoining,
+      admissionForm.PlanPeriod,
+      admissionForm.extraDays
+    );
+    const expiry = computeExpiryDate(
+      admissionForm.DateOfJoining,
+      admissionForm.PlanPeriod,
+      admissionForm.extraDays,
+      gymSettings.admissionExpiryDays
+    );
+    setAdmissionForm((prev) => ({
+      ...prev,
+      NextDuedate: nextDue,
+      MembershipExpiryDate: expiry,
+    }));
+  }, [
+    admissionForm.PlanPeriod,
+    admissionForm.DateOfJoining,
+    admissionForm.extraDays,
+    gymSettings.admissionExpiryDays,
+  ]);
+
+  // ── Renewal Auto-Calculations ────────────────────────────────────────────────
+  const renewalBasePrice = useMemo(
+    () => getPlanPrice(memberMatrix, renewalForm.PlanType, renewalForm.PlanPeriod),
+    [memberMatrix, renewalForm.PlanType, renewalForm.PlanPeriod]
+  );
+
+  useEffect(() => {
+    const ptAmt = getPtPrice(ptMatrix, renewalForm.ptPlanType, renewalForm.PlanPeriod);
+    setRenewalForm((prev) => ({ ...prev, ptAmount: String(ptAmt) }));
+  }, [renewalForm.ptPlanType, renewalForm.PlanPeriod, ptMatrix]);
+
+  useEffect(() => {
+    const extraAmt = computeExtraAmount(
+      renewalBasePrice,
+      renewalForm.PlanPeriod,
+      renewalForm.extraDays
+    );
+    setRenewalForm((prev) => ({ ...prev, extraAmount: String(extraAmt) }));
+  }, [renewalBasePrice, renewalForm.PlanPeriod, renewalForm.extraDays]);
+
+  useEffect(() => {
+    const extraAmt = parseFloat(renewalForm.extraAmount) || 0;
+    const ptAmt = renewalForm.ptPlanType ? parseFloat(renewalForm.ptAmount) || 0 : 0;
+    const total = renewalBasePrice + extraAmt + ptAmt;
+    setRenewalForm((prev) => ({
+      ...prev,
+      LastPaymentAmount: String(total),
+      paidAmount: String(total),
+    }));
+  }, [renewalBasePrice, renewalForm.extraAmount, renewalForm.ptPlanType, renewalForm.ptAmount]);
+
+  useEffect(() => {
+    if (!renewalForm.PlanPeriod || !renewalForm.DateOfRenewal) {
+      setRenewalForm((prev) => ({
+        ...prev,
+        NextDuedate: '',
+        MembershipExpiryDate: '',
+      }));
+      return;
+    }
+    const nextDue = computeNextDueDate(
+      renewalForm.DateOfRenewal,
+      renewalForm.PlanPeriod,
+      renewalForm.extraDays
+    );
+    const expiry = computeExpiryDate(
+      renewalForm.DateOfRenewal,
+      renewalForm.PlanPeriod,
+      renewalForm.extraDays,
+      gymSettings.admissionExpiryDays
+    );
+    setRenewalForm((prev) => ({
+      ...prev,
+      NextDuedate: nextDue,
+      MembershipExpiryDate: expiry,
+    }));
+  }, [
+    renewalForm.PlanPeriod,
+    renewalForm.DateOfRenewal,
+    renewalForm.extraDays,
+    gymSettings.admissionExpiryDays,
+  ]);
+
+  // ── Supplement POS Calculations ──────────────────────────────────────────────
   const pendingStockDeductions = useMemo(
     () => computePendingStockDeductions(outboxItems),
     [outboxItems]
   );
 
-  const pendingSupplementSales = useMemo(() => {
-    return (outboxItems || []).filter(
-      (item) => item.entity_type === 'supplement_invoice' && item.status !== OUTBOX_STATUS.DONE
-    );
-  }, [outboxItems]);
+  const pendingSupplementSales = useMemo(
+    () =>
+      (outboxItems || []).filter(
+        (item) => item.entity_type === 'supplement_invoice' && item.status !== OUTBOX_STATUS.DONE
+      ),
+    [outboxItems]
+  );
 
-  const queuedRenewals = useMemo(() => {
-    return (outboxItems || []).filter(
-      (item) => item.entity_type === 'member_renewal' && item.status !== OUTBOX_STATUS.DONE
+  const queuedRenewals = useMemo(
+    () =>
+      (outboxItems || []).filter(
+        (item) => item.entity_type === 'member_renewal' && item.status !== OUTBOX_STATUS.DONE
+      ),
+    [outboxItems]
+  );
+
+  const queuedAdmissions = useMemo(
+    () =>
+      (outboxItems || []).filter(
+        (item) => item.entity_type === 'member' && item.status !== OUTBOX_STATUS.DONE
+      ),
+    [outboxItems]
+  );
+
+  const filteredSupplements = useMemo(() => {
+    const q = supplementSearch.trim().toLowerCase();
+    if (!q) return supplements;
+    return supplements.filter(
+      (p) =>
+        (p.ProductName || '').toLowerCase().includes(q) ||
+        (p.Brand || '').toLowerCase().includes(q) ||
+        (p.Flavour || '').toLowerCase().includes(q) ||
+        (p.Weight || '').toLowerCase().includes(q)
     );
-  }, [outboxItems]);
+  }, [supplements, supplementSearch]);
+
+  const supplementSubtotal = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    [cartItems]
+  );
+  const supplementTotalItems = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
+    [cartItems]
+  );
+  const supplementDiscountNum = parseFloat(discount) || 0;
+  const supplementTotal = Math.max(0, supplementSubtotal - supplementDiscountNum);
+
+  useEffect(() => {
+    if (supplementForm.paymentStatus === 'PAID') {
+      setSupplementForm((prev) => ({ ...prev, paidAmount: String(supplementTotal) }));
+    } else if (supplementForm.paymentStatus === 'UNPAID') {
+      setSupplementForm((prev) => ({ ...prev, paidAmount: '0' }));
+    }
+  }, [supplementForm.paymentStatus, supplementTotal]);
+
+  const supplementPaidNum = parseFloat(supplementForm.paidAmount) || 0;
+  const supplementPendingBalance = supplementTotal - supplementPaidNum;
 
   const getQueuedBadgeProps = (status) => {
     if (status === OUTBOX_STATUS.CONFLICT) return { label: 'Conflict', type: 'danger' };
@@ -146,7 +555,214 @@ export default function BillingScreen({ navigation, route }) {
     return { label: 'Pending sync', type: 'warning' };
   };
 
-  // Search member for renewal
+  // ── Admission Handlers ───────────────────────────────────────────────────────
+  const clearAdmissionError = (field) =>
+    setAdmissionErrors((e) => (e[field] ? { ...e, [field]: undefined } : e));
+
+  const validateAdmission = () => {
+    const errs = {};
+    const name = admissionForm.Name.trim();
+    if (!name) errs.Name = 'Full Name is required';
+    else if (!NAME_REGEX.test(name)) errs.Name = 'Name must be 2–50 letters only';
+
+    if (!admissionForm.Gender) errs.Gender = 'Gender is required';
+
+    const ageNum = parseInt(admissionForm.Age, 10);
+    if (!admissionForm.Age || isNaN(ageNum) || ageNum < 1 || ageNum > 120) {
+      errs.Age = 'Valid age (1–120) is required';
+    }
+
+    if (admissionForm.height) {
+      const h = parseFloat(admissionForm.height);
+      if (isNaN(h) || h < 1 || h > 10) errs.height = 'Height must be 1–10 ft';
+    }
+    if (admissionForm.weight) {
+      const w = parseInt(admissionForm.weight, 10);
+      if (isNaN(w) || w < 1 || w > 500) errs.weight = 'Weight must be 1–500 kg';
+    }
+
+    const mobile = admissionForm.Mobile.trim();
+    if (!PHONE_REGEX.test(mobile)) errs.Mobile = 'Mobile number must be exactly 10 digits';
+
+    const whatsapp = admissionForm.Whatsapp.trim();
+    if (whatsapp && !PHONE_REGEX.test(whatsapp)) {
+      errs.Whatsapp = 'WhatsApp number must be exactly 10 digits';
+    }
+
+    const aadhaar = admissionForm.Aadhaar.trim();
+    if (aadhaar && !AADHAAR_REGEX.test(aadhaar)) {
+      errs.Aadhaar = 'Aadhaar must be exactly 12 digits';
+    }
+
+    if (!admissionForm.PlanType) errs.PlanType = 'Gym Plan is required';
+    if (!admissionForm.PlanPeriod) errs.PlanPeriod = 'Duration is required';
+    if (!admissionForm.DateOfJoining) errs.DateOfJoining = 'Join Date is required';
+    const paidErr = validatePaidAmount(
+      admissionForm.paidAmount,
+      parseFloat(admissionForm.LastPaymentAmount) || 0
+    );
+    if (paidErr) errs.paidAmount = paidErr;
+    if (!admissionForm.agreeTerms) errs.agreeTerms = 'Please agree to the terms and conditions';
+
+    setAdmissionErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      showToast(Object.values(errs)[0], 'error');
+      return false;
+    }
+    return true;
+  };
+
+  const submitAdmission = async () => {
+    setSubmitting(true);
+    try {
+      const nameTrimmed = admissionForm.Name.trim();
+      const mobileTrimmed = admissionForm.Mobile.trim();
+      const whatsappTrimmed = admissionForm.Whatsapp.trim();
+      const aadhaarTrimmed = admissionForm.Aadhaar.trim();
+      const totalNum = parseFloat(admissionForm.LastPaymentAmount) || 0;
+      const paidNum =
+        admissionForm.paidAmount === '' ? totalNum : parseFloat(admissionForm.paidAmount) || 0;
+      const ageNum = parseInt(admissionForm.Age, 10);
+      const heightNum = admissionForm.height ? parseFloat(admissionForm.height) : null;
+      const weightNum = admissionForm.weight ? parseInt(admissionForm.weight, 10) : null;
+
+      const payload = {
+        Name: nameTrimmed,
+        MembershipReceiptnumber: isOnline ? (clientNumber ?? null) : null,
+        Gender: admissionForm.Gender,
+        Age: ageNum,
+        height: heightNum,
+        weight: weightNum,
+        DateOfJoining: admissionForm.DateOfJoining,
+        DateOfReJoin: '',
+        Billtype: 'Admission',
+        Address: admissionForm.Address.trim(),
+        Whatsapp: whatsappTrimmed || null,
+        PlanPeriod: admissionForm.PlanPeriod,
+        PlanType: admissionForm.PlanType,
+        MembershipExpiryDate: admissionForm.MembershipExpiryDate,
+        LastPaymentDate: admissionForm.DateOfJoining,
+        NextDuedate: admissionForm.NextDuedate,
+        LastPaymentAmount: totalNum,
+        RenewalReceiptNumber: null,
+        Aadhaar: aadhaarTrimmed || null,
+        Remark: admissionForm.Remark.trim() || null,
+        Mobile: mobileTrimmed,
+        extraDays: parseInt(admissionForm.extraDays, 10) || 0,
+        agreeTerms: !!admissionForm.agreeTerms,
+        admissionPrice: applyAdmissionFee ? parseFloat(admissionForm.admissionPrice) || 0 : 0,
+        extraAmount: parseFloat(admissionForm.extraAmount) || 0,
+        paymentMode: admissionForm.paymentMode || 'CASH',
+        paidAmount: paidNum,
+        ptPlanType: admissionForm.ptPlanType || null,
+        ptPlanPeriod: admissionForm.ptPlanType ? admissionForm.PlanPeriod : null,
+        ptAmount: admissionForm.ptPlanType ? parseFloat(admissionForm.ptAmount) || 0 : 0,
+      };
+
+      const res = await api.post('/api/members', payload, {
+        label: `Admission – ${nameTrimmed}`,
+        entityType: 'member',
+      });
+
+      if (res.ok) {
+        showToast(
+          res.queued ? 'Saved offline, will sync' : 'Admission saved successfully!',
+          'success'
+        );
+        const nextNum = res.queued ? null : await fetchClientNumber();
+        setApplyAdmissionFee(true);
+        setAdmissionForm(createEmptyAdmissionForm(gymSettings.admissionFee, nextNum));
+        setAdmissionErrors({});
+      } else {
+        showToast(
+          api.extractErrorMessage(res.data, res.error || 'Failed to create admission'),
+          'error'
+        );
+      }
+    } catch (_) {
+      showToast('Network error while creating admission', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmitAdmission = async () => {
+    if (!validateAdmission()) return;
+
+    setSubmitting(true);
+    try {
+      const nameTrimmed = admissionForm.Name.trim();
+      const mobileTrimmed = admissionForm.Mobile.trim();
+      const whatsappTrimmed = admissionForm.Whatsapp.trim();
+      const aadhaarTrimmed = admissionForm.Aadhaar.trim();
+      const normalizedMobile = normalizePhoneForSearch(mobileTrimmed, countryCode);
+      const normalizedWhatsapp = whatsappTrimmed
+        ? normalizePhoneForSearch(whatsappTrimmed, countryCode)
+        : null;
+
+      let dupMatches = [];
+      if (isOnline) {
+        const dupRes = await api.post(
+          '/api/members/search-duplicates',
+          {
+            Name: nameTrimmed,
+            Mobile: normalizedMobile || mobileTrimmed,
+            Whatsapp: normalizedWhatsapp || whatsappTrimmed || null,
+            Aadhaar: aadhaarTrimmed || null,
+          },
+          { skipOfflineQueue: true }
+        );
+        if (dupRes.ok && Array.isArray(dupRes.data)) {
+          dupMatches = dupRes.data;
+        } else if (dupRes.status === 0) {
+          dupMatches = await checkOfflineDuplicates(
+            nameTrimmed,
+            normalizedMobile || mobileTrimmed,
+            normalizedWhatsapp || whatsappTrimmed,
+            mobileTrimmed,
+            whatsappTrimmed
+          );
+        }
+      } else {
+        dupMatches = await checkOfflineDuplicates(
+          nameTrimmed,
+          normalizedMobile || mobileTrimmed,
+          normalizedWhatsapp || whatsappTrimmed,
+          mobileTrimmed,
+          whatsappTrimmed
+        );
+      }
+
+      if (dupMatches.length > 0) {
+        setDuplicates(dupMatches);
+        setShowDuplicateModal(true);
+        setSubmitting(false);
+        return;
+      }
+    } catch (_) {}
+
+    await submitAdmission();
+  };
+
+  const checkOfflineDuplicates = async (...terms) => {
+    const cached = await loadMembersCache({ gymId, userId });
+    const list = cached?.list || [];
+    if (list.length === 0) return [];
+    const seen = new Set();
+    const matches = [];
+    for (const term of terms) {
+      if (!term) continue;
+      for (const m of filterMembers(list, term)) {
+        if (m?.id && !seen.has(m.id)) {
+          seen.add(m.id);
+          matches.push(m);
+        }
+      }
+    }
+    return matches;
+  };
+
+  // ── Renewal Handlers ─────────────────────────────────────────────────────────
   const handleSearchRenewal = async (term) => {
     setRenewalSearch(term);
     if (!term || term.length < 2) {
@@ -165,220 +781,315 @@ export default function BillingScreen({ navigation, route }) {
     } catch (_) {}
   };
 
-  // Submit Admission
-  const handleSubmitAdmission = async () => {
-    if (!admissionForm.Name.trim()) {
-      showToast('Please enter member name', 'error');
-      return;
-    }
-    if (!admissionForm.Mobile.trim() || admissionForm.Mobile.length < 10) {
-      showToast('Please enter a 10-digit mobile number', 'error');
-      return;
-    }
-    if (!admissionForm.LastPaymentAmount) {
-      showToast('Please enter paid amount', 'error');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const ageNum = parseInt(admissionForm.Age, 10);
-      const amountNum = parseFloat(admissionForm.LastPaymentAmount);
-      const planPeriodStr = String(admissionForm.PlanPeriod ?? '1').trim() || '1';
-      const res = await api.post('/api/members', {
-        ...admissionForm,
-        Name: admissionForm.Name.trim(),
-        Mobile: admissionForm.Mobile.trim(),
-        Age: !isNaN(ageNum) && ageNum > 0 ? ageNum : null,
-        PlanPeriod: planPeriodStr,
-        LastPaymentAmount: !isNaN(amountNum) ? amountNum : 0,
-        paymentMode: admissionForm.Billtype || 'CASH',
-        Remark: admissionForm.Remark?.trim() || null,
-      });
-
-      if (res.ok) {
-        showToast(
-          res.queued ? 'Saved offline, will sync' : 'New admission created successfully!',
-          'success'
-        );
-        setAdmissionForm({
-          Name: '',
-          Mobile: '',
-          Gender: 'Male',
-          Age: '',
-          PlanType: 'Gym & Cardio',
-          PlanPeriod: '1',
-          LastPaymentAmount: '',
-          Billtype: 'CASH',
-          Remark: '',
-        });
-      } else {
-        showToast(res.error || 'Failed to create admission', 'error');
-      }
-    } catch (e) {
-      showToast('Network error while creating admission', 'error');
-    } finally {
-      setSubmitting(false);
-    }
+  const handleSelectRenewalMember = (member) => {
+    const lastExp = member.NextDuedate ? String(member.NextDuedate).split('T')[0] : '';
+    setSelectedRenewalMember(member);
+    setRenewalErrors({});
+    setRenewalForm({
+      ...createEmptyRenewalForm(),
+      PlanType: member.PlanType || '',
+      PlanPeriod: member.PlanPeriod || '',
+      LastExpiryDate: lastExp,
+      DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
+    });
   };
 
-  // Submit Renewal
   const handleSubmitRenewal = async () => {
     if (!selectedRenewalMember) {
       showToast('Please select a member first', 'error');
       return;
     }
-    if (!renewalForm.Amount) {
-      showToast('Please enter renewal amount', 'error');
+    const errs = {};
+    if (!renewalForm.PlanType) errs.PlanType = 'Plan is required';
+    if (!renewalForm.PlanPeriod) errs.PlanPeriod = 'Duration is required';
+    if (!renewalForm.DateOfRenewal) errs.DateOfRenewal = 'Renewal Date is required';
+    const paidErr = validatePaidAmount(
+      renewalForm.paidAmount,
+      parseFloat(renewalForm.LastPaymentAmount) || 0
+    );
+    if (paidErr) errs.paidAmount = paidErr;
+    if (!renewalForm.agreeTerms) errs.agreeTerms = 'Please agree to the terms and conditions';
+    setRenewalErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      showToast(Object.values(errs)[0], 'error');
       return;
     }
 
+    const totalNum = parseFloat(renewalForm.LastPaymentAmount) || 0;
+    const paidNum =
+      renewalForm.paidAmount === '' ? totalNum : parseFloat(renewalForm.paidAmount) || 0;
+    const renewalReceiptNum = renewalForm.RenewalReceiptNumber
+      ? parseInt(renewalForm.RenewalReceiptNumber, 10)
+      : null;
+
     setSubmitting(true);
     try {
-      // Backend route is POST /api/members/renewal with a MemberCreate body (same as web).
-      const months = parseInt(renewalForm.PlanPeriod, 10) || 1;
-      const periodLabels = { 1: 'Monthly', 3: 'Quarterly', 6: 'HalfYearly', 12: 'Yearly' };
-      const today = new Date();
-      const todayStr = format(today, 'yyyy-MM-dd');
-      const amountNum = parseFloat(renewalForm.Amount) || 0;
       const renewalName = selectedRenewalMember.Name;
-      const res = await api.post(
-        '/api/members/renewal',
-        {
-          Name: renewalName,
-          MembershipReceiptnumber: selectedRenewalMember.MembershipReceiptnumber,
-          PlanType: selectedRenewalMember.PlanType || null,
-          PlanPeriod: periodLabels[months] || String(months),
-          Billtype: 'Renewal',
-          DateOfReJoin: todayStr,
-          LastPaymentDate: todayStr,
-          NextDuedate: format(subDays(addMonths(today, months), 1), 'yyyy-MM-dd'),
-          LastPaymentAmount: amountNum,
-          paidAmount: amountNum,
-          paymentMode: renewalForm.PaymentMode,
-          Remark: renewalForm.Remark?.trim() || null,
-        },
-        { label: `Renewal – ${renewalName}`, entityType: 'member_renewal' }
-      );
+      const payload = {
+        Name: renewalName,
+        MembershipReceiptnumber: selectedRenewalMember.MembershipReceiptnumber,
+        Gender: selectedRenewalMember.Gender || null,
+        Age: selectedRenewalMember.Age ?? null,
+        Mobile: selectedRenewalMember.Mobile || null,
+        Whatsapp: selectedRenewalMember.Whatsapp || null,
+        PlanType: renewalForm.PlanType,
+        PlanPeriod: renewalForm.PlanPeriod,
+        Billtype: 'Renewal',
+        DateOfRenewal: renewalForm.DateOfRenewal,
+        DateOfReJoin: renewalForm.DateOfRenewal,
+        LastPaymentDate: renewalForm.DateOfRenewal,
+        NextDuedate: renewalForm.NextDuedate || null,
+        MembershipExpiryDate: renewalForm.MembershipExpiryDate || null,
+        LastPaymentAmount: totalNum,
+        paidAmount: paidNum,
+        paymentMode: renewalForm.paymentMode || 'CASH',
+        extraDays: parseInt(renewalForm.extraDays, 10) || 0,
+        extraAmount: parseFloat(renewalForm.extraAmount) || 0,
+        RenewalReceiptNumber: !isNaN(renewalReceiptNum) ? renewalReceiptNum : null,
+        ptPlanType: renewalForm.ptPlanType || null,
+        ptPlanPeriod: renewalForm.ptPlanType ? renewalForm.PlanPeriod : null,
+        ptAmount: renewalForm.ptPlanType ? parseFloat(renewalForm.ptAmount) || 0 : 0,
+        agreeTerms: !!renewalForm.agreeTerms,
+        termsAndConditions: renewalTerms,
+        Remark: renewalForm.Remark?.trim() || null,
+      };
+
+      const res = await api.post('/api/members/renewal', payload, {
+        label: `Renewal – ${renewalName}`,
+        entityType: 'member_renewal',
+      });
 
       if (res.ok) {
-        showToast(res.queued ? 'Saved offline, will sync' : 'Membership renewed successfully!', 'success');
+        showToast(
+          res.queued ? 'Saved offline, will sync' : 'Membership renewed successfully!',
+          'success'
+        );
         setSelectedRenewalMember(null);
         setRenewalSearch('');
-        setRenewalForm({
-          PlanPeriod: '1',
-          Amount: '',
-          PaymentMode: 'CASH',
-          Remark: '',
-        });
+        setSearchedMembers([]);
+        setRenewalForm(createEmptyRenewalForm());
+        setRenewalErrors({});
       } else {
-        showToast(res.error || 'Failed to renew membership', 'error');
+        showToast(
+          api.extractErrorMessage(res.data, res.error || 'Failed to renew membership'),
+          'error'
+        );
       }
-    } catch (e) {
+    } catch (_) {
       showToast('Error submitting renewal', 'error');
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Submit Supplement Sale (ordered stock adjustment + invoice creation)
+  // ── Supplement POS Handlers ──────────────────────────────────────────────────
+  const getAvailableStock = (product) => {
+    const pendingSold = pendingStockDeductions[product.id] || 0;
+    return Math.max(0, (product.Quantity || 0) - pendingSold);
+  };
+
+  const addCartItem = (protein) => {
+    const availableStock = getAvailableStock(protein);
+    const existing = cartItems.find((i) => i.id === protein.id);
+    const nextQty = (existing ? existing.quantity : 0) + 1;
+    if (nextQty > availableStock) {
+      showToast(`Only ${availableStock} in stock for ${protein.ProductName}`, 'error');
+      return;
+    }
+
+    if (existing) {
+      setCartItems((prev) =>
+        prev.map((i) => (i.id === protein.id ? { ...i, quantity: i.quantity + 1 } : i))
+      );
+    } else {
+      setCartItems((prev) => [
+        ...prev,
+        {
+          id: protein.id,
+          productName: protein.ProductName || '',
+          brand: protein.Brand || '',
+          flavour: protein.Flavour || '',
+          weight: protein.Weight || '',
+          mrp: parseFloat(protein.MRPPrice) || 0,
+          price: getProductPrice(protein),
+          quantity: 1,
+        },
+      ]);
+    }
+    setSaleErrors((e) => (e.product ? { ...e, product: undefined } : e));
+  };
+
+  const removeCartItem = (id) => {
+    setCartItems((prev) => prev.filter((i) => i.id !== id));
+    if (highlightedProduct?.id === id) {
+      setHighlightedProduct(null);
+    }
+  };
+
+  const updateCartQuantity = (id, qty) => {
+    if (qty < 1) {
+      removeCartItem(id);
+      return;
+    }
+    const product = supplements.find((p) => p.id === id);
+    if (product) {
+      const available = getAvailableStock(product);
+      if (qty > available) {
+        showToast(`Only ${available} in stock for ${product.ProductName}`, 'error');
+        return;
+      }
+    }
+    setCartItems((prev) => prev.map((i) => (i.id === id ? { ...i, quantity: qty } : i)));
+  };
+
   const handleSubmitSupplementSale = async () => {
     const errs = {};
-    if (!selectedSupplement) errs.product = 'Please select a product';
-    if (!supplementForm.customerName.trim()) errs.customerName = 'Customer name is required';
-    const qty = parseInt(supplementForm.quantity, 10);
-    if (isNaN(qty) || qty <= 0) errs.quantity = 'Enter a valid positive quantity';
-    if (Object.keys(errs).length) {
+    if (cartItems.length === 0) errs.product = 'Please add at least one product';
+    const custName = supplementForm.customerName.trim();
+    if (!custName) errs.customerName = 'Customer name is required';
+    else if (!NAME_REGEX.test(custName)) {
+      errs.customerName = 'Name must contain 2–50 letters only';
+    }
+    const whatsapp = supplementForm.customerWhatsapp.trim();
+    if (whatsapp && !PHONE_REGEX.test(whatsapp)) {
+      errs.customerWhatsapp = 'WhatsApp number must be exactly 10 digits';
+    }
+    if (supplementForm.paymentStatus === 'PARTIAL' || supplementForm.paidAmount !== '') {
+      const paidErr = validatePaidAmount(supplementForm.paidAmount, supplementTotal);
+      if (paidErr) errs.paidAmount = paidErr;
+    }
+    if (Object.keys(errs).length > 0) {
       setSaleErrors(errs);
+      showToast(Object.values(errs)[0], 'error');
       return;
     }
     setSaleErrors({});
 
-    const pendingSold = pendingStockDeductions[selectedSupplement.id] || 0;
-    const availableStock = Math.max(0, (selectedSupplement.Quantity || 0) - pendingSold);
-    if (qty > availableStock) {
-      showToast(`Only ${availableStock} in stock`, 'error');
-      return;
+    for (const item of cartItems) {
+      const product = supplements.find((p) => p.id === item.id);
+      if (product) {
+        const available = getAvailableStock(product);
+        if (item.quantity > available) {
+          showToast(`Only ${available} in stock for ${item.productName}`, 'error');
+          return;
+        }
+      }
     }
 
-    const unitRate = Number(selectedSupplement.SellingPrice || selectedSupplement.MRPPrice || 0);
-    const totalAmount = unitRate * qty;
-    const productDesc = `${selectedSupplement.Brand || ''} ${selectedSupplement.ProductName || ''}${
-      selectedSupplement.Flavour ? ` (${selectedSupplement.Flavour})` : ''
-    }`.trim();
+    const paidAmt = parseFloat(supplementForm.paidAmount) || 0;
+    let status = 'PENDING';
+    if (paidAmt >= supplementTotal) status = 'PAID';
+    else if (paidAmt > 0) status = 'PARTIAL';
+
+    const stockSteps = cartItems.map((item) => ({
+      method: 'POST',
+      path: `/api/proteins/${item.id}/adjust-stock`,
+      body: {
+        adjustment: -item.quantity,
+        reason: 'Sale',
+      },
+      entityType: 'supplement_stock',
+      label: `Supplement stock: ${item.productName || 'Item'} (-${item.quantity})`,
+    }));
+
+    const invoiceStep = {
+      method: 'POST',
+      path: '/api/invoices',
+      body: {
+        customerName: custName,
+        customerWhatsapp: whatsapp || null,
+        customerPhone: whatsapp || null,
+        invoiceType: 'Protein',
+        items: cartItems.map((i) => ({
+          description: `${i.brand} - ${i.productName}${i.flavour ? ' (' + i.flavour + ')' : ''}${
+            i.weight ? ' - ' + formatWeight(i.weight) : ''
+          }`,
+          quantity: i.quantity,
+          rate: i.price,
+          amount: i.price * i.quantity,
+        })),
+        subTotal: supplementSubtotal,
+        tax: 0,
+        discount: supplementDiscountNum,
+        total: supplementTotal,
+        status,
+        paymentMode: supplementForm.paymentMode || 'CASH',
+        paidAmount: paidAmt,
+        termsAndConditions: proteinTerms,
+      },
+      entityType: 'supplement_invoice',
+      label: `Supplement sale: ${custName} (₹${supplementTotal})`,
+    };
 
     setSubmitting(true);
     try {
-      const res = await api.postGroup([
-        {
-          method: 'POST',
-          path: `/api/proteins/${selectedSupplement.id}/adjust-stock`,
-          body: {
-            adjustment: -qty,
-            reason: 'Sale',
-          },
-          entityType: 'supplement_stock',
-          label: `Supplement stock: ${selectedSupplement.ProductName || 'Item'} (-${qty})`,
-        },
-        {
-          method: 'POST',
-          path: '/api/invoices',
-          body: {
-            customerName: supplementForm.customerName.trim(),
-            customerPhone: supplementForm.customerMobile?.trim() || null,
-            invoiceType: 'Protein',
-            status: 'PAID',
-            paymentMode: supplementForm.paymentMode,
-            subTotal: totalAmount,
-            tax: 0,
-            discount: 0,
-            total: totalAmount,
-            paidAmount: totalAmount,
-            items: [
-              {
-                description: productDesc,
-                quantity: qty,
-                rate: unitRate,
-                amount: totalAmount,
-              },
-            ],
-          },
-          entityType: 'supplement_invoice',
-          label: `Supplement sale: ${supplementForm.customerName.trim()} (₹${totalAmount})`,
-        },
-      ]);
+      const res = await api.postGroup([invoiceStep, ...stockSteps]);
 
       if (res.ok) {
         showToast(
           res.queued ? 'Saved offline, will sync' : 'Supplement sale recorded!',
           'success'
         );
-        setSelectedSupplement(null);
-        setSupplementForm({
-          customerName: '',
-          customerMobile: '',
-          quantity: '1',
-          paymentMode: 'CASH',
-        });
+        setCartItems([]);
+        setHighlightedProduct(null);
+        setDiscount('0');
+        setSupplementSearch('');
+        setSupplementForm(createEmptySupplementForm());
+        setSaleErrors({});
         if (!res.queued) {
           fetchSupplements();
         }
       } else {
-        showToast(res.error || 'Failed to record supplement sale', 'error');
+        showToast(
+          api.extractErrorMessage(res.data, res.error || 'Failed to record supplement sale'),
+          'error'
+        );
       }
-    } catch (e) {
+    } catch (_) {
       showToast('Error recording sale', 'error');
     } finally {
       setSubmitting(false);
     }
   };
 
+  // Computed display helpers for Admission & Renewal
+  const admissionPlanOptions = planTypes.map((p) => ({ label: p, value: p }));
+  const admissionPeriodOptions = getPlanPeriods(memberMatrix, admissionForm.PlanType).map((p) => ({
+    label: p,
+    value: p,
+  }));
+  const admissionPtOptions = [
+    { label: 'None', value: '' },
+    ...ptPlans.map((p) => ({ label: p, value: p })),
+  ];
+  const admissionTotalNum = parseFloat(admissionForm.LastPaymentAmount) || 0;
+  const admissionPaidNum =
+    admissionForm.paidAmount === '' ? admissionTotalNum : parseFloat(admissionForm.paidAmount) || 0;
+  const admissionPendingAmt = Math.max(0, admissionTotalNum - admissionPaidNum);
+  const admissionPtAmt = admissionForm.ptPlanType ? parseFloat(admissionForm.ptAmount) || 0 : 0;
+
+  const renewalPlanOptions = planTypes.map((p) => ({ label: p, value: p }));
+  const renewalPeriodOptions = getPlanPeriods(memberMatrix, renewalForm.PlanType).map((p) => ({
+    label: p,
+    value: p,
+  }));
+  const renewalPtOptions = [
+    { label: 'None', value: '' },
+    ...ptPlans.map((p) => ({ label: p, value: p })),
+  ];
+  const renewalTotalNum = parseFloat(renewalForm.LastPaymentAmount) || 0;
+  const renewalPaidNum =
+    renewalForm.paidAmount === '' ? renewalTotalNum : parseFloat(renewalForm.paidAmount) || 0;
+  const renewalPendingAmt = Math.max(0, renewalTotalNum - renewalPaidNum);
+  const renewalPtAmt = renewalForm.ptPlanType ? parseFloat(renewalForm.ptAmount) || 0 : 0;
+
+  const specProduct = highlightedProduct
+    ? supplements.find((p) => p.id === highlightedProduct.id) || highlightedProduct
+    : null;
+
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Header
-        title="Billing & POS"
-        onOpenDrawer={() => setIsDrawerOpen(true)}
-      />
+      <Header title="Billing & POS" onOpenDrawer={() => setIsDrawerOpen(true)} />
 
       <MobileDrawer
         isOpen={isDrawerOpen}
@@ -388,20 +1099,38 @@ export default function BillingScreen({ navigation, route }) {
       />
 
       {/* Segmented Tab Navigation */}
-      <View style={[styles.tabBarWrapper, { backgroundColor: theme.colors.surface, borderBottomColor: theme.colors.border }]}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabBar}>
+      <View
+        style={[
+          styles.tabBarWrapper,
+          { backgroundColor: theme.colors.surface, borderBottomColor: theme.colors.border },
+        ]}
+      >
+        <ScrollView
+          ref={tabBarScrollRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tabBar}
+        >
           {[
             { id: 'admission', label: 'Admission', icon: 'person-add-outline' },
             { id: 'readmission', label: 'Re-Admission', icon: 'person-outline' },
             { id: 'renewal', label: 'Renewal', icon: 'refresh-outline' },
             ...(!isStaff ? [{ id: 'pending', label: 'Pending', icon: 'time-outline' }] : []),
-            ...(!supplementsForbidden ? [{ id: 'supplement', label: 'Supplement', icon: 'cube-outline' }] : []),
+            ...(!supplementsForbidden
+              ? [{ id: 'supplement', label: 'Supplement', icon: 'cube-outline' }]
+              : []),
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <TouchableOpacity
                 key={tab.id}
                 testID={`billing-tab-${tab.id}`}
+                onLayout={(e) => {
+                  tabLayoutsRef.current[tab.id] = e.nativeEvent.layout;
+                  if (tab.id === activeTab) {
+                    scrollActiveTabIntoView(tab.id);
+                  }
+                }}
                 onPress={() => setActiveTab(tab.id)}
                 style={[
                   styles.tabItem,
@@ -438,104 +1167,571 @@ export default function BillingScreen({ navigation, route }) {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
       >
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-        >
+        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           {/* TAB 1: NEW ADMISSION */}
           {activeTab === 'admission' && (
-            <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
-              <Text style={[styles.cardTitle, { color: theme.colors.text }]}>New Member Admission</Text>
-              <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
-                Register a new member and create their invoice
-              </Text>
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder },
+              ]}
+            >
+              <View style={styles.cardHeaderRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.cardTitle, { color: theme.colors.text }]}>
+                    New Member Admission
+                  </Text>
+                  <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
+                    Register a new member and create their invoice
+                  </Text>
+                </View>
+                <View
+                  testID="admission-client-no"
+                  style={[
+                    styles.clientBadge,
+                    {
+                      backgroundColor: theme.colors.surfaceElevated,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.clientBadgeLabel, { color: theme.colors.textDim }]}>
+                    CLIENT NO
+                  </Text>
+                  <Text style={[styles.clientBadgeValue, { color: colors.primary }]}>
+                    {clientNumber != null ? String(clientNumber) : 'Auto'}
+                  </Text>
+                </View>
+              </View>
+
+              {pricingFromCache && (
+                <Text
+                  testID="admission-cached-note"
+                  style={{ color: theme.colors.textDim, fontSize: 12, marginBottom: 8 }}
+                >
+                  Offline - showing saved pricing & terms
+                </Text>
+              )}
 
               <Input
+                testID="admission-name-input"
                 label="Full Name"
                 placeholder="e.g. John Doe"
                 value={admissionForm.Name}
-                onChangeText={(t) => setAdmissionForm((p) => ({ ...p, Name: t }))}
-                required
-              />
-
-              <Input
-                label="Mobile Number"
-                placeholder="10-digit mobile"
-                keyboardType="phone-pad"
-                value={admissionForm.Mobile}
-                onChangeText={(t) => setAdmissionForm((p) => ({ ...p, Mobile: t }))}
+                onChangeText={(t) => {
+                  setAdmissionForm((p) => ({ ...p, Name: t.slice(0, 50) }));
+                  clearAdmissionError('Name');
+                }}
+                error={admissionErrors.Name}
+                errorTestID="error-admission-name"
                 required
               />
 
               <View style={styles.twoCol}>
-                <Input
-                  label="Plan Duration (Months)"
-                  placeholder="1, 3, 6, 12"
-                  keyboardType="numeric"
-                  value={admissionForm.PlanPeriod}
-                  onChangeText={(t) => setAdmissionForm((p) => ({ ...p, PlanPeriod: t }))}
+                <SelectField
+                  testID="admission-gender-select"
+                  label="Gender"
+                  placeholder="Select Gender"
+                  value={admissionForm.Gender}
+                  options={GENDER_OPTIONS}
+                  onChange={(v) => {
+                    setAdmissionForm((p) => ({ ...p, Gender: v }));
+                    clearAdmissionError('Gender');
+                  }}
+                  error={admissionErrors.Gender}
+                  errorTestID="error-admission-gender"
+                  required
                   containerStyle={{ flex: 1, marginRight: 8 }}
                 />
-
                 <Input
-                  label="Fee Amount (₹)"
-                  placeholder="e.g. 1500"
+                  testID="admission-age-input"
+                  label="Age"
+                  placeholder="Years"
                   keyboardType="numeric"
-                  value={admissionForm.LastPaymentAmount}
-                  onChangeText={(t) => setAdmissionForm((p) => ({ ...p, LastPaymentAmount: t }))}
+                  value={admissionForm.Age}
+                  onChangeText={(t) => {
+                    setAdmissionForm((p) => ({ ...p, Age: t }));
+                    clearAdmissionError('Age');
+                  }}
+                  error={admissionErrors.Age}
+                  errorTestID="error-admission-age"
                   required
                   containerStyle={{ flex: 1 }}
                 />
               </View>
 
-              <View style={styles.paymentModeSection}>
-                <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>
-                <View style={styles.modePillRow}>
-                  {['CASH', 'UPI', 'CARD'].map((mode) => (
-                    <TouchableOpacity
-                      key={mode}
-                      onPress={() => setAdmissionForm((p) => ({ ...p, Billtype: mode }))}
-                      style={[
-                        styles.modePill,
-                        {
-                          backgroundColor:
-                            admissionForm.Billtype === mode ? colors.primary : theme.colors.surfaceElevated,
-                          borderColor:
-                            admissionForm.Billtype === mode ? colors.primary : theme.colors.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.modePillText,
-                          {
-                            color: admissionForm.Billtype === mode ? '#fff' : theme.colors.text,
-                            fontWeight: admissionForm.Billtype === mode ? '700' : '500',
-                          },
-                        ]}
-                      >
-                        {mode}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+              <View style={styles.twoCol}>
+                <Input
+                  testID="admission-height-input"
+                  label="Height (ft)"
+                  placeholder="e.g. 5.8"
+                  keyboardType="decimal-pad"
+                  value={admissionForm.height}
+                  onChangeText={(t) => {
+                    setAdmissionForm((p) => ({ ...p, height: t }));
+                    clearAdmissionError('height');
+                  }}
+                  error={admissionErrors.height}
+                  errorTestID="error-admission-height"
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+                <Input
+                  testID="admission-weight-input"
+                  label="Weight (kg)"
+                  placeholder="e.g. 70"
+                  keyboardType="numeric"
+                  value={admissionForm.weight}
+                  onChangeText={(t) => {
+                    setAdmissionForm((p) => ({ ...p, weight: t }));
+                    clearAdmissionError('weight');
+                  }}
+                  error={admissionErrors.weight}
+                  errorTestID="error-admission-weight"
+                  containerStyle={{ flex: 1 }}
+                />
               </View>
 
               <Input
-                label="Remarks"
-                placeholder="Optional notes"
-                value={admissionForm.Remark}
-                onChangeText={(t) => setAdmissionForm((p) => ({ ...p, Remark: t }))}
+                testID="admission-address-input"
+                label="Address"
+                placeholder="Enter address..."
+                value={admissionForm.Address}
+                onChangeText={(t) => setAdmissionForm((p) => ({ ...p, Address: t.slice(0, 150) }))}
                 multiline
                 numberOfLines={2}
               />
 
+              <Input
+                testID="admission-aadhaar-input"
+                label="Aadhaar Number"
+                placeholder="12-digit Aadhaar (optional)"
+                keyboardType="numeric"
+                value={admissionForm.Aadhaar}
+                onChangeText={(t) => {
+                  setAdmissionForm((p) => ({ ...p, Aadhaar: t.slice(0, 12) }));
+                  clearAdmissionError('Aadhaar');
+                }}
+                error={admissionErrors.Aadhaar}
+                errorTestID="error-admission-aadhaar"
+              />
+
+              <View style={styles.twoCol}>
+                <Input
+                  testID="admission-mobile-input"
+                  label="Mobile No"
+                  placeholder="10-digit mobile"
+                  keyboardType="phone-pad"
+                  leftIcon={
+                    <Text style={[styles.countryPrefix, { color: theme.colors.textMuted }]}>
+                      {countryCode}
+                    </Text>
+                  }
+                  value={admissionForm.Mobile}
+                  onChangeText={(t) => {
+                    const clean = t.slice(0, 10);
+                    setAdmissionForm((p) => {
+                      const whatsappUnchanged = !p.Whatsapp || p.Whatsapp === p.Mobile;
+                      return {
+                        ...p,
+                        Mobile: clean,
+                        ...(whatsappUnchanged ? { Whatsapp: clean } : {}),
+                      };
+                    });
+                    clearAdmissionError('Mobile');
+                  }}
+                  error={admissionErrors.Mobile}
+                  errorTestID="error-admission-mobile"
+                  required
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+                <Input
+                  testID="admission-whatsapp-input"
+                  label="WhatsApp No"
+                  placeholder="10-digit WhatsApp"
+                  keyboardType="phone-pad"
+                  leftIcon={
+                    <Text style={[styles.countryPrefix, { color: theme.colors.textMuted }]}>
+                      {countryCode}
+                    </Text>
+                  }
+                  value={admissionForm.Whatsapp}
+                  onChangeText={(t) => {
+                    setAdmissionForm((p) => ({ ...p, Whatsapp: t.slice(0, 10) }));
+                    clearAdmissionError('Whatsapp');
+                  }}
+                  error={admissionErrors.Whatsapp}
+                  errorTestID="error-admission-whatsapp"
+                  containerStyle={{ flex: 1 }}
+                />
+              </View>
+
+              <View style={styles.twoCol}>
+                <SelectField
+                  testID="admission-plan-select"
+                  label="Gym Plan"
+                  placeholder="Select Plan"
+                  value={admissionForm.PlanType}
+                  options={admissionPlanOptions}
+                  onChange={(plan) => {
+                    const validPeriods = getPlanPeriods(memberMatrix, plan);
+                    setAdmissionForm((p) => ({
+                      ...p,
+                      PlanType: plan,
+                      PlanPeriod: validPeriods.includes(p.PlanPeriod) ? p.PlanPeriod : '',
+                    }));
+                    clearAdmissionError('PlanType');
+                  }}
+                  error={admissionErrors.PlanType}
+                  errorTestID="error-admission-plan"
+                  required
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+                <SelectField
+                  testID="admission-period-select"
+                  label="Duration"
+                  placeholder={admissionForm.PlanType ? 'Select Duration' : 'Select Plan first'}
+                  value={admissionForm.PlanPeriod}
+                  options={admissionPeriodOptions}
+                  disabled={!admissionForm.PlanType}
+                  onChange={(period) => {
+                    setAdmissionForm((p) => ({ ...p, PlanPeriod: period }));
+                    clearAdmissionError('PlanPeriod');
+                  }}
+                  error={admissionErrors.PlanPeriod}
+                  errorTestID="error-admission-period"
+                  required
+                  containerStyle={{ flex: 1 }}
+                />
+              </View>
+
+              <View style={styles.twoCol}>
+                <DateField
+                  testID="admission-join-date"
+                  label="Join Date"
+                  value={admissionForm.DateOfJoining}
+                  onChange={(d) => {
+                    setAdmissionForm((p) => ({ ...p, DateOfJoining: d }));
+                    clearAdmissionError('DateOfJoining');
+                  }}
+                  error={admissionErrors.DateOfJoining}
+                  errorTestID="error-admission-join-date"
+                  required
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+                <Input
+                  testID="admission-extra-days-input"
+                  label="Extra Days"
+                  keyboardType="numeric"
+                  value={admissionForm.extraDays}
+                  onChangeText={(t) => setAdmissionForm((p) => ({ ...p, extraDays: t }))}
+                  containerStyle={{ flex: 1 }}
+                />
+              </View>
+
+              <View style={styles.twoCol}>
+                <View
+                  testID="admission-next-due-date"
+                  style={[
+                    styles.readonlyBox,
+                    {
+                      backgroundColor: theme.colors.surfaceElevated,
+                      borderColor: theme.colors.border,
+                      flex: 1,
+                      marginRight: 8,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.readonlyBoxLabel, { color: theme.colors.textDim }]}>
+                    Next Due Date
+                  </Text>
+                  <Text style={[styles.readonlyBoxVal, { color: theme.colors.text }]}>
+                    {admissionForm.NextDuedate || '—'}
+                  </Text>
+                </View>
+                <View
+                  testID="admission-expiry-date"
+                  style={[
+                    styles.readonlyBox,
+                    {
+                      backgroundColor: theme.colors.surfaceElevated,
+                      borderColor: theme.colors.border,
+                      flex: 1,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.readonlyBoxLabel, { color: theme.colors.textDim }]}>
+                    Admission Expiry
+                  </Text>
+                  <Text style={[styles.readonlyBoxVal, { color: theme.colors.text }]}>
+                    {admissionForm.MembershipExpiryDate ||
+                      (admissionForm.PlanPeriod === 'Daily' ? 'N/A (Daily)' : '—')}
+                  </Text>
+                </View>
+              </View>
+
+              {enablePersonalTraining && ptPlans.length > 0 && (
+                <SelectField
+                  testID="admission-pt-select"
+                  label="Personal Training"
+                  placeholder="None"
+                  value={admissionForm.ptPlanType}
+                  options={admissionPtOptions}
+                  onChange={(pt) => setAdmissionForm((p) => ({ ...p, ptPlanType: pt }))}
+                />
+              )}
+
+              {/* Bill Summary */}
+              <View
+                style={[
+                  styles.summaryBox,
+                  {
+                    backgroundColor: theme.colors.surfaceElevated,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.summaryHeading, { color: theme.colors.text }]}>BILL SUMMARY</Text>
+
+                <View style={styles.summaryLineRow}>
+                  <Text style={[styles.summaryLineLabel, { color: theme.colors.textMuted }]}>
+                    Base Plan Price{' '}
+                    {admissionForm.PlanType
+                      ? `(${admissionForm.PlanType} - ${admissionForm.PlanPeriod || '-'})`
+                      : ''}
+                  </Text>
+                  <Text
+                    testID="admission-base-price"
+                    style={[styles.summaryLineValue, { color: theme.colors.text }]}
+                  >
+                    ₹{admissionBasePrice.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <View style={styles.switchRow}>
+                  <Text style={[styles.fieldLabel, { color: theme.colors.text, marginBottom: 0 }]}>
+                    Apply Admission Fee
+                  </Text>
+                  <Switch
+                    testID="admission-apply-admission-switch"
+                    value={applyAdmissionFee}
+                    onValueChange={setApplyAdmissionFee}
+                    thumbColor={applyAdmissionFee ? colors.primary : '#f4f3f4'}
+                    trackColor={{ false: '#767577', true: `${colors.primary}50` }}
+                  />
+                </View>
+
+                <View style={styles.twoCol}>
+                  <Input
+                    testID="admission-fee-input"
+                    label="Admission Fee (₹)"
+                    keyboardType="numeric"
+                    editable={applyAdmissionFee}
+                    value={admissionForm.admissionPrice}
+                    onChangeText={(t) => setAdmissionForm((p) => ({ ...p, admissionPrice: t }))}
+                    containerStyle={{ flex: 1, marginRight: 8 }}
+                  />
+                  <Input
+                    testID="admission-extra-amount-input"
+                    label="Extra Charges (₹)"
+                    keyboardType="numeric"
+                    value={admissionForm.extraAmount}
+                    onChangeText={(t) => setAdmissionForm((p) => ({ ...p, extraAmount: t }))}
+                    containerStyle={{ flex: 1 }}
+                  />
+                </View>
+
+                {admissionForm.ptPlanType && admissionPtAmt > 0 && (
+                  <View style={[styles.summaryLineRow, { marginBottom: 10 }]}>
+                    <Text style={[styles.summaryLineLabel, { color: theme.colors.textMuted }]}>
+                      Personal Training ({admissionForm.ptPlanType})
+                    </Text>
+                    <Text
+                      testID="admission-pt-amount"
+                      style={[styles.summaryLineValue, { color: theme.colors.text }]}
+                    >
+                      ₹{admissionPtAmt.toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+                )}
+
+                <View style={[styles.totalRow, { borderTopColor: theme.colors.border }]}>
+                  <Text style={[styles.totalLabel, { color: theme.colors.text }]}>Total Payable</Text>
+                  <Text
+                    testID="admission-total-payable"
+                    style={[styles.totalValue, { color: colors.primary }]}
+                  >
+                    ₹{admissionTotalNum.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <Input
+                  testID="admission-paid-amount-input"
+                  label="Paid Amount (₹)"
+                  keyboardType="numeric"
+                  value={admissionForm.paidAmount}
+                  onChangeText={(t) => {
+                    setAdmissionForm((p) => ({ ...p, paidAmount: t }));
+                    clearAdmissionError('paidAmount');
+                  }}
+                  error={admissionErrors.paidAmount}
+                  errorTestID="error-admission-paid"
+                  containerStyle={{
+                    marginTop: 10,
+                    marginBottom: admissionPendingAmt > 0 ? 8 : 0,
+                  }}
+                />
+
+                {admissionPendingAmt > 0 && (
+                  <Text
+                    testID="admission-pending-balance"
+                    style={[styles.pendingNotice, { color: colors.danger }]}
+                  >
+                    Pending Balance: ₹{admissionPendingAmt.toLocaleString('en-IN')}
+                  </Text>
+                )}
+              </View>
+
+              <View style={styles.paymentModeSection}>
+                <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>
+                <View testID="admission-payment-mode" style={styles.modePillRow}>
+                  {PAYMENT_MODES.map((mode) => {
+                    const active = admissionForm.paymentMode === mode;
+                    return (
+                      <TouchableOpacity
+                        key={mode}
+                        testID={`admission-payment-mode-${mode}`}
+                        activeOpacity={0.75}
+                        hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: active, checked: active }}
+                        onPress={() => setAdmissionForm((p) => ({ ...p, paymentMode: mode }))}
+                        style={[
+                          styles.modePill,
+                          {
+                            backgroundColor: active ? colors.primary : theme.colors.surfaceElevated,
+                            borderColor: active ? colors.primary : theme.colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.modePillText,
+                            {
+                              color: active ? '#fff' : theme.colors.text,
+                              fontWeight: active ? '700' : '500',
+                            },
+                          ]}
+                        >
+                          {mode}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <Input
+                testID="admission-remarks-input"
+                label="Remarks"
+                placeholder="Optional notes"
+                value={admissionForm.Remark}
+                onChangeText={(t) => setAdmissionForm((p) => ({ ...p, Remark: t.slice(0, 200) }))}
+                multiline
+                numberOfLines={2}
+              />
+
+              {admissionTerms.length > 0 && (
+                <View
+                  testID="admission-terms-list"
+                  style={[
+                    styles.termsBox,
+                    {
+                      backgroundColor: theme.colors.surfaceElevated,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>
+                    Terms & Conditions
+                  </Text>
+                  {admissionTerms.map((term, idx) => (
+                    <Text key={term.id || idx} style={[styles.termItem, { color: theme.colors.textMuted }]}>
+                      • {term.text}
+                    </Text>
+                  ))}
+                </View>
+              )}
+
+              <View style={styles.termsRow}>
+                <Switch
+                  testID="admission-agree-terms-switch"
+                  value={!!admissionForm.agreeTerms}
+                  onValueChange={(v) => {
+                    setAdmissionForm((p) => ({ ...p, agreeTerms: v }));
+                    clearAdmissionError('agreeTerms');
+                  }}
+                  thumbColor={admissionForm.agreeTerms ? colors.primary : '#f4f3f4'}
+                  trackColor={{ false: '#767577', true: `${colors.primary}50` }}
+                />
+                <Text style={[styles.termsText, { color: theme.colors.textMuted }]}>
+                  {admissionTerms.length > 0
+                    ? 'I agree to the terms and conditions outlined above.'
+                    : 'I agree to the terms and conditions.'}
+                </Text>
+              </View>
+
               <Button
-                title="Complete Admission"
+                testID="admission-submit-btn"
+                title="Save Admission"
                 loading={submitting}
                 onPress={handleSubmitAdmission}
                 style={{ marginTop: 8 }}
               />
+
+              {queuedAdmissions.length > 0 && (
+                <View style={{ marginTop: 18 }}>
+                  <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>
+                    Waiting to sync
+                  </Text>
+                  {queuedAdmissions.map((item) => {
+                    const body = item.parsedBody || {};
+                    const amount = Number(body.LastPaymentAmount ?? body.paidAmount) || 0;
+                    const badge = getQueuedBadgeProps(item.status);
+                    return (
+                      <TouchableOpacity
+                        key={item.id}
+                        testID="queued-admission-row"
+                        activeOpacity={0.8}
+                        onPress={() => navigation?.navigate?.('SyncStatus')}
+                        style={[
+                          styles.pendingSaleRow,
+                          {
+                            backgroundColor: theme.colors.surfaceElevated,
+                            borderColor: 'rgba(245, 158, 11, 0.4)',
+                          },
+                        ]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={[styles.pendingSaleTitle, { color: theme.colors.text }]}
+                            numberOfLines={1}
+                          >
+                            {body.Name || 'Member'} • ₹{amount.toLocaleString('en-IN')}
+                          </Text>
+                          <Text
+                            style={[styles.pendingSaleSub, { color: theme.colors.textMuted }]}
+                            numberOfLines={1}
+                          >
+                            {body.PlanType ? `${body.PlanType} • ` : ''}
+                            {body.PlanPeriod || 'Admission'} • {body.paymentMode || 'CASH'}
+                          </Text>
+                        </View>
+                        <Badge label={badge.label} type={badge.type} size="sm" />
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
             </View>
           )}
 
@@ -544,35 +1740,57 @@ export default function BillingScreen({ navigation, route }) {
 
           {/* TAB 3: RENEWAL */}
           {activeTab === 'renewal' && (
-            <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder },
+              ]}
+            >
               <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Membership Renewal</Text>
               <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
                 Search member to extend membership
               </Text>
 
+              {pricingFromCache && (
+                <Text
+                  testID="renewal-cached-note"
+                  style={{ color: theme.colors.textDim, fontSize: 12, marginBottom: 8 }}
+                >
+                  Offline - showing saved pricing & terms
+                </Text>
+              )}
+
               {!selectedRenewalMember ? (
                 <>
                   <Input
                     testID="renewal-search-input"
-                    placeholder="Search member by name or phone..."
+                    placeholder="Search member by name, phone, or Client ID..."
                     value={renewalSearch}
                     onChangeText={handleSearchRenewal}
                     leftIcon={<Ionicons name="search" size={18} color={theme.colors.textDim} />}
                   />
 
                   {searchedMembers.length > 0 && (
-                    <View style={styles.searchResultsBox}>
+                    <View
+                      style={[
+                        styles.searchResultsBox,
+                        { borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceElevated },
+                      ]}
+                    >
                       {searchedMembers.map((m, index) => (
                         <TouchableOpacity
                           key={m.id || index}
                           testID={`renewal-result-${index}`}
-                          onPress={() => setSelectedRenewalMember(m)}
+                          onPress={() => handleSelectRenewalMember(m)}
                           style={[styles.memberSearchItem, { borderBottomColor: theme.colors.border }]}
                         >
-                          <View>
-                            <Text style={[styles.searchMemberName, { color: theme.colors.text }]}>{m.Name}</Text>
+                          <View style={{ flex: 1, marginRight: 8 }}>
+                            <Text style={[styles.searchMemberName, { color: theme.colors.text }]}>
+                              {m.Name}
+                            </Text>
                             <Text style={[styles.searchMemberSub, { color: theme.colors.textDim }]}>
-                              {m.Mobile} • Exp: {m.MembershipExpiryDate?.split('T')[0] || 'N/A'}
+                              ID #{m.MembershipReceiptnumber || '-'} • {m.Mobile || 'No phone'} • Due:{' '}
+                              {m.NextDuedate?.split('T')[0] || 'N/A'}
                             </Text>
                           </View>
                           <Ionicons name="add-circle" size={24} color={colors.primary} />
@@ -583,76 +1801,363 @@ export default function BillingScreen({ navigation, route }) {
                 </>
               ) : (
                 <View style={styles.selectedMemberBox}>
-                  <View style={[styles.selectedHeader, { backgroundColor: `${colors.primary}15` }]}>
-                    <View>
-                      <Text style={[styles.selectedName, { color: colors.primary }]}>{selectedRenewalMember.Name}</Text>
+                  <View
+                    testID="renewal-selected-banner"
+                    style={[styles.selectedHeader, { backgroundColor: `${colors.primary}15` }]}
+                  >
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                      <Text style={[styles.selectedName, { color: colors.primary }]}>
+                        {selectedRenewalMember.Name}
+                      </Text>
                       <Text style={[styles.selectedExpiry, { color: theme.colors.textMuted }]}>
-                        Current Expiry: {selectedRenewalMember.MembershipExpiryDate?.split('T')[0] || 'N/A'}
+                        ID: {selectedRenewalMember.MembershipReceiptnumber || '-'} •{' '}
+                        {selectedRenewalMember.PlanType || 'N/A'}{' '}
+                        {selectedRenewalMember.PlanPeriod || ''} • Last Due:{' '}
+                        {renewalForm.LastExpiryDate || 'N/A'}
                       </Text>
                     </View>
-                    <TouchableOpacity onPress={() => setSelectedRenewalMember(null)}>
+                    <TouchableOpacity
+                      testID="renewal-clear-member-btn"
+                      onPress={() => {
+                        setSelectedRenewalMember(null);
+                        setRenewalForm(createEmptyRenewalForm());
+                        setRenewalErrors({});
+                      }}
+                    >
                       <Ionicons name="close-circle" size={22} color={colors.danger} />
                     </TouchableOpacity>
                   </View>
 
                   <View style={styles.twoCol}>
-                    <Input
-                      testID="renewal-months-input"
-                      label="Renew Duration (Months)"
-                      placeholder="1, 3, 6, 12"
-                      keyboardType="numeric"
-                      value={renewalForm.PlanPeriod}
-                      onChangeText={(t) => setRenewalForm((p) => ({ ...p, PlanPeriod: t }))}
+                    <SelectField
+                      testID="renewal-plan-select"
+                      label="Plan"
+                      placeholder="Select Plan"
+                      value={renewalForm.PlanType}
+                      options={renewalPlanOptions}
+                      onChange={(plan) => {
+                        const validPeriods = getPlanPeriods(memberMatrix, plan);
+                        setRenewalForm((p) => ({
+                          ...p,
+                          PlanType: plan,
+                          PlanPeriod: validPeriods.includes(p.PlanPeriod) ? p.PlanPeriod : '',
+                        }));
+                        setRenewalErrors((e) => (e.PlanType ? { ...e, PlanType: undefined } : e));
+                      }}
+                      error={renewalErrors.PlanType}
+                      errorTestID="error-renewal-plan"
+                      required
                       containerStyle={{ flex: 1, marginRight: 8 }}
                     />
-                    <Input
-                      testID="renewal-amount-input"
-                      label="Renewal Fee (₹)"
-                      placeholder="e.g. 1500"
-                      keyboardType="numeric"
-                      value={renewalForm.Amount}
-                      onChangeText={(t) => setRenewalForm((p) => ({ ...p, Amount: t }))}
+                    <SelectField
+                      testID="renewal-period-select"
+                      label="Duration"
+                      placeholder={renewalForm.PlanType ? 'Select Duration' : 'Select Plan first'}
+                      value={renewalForm.PlanPeriod}
+                      options={renewalPeriodOptions}
+                      disabled={!renewalForm.PlanType}
+                      onChange={(period) => {
+                        setRenewalForm((p) => ({ ...p, PlanPeriod: period }));
+                        setRenewalErrors((e) => (e.PlanPeriod ? { ...e, PlanPeriod: undefined } : e));
+                      }}
+                      error={renewalErrors.PlanPeriod}
+                      errorTestID="error-renewal-period"
                       required
                       containerStyle={{ flex: 1 }}
                     />
                   </View>
 
+                  <View style={styles.twoCol}>
+                    <View
+                      testID="renewal-last-expiry-date"
+                      style={[
+                        styles.readonlyBox,
+                        {
+                          backgroundColor: theme.colors.surfaceElevated,
+                          borderColor: theme.colors.border,
+                          flex: 1,
+                          marginRight: 8,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.readonlyBoxLabel, { color: theme.colors.textDim }]}>
+                        Last Expiry Date
+                      </Text>
+                      <Text style={[styles.readonlyBoxVal, { color: theme.colors.text }]}>
+                        {renewalForm.LastExpiryDate || '—'}
+                      </Text>
+                    </View>
+                    <View
+                      testID="renewal-expiry-date"
+                      style={[
+                        styles.readonlyBox,
+                        {
+                          backgroundColor: theme.colors.surfaceElevated,
+                          borderColor: theme.colors.border,
+                          flex: 1,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.readonlyBoxLabel, { color: theme.colors.textDim }]}>
+                        Admission Expiry
+                      </Text>
+                      <Text style={[styles.readonlyBoxVal, { color: theme.colors.text }]}>
+                        {renewalForm.MembershipExpiryDate ||
+                          (renewalForm.PlanPeriod === 'Daily' ? 'N/A (Daily)' : '—')}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.twoCol}>
+                    <DateField
+                      testID="renewal-date-input"
+                      label="Renewal Date"
+                      value={renewalForm.DateOfRenewal}
+                      onChange={(d) => {
+                        setRenewalForm((p) => ({ ...p, DateOfRenewal: d }));
+                        setRenewalErrors((e) =>
+                          e.DateOfRenewal ? { ...e, DateOfRenewal: undefined } : e
+                        );
+                      }}
+                      error={renewalErrors.DateOfRenewal}
+                      errorTestID="error-renewal-date"
+                      required
+                      containerStyle={{ flex: 1, marginRight: 8 }}
+                    />
+                    <Input
+                      testID="renewal-extra-days-input"
+                      label="Extra Days"
+                      keyboardType="numeric"
+                      value={renewalForm.extraDays}
+                      onChangeText={(t) => setRenewalForm((p) => ({ ...p, extraDays: t }))}
+                      containerStyle={{ flex: 1 }}
+                    />
+                  </View>
+
+                  <View style={styles.twoCol}>
+                    <View
+                      testID="renewal-next-due-date"
+                      style={[
+                        styles.readonlyBox,
+                        {
+                          backgroundColor: theme.colors.surfaceElevated,
+                          borderColor: theme.colors.border,
+                          flex: 1,
+                          marginRight: 8,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.readonlyBoxLabel, { color: theme.colors.textDim }]}>
+                        Next Due Date
+                      </Text>
+                      <Text style={[styles.readonlyBoxVal, { color: theme.colors.text }]}>
+                        {renewalForm.NextDuedate || '—'}
+                      </Text>
+                    </View>
+                    <Input
+                      testID="renewal-receipt-input"
+                      label="Receipt No."
+                      placeholder="Renewal Ref#"
+                      keyboardType="numeric"
+                      value={renewalForm.RenewalReceiptNumber}
+                      onChangeText={(t) =>
+                        setRenewalForm((p) => ({ ...p, RenewalReceiptNumber: t }))
+                      }
+                      containerStyle={{ flex: 1 }}
+                    />
+                  </View>
+
+                  {enablePersonalTraining && ptPlans.length > 0 && (
+                    <SelectField
+                      testID="renewal-pt-select"
+                      label="Personal Training"
+                      placeholder="None"
+                      value={renewalForm.ptPlanType}
+                      options={renewalPtOptions}
+                      onChange={(pt) => setRenewalForm((p) => ({ ...p, ptPlanType: pt }))}
+                    />
+                  )}
+
+                  {/* Bill Summary */}
+                  <View
+                    style={[
+                      styles.summaryBox,
+                      {
+                        backgroundColor: theme.colors.surfaceElevated,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.summaryHeading, { color: theme.colors.text }]}>
+                      BILL SUMMARY
+                    </Text>
+
+                    <View style={styles.summaryLineRow}>
+                      <Text style={[styles.summaryLineLabel, { color: theme.colors.textMuted }]}>
+                        Plan Price
+                      </Text>
+                      <Text
+                        testID="renewal-base-price"
+                        style={[styles.summaryLineValue, { color: theme.colors.text }]}
+                      >
+                        ₹{renewalBasePrice.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+
+                    <Input
+                      testID="renewal-extra-amount-input"
+                      label="Extra Charges (₹)"
+                      keyboardType="numeric"
+                      value={renewalForm.extraAmount}
+                      onChangeText={(t) => setRenewalForm((p) => ({ ...p, extraAmount: t }))}
+                    />
+
+                    {renewalForm.ptPlanType && renewalPtAmt > 0 && (
+                      <View style={[styles.summaryLineRow, { marginBottom: 10 }]}>
+                        <Text style={[styles.summaryLineLabel, { color: theme.colors.textMuted }]}>
+                          Personal Training ({renewalForm.ptPlanType})
+                        </Text>
+                        <Text
+                          testID="renewal-pt-amount"
+                          style={[styles.summaryLineValue, { color: theme.colors.text }]}
+                        >
+                          ₹{renewalPtAmt.toLocaleString('en-IN')}
+                        </Text>
+                      </View>
+                    )}
+
+                    <View style={[styles.totalRow, { borderTopColor: theme.colors.border }]}>
+                      <Text style={[styles.totalLabel, { color: theme.colors.text }]}>
+                        Total Payable
+                      </Text>
+                      <Text
+                        testID="renewal-total-payable"
+                        style={[styles.totalValue, { color: colors.primary }]}
+                      >
+                        ₹{renewalTotalNum.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+
+                    <Input
+                      testID="renewal-paid-amount-input"
+                      label="Paid Amount (₹)"
+                      keyboardType="numeric"
+                      value={renewalForm.paidAmount}
+                      onChangeText={(t) => {
+                        setRenewalForm((p) => ({ ...p, paidAmount: t }));
+                        setRenewalErrors((e) => (e.paidAmount ? { ...e, paidAmount: undefined } : e));
+                      }}
+                      error={renewalErrors.paidAmount}
+                      errorTestID="error-renewal-paid"
+                      containerStyle={{
+                        marginTop: 10,
+                        marginBottom: renewalPendingAmt > 0 ? 8 : 0,
+                      }}
+                    />
+
+                    {renewalPendingAmt > 0 && (
+                      <Text
+                        testID="renewal-pending-balance"
+                        style={[styles.pendingNotice, { color: colors.danger }]}
+                      >
+                        Pending Balance: ₹{renewalPendingAmt.toLocaleString('en-IN')}
+                      </Text>
+                    )}
+                  </View>
+
                   <View style={styles.paymentModeSection}>
                     <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>
                     <View testID="renewal-payment-mode" style={styles.modePillRow}>
-                      {['CASH', 'UPI', 'CARD', 'BANK'].map((mode) => (
-                        <TouchableOpacity
-                          key={mode}
-                          onPress={() => setRenewalForm((p) => ({ ...p, PaymentMode: mode }))}
-                          style={[
-                            styles.modePill,
-                            {
-                              backgroundColor:
-                                renewalForm.PaymentMode === mode ? colors.primary : theme.colors.surfaceElevated,
-                              borderColor:
-                                renewalForm.PaymentMode === mode ? colors.primary : theme.colors.border,
-                            },
-                          ]}
-                        >
-                          <Text
+                      {PAYMENT_MODES.map((mode) => {
+                        const active = renewalForm.paymentMode === mode;
+                        return (
+                          <TouchableOpacity
+                            key={mode}
+                            testID={`renewal-payment-mode-${mode}`}
+                            onPress={() => setRenewalForm((p) => ({ ...p, paymentMode: mode }))}
                             style={[
-                              styles.modePillText,
+                              styles.modePill,
                               {
-                                color: renewalForm.PaymentMode === mode ? '#fff' : theme.colors.text,
-                                fontWeight: renewalForm.PaymentMode === mode ? '700' : '500',
+                                backgroundColor: active
+                                  ? colors.primary
+                                  : theme.colors.surfaceElevated,
+                                borderColor: active ? colors.primary : theme.colors.border,
                               },
                             ]}
                           >
-                            {mode}
-                          </Text>
-                        </TouchableOpacity>
+                            <Text
+                              style={[
+                                styles.modePillText,
+                                {
+                                  color: active ? '#fff' : theme.colors.text,
+                                  fontWeight: active ? '700' : '500',
+                                },
+                              ]}
+                            >
+                              {mode}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <Input
+                    testID="renewal-remarks-input"
+                    label="Remarks"
+                    placeholder="Optional notes"
+                    value={renewalForm.Remark}
+                    onChangeText={(t) => setRenewalForm((p) => ({ ...p, Remark: t }))}
+                  />
+
+                  {renewalTerms.length > 0 && (
+                    <View
+                      testID="renewal-terms-list"
+                      style={[
+                        styles.termsBox,
+                        {
+                          backgroundColor: theme.colors.surfaceElevated,
+                          borderColor: theme.colors.border,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>
+                        Terms & Conditions
+                      </Text>
+                      {renewalTerms.map((term, idx) => (
+                        <Text
+                          key={term.id || idx}
+                          style={[styles.termItem, { color: theme.colors.textMuted }]}
+                        >
+                          • {term.text}
+                        </Text>
                       ))}
                     </View>
+                  )}
+
+                  <View style={styles.termsRow}>
+                    <Switch
+                      testID="renewal-agree-terms-switch"
+                      value={!!renewalForm.agreeTerms}
+                      onValueChange={(v) => {
+                        setRenewalForm((p) => ({ ...p, agreeTerms: v }));
+                        setRenewalErrors((e) =>
+                          e.agreeTerms ? { ...e, agreeTerms: undefined } : e
+                        );
+                      }}
+                      thumbColor={renewalForm.agreeTerms ? colors.primary : '#f4f3f4'}
+                      trackColor={{ false: '#767577', true: `${colors.primary}50` }}
+                    />
+                    <Text style={[styles.termsText, { color: theme.colors.textMuted }]}>
+                      {renewalTerms.length > 0
+                        ? 'I agree to the terms and conditions outlined above.'
+                        : 'I agree to the terms and conditions.'}
+                    </Text>
                   </View>
 
                   <Button
                     testID="renewal-submit-btn"
-                    title="Confirm Renewal"
+                    title="Save Renewal"
                     loading={submitting}
                     onPress={handleSubmitRenewal}
                     style={{ marginTop: 8 }}
@@ -684,10 +2189,16 @@ export default function BillingScreen({ navigation, route }) {
                         ]}
                       >
                         <View style={{ flex: 1 }}>
-                          <Text style={[styles.pendingSaleTitle, { color: theme.colors.text }]} numberOfLines={1}>
+                          <Text
+                            style={[styles.pendingSaleTitle, { color: theme.colors.text }]}
+                            numberOfLines={1}
+                          >
                             {body.Name || 'Member'} • ₹{amount.toLocaleString('en-IN')}
                           </Text>
-                          <Text style={[styles.pendingSaleSub, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                          <Text
+                            style={[styles.pendingSaleSub, { color: theme.colors.textMuted }]}
+                            numberOfLines={1}
+                          >
                             {body.PlanPeriod || 'Renewal'} • {body.paymentMode || 'CASH'}
                           </Text>
                         </View>
@@ -703,113 +2214,540 @@ export default function BillingScreen({ navigation, route }) {
           {/* TAB 4: PENDING BALANCES */}
           {activeTab === 'pending' && !isStaff && <PendingBalancesTab />}
 
-          {/* TAB 5: SUPPLEMENT SALE */}
+          {/* TAB 5: SUPPLEMENT POS */}
           {activeTab === 'supplement' && !supplementsForbidden && (
-            <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder },
+              ]}
+            >
               <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Supplement POS</Text>
               <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
-                Sell protein powder or gym supplements
+                Sell protein supplements and products
               </Text>
 
-              {/* Supplement selector */}
-              <Text style={[styles.fieldLabel, { color: theme.colors.text, marginBottom: 8 }]}>Select Product</Text>
               {showingCache && (
-                <Text style={{ color: theme.colors.textDim, fontSize: 12, marginBottom: 8 }}>
+                <Text
+                  testID="supplement-cached-note"
+                  style={{ color: theme.colors.textDim, fontSize: 12, marginBottom: 8 }}
+                >
                   Offline - showing saved list
                 </Text>
               )}
+
+              <View style={styles.twoCol}>
+                <Input
+                  testID="supplement-customer-name-input"
+                  label="Customer Name"
+                  placeholder="Buyer's name"
+                  value={supplementForm.customerName}
+                  onChangeText={(t) => {
+                    setSupplementForm((p) => ({ ...p, customerName: t.slice(0, 50) }));
+                    setSaleErrors((e) => (e.customerName ? { ...e, customerName: undefined } : e));
+                  }}
+                  error={saleErrors.customerName}
+                  errorTestID="error-customer-name"
+                  required
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+                <Input
+                  testID="supplement-whatsapp-input"
+                  label="WhatsApp Number"
+                  placeholder="10-digit number"
+                  keyboardType="phone-pad"
+                  value={supplementForm.customerWhatsapp}
+                  onChangeText={(t) => {
+                    setSupplementForm((p) => ({ ...p, customerWhatsapp: t.slice(0, 10) }));
+                    setSaleErrors((e) =>
+                      e.customerWhatsapp ? { ...e, customerWhatsapp: undefined } : e
+                    );
+                  }}
+                  error={saleErrors.customerWhatsapp}
+                  errorTestID="error-customer-whatsapp"
+                  containerStyle={{ flex: 1 }}
+                />
+              </View>
+
+              {/* Searchable Product Picker */}
+              <Input
+                testID="supplement-search-input"
+                label="Search & Select Product"
+                placeholder="Search by product, brand, flavour, weight..."
+                value={supplementSearch}
+                onChangeText={setSupplementSearch}
+                leftIcon={<Ionicons name="search" size={18} color={theme.colors.textDim} />}
+                rightIcon={
+                  supplementSearch ? (
+                    <TouchableOpacity onPress={() => setSupplementSearch('')}>
+                      <Ionicons name="close-circle" size={18} color={theme.colors.textDim} />
+                    </TouchableOpacity>
+                  ) : null
+                }
+              />
+
               {supplements.length === 0 && (
                 <Text style={{ color: theme.colors.textDim, fontSize: 13, marginBottom: 8 }}>
-                  No products available. Open this screen once while online to save the product list for offline sales.
+                  No products available. Open this screen once while online to save the product list
+                  for offline sales.
                 </Text>
               )}
+
               {!!saleErrors.product && (
-                <Text testID="error-product" style={{ color: colors.danger, fontSize: 12, marginBottom: 8 }}>
+                <Text
+                  testID="error-product"
+                  style={{ color: colors.danger, fontSize: 12, marginBottom: 8 }}
+                >
                   {saleErrors.product}
                 </Text>
               )}
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.productScroll}>
-                {supplements.map((item) => {
-                  const isSelected = selectedSupplement?.id === item.id;
-                  const pendingSold = pendingStockDeductions[item.id] || 0;
-                  const effectiveQty = Math.max(0, (item.Quantity || 0) - pendingSold);
-                  return (
+
+              {filteredSupplements.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.productScroll}
+                >
+                  {filteredSupplements.map((item) => {
+                    const inCart = cartItems.find((c) => c.id === item.id);
+                    const pendingSold = pendingStockDeductions[item.id] || 0;
+                    const effectiveQty = Math.max(0, (item.Quantity || 0) - pendingSold);
+                    const sellingPrice = getProductPrice(item);
+                    const mrp = parseFloat(item.MRPPrice) || 0;
+                    return (
+                      <TouchableOpacity
+                        key={item.id}
+                        testID={`supplement-product-${item.id}`}
+                        onPress={() => addCartItem(item)}
+                        onLongPress={() => setHighlightedProduct(item)}
+                        style={[
+                          styles.productCard,
+                          {
+                            backgroundColor: inCart
+                              ? colors.primaryMuted
+                              : theme.colors.surfaceElevated,
+                            borderColor: inCart ? colors.primary : theme.colors.border,
+                          },
+                        ]}
+                      >
+                        <View style={styles.productCardTop}>
+                          <Text
+                            style={[styles.productBrand, { color: theme.colors.textDim, flex: 1 }]}
+                            numberOfLines={1}
+                          >
+                            {item.Brand}
+                          </Text>
+                          {inCart && (
+                            <View style={styles.cartQtyPill}>
+                              <Text style={styles.cartQtyPillText}>×{inCart.quantity}</Text>
+                            </View>
+                          )}
+                          <TouchableOpacity
+                            testID={`supplement-product-details-btn-${item.id}`}
+                            onPress={() => setHighlightedProduct(item)}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            style={{ padding: 2, marginLeft: 4 }}
+                            accessibilityLabel="View product details"
+                          >
+                            <Ionicons
+                              name="information-circle-outline"
+                              size={16}
+                              color={theme.colors.textDim}
+                            />
+                          </TouchableOpacity>
+                        </View>
+                        <Text
+                          style={[styles.productName, { color: theme.colors.text }]}
+                          numberOfLines={1}
+                        >
+                          {item.ProductName}
+                        </Text>
+                        <Text style={[styles.productMeta, { color: theme.colors.textDim }]} numberOfLines={1}>
+                          {[item.Flavour, formatWeight(item.Weight)].filter(Boolean).join(' • ') ||
+                            'Supplement'}
+                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 4 }}>
+                          <Text style={[styles.productPrice, { color: colors.primary }]}>
+                            ₹{sellingPrice.toLocaleString('en-IN')}
+                          </Text>
+                          {mrp > sellingPrice && (
+                            <Text style={[styles.mrpStrike, { color: theme.colors.textDim }]}>
+                              ₹{mrp.toLocaleString('en-IN')}
+                            </Text>
+                          )}
+                        </View>
+                        <Text
+                          style={[
+                            styles.stockText,
+                            { color: effectiveQty < 5 ? colors.danger : colors.success },
+                          ]}
+                        >
+                          Stock: {effectiveQty}
+                          {pendingSold > 0 ? ` (-${pendingSold} pending)` : ''}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
+
+              {/* Multi-item Cart */}
+              {cartItems.length > 0 && (
+                <View
+                  testID="supplement-cart"
+                  style={[
+                    styles.cartBox,
+                    {
+                      backgroundColor: theme.colors.surfaceElevated,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <View style={styles.cartHeader}>
+                    <Text style={[styles.summaryHeading, { color: theme.colors.text, marginBottom: 0 }]}>
+                      CART ({supplementTotalItems} ITEMS)
+                    </Text>
                     <TouchableOpacity
-                      key={item.id}
+                      testID="supplement-clear-cart-btn"
                       onPress={() => {
-                        setSelectedSupplement(item);
-                        setSaleErrors((e) => (e.product ? { ...e, product: undefined } : e));
+                        setCartItems([]);
+                        setHighlightedProduct(null);
                       }}
+                    >
+                      <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '600' }}>
+                        Clear All
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {cartItems.map((item) => (
+                    <View
+                      key={item.id}
+                      testID={`supplement-cart-item-${item.id}`}
                       style={[
-                        styles.productCard,
+                        styles.cartRow,
                         {
-                          backgroundColor: isSelected ? colors.primaryMuted : theme.colors.surfaceElevated,
-                          borderColor: isSelected ? colors.primary : theme.colors.border,
+                          backgroundColor: theme.colors.surface,
+                          borderColor:
+                            highlightedProduct?.id === item.id
+                              ? colors.primary
+                              : theme.colors.border,
                         },
                       ]}
                     >
-                      <Text style={[styles.productBrand, { color: theme.colors.textDim }]}>{item.Brand}</Text>
-                      <Text style={[styles.productName, { color: theme.colors.text }]} numberOfLines={1}>
-                        {item.ProductName}
-                      </Text>
-                      <Text style={[styles.productPrice, { color: colors.primary }]}>
-                        ₹{item.SellingPrice || item.MRPPrice || 0}
-                      </Text>
-                      <Text style={[styles.stockText, { color: effectiveQty < 5 ? colors.danger : colors.success }]}>
-                        Stock: {effectiveQty}
-                        {pendingSold > 0 ? ` (-${pendingSold} pending)` : ''}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
+                      <TouchableOpacity
+                        style={{ flex: 1, marginRight: 8 }}
+                        onPress={() =>
+                          setHighlightedProduct(
+                            supplements.find((p) => p.id === item.id) || item
+                          )
+                        }
+                      >
+                        <Text
+                          style={[styles.cartItemName, { color: theme.colors.text }]}
+                          numberOfLines={1}
+                        >
+                          {item.productName}
+                        </Text>
+                        <Text style={[styles.cartItemSub, { color: theme.colors.textDim }]} numberOfLines={1}>
+                          {[item.brand, item.flavour, formatWeight(item.weight)]
+                            .filter(Boolean)
+                            .join(' • ')}{' '}
+                          • ₹{item.price.toLocaleString('en-IN')} × {item.quantity}
+                        </Text>
+                      </TouchableOpacity>
 
-              {selectedSupplement && (
-                <View style={{ marginTop: 16 }}>
-                  <Input
-                    label="Customer Name"
-                    placeholder="Buyer's name"
-                    value={supplementForm.customerName}
-                    onChangeText={(t) => {
-                      setSupplementForm((p) => ({ ...p, customerName: t }));
-                      setSaleErrors((e) => (e.customerName ? { ...e, customerName: undefined } : e));
-                    }}
-                    error={saleErrors.customerName}
-                    errorTestID="error-customer-name"
-                    required
-                  />
-
-                  <View style={styles.twoCol}>
-                    <Input
-                      label="Quantity"
-                      keyboardType="numeric"
-                      value={supplementForm.quantity}
-                      onChangeText={(t) => {
-                        setSupplementForm((p) => ({ ...p, quantity: t }));
-                        setSaleErrors((e) => (e.quantity ? { ...e, quantity: undefined } : e));
-                      }}
-                      error={saleErrors.quantity}
-                      errorTestID="error-quantity"
-                      containerStyle={{ flex: 1, marginRight: 8 }}
-                    />
-                    <Input
-                      label="Customer Mobile"
-                      placeholder="Optional"
-                      keyboardType="phone-pad"
-                      value={supplementForm.customerMobile}
-                      onChangeText={(t) => setSupplementForm((p) => ({ ...p, customerMobile: t }))}
-                      containerStyle={{ flex: 1 }}
-                    />
-                  </View>
-
-                  <Button
-                    title="Generate Invoice & Sell"
-                    loading={submitting}
-                    onPress={handleSubmitSupplementSale}
-                    style={{ marginTop: 8 }}
-                  />
+                      <View style={styles.stepperRow}>
+                        <TouchableOpacity
+                          testID={`supplement-cart-dec-${item.id}`}
+                          onPress={() => updateCartQuantity(item.id, item.quantity - 1)}
+                          style={[
+                            styles.stepperBtn,
+                            { backgroundColor: theme.colors.surfaceElevated },
+                          ]}
+                        >
+                          <Text style={[styles.stepperBtnText, { color: theme.colors.text }]}>
+                            −
+                          </Text>
+                        </TouchableOpacity>
+                        <Text
+                          testID={`supplement-cart-qty-${item.id}`}
+                          style={[styles.stepperQty, { color: theme.colors.text }]}
+                        >
+                          {item.quantity}
+                        </Text>
+                        <TouchableOpacity
+                          testID={`supplement-cart-inc-${item.id}`}
+                          onPress={() => updateCartQuantity(item.id, item.quantity + 1)}
+                          style={[
+                            styles.stepperBtn,
+                            { backgroundColor: theme.colors.surfaceElevated },
+                          ]}
+                        >
+                          <Text style={[styles.stepperBtnText, { color: theme.colors.text }]}>
+                            +
+                          </Text>
+                        </TouchableOpacity>
+                        <Text style={[styles.cartLineTotal, { color: colors.primary }]}>
+                          ₹{(item.price * item.quantity).toLocaleString('en-IN')}
+                        </Text>
+                        <TouchableOpacity
+                          testID={`supplement-cart-remove-${item.id}`}
+                          onPress={() => removeCartItem(item.id)}
+                          style={{ padding: 4 }}
+                        >
+                          <Ionicons name="close" size={16} color={colors.danger} />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))}
                 </View>
               )}
+
+              {/* Product Details Panel */}
+              {specProduct && (
+                <View
+                  testID="supplement-product-details"
+                  style={[
+                    styles.summaryBox,
+                    {
+                      backgroundColor: theme.colors.surfaceElevated,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <View style={[styles.cartHeader, { marginBottom: 8 }]}>
+                    <Text style={[styles.summaryHeading, { color: theme.colors.text, marginBottom: 0 }]}>
+                      PRODUCT DETAILS
+                    </Text>
+                    <TouchableOpacity
+                      testID="supplement-product-details-close"
+                      onPress={() => setHighlightedProduct(null)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Ionicons name="close" size={18} color={theme.colors.textDim} />
+                    </TouchableOpacity>
+                  </View>
+                  {[
+                    { label: 'Product', value: specProduct.ProductName },
+                    { label: 'Brand', value: specProduct.Brand },
+                    { label: 'Flavour', value: specProduct.Flavour || '—' },
+                    { label: 'Weight', value: formatWeight(specProduct.Weight) || '—' },
+                    {
+                      label: 'MRP',
+                      value: specProduct.MRPPrice
+                        ? `₹${parseFloat(specProduct.MRPPrice).toLocaleString('en-IN')}`
+                        : '—',
+                    },
+                    {
+                      label: 'Selling Price',
+                      value: `₹${getProductPrice(specProduct).toLocaleString('en-IN')}`,
+                      highlight: true,
+                    },
+                  ].map((row) => (
+                    <View key={row.label} style={styles.detailRow}>
+                      <Text style={{ color: theme.colors.textDim, fontSize: 12 }}>{row.label}</Text>
+                      <Text
+                        style={{
+                          color: row.highlight ? colors.primary : theme.colors.text,
+                          fontSize: 13,
+                          fontWeight: '600',
+                        }}
+                      >
+                        {row.value}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {/* Supplement Bill Summary & Payment */}
+              <View
+                style={[
+                  styles.summaryBox,
+                  {
+                    backgroundColor: theme.colors.surfaceElevated,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.summaryHeading, { color: theme.colors.text }]}>BILL SUMMARY</Text>
+
+                {cartItems.length === 0 ? (
+                  <Text style={{ color: theme.colors.textDim, fontSize: 13, marginBottom: 8 }}>
+                    No items added
+                  </Text>
+                ) : (
+                  cartItems.map((item) => (
+                    <View key={item.id} style={styles.summaryLineRow}>
+                      <Text
+                        style={[styles.summaryLineLabel, { color: theme.colors.textMuted }]}
+                        numberOfLines={1}
+                      >
+                        {item.productName} × {item.quantity}
+                      </Text>
+                      <Text style={[styles.summaryLineValue, { color: theme.colors.text }]}>
+                        ₹{(item.price * item.quantity).toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                  ))
+                )}
+
+                <View style={styles.summaryLineRow}>
+                  <Text style={[styles.summaryLineLabel, { color: theme.colors.textMuted }]}>
+                    Subtotal
+                  </Text>
+                  <Text
+                    testID="supplement-subtotal"
+                    style={[styles.summaryLineValue, { color: theme.colors.text }]}
+                  >
+                    ₹{supplementSubtotal.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <Input
+                  testID="supplement-discount-input"
+                  label="Discount (₹)"
+                  keyboardType="numeric"
+                  placeholder="0"
+                  value={discount}
+                  onChangeText={setDiscount}
+                />
+
+                <View style={[styles.totalRow, { borderTopColor: theme.colors.border }]}>
+                  <Text style={[styles.totalLabel, { color: theme.colors.text }]}>Total Payable</Text>
+                  <Text
+                    testID="supplement-total-payable"
+                    style={[styles.totalValue, { color: colors.primary }]}
+                  >
+                    ₹{supplementTotal.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <View style={[styles.twoCol, { marginTop: 12 }]}>
+                  <SelectField
+                    testID="supplement-payment-status-select"
+                    label="Payment Status"
+                    value={supplementForm.paymentStatus}
+                    options={SUPPLEMENT_STATUS_OPTIONS}
+                    onChange={(v) => setSupplementForm((p) => ({ ...p, paymentStatus: v }))}
+                    containerStyle={{ flex: 1, marginRight: 8 }}
+                  />
+                  <Input
+                    testID="supplement-paid-amount-input"
+                    label="Paid Amount (₹)"
+                    keyboardType="numeric"
+                    editable={supplementForm.paymentStatus === 'PARTIAL'}
+                    value={supplementForm.paidAmount}
+                    onChangeText={(t) => {
+                      setSupplementForm((p) => ({ ...p, paidAmount: t }));
+                      setSaleErrors((e) => (e.paidAmount ? { ...e, paidAmount: undefined } : e));
+                    }}
+                    error={saleErrors.paidAmount}
+                    errorTestID="error-supplement-paid"
+                    containerStyle={{ flex: 1 }}
+                  />
+                </View>
+
+                <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>
+                <View testID="supplement-payment-mode" style={[styles.modePillRow, { marginBottom: 14 }]}>
+                  {PAYMENT_MODES.map((mode) => {
+                    const active = supplementForm.paymentMode === mode;
+                    return (
+                      <TouchableOpacity
+                        key={mode}
+                        testID={`supplement-payment-mode-${mode}`}
+                        onPress={() => setSupplementForm((p) => ({ ...p, paymentMode: mode }))}
+                        style={[
+                          styles.modePill,
+                          {
+                            backgroundColor: active ? colors.primary : theme.colors.surface,
+                            borderColor: active ? colors.primary : theme.colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.modePillText,
+                            {
+                              color: active ? '#fff' : theme.colors.text,
+                              fontWeight: active ? '700' : '500',
+                            },
+                          ]}
+                        >
+                          {mode}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Input
+                  testID="supplement-remarks-input"
+                  label="Remarks"
+                  placeholder="Optional"
+                  value={supplementForm.remarks}
+                  onChangeText={(t) =>
+                    setSupplementForm((p) => ({ ...p, remarks: t.slice(0, 200) }))
+                  }
+                  containerStyle={{ marginBottom: 8 }}
+                />
+
+                {supplementPendingBalance > 0 && supplementForm.paymentStatus !== 'PAID' && (
+                  <Text
+                    testID="supplement-pending-balance"
+                    style={[styles.pendingNotice, { color: colors.danger }]}
+                  >
+                    Pending Balance: ₹{supplementPendingBalance.toLocaleString('en-IN')}
+                  </Text>
+                )}
+
+                {supplementForm.paymentStatus === 'PAID' && supplementTotal > 0 && (
+                  <Text
+                    testID="supplement-fully-paid"
+                    style={[styles.pendingNotice, { color: colors.success }]}
+                  >
+                    ✓ Fully Paid: ₹{supplementTotal.toLocaleString('en-IN')}
+                  </Text>
+                )}
+              </View>
+
+              {proteinTerms.length > 0 && (
+                <View
+                  testID="supplement-terms-list"
+                  style={[
+                    styles.termsBox,
+                    {
+                      backgroundColor: theme.colors.surfaceElevated,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>
+                    Terms & Conditions
+                  </Text>
+                  {proteinTerms.map((term, idx) => (
+                    <Text key={term.id || idx} style={[styles.termItem, { color: theme.colors.textMuted }]}>
+                      • {term.text}
+                    </Text>
+                  ))}
+                </View>
+              )}
+
+              <Button
+                testID="supplement-submit-btn"
+                title={
+                  supplementForm.paymentStatus === 'PAID'
+                    ? `Complete Sale (₹${supplementTotal.toLocaleString('en-IN')})`
+                    : supplementForm.paymentStatus === 'PARTIAL'
+                    ? `Complete Sale — Paying ₹${supplementPaidNum.toLocaleString('en-IN')} of ₹${supplementTotal.toLocaleString('en-IN')}`
+                    : `Record Sale (₹${supplementTotal.toLocaleString('en-IN')} — Unpaid)`
+                }
+                loading={submitting}
+                disabled={cartItems.length === 0}
+                onPress={handleSubmitSupplementSale}
+                style={{ marginTop: 8 }}
+              />
 
               {pendingSupplementSales.length > 0 && (
                 <View style={{ marginTop: 18 }}>
@@ -819,6 +2757,10 @@ export default function BillingScreen({ navigation, route }) {
                   {pendingSupplementSales.map((sale) => {
                     const body = sale.parsedBody || {};
                     const badge = getQueuedBadgeProps(sale.status);
+                    const totalQty = (body.items || []).reduce(
+                      (s, it) => s + (Number(it.quantity) || 0),
+                      0
+                    );
                     return (
                       <TouchableOpacity
                         key={sale.id}
@@ -833,18 +2775,20 @@ export default function BillingScreen({ navigation, route }) {
                         ]}
                       >
                         <View style={{ flex: 1 }}>
-                          <Text style={[styles.pendingSaleTitle, { color: theme.colors.text }]} numberOfLines={1}>
+                          <Text
+                            style={[styles.pendingSaleTitle, { color: theme.colors.text }]}
+                            numberOfLines={1}
+                          >
                             {body.customerName || 'Customer'} • ₹{body.total || 0}
                           </Text>
-                          <Text style={[styles.pendingSaleSub, { color: theme.colors.textMuted }]} numberOfLines={1}>
-                            {body.items?.[0]?.description || 'Supplement sale'} (x{body.items?.[0]?.quantity || 1})
+                          <Text
+                            style={[styles.pendingSaleSub, { color: theme.colors.textMuted }]}
+                            numberOfLines={1}
+                          >
+                            {body.items?.[0]?.description || 'Supplement sale'} (x{totalQty || 1})
                           </Text>
                         </View>
-                        <Badge
-                          label={badge.label}
-                          type={badge.type}
-                          size="sm"
-                        />
+                        <Badge label={badge.label} type={badge.type} size="sm" />
                       </TouchableOpacity>
                     );
                   })}
@@ -854,6 +2798,77 @@ export default function BillingScreen({ navigation, route }) {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Duplicate Check Modal for Admission */}
+      <Modal
+        visible={showDuplicateModal}
+        onClose={() => setShowDuplicateModal(false)}
+        title="Potential Duplicate Members"
+        subtitle="Existing members with matching details were found."
+        isDirty={false}
+      >
+        <View style={{ gap: 10 }}>
+          {duplicates.map((member, idx) => (
+            <View
+              key={member.id || idx}
+              testID={`admission-duplicate-card-${idx}`}
+              style={[
+                styles.dupCard,
+                {
+                  backgroundColor: theme.colors.surfaceElevated,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <View style={styles.dupCardTop}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.dupName, { color: theme.colors.text }]}>{member.Name}</Text>
+                  <Text style={{ color: theme.colors.textDim, fontSize: 12 }}>
+                    ID: {member.MembershipReceiptnumber ?? '-'}
+                  </Text>
+                </View>
+                {member.computed_status ? (
+                  <Badge
+                    label={member.computed_status}
+                    type={member.computed_status === 'Active' ? 'success' : 'danger'}
+                    size="sm"
+                  />
+                ) : null}
+              </View>
+              {(member.Mobile || member.Whatsapp || member.DateOfJoining) && (
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 6 }}>
+                  {[
+                    member.Mobile ? `Ph: ${member.Mobile}` : null,
+                    member.Whatsapp ? `WA: ${member.Whatsapp}` : null,
+                    member.DateOfJoining ? `Joined: ${member.DateOfJoining}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ')}
+                </Text>
+              )}
+            </View>
+          ))}
+
+          <View style={[styles.twoCol, { marginTop: 8 }]}>
+            <Button
+              testID="admission-dup-cancel-btn"
+              title="Cancel & Review"
+              variant="secondary"
+              onPress={() => setShowDuplicateModal(false)}
+              style={{ flex: 1, marginRight: 8 }}
+            />
+            <Button
+              testID="admission-dup-continue-btn"
+              title="Continue Anyway"
+              onPress={() => {
+                setShowDuplicateModal(false);
+                submitAdmission();
+              }}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -897,6 +2912,13 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 3,
   },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 8,
+  },
   cardTitle: {
     fontSize: 18,
     fontWeight: '700',
@@ -905,10 +2927,101 @@ const styles = StyleSheet.create({
   cardSubtitle: {
     fontSize: 12,
     marginTop: 2,
-    marginBottom: 16,
+    marginBottom: 12,
+  },
+  clientBadge: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignItems: 'flex-end',
+  },
+  clientBadgeLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  clientBadgeValue: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  countryPrefix: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   twoCol: {
     flexDirection: 'row',
+  },
+  readonlyBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+    justifyContent: 'center',
+  },
+  readonlyBoxLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  readonlyBoxVal: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  summaryBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 14,
+  },
+  summaryHeading: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+    marginBottom: 10,
+  },
+  summaryLineRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  summaryLineLabel: {
+    fontSize: 13,
+    flex: 1,
+    marginRight: 8,
+  },
+  summaryLineValue: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  totalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    paddingTop: 10,
+  },
+  totalLabel: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  totalValue: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  pendingNotice: {
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'right',
+    marginTop: 2,
   },
   paymentModeSection: {
     marginBottom: 16,
@@ -933,10 +3046,30 @@ const styles = StyleSheet.create({
   modePillText: {
     fontSize: 13,
   },
+  termsBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 12,
+  },
+  termItem: {
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 4,
+  },
+  termsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 8,
+  },
+  termsText: {
+    fontSize: 13,
+    flex: 1,
+  },
   searchResultsBox: {
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#333',
     overflow: 'hidden',
     marginTop: 4,
     marginBottom: 16,
@@ -976,14 +3109,31 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   productScroll: {
-    marginBottom: 8,
+    marginBottom: 12,
   },
   productCard: {
-    width: 140,
+    width: 155,
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
     marginRight: 10,
+  },
+  productCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  cartQtyPill: {
+    backgroundColor: colors.primary,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  cartQtyPillText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '700',
   },
   productBrand: {
     fontSize: 11,
@@ -993,16 +3143,87 @@ const styles = StyleSheet.create({
   productName: {
     fontSize: 13,
     fontWeight: '700',
-    marginVertical: 4,
+    marginTop: 3,
+  },
+  productMeta: {
+    fontSize: 11,
+    marginTop: 2,
   },
   productPrice: {
     fontSize: 15,
     fontWeight: '800',
   },
+  mrpStrike: {
+    fontSize: 11,
+    textDecorationLine: 'line-through',
+  },
   stockText: {
     fontSize: 11,
     fontWeight: '600',
     marginTop: 4,
+  },
+  cartBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 14,
+  },
+  cartHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  cartRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 8,
+  },
+  cartItemName: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  cartItemSub: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  stepperBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  stepperQty: {
+    minWidth: 18,
+    textAlign: 'center',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  cartLineTotal: {
+    minWidth: 48,
+    textAlign: 'right',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  detailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
   },
   pendingSaleRow: {
     flexDirection: 'row',
@@ -1021,5 +3242,20 @@ const styles = StyleSheet.create({
   pendingSaleSub: {
     fontSize: 11,
     marginTop: 2,
+  },
+  dupCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+  },
+  dupCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  dupName: {
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

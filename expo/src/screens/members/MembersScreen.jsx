@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,14 +9,32 @@ import {
   ActivityIndicator,
   Linking,
   ScrollView,
+  Alert,
+  Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
-import { loadMembersCache, filterMembers, refreshAllMembersCache } from '../../services/membersCache';
+import {
+  loadMembersCache,
+  filterMembers,
+  refreshAllMembersCache,
+  applyMemberOutboxOverlay,
+  getPendingMemberCreatePhotoMap,
+  removeMemberFromCache,
+} from '../../services/membersCache';
+import {
+  loadPricingContext,
+  getPlanTypes,
+  getPlanPeriods,
+  computeNextDueDate,
+  computeExpiryDate,
+} from '../../services/pricing';
+import { persistUploadFile, deleteLocalUploadFile } from '../../services/uploadQueue';
 import { OUTBOX_STATUS } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
@@ -25,7 +43,142 @@ import Badge from '../../components/Badge';
 import Modal from '../../components/Modal';
 import MobileDrawer from '../../components/MobileDrawer';
 import AccessDenied from '../../components/AccessDenied';
+import DateField from '../../components/DateField';
+import SelectField from '../../components/SelectField';
+import PhotoPicker from '../../components/PhotoPicker';
 import { colors } from '../../theme/colors';
+
+const STATUS_FILTERS = ['ALL', 'ACTIVE', 'DUE', 'EXPIRED', 'INACTIVE', 'ARCHIVED'];
+
+const GENDER_OPTIONS = [
+  { label: 'Male', value: 'Male' },
+  { label: 'Female', value: 'Female' },
+  { label: 'Other', value: 'Other' },
+];
+
+const FILTER_GENDER_OPTIONS = [{ label: 'All', value: 'All' }, ...GENDER_OPTIONS];
+
+const FILTER_BILLTYPE_OPTIONS = [
+  { label: 'All', value: 'All' },
+  { label: 'Admission', value: 'Admission' },
+  { label: 'Re-Admission', value: 'Re-Admission' },
+  { label: 'Renewal', value: 'Renewal' },
+];
+
+const getTodayIso = () => format(new Date(), 'yyyy-MM-dd');
+
+const getEmptyMember = () => ({
+  Name: '',
+  MembershipReceiptnumber: '',
+  Gender: 'Male',
+  Age: '',
+  height: '',
+  weight: '',
+  DateOfJoining: getTodayIso(),
+  DateOfReJoin: '',
+  PlanType: '',
+  PlanPeriod: '',
+  LastPaymentDate: getTodayIso(),
+  NextDuedate: '',
+  MembershipExpiryDate: '',
+  Aadhaar: '',
+  Address: '',
+  Mobile: '',
+  Whatsapp: '',
+  Remark: '',
+});
+
+const isValidIsoDate = (val) => typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val);
+
+const fallbackComputeNextDueDate = (startDateStr, planPeriod) => {
+  if (!startDateStr || !planPeriod) return '';
+  try {
+    const joinDate = parse(startDateStr, 'yyyy-MM-dd', new Date());
+    if (Number.isNaN(joinDate.getTime())) return '';
+    const periodMap = {
+      Monthly: 1,
+      '1 Month': 1,
+      Quarterly: 3,
+      Quaterly: 3,
+      '3 Months': 3,
+      'Half Yearly': 6,
+      HalfYearly: 6,
+      '6 Months': 6,
+      Yearly: 12,
+      '12 Months': 12,
+    };
+    const months = periodMap[planPeriod];
+    if (months) {
+      const d =
+        months === 12
+          ? subDays(addYears(joinDate, 1), 1)
+          : subDays(addMonths(joinDate, months), 1);
+      return format(d, 'yyyy-MM-dd');
+    }
+    if (planPeriod === 'Daily') {
+      return format(addDays(joinDate, 1), 'yyyy-MM-dd');
+    }
+    return '';
+  } catch {
+    return '';
+  }
+};
+
+// Mirrors backend trg_member_status_computed: no due date = Inactive, due >= today = Active, else Expired.
+const deriveStatusFromDueDate = (nextDue) => {
+  const raw = nextDue ? String(nextDue).split('T')[0] : '';
+  if (!raw) return 'Inactive';
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+    today.getDate()
+  ).padStart(2, '0')}`;
+  return raw >= todayStr ? 'Active' : 'Expired';
+};
+
+const fallbackComputeExpiryDate = (nextDueDateStr, admissionExpiryDays, planPeriod) => {
+  if (!nextDueDateStr || planPeriod === 'Daily') return '';
+  if (admissionExpiryDays === null || admissionExpiryDays === undefined) return '';
+  try {
+    const dueObj = parse(nextDueDateStr, 'yyyy-MM-dd', new Date());
+    if (Number.isNaN(dueObj.getTime())) return '';
+    return format(addDays(dueObj, Number(admissionExpiryDays) || 0), 'yyyy-MM-dd');
+  } catch {
+    return '';
+  }
+};
+
+function MemberAvatar({ uri, name }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [uri]);
+
+  const initials = (name || '?')
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  if (uri && !failed) {
+    return (
+      <Image
+        source={{ uri }}
+        style={styles.avatarImage}
+        resizeMode="cover"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+
+  return (
+    <View style={styles.avatar}>
+      <Text style={styles.avatarText}>{initials}</Text>
+    </View>
+  );
+}
 
 export default function MembersScreen({ navigation }) {
   const { theme } = useTheme();
@@ -41,54 +194,159 @@ export default function MembersScreen({ navigation }) {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterStatus, setFilterStatus] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'EXPIRED' | 'DUE'
+  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterGender, setFilterGender] = useState('All');
+  const [filterBilltype, setFilterBilltype] = useState('All');
+  const [filterPlanType, setFilterPlanType] = useState('All');
+  const [filterPlanPeriod, setFilterPlanPeriod] = useState('All');
+  const [isFiltersOpen, setIsFiltersOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
-  // Selected member for detail view
-  const [selectedMember, setSelectedMember] = useState(null);
+  // Add Member modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-
-  // Add Member form state
-  const [newMember, setNewMember] = useState({
-    Name: '',
-    Mobile: '',
-    Gender: 'Male',
-    Age: '',
-    PlanType: 'GYM',
-    PlanPeriod: '1',
-    LastPaymentAmount: '',
-    Billtype: 'CASH',
-    Remark: '',
-  });
+  const [newMember, setNewMember] = useState(getEmptyMember);
+  const [pickedPhoto, setPickedPhoto] = useState(null); // { uri, fileName, mimeType } | null
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState({});
   const [showingCached, setShowingCached] = useState(false);
+  const [memberMatrix, setMemberMatrix] = useState({});
+  const [admissionExpiryDays, setAdmissionExpiryDays] = useState(365);
+  const receiptTouchedRef = useRef(false);
 
-  const EMPTY_MEMBER = {
-    Name: '',
-    Mobile: '',
-    Gender: 'Male',
-    Age: '',
-    PlanType: 'GYM',
-    PlanPeriod: '1',
-    LastPaymentAmount: '',
-    Billtype: 'CASH',
-    Remark: '',
-  };
-  const isAddDirty =
-    !!(newMember.Name || newMember.Mobile || newMember.Age || newMember.LastPaymentAmount || newMember.Remark) ||
-    newMember.PlanPeriod !== '1';
+  const isAddDirty = useMemo(() => {
+    const empty = getEmptyMember();
+    return Boolean(
+      pickedPhoto ||
+        newMember.Name ||
+        newMember.Age ||
+        newMember.height ||
+        newMember.weight ||
+        newMember.Mobile ||
+        newMember.Whatsapp ||
+        newMember.Aadhaar ||
+        newMember.Address ||
+        newMember.PlanType ||
+        newMember.PlanPeriod ||
+        newMember.Remark ||
+        newMember.Gender !== empty.Gender ||
+        newMember.DateOfJoining !== empty.DateOfJoining ||
+        newMember.LastPaymentDate !== empty.LastPaymentDate
+    );
+  }, [newMember, pickedPhoto]);
 
   const setField = (field, value) => {
-    setNewMember((p) => ({ ...p, [field]: value }));
+    if (field === 'MembershipReceiptnumber') {
+      receiptTouchedRef.current = true;
+    }
+    setNewMember((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === 'PlanType') {
+        const validPeriods = getPlanPeriods(memberMatrix, value);
+        if (validPeriods.length > 0 && !validPeriods.includes(next.PlanPeriod)) {
+          next.PlanPeriod = '';
+        }
+      }
+      return next;
+    });
     setFormErrors((e) => (e[field] ? { ...e, [field]: undefined } : e));
   };
 
   const closeAddModal = () => {
     setIsAddModalOpen(false);
-    setNewMember(EMPTY_MEMBER);
+    setNewMember(getEmptyMember());
+    setPickedPhoto(null);
     setFormErrors({});
+    receiptTouchedRef.current = false;
   };
+
+  // Load pricing context + next client number whenever Add modal opens (or on mount for filter options)
+  useEffect(() => {
+    loadPricingContext({ gymId })
+      .then((ctx) => {
+        if (ctx?.memberMatrix) setMemberMatrix(ctx.memberMatrix);
+        if (ctx?.settings?.admissionExpiryDays !== undefined) {
+          const parsed = parseInt(ctx.settings.admissionExpiryDays, 10);
+          if (!Number.isNaN(parsed)) setAdmissionExpiryDays(parsed);
+        }
+      })
+      .catch(() => {});
+  }, [gymId]);
+
+  useEffect(() => {
+    if (!isAddModalOpen) return;
+    receiptTouchedRef.current = false;
+
+    loadPricingContext({ gymId })
+      .then((ctx) => {
+        if (ctx?.memberMatrix) setMemberMatrix(ctx.memberMatrix);
+        if (ctx?.settings?.admissionExpiryDays !== undefined) {
+          const parsed = parseInt(ctx.settings.admissionExpiryDays, 10);
+          if (!Number.isNaN(parsed)) setAdmissionExpiryDays(parsed);
+        }
+      })
+      .catch(() => {});
+
+    api
+      .get('/api/members/generate-client-number')
+      .then((res) => {
+        if (res.ok && res.data?.clientNumber !== undefined && !receiptTouchedRef.current) {
+          setNewMember((prev) => ({
+            ...prev,
+            MembershipReceiptnumber: String(res.data.clientNumber),
+          }));
+        }
+      })
+      .catch(() => {});
+  }, [isAddModalOpen, gymId]);
+
+  // Auto-calculate NextDuedate and MembershipExpiryDate when PlanPeriod / DateOfJoining / settings change
+  useEffect(() => {
+    if (!isAddModalOpen) return;
+    if (!newMember.PlanPeriod || !newMember.DateOfJoining) return;
+
+    let nextDue = '';
+    try {
+      const candidate = computeNextDueDate?.(newMember.DateOfJoining, newMember.PlanPeriod, 0);
+      if (isValidIsoDate(candidate)) {
+        nextDue = candidate;
+      }
+    } catch (_) {}
+    if (!nextDue) {
+      nextDue = fallbackComputeNextDueDate(newMember.DateOfJoining, newMember.PlanPeriod);
+    }
+
+    let expiry = '';
+    if (newMember.PlanPeriod !== 'Daily' && nextDue) {
+      try {
+        const candidateExp = computeExpiryDate?.(
+          newMember.DateOfJoining,
+          newMember.PlanPeriod,
+          0,
+          admissionExpiryDays
+        );
+        if (isValidIsoDate(candidateExp)) {
+          expiry = candidateExp;
+        }
+      } catch (_) {}
+      if (!expiry) {
+        expiry = fallbackComputeExpiryDate(
+          nextDue,
+          admissionExpiryDays,
+          newMember.PlanPeriod
+        );
+      }
+    }
+
+    if (nextDue || newMember.PlanPeriod === 'Daily') {
+      setNewMember((prev) => ({
+        ...prev,
+        NextDuedate: nextDue,
+        MembershipExpiryDate: newMember.PlanPeriod === 'Daily' ? '' : expiry,
+      }));
+    }
+  }, [isAddModalOpen, newMember.PlanPeriod, newMember.DateOfJoining, admissionExpiryDays]);
 
   const fetchMembers = useCallback(
     async (pageNum = 1, shouldAppend = false, { forceCacheRefresh = false } = {}) => {
@@ -100,8 +358,13 @@ export default function MembersScreen({ navigation }) {
       }
       try {
         if (pageNum === 1) setLoading(true);
-        const searchParam = searchTerm.trim() ? `&search=${encodeURIComponent(searchTerm.trim())}` : '';
-        const res = await api.get(`/api/members/?page=${pageNum}&page_size=25${searchParam}`);
+        const searchParam = searchTerm.trim()
+          ? `&search=${encodeURIComponent(searchTerm.trim())}`
+          : '';
+        const deletedParam = filterStatus === 'ARCHIVED' ? '&show_deleted=true' : '';
+        const res = await api.get(
+          `/api/members/?page=${pageNum}&page_size=25${searchParam}${deletedParam}`
+        );
 
         if (res.status === 403) {
           setForbidden(true);
@@ -114,19 +377,19 @@ export default function MembersScreen({ navigation }) {
           setForbidden(false);
           setShowingCached(false);
           const list = Array.isArray(res.data) ? res.data : res.data.data || [];
-          if (pageNum === 1) {
+          if (pageNum === 1 && filterStatus !== 'ARCHIVED') {
             refreshAllMembersCache({ gymId, userId }, { force: forceCacheRefresh }).catch(() => {});
           }
           if (shouldAppend) {
             setMembers((prev) => [...prev, ...list]);
           } else {
             setMembers(list);
+            setSelectedIds([]);
           }
           const total = res.data.total || 0;
           setHasMore(pageNum * 25 < total && list.length > 0);
           setPage(pageNum);
         } else if (res.status === 0) {
-          // Offline / unreachable: fall back to the last saved list for this gym/user.
           if (pageNum === 1) {
             const cached = await loadMembersCache({ gymId, userId });
             if (cached) {
@@ -149,7 +412,7 @@ export default function MembersScreen({ navigation }) {
         setRefreshing(false);
       }
     },
-    [searchTerm, showToast, userRole, gymId, userId]
+    [searchTerm, filterStatus, showToast, userRole, gymId, userId]
   );
 
   useEffect(() => {
@@ -165,6 +428,14 @@ export default function MembersScreen({ navigation }) {
     }
   }, [lastSyncedAt, isOnline, fetchMembers]);
 
+  useEffect(() => {
+    if (!navigation?.addListener) return;
+    const unsubscribe = navigation.addListener('focus', () => {
+      fetchMembers(1, false);
+    });
+    return unsubscribe;
+  }, [navigation, fetchMembers]);
+
   const onRefresh = () => {
     setRefreshing(true);
     fetchMembers(1, false, { forceCacheRefresh: true });
@@ -177,59 +448,211 @@ export default function MembersScreen({ navigation }) {
   };
 
   const pendingMembers = useMemo(() => {
+    const photoMap = getPendingMemberCreatePhotoMap(outboxItems);
     return (outboxItems || [])
       .filter((item) => item.entity_type === 'member' && item.status !== OUTBOX_STATUS.DONE)
       .map((item) => {
         const body = item.parsedBody || {};
+        const localPhoto = item.group_id ? photoMap[item.group_id] : null;
         return {
           id: `outbox-${item.id}`,
           _outboxId: item.id,
+          _outboxGroupId: item.group_id || null,
           _isPendingSync: true,
           _syncStatus: item.status,
           _syncError: item.last_error,
+          ...body,
           Name: body.Name || 'New Member',
           Mobile: body.Mobile || '',
+          Whatsapp: body.Whatsapp || '',
           Gender: body.Gender || 'Male',
-          Age: body.Age ?? null,
-          PlanType: body.PlanType || 'GYM',
-          PlanPeriod: body.PlanPeriod || '1',
-          LastPaymentAmount: body.LastPaymentAmount ?? 0,
-          Billtype: body.Billtype || body.paymentMode || 'CASH',
-          Remark: body.Remark || null,
-          MembershipReceiptnumber: null,
-          MembershipExpiryDate: null,
+          PlanType: body.PlanType || '',
+          PlanPeriod: body.PlanPeriod || '',
+          MembershipReceiptnumber: body.MembershipReceiptnumber || null,
+          MembershipExpiryDate: body.MembershipExpiryDate || null,
+          NextDuedate: body.NextDuedate || null,
+          imageUrl: localPhoto || null,
+          hasImage: Boolean(localPhoto),
           computed_status: 'PENDING_SYNC',
         };
       });
   }, [outboxItems]);
 
-  // Client-side status filtering + merge queued members at top
+  const uniquePlanTypes = useMemo(() => {
+    const set = new Set(getPlanTypes(memberMatrix) || []);
+    for (const m of members) {
+      if (m.PlanType) set.add(m.PlanType);
+    }
+    return Array.from(set).sort();
+  }, [members, memberMatrix]);
+
+  const uniquePlanPeriods = useMemo(() => {
+    const set = new Set();
+    for (const p of getPlanTypes(memberMatrix) || []) {
+      for (const dur of getPlanPeriods(memberMatrix, p) || []) {
+        set.add(dur);
+      }
+    }
+    for (const m of members) {
+      if (m.PlanPeriod) set.add(String(m.PlanPeriod));
+    }
+    return Array.from(set).sort();
+  }, [members, memberMatrix]);
+
+  const overlaidServerMembers = useMemo(
+    () => applyMemberOutboxOverlay(members, outboxItems),
+    [members, outboxItems]
+  );
+
+  // Client-side status + advanced filtering + merge queued members at top
   const filteredMembers = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
+
+    const matchesAdvanced = (m) => {
+      if (filterGender !== 'All') {
+        if (String(m.Gender || '').toLowerCase() !== filterGender.toLowerCase()) return false;
+      }
+      if (filterBilltype !== 'All') {
+        if (String(m.Billtype || '').toLowerCase() !== filterBilltype.toLowerCase()) return false;
+      }
+      if (filterPlanType !== 'All') {
+        if (String(m.PlanType || '') !== filterPlanType) return false;
+      }
+      if (filterPlanPeriod !== 'All') {
+        if (String(m.PlanPeriod || '') !== String(filterPlanPeriod)) return false;
+      }
+      return true;
+    };
+
     const matchingPending =
       filterStatus === 'ALL'
         ? pendingMembers.filter((m) => {
+            if (!matchesAdvanced(m)) return false;
             if (!query) return true;
             return (
               (m.Name || '').toLowerCase().includes(query) ||
-              (m.Mobile || '').toLowerCase().includes(query)
+              (m.Mobile || '').toLowerCase().includes(query) ||
+              (m.Whatsapp || '').toLowerCase().includes(query) ||
+              String(m.MembershipReceiptnumber || '').toLowerCase().includes(query)
             );
           })
         : [];
 
-    const serverFiltered =
-      filterStatus === 'ALL'
-        ? members
-        : members.filter((m) => {
-            const status = (m.computed_status || '').toUpperCase();
-            if (filterStatus === 'ACTIVE') return status.includes('ACTIVE');
-            if (filterStatus === 'EXPIRED') return status.includes('EXPIRED');
-            if (filterStatus === 'DUE') return status.includes('DUE') || status.includes('PENDING');
-            return true;
-          });
+    const serverFiltered = overlaidServerMembers.filter((m) => {
+      if (!matchesAdvanced(m)) return false;
+      const status = (m.computed_status || '').toUpperCase();
+      if (filterStatus === 'ALL') return true;
+      if (filterStatus === 'ACTIVE') {
+        return status.includes('ACTIVE') && !status.includes('INACTIVE');
+      }
+      if (filterStatus === 'INACTIVE') return status.includes('INACTIVE');
+      if (filterStatus === 'EXPIRED') return status.includes('EXPIRED');
+      if (filterStatus === 'DUE') return status.includes('DUE') || status.includes('PENDING');
+      if (filterStatus === 'ARCHIVED') {
+        return status.includes('ARCHIVED') || Boolean(m.isDeleted);
+      }
+      return true;
+    });
 
     return [...matchingPending, ...serverFiltered];
-  }, [pendingMembers, members, filterStatus, searchTerm]);
+  }, [
+    pendingMembers,
+    overlaidServerMembers,
+    filterStatus,
+    filterGender,
+    filterBilltype,
+    filterPlanType,
+    filterPlanPeriod,
+    searchTerm,
+  ]);
+
+  const selectableIds = useMemo(
+    () =>
+      filteredMembers
+        .filter((m) => !m._isPendingSync && (m.id || m._id))
+        .map((m) => String(m.id || m._id)),
+    [filteredMembers]
+  );
+
+  const activeAdvancedFilterCount = useMemo(() => {
+    let count = 0;
+    if (filterGender !== 'All') count += 1;
+    if (filterBilltype !== 'All') count += 1;
+    if (filterPlanType !== 'All') count += 1;
+    if (filterPlanPeriod !== 'All') count += 1;
+    return count;
+  }, [filterGender, filterBilltype, filterPlanType, filterPlanPeriod]);
+
+  const hasAnyFilter =
+    filterStatus !== 'ALL' || activeAdvancedFilterCount > 0 || Boolean(searchTerm.trim());
+
+  const resetAllFilters = () => {
+    setFilterStatus('ALL');
+    setFilterGender('All');
+    setFilterBilltype('All');
+    setFilterPlanType('All');
+    setFilterPlanPeriod('All');
+    setSearchTerm('');
+  };
+
+  const toggleSelectId = (id) => {
+    const key = String(id);
+    setSelectedIds((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedIds.length > 0) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(selectableIds);
+    }
+  };
+
+  const handleBulkDelete = () => {
+    if (selectedIds.length === 0) return;
+    if (!isOnline) {
+      showToast('Bulk delete requires an internet connection', 'warning');
+      return;
+    }
+
+    Alert.alert(
+      'Bulk Delete Data',
+      `Are you sure you want to delete ${selectedIds.length} items? This action cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setBulkDeleting(true);
+            try {
+              const res = await api.post('/api/members/bulk-delete', { ids: selectedIds }, { skipOfflineQueue: true });
+              if (res.ok) {
+                const count = res.data?.count ?? selectedIds.length;
+                for (const id of selectedIds) {
+                  await removeMemberFromCache(id, { gymId, userId });
+                }
+                showToast(`Successfully deleted ${count} items`, 'success');
+                setSelectedIds([]);
+                fetchMembers(1, false, { forceCacheRefresh: true });
+              } else {
+                showToast(
+                  api.extractErrorMessage(res.data, res.error || 'Failed to delete items'),
+                  'error'
+                );
+              }
+            } catch (_) {
+              showToast('Failed to delete selected members', 'error');
+            } finally {
+              setBulkDeleting(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleCall = (phone) => {
     if (!phone) {
@@ -244,53 +667,185 @@ export default function MembersScreen({ navigation }) {
       showToast('No phone number available', 'warning');
       return;
     }
-    const cleanPhone = phone.replace(/[^0-9]/g, '');
+    const cleanPhone = String(phone).replace(/[^0-9]/g, '');
     const msg = encodeURIComponent(`Hi ${name || 'Member'}, greeting from EZTRACK Gym!`);
     Linking.openURL(`https://wa.me/${cleanPhone}?text=${msg}`);
   };
 
-  const handleCreateMember = async () => {
+  const validateAddMember = () => {
     const errs = {};
-    if (!newMember.Name.trim()) errs.Name = 'Full name is required';
-    if (!newMember.Mobile.trim()) errs.Mobile = 'Mobile number is required';
-    else if (newMember.Mobile.trim().length < 10) errs.Mobile = 'Enter a valid 10-digit mobile number';
-    if (Object.keys(errs).length) {
+    const name = newMember.Name.trim();
+    if (!name) {
+      errs.Name = 'Name is required';
+    } else if (!/^[A-Za-z\s]{2,50}$/.test(name)) {
+      errs.Name = 'Name must contain only letters and spaces (2-50 characters)';
+    }
+
+    if (newMember.MembershipReceiptnumber.trim()) {
+      if (!/^[0-9]{1,10}$/.test(newMember.MembershipReceiptnumber.trim())) {
+        errs.MembershipReceiptnumber = 'Client number must be a number up to 10 digits';
+      }
+    }
+
+    if (newMember.Age.trim()) {
+      const ageNum = parseInt(newMember.Age.trim(), 10);
+      if (Number.isNaN(ageNum) || ageNum < 1 || ageNum > 120) {
+        errs.Age = 'Age must be 1-120';
+      }
+    }
+
+    if (newMember.height.trim()) {
+      if (!/^[0-9](\.[0-9]{1,2})?$/.test(newMember.height.trim())) {
+        errs.height = 'Height must be numeric (e.g. 5.8)';
+      }
+    }
+
+    if (newMember.weight.trim()) {
+      const weightNum = parseInt(newMember.weight.trim(), 10);
+      if (Number.isNaN(weightNum) || weightNum < 1 || weightNum > 500) {
+        errs.weight = 'Weight must be a number between 1 and 500';
+      }
+    }
+
+    if (newMember.Mobile.trim() && !/^[0-9]{10}$/.test(newMember.Mobile.trim())) {
+      errs.Mobile = 'Mobile must be exactly 10 digits';
+    }
+
+    if (newMember.Whatsapp.trim() && !/^[0-9]{10}$/.test(newMember.Whatsapp.trim())) {
+      errs.Whatsapp = 'WhatsApp must be exactly 10 digits';
+    }
+
+    if (newMember.Aadhaar.trim() && !/^[0-9]{12}$/.test(newMember.Aadhaar.trim())) {
+      errs.Aadhaar = 'Aadhaar must be exactly 12 digits';
+    }
+
+    if (newMember.Address.length > 150) {
+      errs.Address = 'Address max 150 characters';
+    }
+
+    if (newMember.Remark.length > 200) {
+      errs.Remark = 'Remark max 200 characters';
+    }
+
+    return errs;
+  };
+
+  const handleCreateMember = async () => {
+    const errs = validateAddMember();
+    if (Object.keys(errs).length > 0) {
       setFormErrors(errs);
       return;
     }
     setFormErrors({});
     setIsSubmitting(true);
+
+    let persistedPhotoUri = null;
     try {
-      const ageNum = parseInt(newMember.Age, 10);
-      const amountNum = parseFloat(newMember.LastPaymentAmount);
-      const planPeriodStr = String(newMember.PlanPeriod ?? '1').trim() || '1';
+      const ageNum = newMember.Age.trim() ? parseInt(newMember.Age.trim(), 10) : null;
+      const receiptNum = newMember.MembershipReceiptnumber.trim()
+        ? parseInt(newMember.MembershipReceiptnumber.trim(), 10)
+        : null;
+      const heightNum = newMember.height.trim() ? parseFloat(newMember.height.trim()) : null;
+      const weightNum = newMember.weight.trim() ? parseInt(newMember.weight.trim(), 10) : null;
+
       const payload = {
         Name: newMember.Name.trim(),
-        Mobile: newMember.Mobile.trim(),
-        Gender: newMember.Gender || null,
-        Age: !isNaN(ageNum) && ageNum > 0 ? ageNum : null,
-        PlanType: newMember.PlanType || 'GYM',
-        PlanPeriod: planPeriodStr,
-        LastPaymentAmount: !isNaN(amountNum) ? amountNum : 0,
-        paymentMode: newMember.Billtype || 'CASH',
-        Billtype: newMember.Billtype || 'CASH',
-        Remark: newMember.Remark?.trim() || null,
+        MembershipReceiptnumber: receiptNum,
+        Gender: newMember.Gender || 'Male',
+        Age: ageNum,
+        height: heightNum,
+        weight: weightNum,
+        DateOfJoining: newMember.DateOfJoining || null,
+        DateOfReJoin: newMember.DateOfReJoin || null,
+        PlanPeriod: newMember.PlanPeriod || null,
+        PlanType: newMember.PlanType || null,
+        Billtype: 'Admission',
+        LastPaymentDate: newMember.DateOfJoining || null,
+        extraDays: 0,
+        agreeTerms: true,
+        paymentMode: 'CASH',
+        NextDuedate: newMember.NextDuedate || null,
+        MembershipExpiryDate: newMember.MembershipExpiryDate || null,
+        Aadhaar: newMember.Aadhaar.trim() || null,
+        Address: newMember.Address.trim() || null,
+        Mobile: newMember.Mobile.trim() || null,
+        Whatsapp: newMember.Whatsapp.trim() || null,
+        Remark: newMember.Remark.trim() || null,
       };
 
-      const res = await api.post('/api/members', payload);
-      if (res.ok) {
-        showToast(
-          res.queued ? 'Saved offline, will sync' : 'Member added successfully!',
-          'success'
+      if (pickedPhoto?.uri) {
+        persistedPhotoUri = await persistUploadFile(
+          pickedPhoto.uri,
+          pickedPhoto.fileName,
+          pickedPhoto.mimeType
         );
-        closeAddModal();
-        if (!res.queued) {
-          fetchMembers(1, false);
+        const res = await api.postGroup([
+          {
+            method: 'POST',
+            path: '/api/members',
+            body: payload,
+            entityType: 'member',
+            label: `Add member: ${payload.Name}`,
+          },
+          {
+            method: 'POST',
+            path: '/api/members/{memberId}/image',
+            requestType: 'multipart',
+            entityType: 'member_photo_upload',
+            label: `Upload photo: ${payload.Name}`,
+            body: {
+              __type: 'multipart',
+              fileUri: persistedPhotoUri,
+              fileName: pickedPhoto.fileName || 'photo.jpg',
+              mimeType: pickedPhoto.mimeType || 'image/jpeg',
+              fieldName: 'file',
+              pathTemplate: '/api/members/{memberId}/image',
+              memberName: payload.Name,
+            },
+          },
+        ]);
+
+        if (res.ok) {
+          showToast(
+            res.queued ? 'Saved offline, will sync' : 'Member added successfully!',
+            'success'
+          );
+          closeAddModal();
+          if (!res.queued) {
+            fetchMembers(1, false, { forceCacheRefresh: true });
+          }
+        } else if (res.failedStepIndex === 1) {
+          // Step 0 succeeded (member exists on server), only photo upload failed
+          await deleteLocalUploadFile(persistedPhotoUri);
+          showToast(
+            `Member added, but photo upload failed: ${res.error || 'upload error'}`,
+            'warning'
+          );
+          closeAddModal();
+          fetchMembers(1, false, { forceCacheRefresh: true });
+        } else {
+          await deleteLocalUploadFile(persistedPhotoUri);
+          showToast(api.extractErrorMessage(res.data, res.error || 'Failed to add member'), 'error');
         }
       } else {
-        showToast(res.error || 'Failed to add member', 'error');
+        const res = await api.post('/api/members', payload);
+        if (res.ok) {
+          showToast(
+            res.queued ? 'Saved offline, will sync' : 'Member added successfully!',
+            'success'
+          );
+          closeAddModal();
+          if (!res.queued) {
+            fetchMembers(1, false, { forceCacheRefresh: true });
+          }
+        } else {
+          showToast(api.extractErrorMessage(res.data, res.error || 'Failed to add member'), 'error');
+        }
       }
     } catch (e) {
+      if (persistedPhotoUri) {
+        await deleteLocalUploadFile(persistedPhotoUri);
+      }
       showToast('Network error while creating member', 'error');
     } finally {
       setIsSubmitting(false);
@@ -299,6 +854,8 @@ export default function MembersScreen({ navigation }) {
 
   const getStatusBadge = (status) => {
     const s = (status || 'UNKNOWN').toUpperCase();
+    if (s.includes('ARCHIVED')) return <Badge label="ARCHIVED" type="danger" size="sm" />;
+    if (s.includes('INACTIVE')) return <Badge label="INACTIVE" type="info" size="sm" />;
     if (s.includes('ACTIVE')) return <Badge label="ACTIVE" type="success" size="sm" />;
     if (s.includes('EXPIRED')) return <Badge label="EXPIRED" type="danger" size="sm" />;
     if (s.includes('DUE') || s.includes('PENDING')) return <Badge label="DUE" type="warning" size="sm" />;
@@ -318,88 +875,190 @@ export default function MembersScreen({ navigation }) {
     return <Badge label="Pending sync" type="warning" size="sm" />;
   };
 
+  const openMemberDetail = (item) => {
+    navigation?.navigate?.('MemberDetail', {
+      memberId: item.id || item._id,
+      member: item,
+    });
+  };
+
+  const addPlanTypeOptions = useMemo(
+    () => (getPlanTypes(memberMatrix) || []).map((p) => ({ label: p, value: p })),
+    [memberMatrix]
+  );
+
+  const addPlanPeriodOptions = useMemo(() => {
+    const periods = newMember.PlanType
+      ? getPlanPeriods(memberMatrix, newMember.PlanType)
+      : [];
+    return (periods || []).map((p) => ({ label: p, value: p }));
+  }, [memberMatrix, newMember.PlanType]);
+
+  const filterPlanTypeOptions = useMemo(
+    () => [
+      { label: 'All', value: 'All' },
+      ...uniquePlanTypes.map((p) => ({ label: p, value: p })),
+    ],
+    [uniquePlanTypes]
+  );
+
+  const filterPlanPeriodOptions = useMemo(
+    () => [
+      { label: 'All', value: 'All' },
+      ...uniquePlanPeriods.map((p) => ({ label: p, value: p })),
+    ],
+    [uniquePlanPeriods]
+  );
+
   const renderMemberItem = ({ item }) => {
-    const initials = (item.Name || '?')
-      .split(' ')
-      .map((w) => w[0])
-      .join('')
-      .slice(0, 2)
-      .toUpperCase();
+    const itemId = String(item.id || item._id || '');
+    const isSelected = !item._isPendingSync && selectedIds.includes(itemId);
+    const expiryDate = item.MembershipExpiryDate || item.admission_expiry_date || null;
 
     return (
       <TouchableOpacity
+        testID={`member-card-${itemId}`}
         activeOpacity={0.8}
-        onPress={() =>
-          item._isPendingSync
-            ? navigation?.navigate?.('SyncStatus')
-            : setSelectedMember(item)
-        }
+        onPress={() => openMemberDetail(item)}
         style={[
           styles.memberCard,
           {
             backgroundColor: theme.colors.card,
-            borderColor: item._isPendingSync
+            borderColor: isSelected
+              ? colors.primary
+              : item._isPendingSync
               ? 'rgba(245, 158, 11, 0.4)'
               : theme.colors.cardBorder,
           },
         ]}
       >
         <View style={styles.cardHeader}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initials}</Text>
-          </View>
+          <MemberAvatar uri={item.imageUrl} name={item.Name} />
 
           <View style={styles.headerInfo}>
             <Text style={[styles.memberName, { color: theme.colors.text }]} numberOfLines={1}>
               {item.Name}
             </Text>
             <View style={styles.receiptRow}>
-              <Text style={[styles.receiptText, { color: item._isPendingSync ? colors.warning : theme.colors.textDim }]}>
+              <Text
+                style={[
+                  styles.receiptText,
+                  { color: item._isPendingSync ? colors.warning : theme.colors.textDim },
+                ]}
+              >
                 {item._isPendingSync
                   ? 'Pending sync'
                   : `#${item.MembershipReceiptnumber || 'REC-N/A'}`}
               </Text>
-              <Text style={[styles.bullet, { color: theme.colors.textDim }]}>•</Text>
-              <Text style={[styles.planText, { color: colors.primary }]}>
-                {item.PlanType || 'Standard'} ({item.PlanPeriod || 1}M)
-              </Text>
+              {(item.PlanType || item.PlanPeriod) && (
+                <>
+                  <Text style={[styles.bullet, { color: theme.colors.textDim }]}>•</Text>
+                  <Text style={[styles.planText, { color: colors.primary }]} numberOfLines={1}>
+                    {item.PlanType || 'Standard'}
+                    {item.PlanPeriod ? ` (${item.PlanPeriod})` : ''}
+                  </Text>
+                </>
+              )}
             </View>
           </View>
 
-          <View style={styles.badgeContainer}>
-            {item._isPendingSync
-              ? getPendingSyncBadge(item._syncStatus)
-              : getStatusBadge(item.computed_status || (item.MembershipExpiryDate ? 'Active' : 'N/A'))}
+          <View style={styles.rightHeaderControls}>
+            <View style={styles.badgeContainer}>
+              {item._isPendingSync
+                ? getPendingSyncBadge(item._syncStatus)
+                : getStatusBadge(
+                    item.isDeleted
+                      ? 'Archived'
+                      : item.computed_status || deriveStatusFromDueDate(item.NextDuedate)
+                  )}
+            </View>
+            {!item._isPendingSync && (
+              <TouchableOpacity
+                testID={`member-select-${itemId}`}
+                onPress={() => toggleSelectId(itemId)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                style={styles.checkboxBtn}
+                accessibilityLabel="Select member"
+              >
+                <Ionicons
+                  name={isSelected ? 'checkbox' : 'square-outline'}
+                  size={20}
+                  color={isSelected ? colors.primary : theme.colors.textDim}
+                />
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 
-        <View style={[styles.cardDivider, { backgroundColor: theme.colors.border }]} />
+        <View style={[styles.metaLines, { borderTopColor: theme.colors.border }]}>
+          <View style={styles.metaGrid}>
+            <View style={styles.metaCell}>
+              <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>Due</Text>
+              <Text
+                style={[
+                  styles.metaValue,
+                  { color: item._isPendingSync ? colors.warning : theme.colors.text },
+                ]}
+                numberOfLines={1}
+              >
+                {item._isPendingSync
+                  ? 'Pending sync'
+                  : item.NextDuedate
+                  ? String(item.NextDuedate).split('T')[0]
+                  : 'N/A'}
+              </Text>
+            </View>
+
+            <View style={styles.metaCell}>
+              <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>WhatsApp</Text>
+              <Text style={[styles.metaValue, { color: theme.colors.text }]} numberOfLines={1}>
+                {item.Whatsapp || 'N/A'}
+              </Text>
+            </View>
+
+            <View style={styles.metaCell}>
+              <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>Mobile</Text>
+              <Text style={[styles.metaValue, { color: theme.colors.text }]} numberOfLines={1}>
+                {item.Mobile || 'N/A'}
+              </Text>
+            </View>
+          </View>
+        </View>
 
         <View style={styles.cardFooter}>
           <View style={styles.expiryCol}>
-            <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>Expires</Text>
-            <Text style={[styles.expiryDate, { color: item._isPendingSync ? colors.warning : theme.colors.text }]}>
+            <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>
+              {item._hasPendingEdit ? 'Expires (Edited offline)' : 'Expires'}
+            </Text>
+            <Text
+              style={[
+                styles.expiryDate,
+                { color: item._isPendingSync ? colors.warning : theme.colors.text },
+              ]}
+            >
               {item._isPendingSync
                 ? 'Pending sync'
-                : item.MembershipExpiryDate
-                ? item.MembershipExpiryDate.split('T')[0]
+                : expiryDate
+                ? String(expiryDate).split('T')[0]
                 : 'N/A'}
             </Text>
           </View>
 
           <View style={styles.actionsRow}>
-            {item.Mobile ? (
+            {item.Mobile || item.Whatsapp ? (
               <>
-                <TouchableOpacity
-                  onPress={() => handleCall(item.Mobile)}
-                  style={[styles.actionBtn, { backgroundColor: `${colors.info}15` }]}
-                  accessibilityLabel="Call Member"
-                >
-                  <Ionicons name="call" size={16} color={colors.info} />
-                </TouchableOpacity>
+                {item.Mobile ? (
+                  <TouchableOpacity
+                    onPress={() => handleCall(item.Mobile)}
+                    style={[styles.actionBtn, { backgroundColor: `${colors.info}15` }]}
+                    accessibilityLabel="Call Member"
+                  >
+                    <Ionicons name="call" size={16} color={colors.info} />
+                  </TouchableOpacity>
+                ) : null}
 
                 <TouchableOpacity
-                  onPress={() => handleWhatsApp(item.Mobile, item.Name)}
+                  onPress={() => handleWhatsApp(item.Whatsapp || item.Mobile, item.Name)}
                   style={[styles.actionBtn, { backgroundColor: `${colors.success}15` }]}
                   accessibilityLabel="WhatsApp Member"
                 >
@@ -409,7 +1068,7 @@ export default function MembersScreen({ navigation }) {
             ) : null}
 
             <TouchableOpacity
-              onPress={() => setSelectedMember(item)}
+              onPress={() => openMemberDetail(item)}
               style={[styles.actionBtn, { backgroundColor: theme.colors.surfaceElevated }]}
             >
               <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
@@ -451,251 +1110,527 @@ export default function MembersScreen({ navigation }) {
         <AccessDenied detail={forbiddenDetail} />
       ) : (
         <>
-          {/* Search Bar */}
-      <View style={styles.searchSection}>
-        <Input
-          testID="members-search-input"
-          placeholder="Search by name, phone or receipt..."
-          value={searchTerm}
-          onChangeText={setSearchTerm}
-          leftIcon={<Ionicons name="search" size={18} color={theme.colors.textDim} />}
-          rightIcon={
-            searchTerm ? (
-              <TouchableOpacity onPress={() => setSearchTerm('')}>
-                <Ionicons name="close-circle" size={18} color={theme.colors.textDim} />
-              </TouchableOpacity>
-            ) : null
-          }
-          containerStyle={{ marginBottom: 8 }}
-        />
+          {/* Search & Filter Section */}
+          <View style={styles.searchSection}>
+            <Input
+              testID="members-search-input"
+              placeholder="Search by name, phone or receipt..."
+              value={searchTerm}
+              onChangeText={setSearchTerm}
+              leftIcon={<Ionicons name="search" size={18} color={theme.colors.textDim} />}
+              rightIcon={
+                searchTerm ? (
+                  <TouchableOpacity
+                    testID="members-search-clear-btn"
+                    onPress={() => setSearchTerm('')}
+                  >
+                    <Ionicons name="close-circle" size={18} color={theme.colors.textDim} />
+                  </TouchableOpacity>
+                ) : null
+              }
+              containerStyle={{ marginBottom: 8 }}
+            />
 
-        {/* Filter Pills */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
-          {['ALL', 'ACTIVE', 'DUE', 'EXPIRED'].map((status) => {
-            const isActive = filterStatus === status;
-            return (
+            {/* Status Pills */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
+              {STATUS_FILTERS.map((status) => {
+                const isActive = filterStatus === status;
+                return (
+                  <TouchableOpacity
+                    key={status}
+                    testID={`members-status-${status.toLowerCase()}`}
+                    onPress={() => setFilterStatus(status)}
+                    style={[
+                      styles.filterPill,
+                      {
+                        backgroundColor: isActive ? colors.primary : theme.colors.card,
+                        borderColor: isActive ? colors.primary : theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.filterText,
+                        {
+                          color: isActive ? '#fff' : theme.colors.textMuted,
+                          fontWeight: isActive ? '700' : '500',
+                        },
+                      ]}
+                    >
+                      {status}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {/* Action Toolbar: Filters toggle, Select All, Bulk Delete */}
+            <View style={styles.toolbarRow}>
               <TouchableOpacity
-                key={status}
-                onPress={() => setFilterStatus(status)}
+                testID="members-filters-toggle-btn"
+                onPress={() => setIsFiltersOpen((prev) => !prev)}
                 style={[
-                  styles.filterPill,
+                  styles.toolbarBtn,
                   {
-                    backgroundColor: isActive ? colors.primary : theme.colors.card,
-                    borderColor: isActive ? colors.primary : theme.colors.border,
+                    backgroundColor: isFiltersOpen ? colors.primaryMuted : theme.colors.card,
+                    borderColor: isFiltersOpen ? colors.primary : theme.colors.border,
                   },
                 ]}
               >
+                <Ionicons
+                  name="options-outline"
+                  size={15}
+                  color={isFiltersOpen ? colors.primary : theme.colors.textMuted}
+                />
                 <Text
                   style={[
-                    styles.filterText,
+                    styles.toolbarBtnText,
+                    { color: isFiltersOpen ? colors.primary : theme.colors.text },
+                  ]}
+                >
+                  Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                testID="members-select-all-btn"
+                onPress={handleToggleSelectAll}
+                style={[
+                  styles.toolbarBtn,
+                  {
+                    backgroundColor: theme.colors.card,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={selectedIds.length > 0 ? 'checkbox-outline' : 'square-outline'}
+                  size={15}
+                  color={theme.colors.textMuted}
+                />
+                <Text style={[styles.toolbarBtnText, { color: theme.colors.text }]}>
+                  {selectedIds.length > 0 ? 'Deselect All' : 'Select All'}
+                </Text>
+              </TouchableOpacity>
+
+              {selectedIds.length > 0 && (
+                <TouchableOpacity
+                  testID="members-bulk-delete-btn"
+                  onPress={handleBulkDelete}
+                  disabled={bulkDeleting}
+                  style={[
+                    styles.toolbarBtn,
                     {
-                      color: isActive ? '#fff' : theme.colors.textMuted,
-                      fontWeight: isActive ? '700' : '500',
+                      backgroundColor: colors.dangerBg,
+                      borderColor: 'rgba(239,68,68,0.35)',
                     },
                   ]}
                 >
-                  {status}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-      </View>
+                  <Ionicons name="trash-outline" size={15} color={colors.danger} />
+                  <Text style={[styles.toolbarBtnText, { color: colors.danger }]}>
+                    {bulkDeleting ? 'Deleting...' : `Delete (${selectedIds.length})`}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
 
-      {showingCached && (
-        <Text
-          testID="members-cached-note"
-          style={{ color: theme.colors.textDim, fontSize: 12, textAlign: 'center', paddingVertical: 6 }}
-        >
-          Showing saved list
-        </Text>
-      )}
+            {/* Advanced Filters Panel */}
+            {isFiltersOpen && (
+              <View
+                testID="members-advanced-filters"
+                style={[
+                  styles.advancedFiltersBox,
+                  {
+                    backgroundColor: theme.colors.card,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <View style={styles.twoCol}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <SelectField
+                      testID="filter-gender"
+                      label="Gender"
+                      value={filterGender}
+                      options={FILTER_GENDER_OPTIONS}
+                      onChange={setFilterGender}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <SelectField
+                      testID="filter-billtype"
+                      label="Bill Type"
+                      value={filterBilltype}
+                      options={FILTER_BILLTYPE_OPTIONS}
+                      onChange={setFilterBilltype}
+                    />
+                  </View>
+                </View>
 
-      {/* Members FlatList */}
-      <FlatList
-        data={filteredMembers}
-        keyExtractor={(item, index) => item.id?.toString() || index.toString()}
-        renderItem={renderMemberItem}
-        contentContainerStyle={styles.listContent}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
-          />
-        }
-        onEndReached={loadMore}
-        onEndReachedThreshold={0.3}
-        ListEmptyComponent={
-          !loading ? (
-            <View style={styles.emptyContainer}>
-              <Ionicons name="people-outline" size={48} color={theme.colors.textDim} />
-              <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>No members found</Text>
-              <Text style={[styles.emptySubtitle, { color: theme.colors.textDim }]}>
-                {searchTerm ? 'Try a different search term' : 'Tap + to register your first gym member'}
-              </Text>
-            </View>
-          ) : null
-        }
-        ListFooterComponent={
-          loading && page > 1 ? (
-            <View style={{ paddingVertical: 16 }}>
-              <ActivityIndicator size="small" color={colors.primary} />
-            </View>
-          ) : null
-        }
-      />
+                <View style={styles.twoCol}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <SelectField
+                      testID="filter-plantype"
+                      label="Plan Type"
+                      value={filterPlanType}
+                      options={filterPlanTypeOptions}
+                      onChange={setFilterPlanType}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <SelectField
+                      testID="filter-planperiod"
+                      label="Plan Period"
+                      value={filterPlanPeriod}
+                      options={filterPlanPeriodOptions}
+                      onChange={setFilterPlanPeriod}
+                    />
+                  </View>
+                </View>
 
-      {/* Member Details Modal */}
-      <Modal
-        visible={!!selectedMember}
-        onClose={() => setSelectedMember(null)}
-        title={selectedMember?.Name}
-        subtitle={`Receipt: #${selectedMember?.MembershipReceiptnumber || 'N/A'}`}
-      >
-        {selectedMember && (
-          <View style={styles.modalDetails}>
-            <View style={styles.detailRow}>
-              <Text style={[styles.detailLabel, { color: theme.colors.textDim }]}>Status</Text>
-              {getStatusBadge(selectedMember.computed_status)}
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={[styles.detailLabel, { color: theme.colors.textDim }]}>Mobile</Text>
-              <Text style={[styles.detailValue, { color: theme.colors.text }]}>{selectedMember.Mobile || 'N/A'}</Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={[styles.detailLabel, { color: theme.colors.textDim }]}>Plan</Text>
-              <Text style={[styles.detailValue, { color: theme.colors.text }]}>
-                {selectedMember.PlanType} ({selectedMember.PlanPeriod} Months)
-              </Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={[styles.detailLabel, { color: theme.colors.textDim }]}>Expiry Date</Text>
-              <Text style={[styles.detailValue, { color: colors.danger, fontWeight: '700' }]}>
-                {selectedMember.MembershipExpiryDate?.split('T')[0] || 'N/A'}
-              </Text>
-            </View>
-            <View style={styles.detailRow}>
-              <Text style={[styles.detailLabel, { color: theme.colors.textDim }]}>Last Paid</Text>
-              <Text style={[styles.detailValue, { color: colors.success, fontWeight: '700' }]}>
-                ₹{selectedMember.LastPaymentAmount || 0} ({selectedMember.Billtype || 'CASH'})
-              </Text>
-            </View>
-            {selectedMember.Remark ? (
-              <View style={[styles.detailRow, { flexDirection: 'column', alignItems: 'flex-start' }]}>
-                <Text style={[styles.detailLabel, { color: theme.colors.textDim, marginBottom: 4 }]}>Remarks</Text>
-                <Text style={[styles.detailValue, { color: theme.colors.text }]}>{selectedMember.Remark}</Text>
+                <TouchableOpacity
+                  testID="members-reset-filters-btn"
+                  onPress={resetAllFilters}
+                  style={styles.resetFiltersBtn}
+                >
+                  <Ionicons name="refresh" size={14} color={colors.primary} />
+                  <Text style={styles.resetFiltersText}>Reset Filters</Text>
+                </TouchableOpacity>
               </View>
-            ) : null}
+            )}
 
-            <View style={styles.modalActions}>
-              {selectedMember.Mobile ? (
-                <>
-                  <Button
-                    title="Call"
-                    variant="outline"
-                    icon={<Ionicons name="call" size={16} color={theme.colors.text} />}
-                    onPress={() => handleCall(selectedMember.Mobile)}
-                    style={{ flex: 1, marginRight: 8 }}
+            {/* Active Filter Chips */}
+            {hasAnyFilter && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.activeChipsScroll}
+              >
+                {filterStatus !== 'ALL' && (
+                  <TouchableOpacity
+                    onPress={() => setFilterStatus('ALL')}
+                    style={[styles.activeChip, { backgroundColor: colors.primaryMuted }]}
+                  >
+                    <Text style={[styles.activeChipText, { color: colors.primary }]}>
+                      Status: {filterStatus} ×
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {filterGender !== 'All' && (
+                  <TouchableOpacity
+                    onPress={() => setFilterGender('All')}
+                    style={[styles.activeChip, { backgroundColor: colors.primaryMuted }]}
+                  >
+                    <Text style={[styles.activeChipText, { color: colors.primary }]}>
+                      Gender: {filterGender} ×
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {filterBilltype !== 'All' && (
+                  <TouchableOpacity
+                    onPress={() => setFilterBilltype('All')}
+                    style={[styles.activeChip, { backgroundColor: colors.primaryMuted }]}
+                  >
+                    <Text style={[styles.activeChipText, { color: colors.primary }]}>
+                      Bill Type: {filterBilltype} ×
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {filterPlanType !== 'All' && (
+                  <TouchableOpacity
+                    onPress={() => setFilterPlanType('All')}
+                    style={[styles.activeChip, { backgroundColor: colors.primaryMuted }]}
+                  >
+                    <Text style={[styles.activeChipText, { color: colors.primary }]}>
+                      Plan: {filterPlanType} ×
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {filterPlanPeriod !== 'All' && (
+                  <TouchableOpacity
+                    onPress={() => setFilterPlanPeriod('All')}
+                    style={[styles.activeChip, { backgroundColor: colors.primaryMuted }]}
+                  >
+                    <Text style={[styles.activeChipText, { color: colors.primary }]}>
+                      Duration: {filterPlanPeriod} ×
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  testID="members-clear-filters-btn"
+                  onPress={resetAllFilters}
+                  style={styles.clearAllChip}
+                >
+                  <Text style={styles.clearAllChipText}>Clear All</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            )}
+          </View>
+
+          {showingCached && (
+            <Text
+              testID="members-cached-note"
+              style={{ color: theme.colors.textDim, fontSize: 12, textAlign: 'center', paddingVertical: 6 }}
+            >
+              Showing saved list
+            </Text>
+          )}
+
+          {/* Members FlatList */}
+          <FlatList
+            data={filteredMembers}
+            keyExtractor={(item, index) => item.id?.toString() || index.toString()}
+            renderItem={renderMemberItem}
+            contentContainerStyle={styles.listContent}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
+              />
+            }
+            onEndReached={loadMore}
+            onEndReachedThreshold={0.3}
+            ListEmptyComponent={
+              !loading ? (
+                <View style={styles.emptyContainer}>
+                  <Ionicons name="people-outline" size={48} color={theme.colors.textDim} />
+                  <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>
+                    No members found
+                  </Text>
+                  <Text style={[styles.emptySubtitle, { color: theme.colors.textDim }]}>
+                    {hasAnyFilter
+                      ? 'Try adjusting your search or filters'
+                      : 'Tap + to register your first gym member'}
+                  </Text>
+                </View>
+              ) : null
+            }
+            ListFooterComponent={
+              loading && page > 1 ? (
+                <View style={{ paddingVertical: 16 }}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                </View>
+              ) : null
+            }
+          />
+
+          {/* Add Member Modal (matches web AddMemberModal.jsx) */}
+          <Modal
+            visible={isAddModalOpen}
+            onClose={closeAddModal}
+            isDirty={isAddDirty}
+            title="Add Member"
+            subtitle="Personal, membership & photo details"
+          >
+            <View style={styles.addForm}>
+              <PhotoPicker
+                testID="member-photo-picker"
+                label="Passport Photo"
+                value={pickedPhoto?.uri || null}
+                name={newMember.Name}
+                onChange={setPickedPhoto}
+                onRemove={() => setPickedPhoto(null)}
+              />
+
+              <Input
+                testID="member-name-input"
+                label="Name"
+                placeholder="John Doe"
+                value={newMember.Name}
+                onChangeText={(t) => setField('Name', t)}
+                error={formErrors.Name}
+                errorTestID="error-name"
+                required
+              />
+
+              <View style={styles.twoCol}>
+                <Input
+                  testID="member-receipt-input"
+                  label="Client No."
+                  placeholder="Auto"
+                  keyboardType="numeric"
+                  value={newMember.MembershipReceiptnumber}
+                  onChangeText={(t) => setField('MembershipReceiptnumber', t)}
+                  error={formErrors.MembershipReceiptnumber}
+                  errorTestID="error-receipt"
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+                <View style={{ flex: 1 }}>
+                  <SelectField
+                    testID="member-gender-select"
+                    label="Gender"
+                    value={newMember.Gender}
+                    options={GENDER_OPTIONS}
+                    onChange={(v) => setField('Gender', v)}
                   />
-                  <Button
-                    title="WhatsApp"
-                    variant="primary"
-                    icon={<Ionicons name="logo-whatsapp" size={16} color="#fff" />}
-                    onPress={() => handleWhatsApp(selectedMember.Mobile, selectedMember.Name)}
-                    style={{ flex: 1 }}
+                </View>
+              </View>
+
+              <View style={styles.twoCol}>
+                <Input
+                  testID="member-age-input"
+                  label="Age"
+                  placeholder="25"
+                  keyboardType="numeric"
+                  value={newMember.Age}
+                  onChangeText={(t) => setField('Age', t)}
+                  error={formErrors.Age}
+                  errorTestID="error-age"
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+                <Input
+                  testID="member-height-input"
+                  label="Height"
+                  placeholder="e.g. 5.8"
+                  keyboardType="decimal-pad"
+                  value={newMember.height}
+                  onChangeText={(t) => setField('height', t)}
+                  error={formErrors.height}
+                  errorTestID="error-height"
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+                <Input
+                  testID="member-weight-input"
+                  label="Weight (kg)"
+                  placeholder="70"
+                  keyboardType="numeric"
+                  value={newMember.weight}
+                  onChangeText={(t) => setField('weight', t)}
+                  error={formErrors.weight}
+                  errorTestID="error-weight"
+                  containerStyle={{ flex: 1 }}
+                />
+              </View>
+
+              <View style={styles.twoCol}>
+                <Input
+                  testID="member-mobile-input"
+                  label="Mobile"
+                  placeholder="9876543210"
+                  keyboardType="phone-pad"
+                  value={newMember.Mobile}
+                  onChangeText={(t) => setField('Mobile', t)}
+                  error={formErrors.Mobile}
+                  errorTestID="error-mobile"
+                  containerStyle={{ flex: 1, marginRight: 8 }}
+                />
+                <Input
+                  testID="member-whatsapp-input"
+                  label="WhatsApp"
+                  placeholder="9876543210"
+                  keyboardType="phone-pad"
+                  value={newMember.Whatsapp}
+                  onChangeText={(t) => setField('Whatsapp', t)}
+                  error={formErrors.Whatsapp}
+                  errorTestID="error-whatsapp"
+                  containerStyle={{ flex: 1 }}
+                />
+              </View>
+
+              <Input
+                testID="member-aadhaar-input"
+                label="Aadhaar"
+                placeholder="12-digit Aadhaar"
+                keyboardType="numeric"
+                value={newMember.Aadhaar}
+                onChangeText={(t) => setField('Aadhaar', t)}
+                error={formErrors.Aadhaar}
+                errorTestID="error-aadhaar"
+              />
+
+              <Input
+                testID="member-address-input"
+                label="Address"
+                placeholder="Street, city..."
+                value={newMember.Address}
+                onChangeText={(t) => setField('Address', t)}
+                error={formErrors.Address}
+                errorTestID="error-address"
+              />
+
+              <View style={styles.twoCol}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <DateField
+                    testID="member-doj-date"
+                    label="Joining Date"
+                    value={newMember.DateOfJoining}
+                    onChange={(v) => setField('DateOfJoining', v)}
                   />
-                </>
-              ) : null}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <DateField
+                    testID="member-lastpay-date"
+                    label="Last Payment Date"
+                    value={newMember.LastPaymentDate}
+                    onChange={(v) => setField('LastPaymentDate', v)}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.twoCol}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <SelectField
+                    testID="member-plantype-select"
+                    label="Plan Type"
+                    value={newMember.PlanType}
+                    options={addPlanTypeOptions}
+                    onChange={(v) => setField('PlanType', v)}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <SelectField
+                    testID="member-planperiod-select"
+                    label="Duration"
+                    value={newMember.PlanPeriod}
+                    options={addPlanPeriodOptions}
+                    onChange={(v) => setField('PlanPeriod', v)}
+                    disabled={!newMember.PlanType}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.twoCol}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <DateField
+                    testID="member-nextdue-date"
+                    label="Next Due Date"
+                    value={newMember.NextDuedate}
+                    onChange={(v) => setField('NextDuedate', v)}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <DateField
+                    testID="member-expiry-date"
+                    label="Admission Expiry Date"
+                    value={newMember.MembershipExpiryDate}
+                    onChange={(v) => setField('MembershipExpiryDate', v)}
+                  />
+                </View>
+              </View>
+
+              <Input
+                testID="member-remark-input"
+                label="Remark"
+                placeholder="Optional notes"
+                value={newMember.Remark}
+                onChangeText={(t) => setField('Remark', t)}
+                error={formErrors.Remark}
+                errorTestID="error-remark"
+                multiline
+                numberOfLines={2}
+              />
+
+              <Button
+                testID="member-create-submit-btn"
+                title="Save Member"
+                loading={isSubmitting}
+                onPress={handleCreateMember}
+                style={{ marginTop: 8 }}
+              />
             </View>
-          </View>
-        )}
-      </Modal>
-
-      {/* Add Member Modal */}
-      <Modal
-        visible={isAddModalOpen}
-        onClose={closeAddModal}
-        isDirty={isAddDirty}
-        title="Add New Member"
-        subtitle="Enter admission & membership details"
-      >
-        <View style={styles.addForm}>
-          <Input
-            testID="member-name-input"
-            label="Full Name"
-            placeholder="John Doe"
-            value={newMember.Name}
-            onChangeText={(t) => setField('Name', t)}
-            error={formErrors.Name}
-            errorTestID="error-name"
-            required
-          />
-
-          <Input
-            testID="member-mobile-input"
-            label="Mobile Number"
-            placeholder="9876543210"
-            keyboardType="phone-pad"
-            value={newMember.Mobile}
-            onChangeText={(t) => setField('Mobile', t)}
-            error={formErrors.Mobile}
-            errorTestID="error-mobile"
-            required
-            hint="10-digit mobile number"
-          />
-
-          <View style={styles.twoCol}>
-            <Input
-              testID="member-age-input"
-              label="Age"
-              placeholder="25"
-              keyboardType="numeric"
-              value={newMember.Age}
-              onChangeText={(t) => setField('Age', t)}
-              containerStyle={{ flex: 1, marginRight: 8 }}
-            />
-            <Input
-              testID="member-plan-period-input"
-              label="Plan (Months)"
-              placeholder="1"
-              keyboardType="numeric"
-              value={newMember.PlanPeriod}
-              onChangeText={(t) => setField('PlanPeriod', t)}
-              containerStyle={{ flex: 1 }}
-            />
-          </View>
-
-          <Input
-            testID="member-fee-input"
-            label="Fee Paid (₹)"
-            placeholder="1500"
-            keyboardType="numeric"
-            value={newMember.LastPaymentAmount}
-            onChangeText={(t) => setField('LastPaymentAmount', t)}
-            required
-          />
-
-          <Input
-            testID="member-remark-input"
-            label="Remarks / Notes"
-            placeholder="Optional notes or goals"
-            value={newMember.Remark}
-            onChangeText={(t) => setField('Remark', t)}
-            multiline
-            numberOfLines={2}
-          />
-
-          <Button
-            testID="member-create-submit-btn"
-            title="Create Admission"
-            loading={isSubmitting}
-            onPress={handleCreateMember}
-            style={{ marginTop: 8 }}
-          />
-        </View>
-      </Modal>
+          </Modal>
         </>
       )}
     </View>
@@ -732,6 +1667,68 @@ const styles = StyleSheet.create({
   filterText: {
     fontSize: 12,
   },
+  toolbarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  toolbarBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  toolbarBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  advancedFiltersBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 8,
+  },
+  resetFiltersBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+    paddingTop: 4,
+  },
+  resetFiltersText: {
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  activeChipsScroll: {
+    flexDirection: 'row',
+    marginBottom: 6,
+  },
+  activeChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 9999,
+    marginRight: 6,
+  },
+  activeChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  clearAllChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    justifyContent: 'center',
+  },
+  clearAllChipText: {
+    color: colors.danger,
+    fontSize: 11,
+    fontWeight: '700',
+  },
   listContent: {
     padding: 16,
     paddingTop: 8,
@@ -758,6 +1755,12 @@ const styles = StyleSheet.create({
     backgroundColor: `${colors.primary}25`,
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: 12,
+  },
+  avatarImage: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     marginRight: 12,
   },
   avatarText: {
@@ -789,13 +1792,36 @@ const styles = StyleSheet.create({
   planText: {
     fontSize: 12,
     fontWeight: '600',
+    flexShrink: 1,
   },
-  badgeContainer: {
+  rightHeaderControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
     marginLeft: 8,
   },
-  cardDivider: {
-    height: 1,
-    marginVertical: 10,
+  badgeContainer: {
+    marginRight: 6,
+  },
+  checkboxBtn: {
+    padding: 2,
+  },
+  metaLines: {
+    borderTopWidth: 1,
+    marginTop: 10,
+    paddingTop: 8,
+    marginBottom: 8,
+  },
+  metaGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  metaCell: {
+    flex: 1,
+  },
+  metaValue: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
   },
   cardFooter: {
     flexDirection: 'row',
@@ -841,27 +1867,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 4,
     textAlign: 'center',
-  },
-  modalDetails: {
-    gap: 12,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-  },
-  detailLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  detailValue: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  modalActions: {
-    flexDirection: 'row',
-    marginTop: 16,
   },
   addForm: {
     paddingBottom: 8,
