@@ -96,7 +96,8 @@ def map_invoice_response(invoice: Invoice):
             "description": li.description,
             "quantity": li.quantity,
             "rate": float(_quantize_money(_to_decimal(li.rate))),
-            "amount": float(_quantize_money(_to_decimal(li.amount)))
+            "amount": float(_quantize_money(_to_decimal(li.amount))),
+            "proteinStockId": str(li.proteinStockId) if li.proteinStockId else None,
         } for li in line_arr
     ]
 
@@ -266,7 +267,13 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
             items = invoice_data.get("Items") or invoice_data.get("items")
             if not items:
                 items = [{"description": "Imported Item", "quantity": 1, "rate": total_amount, "amount": total_amount}]
+            from services.invoice_service import validate_protein_stock_ids
+            try:
+                await validate_protein_stock_ids(bg_db, gym_id, [it.get("proteinStockId") for it in items])
+            except ValueError:
+                continue  # skip rows referencing unknown/foreign products
             line_models = [InvoiceLineItem(
+                proteinStockId=it.get("proteinStockId") or None,
                 description=it.get("description", "Item"),
                 quantity=it.get("quantity", 1),
                 rate=_quantize_money(_to_decimal(it.get("rate", total_amount))),
@@ -342,8 +349,15 @@ async def bulk_delete_invoices(
 
     try:
         from datetime import datetime, timezone
+        # Restore stock only for invoices not already deleted (exactly-once)
+        live = await db.execute(select(Invoice.id).where(
+            Invoice.id.in_(ids), Invoice.gymId == current_gym.id, Invoice.isDeleted == False
+        ).with_for_update())
+        live_ids = list(live.scalars().all())
+        from services.invoice_service import restore_stock_for_invoices
+        await restore_stock_for_invoices(db, current_gym.id, live_ids)
         stmt = update(Invoice).where(
-            Invoice.id.in_(ids),
+            Invoice.id.in_(live_ids),
             Invoice.gymId == current_gym.id
         ).values(isDeleted=True, deletedAt=datetime.now(timezone.utc))
 
@@ -710,11 +724,16 @@ async def delete_invoice(
     background_tasks: BackgroundTasks = None,
     _rbac=Depends(require_owner_or_manager),   # SEC-02: MANAGER+ only
     ):
-    stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id)
+    stmt = select(Invoice).where(Invoice.id == invoice_id, Invoice.gymId == current_gym.id).with_for_update()
     res = await db.execute(stmt)
     invoice = res.scalars().first()
     if not invoice:
         raise HTTPException(status_code=404, detail="Invoice not found")
+    if invoice.isDeleted:
+        return None  # already deleted: idempotent, no second stock restore
+
+    from services.invoice_service import restore_stock_for_invoices
+    await restore_stock_for_invoices(db, current_gym.id, [invoice.id])
 
     # SCH-08: Soft-delete — preserves PaymentEvent history and audit trail
     from datetime import datetime, timezone

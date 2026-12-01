@@ -10,6 +10,8 @@ class InvoiceItem(BaseModel):
     quantity: int
     rate: float
     amount: float
+    # Optional link to the supplement (ProteinStock) this line sold; null for non-product lines.
+    proteinStockId: Optional[UUIDStr] = None
 
 class InvoiceBase(BaseModel):
     memberId: Optional[str] = None

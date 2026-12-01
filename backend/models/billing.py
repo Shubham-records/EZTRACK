@@ -114,7 +114,7 @@ class InvoiceLineItem(Base):
     invoiceId = Column(UUID(as_uuid=True), ForeignKey("Invoice.id", ondelete="CASCADE"), nullable=False, index=True)
 
     # Optional references to inventory items
-    proteinStockId = Column(UUID(as_uuid=True), ForeignKey("ProteinStock.id"), nullable=True)
+    proteinStockId = Column(UUID(as_uuid=True), ForeignKey("ProteinStock.id", ondelete="SET NULL"), nullable=True, index=True)
     # SW-8: lot-level FK enables FIFO costing and expiry-aware selling
     proteinLotId   = Column(UUID(as_uuid=True), ForeignKey("ProteinLot.id"),  nullable=True)
 

@@ -20,6 +20,68 @@ def _to_decimal(value: Any) -> Decimal:
 def _quantize_money(value: Decimal) -> Decimal:
     return value.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
 
+async def validate_protein_stock_ids(db, gym_id, ids) -> None:
+    """Raise ValueError unless every non-empty id is a ProteinStock of this gym (tenant isolation)."""
+    from uuid import UUID
+    from models import ProteinStock
+    wanted = set()
+    for raw in ids:
+        if not raw:
+            continue
+        try:
+            wanted.add(UUID(str(raw)))
+        except ValueError:
+            raise ValueError("Invalid proteinStockId")
+    if not wanted:
+        return
+    res = await db.execute(
+        select(ProteinStock.id).where(ProteinStock.id.in_(wanted), ProteinStock.gymId == gym_id)
+    )
+    if len(set(res.scalars().all())) != len(wanted):
+        raise ValueError("Invalid proteinStockId: product not found for this gym")
+
+
+async def restore_stock_for_invoices(db, gym_id, invoice_ids) -> int:
+    """Put stock back for linked line items of the given invoices (caller guarantees they were
+    not already deleted). Uses the same adjustment-lot + resync mechanism as adjust-stock."""
+    from collections import defaultdict
+    from models import InvoiceLineItem, ProteinLot, ProteinStock
+    from routers.proteins import _resync_protein_quantity
+    if not invoice_ids:
+        return 0
+    res = await db.execute(
+        select(InvoiceLineItem.proteinStockId, InvoiceLineItem.quantity)
+        .join(Invoice, Invoice.id == InvoiceLineItem.invoiceId)
+        .where(
+            InvoiceLineItem.invoiceId.in_(invoice_ids),
+            Invoice.gymId == gym_id,
+            InvoiceLineItem.proteinStockId.isnot(None),
+        )
+    )
+    totals = defaultdict(int)
+    for pid, qty in res.all():
+        totals[pid] += int(qty or 0)
+    restored = 0
+    for pid, qty in totals.items():
+        if qty <= 0:
+            continue
+        pres = await db.execute(
+            select(ProteinStock).where(ProteinStock.id == pid, ProteinStock.gymId == gym_id)
+        )
+        protein = pres.scalars().first()
+        if not protein:
+            continue
+        db.add(ProteinLot(
+            gymId=gym_id, proteinId=protein.id, lotNumber="ADJ-Invoice deleted",
+            quantity=qty, purchasePrice=protein.LandingPrice,
+            sellingPrice=protein.SellingPrice, expiryDate=protein.ExpiryDate,
+        ))
+        await db.flush()
+        await _resync_protein_quantity(db, protein.id, gym_id, delta=qty)
+        restored += 1
+    return restored
+
+
 async def create_membership_invoice(
     db: AsyncSession,
     gym_id: str,
@@ -191,6 +253,7 @@ async def process_invoice_creation(
             "quantity": qty,
             "rate": rate,
             "amount": computed_amount,  # Server-recomputed, not client-sent
+            "proteinStockId": item.get("proteinStockId"),
         })
         sub_total += computed_amount
 
@@ -214,12 +277,14 @@ async def process_invoice_creation(
     actual_edit_reason = edit_reason or (invoice_type if invoice_type else 'New Invoice')
 
     from models import InvoiceLineItem
+    await validate_protein_stock_ids(db, gym_id, [i["proteinStockId"] for i in validated_items])
     line_models = [
         InvoiceLineItem(
             description=item["description"],
             quantity=item["quantity"],
             rate=item["rate"],
-            amount=item["amount"]
+            amount=item["amount"],
+            proteinStockId=item["proteinStockId"] or None,
         ) for item in validated_items
     ]
 
