@@ -79,3 +79,9 @@ Opus check: no duplicate members, 0 idempotency keys stuck in progress.
 3. Android Back closes the whole form modal and loses the draft.
 4. Offline Maestro flows in `expo/.maestro/offline/` are drafts — not yet run; convert per testing policy next.
 5. Phase 2 (billing/payments offline) per plan; mobile needs an APK/EAS build to reach users.
+
+## 2026-12-01 — Follow-ups 1–3 done (commits 6d99253 + next)
+- Inline required-field errors (testIDs `error-*`), "Discard changes?" on Back/close when a form has input, offline Members list.
+- Offline caches now hold ALL members (500/page) and ALL supplements (200/page), refreshed in the background (max every 5 min, pull-to-refresh forces); Billing renewal member search works offline.
+- Phone test (Haiku): all PASS incl. 60 members / 60 supplements offline; Maestro `offline/form_validation_and_back.yaml` PASS.
+- Still open: draft offline Maestro flows need a `run_offline.ps1` runner; Expo Go "saved password" dialog in `common/open_app.yaml`; Phase 2 (billing/payments offline); new APK/EAS build.

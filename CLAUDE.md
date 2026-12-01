@@ -13,7 +13,7 @@
 ## Agent roles
 
 - **Normal case:**
-  - **agy (Antigravity, Gemini "hydrogen high")**: implementation only. Run headless: `agy -p "<brief>" --model gemini-4-hydrogen-high --mode accept-edits`, with the brief inline (it cannot read files outside the repo). Its allow list (`~/.gemini/antigravity-cli/settings.json`) covers only reading files, graphify, git status/diff and eslint, so it cannot test.
+  - **agy (Antigravity, Gemini "hydrogen high")**: implementation only. Run headless: `agy -p "<brief>" --model gemini-4-hydrogen-high --mode accept-edits`, with the brief inline (it cannot read files outside the repo). Its allow list (`~/.gemini/antigravity-cli/settings.json`) covers only coding needs (reading/searching files, graphify, git status/diff/log/show, eslint, node syntax checks), so it cannot test. If agy stops on a command a coding task needs, add that command to its allow list (coding commands only — no servers, adb or process control); meanwhile Sonnet finishes the task, and the next coding task goes back to agy.
   - **Haiku**: all testing (phone over adb, agent-browser, running Maestro / Playwright / pytest and reporting).
   - **Sonnet**: code review.
 - **When agy has 20% or less of its weekly quota left** (or is exhausted):

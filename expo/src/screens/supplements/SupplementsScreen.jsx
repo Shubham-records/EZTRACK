@@ -14,7 +14,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
-import { saveProductsCache, loadProductsCache, filterProducts } from '../../services/catalogCache';
+import { loadProductsCache, filterProducts, refreshAllProductsCache } from '../../services/catalogCache';
 import { OUTBOX_STATUS, computePendingStockDeductions } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
@@ -80,7 +80,7 @@ export default function SupplementsScreen({ navigation }) {
     setFormErrors({});
   };
 
-  const fetchSupplements = useCallback(async () => {
+  const fetchSupplements = useCallback(async ({ forceCacheRefresh = false } = {}) => {
     if (userRole === 'STAFF') {
       setForbidden(true);
       setSupplements([]);
@@ -103,7 +103,7 @@ export default function SupplementsScreen({ navigation }) {
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setSupplements(list);
         setShowingCache(false);
-        if (!searchTerm.trim()) saveProductsCache(list, gymId);
+        refreshAllProductsCache(gymId, { force: forceCacheRefresh }).catch(() => {});
       } else {
         const cached = await loadProductsCache(gymId);
         if (cached) {
@@ -141,7 +141,7 @@ export default function SupplementsScreen({ navigation }) {
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchSupplements();
+    fetchSupplements({ forceCacheRefresh: true });
   };
 
   const handleAddSupplement = async () => {

@@ -16,7 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
-import { saveMembersCache, loadMembersCache, filterMembers } from '../../services/membersCache';
+import { loadMembersCache, filterMembers, refreshAllMembersCache } from '../../services/membersCache';
 import { OUTBOX_STATUS } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
@@ -91,7 +91,7 @@ export default function MembersScreen({ navigation }) {
   };
 
   const fetchMembers = useCallback(
-    async (pageNum = 1, shouldAppend = false) => {
+    async (pageNum = 1, shouldAppend = false, { forceCacheRefresh = false } = {}) => {
       if (userRole === 'STAFF') {
         setForbidden(true);
         setLoading(false);
@@ -114,7 +114,9 @@ export default function MembersScreen({ navigation }) {
           setForbidden(false);
           setShowingCached(false);
           const list = Array.isArray(res.data) ? res.data : res.data.data || [];
-          if (pageNum === 1 && !searchTerm.trim()) saveMembersCache(list, { gymId, userId });
+          if (pageNum === 1) {
+            refreshAllMembersCache({ gymId, userId }, { force: forceCacheRefresh }).catch(() => {});
+          }
           if (shouldAppend) {
             setMembers((prev) => [...prev, ...list]);
           } else {
@@ -165,7 +167,7 @@ export default function MembersScreen({ navigation }) {
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchMembers(1, false);
+    fetchMembers(1, false, { forceCacheRefresh: true });
   };
 
   const loadMore = () => {

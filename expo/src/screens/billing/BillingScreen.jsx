@@ -14,7 +14,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
-import { saveProductsCache, loadProductsCache } from '../../services/catalogCache';
+import { loadProductsCache, filterProducts, refreshAllProductsCache } from '../../services/catalogCache';
+import { loadMembersCache, filterMembers } from '../../services/membersCache';
 import { OUTBOX_STATUS, computePendingStockDeductions } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
@@ -27,7 +28,7 @@ import { colors } from '../../theme/colors';
 
 export default function BillingScreen({ navigation, route }) {
   const { theme } = useTheme();
-  const { userRole, gymId } = useAuth();
+  const { userRole, gymId, userId } = useAuth();
   const { showToast } = useToast();
   const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
 
@@ -99,11 +100,11 @@ export default function BillingScreen({ navigation, route }) {
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setSupplements(list);
         setShowingCache(false);
-        saveProductsCache(list, gymId);
+        refreshAllProductsCache(gymId).catch(() => {});
       } else {
         const cached = await loadProductsCache(gymId);
         if (cached) {
-          setSupplements(cached.list);
+          setSupplements(filterProducts(cached.list, ''));
           setShowingCache(true);
         }
       }
@@ -143,6 +144,9 @@ export default function BillingScreen({ navigation, route }) {
       if (res.ok && res.data) {
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setSearchedMembers(list);
+      } else if (res.status === 0) {
+        const cached = await loadMembersCache({ gymId, userId });
+        setSearchedMembers(cached ? filterMembers(cached.list, term).slice(0, 10) : []);
       }
     } catch (_) {}
   };
