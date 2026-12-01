@@ -97,11 +97,11 @@ appId: host.exp.exponent
 - eraseText: 120
 - inputText: "500"
 - hideKeyboard
-- hideKeyboard
 - scrollUntilVisible:
     element:
-      text: "(?i)I agree to the terms.*"
+      id: "admission-agree-terms-switch"
     direction: DOWN
+    visibilityPercentage: 50
     timeout: 15000
 - tapOn:
     id: "admission-agree-terms-switch"

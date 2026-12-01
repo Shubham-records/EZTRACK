@@ -1,0 +1,21 @@
+appId: host.exp.exponent
+---
+# BMI: entering height + weight shows the web BMI scale and disclaimer.
+- runFlow: login.yaml
+- tapOn:
+    id: "header-menu-btn"
+- tapOn: "BMI & Diet Calc"
+- tapOn: "175"
+- inputText: "175"
+- tapOn: "70"
+- inputText: "70"
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: "bmi-scale"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "bmi-disclaimer"
+    direction: DOWN
+    timeout: 10000

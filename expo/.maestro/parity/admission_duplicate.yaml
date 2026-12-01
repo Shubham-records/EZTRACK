@@ -9,7 +9,7 @@ appId: host.exp.exponent
     timeout: 10000
 - tapOn:
     id: "admission-name-input"
-- inputText: "P4 Dup"
+- inputText: "Dup Member"
 - hideKeyboard
 - scrollUntilVisible:
     element:
