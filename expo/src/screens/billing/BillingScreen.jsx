@@ -9,6 +9,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { addMonths, subDays, format } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -221,15 +222,34 @@ export default function BillingScreen({ navigation, route }) {
 
     setSubmitting(true);
     try {
-      const res = await api.post(`/api/members/${selectedRenewalMember.id}/renewal`, {
-        planPeriod: parseInt(renewalForm.PlanPeriod, 10) || 1,
-        amount: parseFloat(renewalForm.Amount) || 0,
-        paymentMode: renewalForm.PaymentMode,
-        remark: renewalForm.Remark,
-      });
+      // Backend route is POST /api/members/renewal with a MemberCreate body (same as web).
+      const months = parseInt(renewalForm.PlanPeriod, 10) || 1;
+      const periodLabels = { 1: 'Monthly', 3: 'Quarterly', 6: 'HalfYearly', 12: 'Yearly' };
+      const today = new Date();
+      const todayStr = format(today, 'yyyy-MM-dd');
+      const amountNum = parseFloat(renewalForm.Amount) || 0;
+      const renewalName = selectedRenewalMember.Name;
+      const res = await api.post(
+        '/api/members/renewal',
+        {
+          Name: renewalName,
+          MembershipReceiptnumber: selectedRenewalMember.MembershipReceiptnumber,
+          PlanType: selectedRenewalMember.PlanType || null,
+          PlanPeriod: periodLabels[months] || String(months),
+          Billtype: 'Renewal',
+          DateOfReJoin: todayStr,
+          LastPaymentDate: todayStr,
+          NextDuedate: format(subDays(addMonths(today, months), 1), 'yyyy-MM-dd'),
+          LastPaymentAmount: amountNum,
+          paidAmount: amountNum,
+          paymentMode: renewalForm.PaymentMode,
+          Remark: renewalForm.Remark?.trim() || null,
+        },
+        { label: `Renewal – ${renewalName}`, entityType: 'member_renewal' }
+      );
 
       if (res.ok) {
-        showToast('Membership renewed successfully!', 'success');
+        showToast(res.queued ? 'Saved offline, will sync' : 'Membership renewed successfully!', 'success');
         setSelectedRenewalMember(null);
         setRenewalSearch('');
         setRenewalForm({

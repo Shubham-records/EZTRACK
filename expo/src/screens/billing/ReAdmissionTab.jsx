@@ -10,7 +10,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { saveBillingCache, loadBillingCache } from '../../services/billingCache';
+import { loadMembersCache } from '../../services/membersCache';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
 import { colors } from '../../theme/colors';
@@ -54,6 +57,7 @@ const EMPTY_FORM = () => ({
 export default function ReAdmissionTab() {
   const { theme } = useTheme();
   const { showToast } = useToast();
+  const { gymId, userId } = useAuth();
 
   const [clientNumber, setClientNumber] = useState('');
   const [searching, setSearching] = useState(false);
@@ -67,6 +71,7 @@ export default function ReAdmissionTab() {
   const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
   const [applyAdmissionFee, setApplyAdmissionFee] = useState(true);
   const [isAdmissionActive, setIsAdmissionActive] = useState(false);
+  const [showingSavedConfig, setShowingSavedConfig] = useState(false);
   const [gymSettings, setGymSettings] = useState({
     admissionFee: 0,
     reAdmissionFee: 0,
@@ -76,6 +81,30 @@ export default function ReAdmissionTab() {
 
   // Load pricing matrix and gym settings on mount
   useEffect(() => {
+    const applyConfig = ({ pricing, pt, settings }) => {
+      if (pricing) {
+        setPricingMatrix(pricing);
+        setPlans(Object.keys(pricing));
+      }
+      if (pt) {
+        setPtPricingMatrix(pt);
+        setPtPlans(Object.keys(pt));
+      }
+      if (settings) {
+        const sv = {
+          admissionFee: parseFloat(settings.admissionFee) || 0,
+          reAdmissionFee: parseFloat(settings.reAdmissionFee) || 0,
+          readmissionDiscount: parseFloat(settings.readmissionDiscount) || 50,
+          admissionExpiryDays: parseInt(settings.admissionExpiryDays, 10) || 365,
+        };
+        setGymSettings(sv);
+        setFormData((prev) => ({ ...prev, admissionPrice: String(sv.reAdmissionFee) }));
+        if (settings.enablePersonalTraining) {
+          setEnablePersonalTraining(true);
+        }
+      }
+    };
+
     const loadConfig = async () => {
       try {
         const [pricingRes, settingsRes, ptRes] = await Promise.all([
@@ -84,31 +113,31 @@ export default function ReAdmissionTab() {
           api.get('/api/settings/pricing/pt-matrix'),
         ]);
 
-        if (pricingRes.ok && pricingRes.data) {
-          setPricingMatrix(pricingRes.data);
-          setPlans(Object.keys(pricingRes.data));
+        const fresh = {
+          pricing: pricingRes.ok && pricingRes.data ? pricingRes.data : null,
+          pt: ptRes.ok && ptRes.data ? ptRes.data : null,
+          settings: settingsRes.ok && settingsRes.data ? settingsRes.data : null,
+        };
+
+        if (fresh.pricing && fresh.pt && fresh.settings) {
+          applyConfig(fresh);
+          setShowingSavedConfig(false);
+          saveBillingCache('readmission_config', fresh, gymId);
+          return;
         }
-        if (ptRes.ok && ptRes.data) {
-          setPtPricingMatrix(ptRes.data);
-          setPtPlans(Object.keys(ptRes.data));
-        }
-        if (settingsRes.ok && settingsRes.data) {
-          const s = {
-            admissionFee: parseFloat(settingsRes.data.admissionFee) || 0,
-            reAdmissionFee: parseFloat(settingsRes.data.reAdmissionFee) || 0,
-            readmissionDiscount: parseFloat(settingsRes.data.readmissionDiscount) || 50,
-            admissionExpiryDays: parseInt(settingsRes.data.admissionExpiryDays, 10) || 365,
-          };
-          setGymSettings(s);
-          setFormData((prev) => ({ ...prev, admissionPrice: String(s.reAdmissionFee) }));
-          if (settingsRes.data.enablePersonalTraining) {
-            setEnablePersonalTraining(true);
-          }
+
+        // Offline / unreachable: use the last saved config for this gym.
+        const cached = await loadBillingCache('readmission_config', gymId);
+        if (cached?.data) {
+          applyConfig(cached.data);
+          setShowingSavedConfig(true);
+        } else {
+          applyConfig(fresh);
         }
       } catch (_) {}
     };
     loadConfig();
-  }, []);
+  }, [gymId]);
 
   const computeBasePrice = useCallback(
     (planType, planPeriod) => {
@@ -228,7 +257,17 @@ export default function ReAdmissionTab() {
 
     setSearching(true);
     try {
-      const res = await api.get(`/api/members/client/${cleanNum}`);
+      let res = await api.get(`/api/members/client/${cleanNum}`);
+      if (!res.ok && res.status === 0) {
+        // Offline: look the client up in the saved members list.
+        const cachedMembers = await loadMembersCache({ gymId, userId });
+        const hit = cachedMembers?.list?.find(
+          (m) => String(m.MembershipReceiptnumber) === cleanNum
+        );
+        if (hit) {
+          res = { ok: true, status: 200, data: hit, error: null };
+        }
+      }
       if (!res.ok) {
         if (res.status === 404) {
           setFormData({
@@ -345,9 +384,15 @@ export default function ReAdmissionTab() {
         ptAmount: formData.ptPlanType ? parseFloat(formData.ptAmount) || 0 : 0,
       };
 
-      const res = await api.post('/api/members/re-admission', payload);
+      const res = await api.post('/api/members/re-admission', payload, {
+        label: `Re-admission – ${payload.Name}`,
+        entityType: 'member_readmission',
+      });
       if (res.ok) {
-        showToast(res.data?.message || 'Re-Admission saved successfully!', 'success');
+        showToast(
+          res.queued ? 'Saved offline, will sync' : res.data?.message || 'Re-Admission saved successfully!',
+          'success'
+        );
         setClientNumber('');
         setIsAdmissionActive(false);
         setFormData({
@@ -383,6 +428,14 @@ export default function ReAdmissionTab() {
       <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
         Look up an existing client by ID and process re-admission billing
       </Text>
+      {showingSavedConfig && (
+        <Text
+          testID="readmission-cached-note"
+          style={{ color: theme.colors.textDim, fontSize: 12, marginBottom: 8 }}
+        >
+          Offline - showing saved list
+        </Text>
+      )}
 
       {/* Search by Client ID */}
       <View style={styles.searchRow}>

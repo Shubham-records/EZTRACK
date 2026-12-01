@@ -1,16 +1,16 @@
 # Planned Offline Sync Maestro Flows (Phase 1)
 
-> Status: Planned (not yet executed; requires a physical Android device over `adb` against a local backend on port `8000`).
+> Status: Planned (not yet executed; requires a physical Android device over `adb` against a local backend on port `9000`).
 
 ## Prerequisites
 
-- Local backend running at `http://localhost:8000` with throwaway test database (`alembic upgrade head`, including `Idempotency-Key` support on `IdempotentRoute`).
+- Local backend running at `http://localhost:9000` with throwaway test database (`alembic upgrade head`, including `Idempotency-Key` support on `IdempotentRoute`).
 - Device connected via USB with reverse tunnels:
   ```powershell
-  adb reverse tcp:8000 tcp:8000
-  adb reverse tcp:8081 tcp:8081
+  adb reverse tcp:9000 tcp:9000
+  adb reverse tcp:9081 tcp:9081
   ```
-- Expo started with `EXPO_PUBLIC_API_URL=http://localhost:8000` (never test against production `expo/.env`).
+- Expo started with `EXPO_PUBLIC_API_URL=http://localhost:9000` (never test against production `expo/.env`).
 - Key `testID`s available for Maestro selectors:
   - `offline-banner` — top banner displayed whenever NetInfo reports offline
   - `sync-badge` — header badge `"N waiting to sync"` (navigates to Sync Queue)

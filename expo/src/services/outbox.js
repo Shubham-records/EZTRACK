@@ -208,6 +208,9 @@ export const normalizePath = (urlOrPath) => {
   return path;
 };
 
+// POST /api/invoices/{id}/pay and /api/invoices/pending/{id}/pay
+const PAYMENT_PATH_REGEX = /^\/api\/invoices\/(?:pending\/)?([^/]+)\/pay$/;
+
 export const buildLabelForRequest = (method, path, bodyObj) => {
   const norm = normalizePath(path);
   const parsed = typeof bodyObj === 'string' ? parseBodyField(bodyObj) : bodyObj;
@@ -229,6 +232,20 @@ export const buildLabelForRequest = (method, path, bodyObj) => {
     const total = parsed?.total ? ` (₹${parsed.total})` : '';
     return `Supplement invoice${cust}${total}`;
   }
+  if (method === 'POST' && norm === '/api/members/renewal') {
+    return `Renewal – ${parsed?.Name || 'member'}`;
+  }
+  if (method === 'POST' && norm === '/api/members/re-admission') {
+    return `Re-admission – ${parsed?.Name || 'member'}`;
+  }
+  if (method === 'POST' && norm === '/api/invoices/pending') {
+    const amt = parsed?.amount ? ` ₹${parsed.amount}` : '';
+    return `Pending balance${amt} – ${parsed?.entityName || 'customer'}`;
+  }
+  if (method === 'POST' && PAYMENT_PATH_REGEX.test(norm)) {
+    const amt = parsed?.amount ? ` ₹${parsed.amount}` : '';
+    return `Payment${amt} – ${parsed?.customerName || parsed?.entityName || 'invoice'}`;
+  }
   return `${method} ${norm}`;
 };
 
@@ -240,6 +257,10 @@ export const inferEntityType = (method, path) => {
     return 'supplement_stock';
   }
   if (method === 'POST' && norm === '/api/invoices') return 'supplement_invoice';
+  if (method === 'POST' && norm === '/api/members/renewal') return 'member_renewal';
+  if (method === 'POST' && norm === '/api/members/re-admission') return 'member_readmission';
+  if (method === 'POST' && norm === '/api/invoices/pending') return 'pending_balance';
+  if (method === 'POST' && PAYMENT_PATH_REGEX.test(norm)) return 'invoice_payment';
   return 'write';
 };
 
@@ -292,6 +313,24 @@ const shouldRotateKeyOnRetry = (row) => {
     return row.status === OUTBOX_STATUS.CONFLICT;
   }
   return false;
+};
+
+/** Sum of queued (not yet synced) payment amounts per server invoice id. */
+export const computePendingPayments = (outboxItems) => {
+  const map = {};
+  for (const item of outboxItems || []) {
+    if (
+      item.entity_type === 'invoice_payment' &&
+      (item.status === OUTBOX_STATUS.PENDING || item.status === OUTBOX_STATUS.SYNCING)
+    ) {
+      const match = normalizePath(item.path).match(PAYMENT_PATH_REGEX);
+      if (match) {
+        const amt = Number(item.parsedBody?.amount || 0);
+        map[match[1]] = (map[match[1]] || 0) + (Number.isFinite(amt) ? amt : 0);
+      }
+    }
+  }
+  return map;
 };
 
 export const computePendingStockDeductions = (outboxItems) => {

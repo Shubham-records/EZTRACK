@@ -259,6 +259,10 @@ async def process_invoice_creation(
     return new_invoice
 
 
+class PaymentConflictError(ValueError):
+    """Raised only when a payment is attempted on an already fully paid invoice."""
+
+
 async def process_invoice_payment(
     db: AsyncSession,
     invoice_id: str,
@@ -292,6 +296,14 @@ async def process_invoice_payment(
     # SCH-NORM-02: Explicit cross-tenant guard
     if invoice.gymId != gym_id:
         raise ValueError("Invoice does not belong to this gym")
+
+    # Reject payments on already fully paid invoices (stops double payment when
+    # offline payments sync). Overpayments on unpaid/partial invoices are allowed.
+    remaining = _quantize_money(
+        _to_decimal(invoice.total) - _to_decimal(invoice.paidAmount)
+    )
+    if remaining <= Decimal("0"):
+        raise PaymentConflictError("Invoice is already fully paid")
 
     # Insert the PaymentEvent row (append-only)
     payment_event = PaymentEvent(

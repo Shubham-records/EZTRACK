@@ -4,18 +4,18 @@ These Maestro flows test the EZTRACK Expo app against a **local** backend on a p
 
 ## Prerequisites
 
-1. **Start the local backend** on port `8000` with a throwaway test database (see `CLAUDE.md`):
+1. **Start the local backend** on port `9000` with a throwaway test database (see `CLAUDE.md`):
    - Ensure test accounts exist (`OWNER`, `STAFF` with no branch access for `login_staff_access_denied.yaml`, etc.).
 2. **Connect phone via `adb` and forward ports**:
    ```powershell
    adb devices
-   adb reverse tcp:8000 tcp:8000
-   adb reverse tcp:8081 tcp:8081
+   adb reverse tcp:9000 tcp:9000
+   adb reverse tcp:9081 tcp:9081
    ```
 3. **Start Expo pointing to the local backend**:
    ```powershell
    cd expo
-   $env:EXPO_PUBLIC_API_URL="http://localhost:8000"
+   $env:EXPO_PUBLIC_API_URL="http://localhost:9000"
    npx expo start
    ```
    *(Do not edit `expo/.env`, which points at production.)*

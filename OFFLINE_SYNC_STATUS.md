@@ -85,3 +85,10 @@ Opus check: no duplicate members, 0 idempotency keys stuck in progress.
 - Offline caches now hold ALL members (500/page) and ALL supplements (200/page), refreshed in the background (max every 5 min, pull-to-refresh forces); Billing renewal member search works offline.
 - Phone test (Haiku): all PASS incl. 60 members / 60 supplements offline; Maestro `offline/form_validation_and_back.yaml` PASS.
 - Still open: draft offline Maestro flows need a `run_offline.ps1` runner; Expo Go "saved password" dialog in `common/open_app.yaml`; Phase 2 (billing/payments offline); new APK/EAS build.
+
+## 2026-12-01 — Phase 2 (offline billing & payments) PASSED on phone
+- Queued offline: renewal (URL fixed to POST /api/members/renewal), re-admission, new pending balance, payments on pending balances and invoices. Pricing/settings/pending list cached for offline forms.
+- Backend: payment on an already fully paid invoice → 409 "Invoice is already fully paid" (stops double payment when offline payments sync). Overpayment is allowed and recorded as typed (owner may add fines); invoice paidAmount stays capped at total, PaymentEvent keeps the full amount (reconcile only checks PENDING/PARTIAL, so unaffected). `pending_router` now idempotent.
+- Tests: backend 191 passed; Haiku phone test scenarios 1–9 PASS incl. double-payment conflict; Maestro `offline/phase2_online_billing.yaml` + `form_validation_and_back.yaml` PASS.
+- Local ports moved to 9xxx (backend 9000, Expo 9081, web 9030).
+- Open: fresh-DB `alembic upgrade head` fails (pre-existing; prod is stamped); Back on Record Payment sheet closes it without the discard prompt; Renewal inputs lack testIDs; queued renewals/re-admissions show only in Sync Status.

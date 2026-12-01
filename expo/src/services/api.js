@@ -45,6 +45,7 @@ export {
 };
 
 const ADJUST_STOCK_REGEX = /^\/api\/proteins\/[^/]+\/adjust-stock$/;
+const PAYMENT_REGEX = /^\/api\/invoices\/(?:pending\/)?[^/]+\/pay$/;
 
 /**
  * Phase 1 offline write whitelist:
@@ -52,6 +53,10 @@ const ADJUST_STOCK_REGEX = /^\/api\/proteins\/[^/]+\/adjust-stock$/;
  * - POST /api/expenses
  * - POST /api/invoices
  * - POST /api/proteins/{id}/adjust-stock
+ * Phase 2 (billing & payments):
+ * - POST /api/members/renewal, /api/members/re-admission
+ * - POST /api/invoices/pending
+ * - POST /api/invoices/pending/{id}/pay, /api/invoices/{id}/pay
  */
 export const isWhitelistedOfflineWrite = (method, url) => {
   if ((method || '').toUpperCase() !== 'POST') return false;
@@ -60,6 +65,10 @@ export const isWhitelistedOfflineWrite = (method, url) => {
     path === '/api/members' ||
     path === '/api/expenses' ||
     path === '/api/invoices' ||
+    path === '/api/members/renewal' ||
+    path === '/api/members/re-admission' ||
+    path === '/api/invoices/pending' ||
+    PAYMENT_REGEX.test(path) ||
     ADJUST_STOCK_REGEX.test(path)
   );
 };

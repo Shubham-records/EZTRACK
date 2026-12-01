@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
+import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
+import { saveBillingCache, loadBillingCache } from '../../services/billingCache';
+import { OUTBOX_STATUS, computePendingPayments } from '../../services/outbox';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
 import Badge from '../../components/Badge';
@@ -24,7 +28,10 @@ const PAYMENT_MODES = ['CASH', 'UPI', 'CARD', 'BANK'];
 export default function PendingBalancesTab() {
   const { theme } = useTheme();
   const { showToast } = useToast();
+  const { gymId } = useAuth();
+  const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
 
+  const [showingCache, setShowingCache] = useState(false);
   const [loading, setLoading] = useState(true);
   const [forbidden, setForbidden] = useState(false);
   const [balances, setBalances] = useState([]);
@@ -97,23 +104,59 @@ export default function PendingBalancesTab() {
       setForbidden(false);
       if (balRes.ok && Array.isArray(balRes.data)) {
         setBalances(balRes.data);
+        setShowingCache(false);
+        saveBillingCache(`pending_list_${filter}`, balRes.data, gymId);
+        if (sumRes.ok && sumRes.data) {
+          setSummary(sumRes.data);
+          saveBillingCache('pending_summary', sumRes.data, gymId);
+        }
       } else {
-        setBalances([]);
-      }
-
-      if (sumRes.ok && sumRes.data) {
-        setSummary(sumRes.data);
+        // Offline / unreachable: show the last saved list for this gym.
+        const cachedList = await loadBillingCache(`pending_list_${filter}`, gymId);
+        if (cachedList && Array.isArray(cachedList.data)) {
+          setBalances(cachedList.data);
+          setShowingCache(true);
+          const cachedSum = await loadBillingCache('pending_summary', gymId);
+          if (cachedSum?.data) setSummary(cachedSum.data);
+        } else {
+          setBalances([]);
+        }
       }
     } catch (_) {
       showToast('Failed to load pending balances', 'error');
     } finally {
       setLoading(false);
     }
-  }, [filter, showToast]);
+  }, [filter, showToast, gymId]);
 
   useEffect(() => {
     fetchBalances();
   }, [fetchBalances]);
+
+  useEffect(() => {
+    if (lastSyncedAt && isOnline) {
+      fetchBalances();
+    }
+  }, [lastSyncedAt, isOnline, fetchBalances]);
+
+  // Pending balances created offline that are not on the server yet.
+  const queuedBalances = useMemo(
+    () =>
+      (outboxItems || []).filter(
+        (item) => item.entity_type === 'pending_balance' && item.status !== OUTBOX_STATUS.DONE
+      ),
+    [outboxItems]
+  );
+
+  // Payments queued against server balances: shown as a note, stored numbers are untouched.
+  const queuedPayments = useMemo(() => computePendingPayments(outboxItems), [outboxItems]);
+
+  const getQueuedBadge = (status) => {
+    if (status === OUTBOX_STATUS.CONFLICT) return <Badge label="Conflict" type="danger" size="sm" />;
+    if (status === OUTBOX_STATUS.FAILED) return <Badge label="Sync failed" type="danger" size="sm" />;
+    if (status === OUTBOX_STATUS.NEEDS_REVIEW) return <Badge label="Needs Review" type="warning" size="sm" />;
+    return <Badge label="Pending sync" type="warning" size="sm" />;
+  };
 
   const handleAddBalance = async () => {
     const amountNum = parseFloat(newBalance.amount);
@@ -135,10 +178,13 @@ export default function PendingBalancesTab() {
         amount: amountNum,
         dueDate: newBalance.dueDate.trim() || format(new Date(), 'yyyy-MM-dd'),
         notes: newBalance.notes.trim() || null,
+      }, {
+        label: `Pending balance ₹${amountNum} – ${newBalance.entityName.trim()}`,
+        entityType: 'pending_balance',
       });
 
       if (res.ok) {
-        showToast('Pending balance added', 'success');
+        showToast(res.queued ? 'Saved offline, will sync' : 'Pending balance added', 'success');
         closeAddModal();
         fetchBalances();
       } else {
@@ -154,13 +200,8 @@ export default function PendingBalancesTab() {
   const handleRecordPayment = async () => {
     if (!payTarget) return;
     const amountNum = parseFloat(paymentData.amount);
-    const remaining = (Number(payTarget.amount) || 0) - (Number(payTarget.paidAmount) || 0);
     if (isNaN(amountNum) || amountNum <= 0) {
       showToast('Please enter a valid payment amount', 'error');
-      return;
-    }
-    if (amountNum > remaining) {
-      showToast(`Amount exceeds remaining balance of ₹${remaining}`, 'error');
       return;
     }
 
@@ -170,10 +211,13 @@ export default function PendingBalancesTab() {
         amount: amountNum,
         paymentMode: paymentData.paymentMode.toLowerCase(),
         notes: paymentData.notes.trim() || undefined,
+      }, {
+        label: `Payment ₹${amountNum} – ${payTarget.entityName || 'balance'}`,
+        entityType: 'invoice_payment',
       });
 
       if (res.ok) {
-        showToast('Payment recorded', 'success');
+        showToast(res.queued ? 'Saved offline, will sync' : 'Payment recorded', 'success');
         setPayTarget(null);
         setPaymentData({ amount: '', paymentMode: 'CASH', notes: '' });
         fetchBalances();
@@ -271,6 +315,15 @@ export default function PendingBalancesTab() {
         </View>
       </View>
 
+      {showingCache && (
+        <Text
+          testID="pending-cached-note"
+          style={{ color: theme.colors.textDim, fontSize: 12, marginBottom: 8 }}
+        >
+          Offline - showing saved list
+        </Text>
+      )}
+
       {/* Filter Pills */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
         {['all', 'pending', 'partial', 'overdue'].map((f) => {
@@ -305,7 +358,7 @@ export default function PendingBalancesTab() {
         <View style={styles.loadingWrap}>
           <ActivityIndicator size="large" color={colors.primary} />
         </View>
-      ) : balances.length === 0 ? (
+      ) : balances.length === 0 && queuedBalances.length === 0 ? (
         <View
           style={[
             styles.emptyCard,
@@ -317,8 +370,50 @@ export default function PendingBalancesTab() {
         </View>
       ) : (
         <View style={styles.listWrap}>
+          {queuedBalances.map((q) => {
+            const body = q.parsedBody || {};
+            return (
+              <View
+                key={`outbox-${q.id}`}
+                testID="pending-sync-row"
+                style={[
+                  styles.balanceCard,
+                  { backgroundColor: theme.colors.card, borderColor: 'rgba(245, 158, 11, 0.4)' },
+                ]}
+              >
+                <View style={styles.cardTop}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <View style={styles.nameRow}>
+                      <Text style={[styles.entityName, { color: theme.colors.text }]} numberOfLines={1}>
+                        {body.entityName || 'Pending balance'}
+                      </Text>
+                      {getQueuedBadge(q.status)}
+                    </View>
+                    <Text style={[styles.metaText, { color: theme.colors.textDim }]}>
+                      {(body.entityType || 'member').toUpperCase()}
+                      {body.phone ? ` • ${body.phone}` : ''}
+                      {body.dueDate ? ` • Due: ${body.dueDate}` : ''}
+                    </Text>
+                    <Text style={[styles.notesText, { color: theme.colors.textMuted }]}>
+                      Invoice no: Pending sync
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={[styles.amountText, { color: colors.danger }]}>
+                      ₹{(Number(body.amount) || 0).toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={[styles.notesText, { color: theme.colors.textMuted }]}>
+                  Sync first to record payment
+                </Text>
+              </View>
+            );
+          })}
           {balances.map((item) => {
             const remaining = Math.max(0, (Number(item.amount) || 0) - (Number(item.paidAmount) || 0));
+            const queuedAmt = queuedPayments[item.id] || 0;
+            const payable = Math.max(0, remaining - queuedAmt);
             const isOverdue = item.dueDate && item.dueDate < todayStr;
             return (
               <View
@@ -355,6 +450,14 @@ export default function PendingBalancesTab() {
                     <Text style={[styles.amountText, { color: colors.danger }]}>
                       ₹{remaining.toLocaleString('en-IN')}
                     </Text>
+                    {queuedAmt > 0 ? (
+                      <Text
+                        testID="payment-pending-note"
+                        style={[styles.paidText, { color: colors.warning }]}
+                      >
+                        (₹{queuedAmt.toLocaleString('en-IN')} payment pending sync)
+                      </Text>
+                    ) : null}
                     {item.paidAmount > 0 ? (
                       <Text style={[styles.paidText, { color: colors.success }]}>
                         Paid: ₹{Number(item.paidAmount).toLocaleString('en-IN')}
@@ -371,11 +474,12 @@ export default function PendingBalancesTab() {
                     <Ionicons name="logo-whatsapp" size={16} color={colors.success} />
                     <Text style={[styles.iconActionText, { color: colors.success }]}>Remind</Text>
                   </TouchableOpacity>
+                  {payable > 0 ? (
                   <TouchableOpacity
                     testID="pending-record-payment-btn"
                     onPress={() => {
                       setPaymentData({
-                        amount: String(remaining),
+                        amount: String(payable),
                         paymentMode: 'CASH',
                         notes: '',
                       });
@@ -386,6 +490,7 @@ export default function PendingBalancesTab() {
                     <Ionicons name="cash-outline" size={16} color={colors.primary} />
                     <Text style={[styles.iconActionText, { color: colors.primary }]}>Record Payment</Text>
                   </TouchableOpacity>
+                  ) : null}
                 </View>
               </View>
             );

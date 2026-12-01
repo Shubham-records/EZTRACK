@@ -1,0 +1,86 @@
+appId: host.exp.exponent
+---
+# Phase 2 online billing checks (brief scenarios 1 and 6). Runs fully online: no connectivity toggling.
+# Env: OWNER_IDENTIFIER, OWNER_PASSWORD (required); RENEW_MEMBER (default "E2E Renew Online"); RUN_TAG (default "run1",
+# keeps the overpay bill name unique per run).
+# Renewal and Pending have no testIDs on the search/fee inputs, so those are addressed by visible text.
+
+- runFlow: ../login_owner.yaml
+
+# ---------- Scenario 1: renew an existing member online ----------
+- tapOn: "Billing"
+- extendedWaitUntil:
+    visible: "Admission"
+    timeout: 15000
+- tapOn:
+    id: "billing-tab-renewal"
+- extendedWaitUntil:
+    visible: "Search member to extend membership"
+    timeout: 10000
+- tapOn: "Search member by name or phone..."
+# type a prefix so the typed text does not equal the result row's exact text
+- inputText: "E2E Renew Onl"
+- hideKeyboard
+- tapOn: "${RENEW_MEMBER}"
+- extendedWaitUntil:
+    visible: "Current Expiry.*"
+    timeout: 10000
+- tapOn: "e.g. 1500"
+- inputText: "1500"
+- hideKeyboard
+- tapOn: "Confirm Renewal"
+# success resets the form back to the member search
+- extendedWaitUntil:
+    visible: "Search member by name or phone..."
+    timeout: 15000
+
+# ---------- Scenario 6: overpayment is allowed online ----------
+- tapOn:
+    id: "billing-tab-pending"
+- extendedWaitUntil:
+    visible:
+      id: "pending-add-btn"
+    timeout: 10000
+- tapOn:
+    id: "pending-add-btn"
+- extendedWaitUntil:
+    visible:
+      id: "pending-name-input"
+    timeout: 8000
+- tapOn:
+    id: "pending-name-input"
+- inputText: "E2E Overpay ${RUN_TAG}"
+- tapOn:
+    id: "pending-amount-input"
+- inputText: "500"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "pending-add-submit-btn"
+    direction: DOWN
+    timeout: 8000
+- tapOn:
+    id: "pending-add-submit-btn"
+- scrollUntilVisible:
+    element: "E2E Overpay ${RUN_TAG}"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "pending-record-payment-btn"
+    below: "E2E Overpay ${RUN_TAG}"
+- extendedWaitUntil:
+    visible:
+      id: "pending-pay-amount-input"
+    timeout: 8000
+- tapOn:
+    id: "pending-pay-amount-input"
+- eraseText: 12
+- inputText: "600"
+- hideKeyboard
+- tapOn:
+    id: "pending-pay-submit-btn"
+# the payment sheet closes once the online payment succeeds
+- extendedWaitUntil:
+    notVisible:
+      id: "pending-pay-amount-input"
+    timeout: 15000

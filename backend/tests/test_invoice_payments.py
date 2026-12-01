@@ -183,3 +183,89 @@ def test_map_invoice_response_handles_mixed_decimal_and_float():
     res3 = map_invoice_response(SimpleNamespace(**base, total=Decimal("800.00"), paidAmount=None))
     assert res3["paidAmount"] == pytest.approx(0.0)
     assert res3["balance"] == pytest.approx(800.0)
+
+
+async def test_overpayment_allowed_and_already_paid_rejected(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    gym_a: GymContext,
+):
+    headers = make_csrf_headers(gym_a.owner_token)
+    create_resp = await client.post(
+        "/api/invoices/pending",
+        headers=headers,
+        json={"entityType": "external", "entityName": "Over Payer", "amount": 1000.0},
+    )
+    assert create_resp.status_code == 200, create_resp.text
+    pending_id = create_resp.json()["id"]
+
+    # Partial payment first so remaining balance (750.0) differs from invoice total (1000.0)
+    part = await client.post(
+        f"/api/invoices/pending/{pending_id}/pay",
+        headers=headers,
+        json={"amount": 250.0, "paymentMode": "CASH"},
+    )
+    assert part.status_code == 200, part.text
+
+    # Paying more than the remaining balance succeeds and records the amount as typed
+    over = await client.post(
+        f"/api/invoices/pending/{pending_id}/pay",
+        headers=headers,
+        json={"amount": 1200.0, "paymentMode": "CASH"},
+    )
+    assert over.status_code == 200, over.text
+    over_body = over.json()
+    assert over_body["status"] == "PAID"
+    assert over_body["paidAmount"] == pytest.approx(1000.0)
+    assert over_body["balance"] == pytest.approx(0.0)
+
+    # Paying again on an already fully paid invoice returns 409 and leaves paidAmount unchanged
+    again = await client.post(
+        f"/api/invoices/{pending_id}/pay",
+        headers=headers,
+        json={"amount": 10.0, "paymentMode": "CASH"},
+    )
+    assert again.status_code == 409, again.text
+    assert "already fully paid" in again.json()["detail"]
+
+    await set_rls_gym(db_session, gym_a.id)
+    inv_row = (
+        await db_session.execute(select(Invoice).where(Invoice.id == UUID(pending_id)))
+    ).scalar_one()
+    assert inv_row.paidAmount == Decimal("1000.00")
+    assert inv_row.status == "PAID"
+    hist = await client.get(
+        f"/api/invoices/{pending_id}/payment-history", headers=gym_a.owner_headers
+    )
+    assert hist.status_code == 200, hist.text
+    history = hist.json()
+    assert len(history) == 2
+    assert [h["amount"] for h in history] == pytest.approx([250.0, 1200.0])
+
+
+async def test_payment_replay_with_same_idempotency_key_applies_once(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    gym_a: GymContext,
+):
+    headers = {**make_csrf_headers(gym_a.owner_token), "Idempotency-Key": str(uuid4())}
+    create_resp = await client.post(
+        "/api/invoices/pending",
+        headers=make_csrf_headers(gym_a.owner_token),
+        json={"entityType": "external", "entityName": "Replay", "amount": 800.0},
+    )
+    assert create_resp.status_code == 200, create_resp.text
+    pending_id = create_resp.json()["id"]
+
+    body = {"amount": 300.0, "paymentMode": "UPI"}
+    first = await client.post(f"/api/invoices/pending/{pending_id}/pay", headers=headers, json=body)
+    assert first.status_code == 200, first.text
+    second = await client.post(f"/api/invoices/pending/{pending_id}/pay", headers=headers, json=body)
+    assert second.status_code == 200, second.text
+    assert second.json()["paidAmount"] == pytest.approx(300.0)
+
+    await set_rls_gym(db_session, gym_a.id)
+    inv_row = (
+        await db_session.execute(select(Invoice).where(Invoice.id == UUID(pending_id)))
+    ).scalar_one()
+    assert inv_row.paidAmount == Decimal("300.00")

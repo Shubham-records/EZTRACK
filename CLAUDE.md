@@ -13,7 +13,7 @@
 ## Agent roles
 
 - **Normal case:**
-  - **agy (Antigravity, Gemini "hydrogen high")**: implementation only. Run headless: `agy -p "<brief>" --model gemini-4-hydrogen-high --mode accept-edits`, with the brief inline (it cannot read files outside the repo). Its allow list (`~/.gemini/antigravity-cli/settings.json`) covers only coding needs (reading/searching files, graphify, git status/diff/log/show, eslint, node syntax checks), so it cannot test. If agy stops on a command a coding task needs, add that command to its allow list (coding commands only — no servers, adb or process control); meanwhile Sonnet finishes the task, and the next coding task goes back to agy.
+  - **agy (Antigravity, Gemini "hydrogen high")**: implementation only. Run headless: `agy -p "<brief>" --model gemini-4-hydrogen-high --mode accept-edits`, with the brief inline (it cannot read files outside the repo). Its allow list (`~/.gemini/antigravity-cli/settings.json`) is ignored for shell commands in headless mode (only `command(*)` works, which is too broad), so agy runs with read/edit permission only and every brief must say: "Do not run any shell commands; use only file read/search/edit tools." Launch from PowerShell: `& "$env:LOCALAPPDATA\agy\bin\agy.exe" --mode accept-edits --model gemini-4-hydrogen-high --settings '{"permissions":{"allow":["read_file(*)"]}}' -p '<brief>'` (avoid apostrophes in the brief — they break PowerShell quoting). Sonnet's review then runs the checks agy cannot (syntax parse, pytest, graphify update). agy is preferred for coding to save Claude credits; Sonnet codes only when agy fails or its quota is low.
   - **Haiku**: all testing (phone over adb, agent-browser, running Maestro / Playwright / pytest and reporting).
   - **Sonnet**: code review.
 - **When agy has 20% or less of its weekly quota left** (or is exhausted):
@@ -37,10 +37,10 @@
 - Planned locations: `frontend/tests/e2e/` (Playwright), `expo/.maestro/` (Maestro). CI runs backend `pytest` + Playwright on pushes to `webapp`/`main`.
 
 ### Running locally
-- Local stack: backend on :8000 with a throwaway DB (e.g. `eztrack_e2e`), `DATABASE_URL`/`JWT_SECRET_KEY`/`ENCRYPTION_KEY` set as env vars, email keys blank.
-- Web: `NEXT_PUBLIC_API_URL=http://localhost:8000 npx next dev` (Turbopack; `frontend/.babelrc` breaks `--webpack` mode).
-- Mobile: phone over `adb`, `adb reverse tcp:8000 tcp:8000` and `tcp:8081`, run Expo with `EXPO_PUBLIC_API_URL=http://localhost:8000` (expo/.env points at production — never test against it).
-- Dev servers started for tests leave orphan Node processes; free ports 3000/8081 when done.
+- Local stack: backend on :9000 (ports 8000/8001/8081/3000 belong to another project — EZTRACK uses only 9xxx) with a throwaway DB (e.g. `eztrack_e2e`), `DATABASE_URL`/`JWT_SECRET_KEY`/`ENCRYPTION_KEY` set as env vars, email keys blank.
+- Web: set `ALLOWED_ORIGINS=http://localhost:9030` on the backend, then `NEXT_PUBLIC_API_URL=http://localhost:9000 npx next dev -p 9030` (Turbopack; `frontend/.babelrc` breaks `--webpack` mode).
+- Mobile: phone over `adb`, `adb reverse tcp:9000 tcp:9000` and `adb reverse tcp:9081 tcp:9081`, run Expo with `EXPO_PUBLIC_API_URL=http://localhost:9000 npx expo start --port 9081`; remove only these two reverses afterwards (never `--remove-all`) (expo/.env points at production — never test against it).
+- Dev servers started for tests leave orphan Node processes; free ports 9030/9081 when done; never stop anything on 3000/8000/8001/8081.
 - Mobile QA artefacts (screenshots, access matrix, web-vs-mobile feature parity) live in `docs/ui-screenshots/mobile/` (gitignored).
 
 ## Auth model (current)

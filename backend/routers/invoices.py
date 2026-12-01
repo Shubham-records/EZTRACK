@@ -22,6 +22,7 @@ from core.idempotency import IdempotentRoute
 from services.invoice_service import (
     process_invoice_creation,
     process_invoice_payment,
+    PaymentConflictError,
     _to_decimal,
     _quantize_money,
 )
@@ -367,7 +368,7 @@ async def bulk_delete_invoices(
 
 import urllib.parse
 
-pending_router = APIRouter(prefix="/pending")
+pending_router = APIRouter(prefix="/pending", route_class=IdempotentRoute)
 
 def map_invoice_to_pending(invoice: Invoice):
     total_amt = _quantize_money(_to_decimal(invoice.total))
@@ -783,6 +784,8 @@ async def pay_invoice(
             payment_mode=mode,
             notes=notes
         )
+    except PaymentConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         error_msg = str(e)
         if "not found" in error_msg.lower():

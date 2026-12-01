@@ -16,7 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
-import { OUTBOX_STATUS } from '../../services/outbox';
+import { OUTBOX_STATUS, computePendingPayments } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
@@ -275,6 +275,11 @@ export default function FinanceScreen({ navigation, route }) {
     return Math.max(0, total - paid);
   };
 
+  // Payments queued offline against server invoices (not yet synced). Stored numbers stay untouched.
+  const queuedPayments = useMemo(() => computePendingPayments(outboxItems), [outboxItems]);
+  const getPayableBalance = (inv) =>
+    Math.max(0, getInvoiceBalance(inv) - (queuedPayments[inv?.id] || 0));
+
   const pendingInvoices = useMemo(() => {
     return (outboxItems || [])
       .filter((item) => item.entity_type === 'supplement_invoice' && item.status !== OUTBOX_STATUS.DONE)
@@ -375,7 +380,7 @@ export default function FinanceScreen({ navigation, route }) {
   // Open Detail Modal
   const handleOpenInvoiceDetail = (invoice) => {
     setSelectedInvoice(invoice);
-    const balance = getInvoiceBalance(invoice);
+    const balance = getPayableBalance(invoice);
     setPayAmount(balance > 0 ? String(balance) : '');
     setPayMode(invoice.paymentMode || 'CASH');
     setPayNotes('');
@@ -385,14 +390,9 @@ export default function FinanceScreen({ navigation, route }) {
   const handleCollectPayment = async () => {
     if (!selectedInvoice) return;
     const amountNum = parseFloat(payAmount);
-    const balance = getInvoiceBalance(selectedInvoice);
 
     if (isNaN(amountNum) || amountNum <= 0) {
       showToast('Please enter a valid positive payment amount', 'error');
-      return;
-    }
-    if (amountNum > balance) {
-      showToast(`Amount exceeds remaining balance of ${formatCurrency(balance)}`, 'error');
       return;
     }
 
@@ -402,10 +402,13 @@ export default function FinanceScreen({ navigation, route }) {
         amount: amountNum,
         paymentMode: payMode.toUpperCase(),
         notes: payNotes.trim() || undefined,
+      }, {
+        label: `Payment ₹${amountNum} – ${selectedInvoice.customerName || 'invoice'}`,
+        entityType: 'invoice_payment',
       });
 
       if (res.ok) {
-        showToast('Payment recorded successfully!', 'success');
+        showToast(res.queued ? 'Saved offline, will sync' : 'Payment recorded successfully!', 'success');
         setSelectedInvoice(null);
         await fetchInvoices();
       } else {
@@ -632,6 +635,14 @@ export default function FinanceScreen({ navigation, route }) {
             >
               {formatCurrency(balance)}
             </Text>
+            {queuedPayments[item.id] > 0 ? (
+              <Text
+                testID="payment-pending-note"
+                style={[styles.finLabel, { color: colors.warning }]}
+              >
+                ({formatCurrency(queuedPayments[item.id])} payment pending sync)
+              </Text>
+            ) : null}
           </View>
         </View>
 
@@ -645,7 +656,7 @@ export default function FinanceScreen({ navigation, route }) {
 
           <View style={styles.cardActionHint}>
             <Text style={[styles.viewDetailsText, { color: colors.primary }]}>
-              {balance > 0 ? 'Collect Payment' : 'View Details'}
+              {getPayableBalance(item) > 0 ? 'Collect Payment' : 'View Details'}
             </Text>
             <Ionicons name="chevron-forward" size={14} color={colors.primary} />
           </View>
@@ -1167,7 +1178,7 @@ export default function FinanceScreen({ navigation, route }) {
             )}
 
             {/* Collect Payment Form (if balance > 0) */}
-            {getInvoiceBalance(selectedInvoice) > 0 ? (
+            {getPayableBalance(selectedInvoice) > 0 ? (
               <View style={styles.collectPaymentBox}>
                 <View style={styles.collectHeader}>
                   <Ionicons name="card-outline" size={18} color={colors.primary} style={{ marginRight: 6 }} />
@@ -1180,7 +1191,7 @@ export default function FinanceScreen({ navigation, route }) {
                   label="Payment Amount (₹)"
                   value={payAmount}
                   onChangeText={setPayAmount}
-                  placeholder={`Max: ${getInvoiceBalance(selectedInvoice)}`}
+                  placeholder={`Max: ${getPayableBalance(selectedInvoice)}`}
                   keyboardType="numeric"
                   required
                 />
@@ -1188,22 +1199,22 @@ export default function FinanceScreen({ navigation, route }) {
                 {/* Quick balance prefill chips */}
                 <View style={styles.quickChipsRow}>
                   <TouchableOpacity
-                    onPress={() => setPayAmount(String(getInvoiceBalance(selectedInvoice)))}
+                    onPress={() => setPayAmount(String(getPayableBalance(selectedInvoice)))}
                     style={[styles.quickChip, { backgroundColor: colors.primaryMuted }]}
                   >
                     <Text style={[styles.quickChipText, { color: colors.primary }]}>
-                      Full Balance ({formatCurrency(getInvoiceBalance(selectedInvoice))})
+                      Full Balance ({formatCurrency(getPayableBalance(selectedInvoice))})
                     </Text>
                   </TouchableOpacity>
-                  {getInvoiceBalance(selectedInvoice) > 100 && (
+                  {getPayableBalance(selectedInvoice) > 100 && (
                     <TouchableOpacity
                       onPress={() =>
-                        setPayAmount(String(Math.round(getInvoiceBalance(selectedInvoice) / 2)))
+                        setPayAmount(String(Math.round(getPayableBalance(selectedInvoice) / 2)))
                       }
                       style={[styles.quickChip, { backgroundColor: theme.colors.surfaceElevated }]}
                     >
                       <Text style={[styles.quickChipText, { color: theme.colors.textMuted }]}>
-                        50% ({formatCurrency(Math.round(getInvoiceBalance(selectedInvoice) / 2))})
+                        50% ({formatCurrency(Math.round(getPayableBalance(selectedInvoice) / 2))})
                       </Text>
                     </TouchableOpacity>
                   )}
