@@ -875,6 +875,7 @@ export default function StaffScreen({ navigation }) {
           <Modal
             visible={isAddModalOpen}
             onClose={() => setIsAddModalOpen(false)}
+            isDirty={!!(form.fullName || form.username || form.password || form.phone || form.email)}
             title="Add Staff Member"
             subtitle="Onboard a new staff member or manager"
           >
@@ -980,6 +981,14 @@ export default function StaffScreen({ navigation }) {
           <Modal
             visible={!!editingStaff}
             onClose={() => setEditingStaff(null)}
+            isDirty={
+              !!editingStaff &&
+              (form.fullName !== (editingStaff.fullName || '') ||
+                form.phone !== (editingStaff.phone || '') ||
+                form.email !== (editingStaff.email || '') ||
+                form.role !== (editingStaff.role || 'STAFF').toUpperCase() ||
+                !!form.password)
+            }
             title="Edit Staff"
             subtitle={editingStaff ? `@${editingStaff.username}` : ''}
           >
@@ -1070,6 +1079,7 @@ export default function StaffScreen({ navigation }) {
           <Modal
             visible={!!resetPwdTarget}
             onClose={() => setResetPwdTarget(null)}
+            isDirty={!!(newPassword || confirmNewPassword)}
             title="Reset Password"
             subtitle={resetPwdTarget ? `@${resetPwdTarget.username}` : ''}
           >

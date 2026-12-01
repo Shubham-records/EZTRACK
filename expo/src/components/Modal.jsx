@@ -8,10 +8,22 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+
+export const confirmCloseModal = (isDirty, onClose) => {
+  if (!isDirty) {
+    onClose?.();
+    return;
+  }
+  Alert.alert('Discard changes?', 'You have unsaved input that will be lost.', [
+    { text: 'Keep editing', style: 'cancel' },
+    { text: 'Discard', style: 'destructive', onPress: () => onClose?.() },
+  ]);
+};
 
 export default function Modal({
   visible,
@@ -20,16 +32,19 @@ export default function Modal({
   subtitle,
   children,
   showClose = true,
+  isDirty = false,
 }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+
+  const requestClose = () => confirmCloseModal(isDirty, onClose);
 
   return (
     <RNModal
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={requestClose}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -44,7 +59,7 @@ export default function Modal({
         <TouchableOpacity
           style={StyleSheet.absoluteFill}
           activeOpacity={1}
-          onPress={onClose}
+          onPress={requestClose}
         />
 
         <View
@@ -72,7 +87,7 @@ export default function Modal({
             </View>
             {showClose && (
               <TouchableOpacity
-                onPress={onClose}
+                onPress={requestClose}
                 hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                 style={styles.closeBtn}
               >

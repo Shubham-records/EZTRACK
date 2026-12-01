@@ -12,7 +12,7 @@
 
 ## Agent roles
 
-- Haiku: testing. Sonnet: code review and fixes. Opus: planning and final check. Claude models only; do not use agy/Gemini.
+- Normal: agy (Antigravity, Gemini "hydrogen high") implements (coding only); Haiku tests; Sonnet reviews. When agy has 20% or less of its weekly quota left: Haiku tests; Sonnet reviews and implements. Opus: planning and final check.
 
 ## Testing policy (all agents)
 

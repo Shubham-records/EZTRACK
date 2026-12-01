@@ -1,0 +1,199 @@
+appId: host.exp.exponent
+---
+# Required-field errors (brief item 1) and Android Back with a draft (brief item 2).
+# Runs on an online session; no connectivity toggling needed.
+# Env: OWNER_IDENTIFIER, OWNER_PASSWORD, PRODUCT_NAME (a supplement that is in stock, for the sale check)
+# Maestro selectors: error-<field> testIDs come from <Input errorTestID>. Dialog buttons are
+# matched case-insensitively because Android renders "DISCARD" / "KEEP EDITING" in capitals.
+
+- runFlow: ../login_owner.yaml
+
+# ---------- Add Member: required errors, typing clears them ----------
+- tapOn: "Members"
+- extendedWaitUntil:
+    visible:
+      id: "members-add-btn"
+    timeout: 15000
+- tapOn:
+    id: "members-add-btn"
+- extendedWaitUntil:
+    visible:
+      id: "member-name-input"
+    timeout: 8000
+- scrollUntilVisible:
+    element:
+      id: "member-create-submit-btn"
+    direction: DOWN
+    timeout: 8000
+- tapOn:
+    id: "member-create-submit-btn"
+- assertVisible:
+    id: "error-name"
+- assertVisible: "Full name is required"
+- assertVisible: "Mobile number is required"
+- tapOn:
+    id: "member-name-input"
+- inputText: "Form Draft"
+- assertNotVisible: "Full name is required"
+
+# ---------- Item 2: Back with a draft asks; Keep editing keeps text; Discard closes ----------
+- hideKeyboard
+- pressKey: back
+- extendedWaitUntil:
+    visible: "(?i)discard changes\\?"
+    timeout: 5000
+- tapOn: "(?i)keep editing"
+- assertVisible:
+    id: "member-name-input"
+    text: "Form Draft"
+- pressKey: back
+- extendedWaitUntil:
+    visible: "(?i)discard changes\\?"
+    timeout: 5000
+- tapOn: "(?i)discard"
+- assertNotVisible:
+    id: "member-name-input"
+
+# ---------- Item 2: empty form + Back closes with no dialog ----------
+- tapOn:
+    id: "members-add-btn"
+- extendedWaitUntil:
+    visible:
+      id: "member-name-input"
+    timeout: 8000
+- pressKey: back
+- assertNotVisible: "(?i)discard changes\\?"
+- assertNotVisible:
+    id: "member-name-input"
+
+# ---------- Add Expense: Amount and Description required ----------
+- tapOn: "Finance"
+- extendedWaitUntil:
+    visible: "Expenses.*"
+    timeout: 15000
+- tapOn: "Expenses.*"
+- tapOn: "Add Expense"
+- extendedWaitUntil:
+    visible:
+      id: "expense-amount-input"
+    timeout: 10000
+- scrollUntilVisible:
+    element: "Save Expense"
+    direction: DOWN
+    timeout: 8000
+- tapOn: "Save Expense"
+- assertVisible: "Amount is required"
+- assertVisible: "Description is required"
+- tapOn:
+    id: "expense-amount-input"
+- inputText: "150"
+- assertNotVisible: "Amount is required"
+- tapOn:
+    id: "expense-description-input"
+- inputText: "Form Draft expense"
+- assertNotVisible: "Description is required"
+# Dirty form: Back asks, then Discard closes it.
+- hideKeyboard
+- pressKey: back
+- extendedWaitUntil:
+    visible: "(?i)discard changes\\?"
+    timeout: 5000
+- tapOn: "(?i)discard"
+- assertNotVisible:
+    id: "expense-amount-input"
+
+# ---------- Add Pending: Name and Amount required ----------
+- tapOn: "Billing"
+- extendedWaitUntil:
+    visible: "Admission"
+    timeout: 15000
+- tapOn:
+    id: "billing-tab-pending"
+- extendedWaitUntil:
+    visible:
+      id: "pending-add-btn"
+    timeout: 10000
+- tapOn:
+    id: "pending-add-btn"
+- extendedWaitUntil:
+    visible:
+      id: "pending-name-input"
+    timeout: 8000
+- scrollUntilVisible:
+    element: "Add Pending Balance"
+    direction: DOWN
+    timeout: 8000
+- tapOn: "Add Pending Balance"
+- assertVisible:
+    id: "error-name"
+- assertVisible: "Name is required"
+- assertVisible: "Amount is required"
+- tapOn:
+    id: "pending-name-input"
+- inputText: "Form Pending"
+- assertNotVisible: "Name is required"
+- hideKeyboard
+- pressKey: back
+- runFlow:
+    when:
+      visible: "(?i)discard changes\\?"
+    commands:
+      - tapOn: "(?i)discard"
+
+# ---------- Add Supplement: Brand, Product name and Selling price required ----------
+# The Add Supplement trigger is the header "+" icon (no testID in source), so it is addressed by position.
+- tapOn: "Open Navigation Menu"
+- tapOn:
+    id: "drawer-nav-supplements"
+- extendedWaitUntil:
+    visible: "Supplements"
+    timeout: 10000
+- tapOn:
+    point: "92%,8%"
+- extendedWaitUntil:
+    visible: "Add Supplement"
+    timeout: 8000
+- scrollUntilVisible:
+    element: "Save to Inventory"
+    direction: DOWN
+    timeout: 8000
+- tapOn: "Save to Inventory"
+- assertVisible:
+    id: "error-brand"
+- assertVisible: "Brand name is required"
+- assertVisible: "Product name is required"
+- assertVisible: "Selling price is required"
+- hideKeyboard
+- pressKey: back
+- runFlow:
+    when:
+      visible: "(?i)discard changes\\?"
+    commands:
+      - tapOn: "(?i)discard"
+
+# ---------- Supplement sale: Customer name required ----------
+- tapOn: "Billing"
+- extendedWaitUntil:
+    visible: "Admission"
+    timeout: 15000
+# the Billing tab strip scrolls horizontally; bring the Supplement tab into view
+- swipe:
+    start: 85%, 14%
+    end: 10%, 14%
+- tapOn:
+    id: "billing-tab-supplement"
+- extendedWaitUntil:
+    visible: "${PRODUCT_NAME}"
+    timeout: 15000
+- tapOn: "${PRODUCT_NAME}"
+- extendedWaitUntil:
+    visible: "Customer Name"
+    timeout: 8000
+- scrollUntilVisible:
+    element: "Generate Invoice & Sell"
+    direction: DOWN
+    timeout: 8000
+- tapOn: "Generate Invoice & Sell"
+- assertVisible:
+    id: "error-customer-name"
+- assertVisible: "Customer name is required"

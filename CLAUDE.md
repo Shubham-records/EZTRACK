@@ -10,10 +10,15 @@
 - **Database migrations run automatically on Render deploy:** the Docker CMD runs `python scripts/migrate.py` (Alembic `upgrade head`) before uvicorn. If it fails the container exits and Render keeps the previous deploy. It refuses to run on a DB without an `alembic_version` table. New migrations go in `backend/alembic/versions/` and must chain from the current head (`alembic heads` → single head).
 - Before deploying a migration that adds a unique constraint, run `python backend/scripts/report_login_duplicates.py` against production (read-only).
 
-## Agent roles (Claude models only — never agy/Gemini)
+## Agent roles
 
-- **Haiku**: all testing (phone over adb, agent-browser, running Maestro / Playwright / pytest and reporting).
-- **Sonnet**: code review and fixes / implementation.
+- **Normal case:**
+  - **agy (Antigravity, Gemini "hydrogen high")**: implementation only. Run headless: `agy -p "<brief>" --model gemini-4-hydrogen-high --mode accept-edits`, with the brief inline (it cannot read files outside the repo). Its allow list (`~/.gemini/antigravity-cli/settings.json`) covers only reading files, graphify, git status/diff and eslint, so it cannot test.
+  - **Haiku**: all testing (phone over adb, agent-browser, running Maestro / Playwright / pytest and reporting).
+  - **Sonnet**: code review.
+- **When agy has 20% or less of its weekly quota left** (or is exhausted):
+  - **Haiku**: all testing.
+  - **Sonnet**: code review and implementation / fixes.
 - **Opus** (main session): planning, orchestration, and the final check before commit/merge.
 
 ## Testing

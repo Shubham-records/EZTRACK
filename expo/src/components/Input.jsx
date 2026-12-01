@@ -25,15 +25,14 @@ export default function Input({
   inputStyle,
   required = false,
   testID,
+  errorTestID,
 }) {
   const { theme } = useTheme();
   const [isFocused, setIsFocused] = useState(false);
   const [isSecure, setIsSecure] = useState(secureTextEntry);
-  const [hasInteracted, setHasInteracted] = useState(false);
 
   const handleBlur = (e) => {
     setIsFocused(false);
-    setHasInteracted(true);
     if (onBlur) onBlur(e);
   };
 
@@ -42,8 +41,7 @@ export default function Input({
     if (onFocus) onFocus(e);
   };
 
-  // Modern UX best practice: Show error only after interaction or if explicitly provided
-  const showError = hasInteracted && !!error;
+  const showError = !!error;
 
   return (
     <View style={[styles.container, containerStyle]}>
@@ -75,10 +73,7 @@ export default function Input({
         <TextInput
           testID={testID}
           value={value}
-          onChangeText={(text) => {
-            setHasInteracted(true);
-            onChangeText(text);
-          }}
+          onChangeText={(text) => onChangeText?.(text)}
           placeholder={placeholder}
           placeholderTextColor={theme.colors.textDim}
           secureTextEntry={isSecure}
@@ -126,7 +121,7 @@ export default function Input({
       {showError && (
         <View style={styles.errorContainer}>
           <Ionicons name="alert-circle" size={14} color={colors.danger} style={{ marginRight: 4 }} />
-          <Text style={styles.errorText}>{error}</Text>
+          <Text testID={errorTestID} style={styles.errorText}>{error}</Text>
         </View>
       )}
     </View>

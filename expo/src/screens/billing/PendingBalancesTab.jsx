@@ -45,6 +45,28 @@ export default function PendingBalancesTab() {
     notes: '',
   });
 
+  const [addErrors, setAddErrors] = useState({});
+  const isAddDirty = !!(
+    newBalance.entityName.trim() ||
+    newBalance.phone ||
+    newBalance.amount ||
+    newBalance.notes ||
+    newBalance.entityType !== 'member'
+  );
+  const clearAddError = (field) => setAddErrors((e) => (e[field] ? { ...e, [field]: undefined } : e));
+  const closeAddModal = () => {
+    setShowAddModal(false);
+    setNewBalance({
+      entityType: 'member',
+      entityName: '',
+      phone: '',
+      amount: '',
+      dueDate: format(new Date(), 'yyyy-MM-dd'),
+      notes: '',
+    });
+    setAddErrors({});
+  };
+
   const [paymentData, setPaymentData] = useState({
     amount: '',
     paymentMode: 'CASH',
@@ -95,14 +117,14 @@ export default function PendingBalancesTab() {
 
   const handleAddBalance = async () => {
     const amountNum = parseFloat(newBalance.amount);
-    if (!newBalance.entityName.trim()) {
-      showToast('Please enter a customer or member name', 'error');
+    const errs = {};
+    if (!newBalance.entityName.trim()) errs.entityName = 'Name is required';
+    if (isNaN(amountNum) || amountNum <= 0) errs.amount = 'Amount is required';
+    if (Object.keys(errs).length) {
+      setAddErrors(errs);
       return;
     }
-    if (isNaN(amountNum) || amountNum <= 0) {
-      showToast('Please enter a valid positive amount', 'error');
-      return;
-    }
+    setAddErrors({});
 
     setSubmitting(true);
     try {
@@ -117,15 +139,7 @@ export default function PendingBalancesTab() {
 
       if (res.ok) {
         showToast('Pending balance added', 'success');
-        setShowAddModal(false);
-        setNewBalance({
-          entityType: 'member',
-          entityName: '',
-          phone: '',
-          amount: '',
-          dueDate: format(new Date(), 'yyyy-MM-dd'),
-          notes: '',
-        });
+        closeAddModal();
         fetchBalances();
       } else {
         showToast(api.extractErrorMessage(res.data, 'Failed to add pending balance'), 'error');
@@ -382,7 +396,8 @@ export default function PendingBalancesTab() {
       {/* Add Pending Modal */}
       <Modal
         visible={showAddModal}
-        onClose={() => setShowAddModal(false)}
+        onClose={closeAddModal}
+        isDirty={isAddDirty}
         title="Add Pending Balance"
         subtitle="Create an outstanding balance entry"
       >
@@ -419,7 +434,12 @@ export default function PendingBalancesTab() {
             label="Name"
             placeholder="Customer or member name"
             value={newBalance.entityName}
-            onChangeText={(t) => setNewBalance((p) => ({ ...p, entityName: t }))}
+            onChangeText={(t) => {
+              setNewBalance((p) => ({ ...p, entityName: t }));
+              clearAddError('entityName');
+            }}
+            error={addErrors.entityName}
+            errorTestID="error-name"
             required
           />
           <Input
@@ -436,7 +456,12 @@ export default function PendingBalancesTab() {
             placeholder="e.g. 1500"
             keyboardType="numeric"
             value={newBalance.amount}
-            onChangeText={(t) => setNewBalance((p) => ({ ...p, amount: t }))}
+            onChangeText={(t) => {
+              setNewBalance((p) => ({ ...p, amount: t }));
+              clearAddError('amount');
+            }}
+            error={addErrors.amount}
+            errorTestID="error-amount"
             required
           />
           <Input

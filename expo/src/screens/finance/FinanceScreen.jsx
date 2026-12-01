@@ -21,7 +21,7 @@ import Header from '../../components/Header';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
 import Badge from '../../components/Badge';
-import Modal from '../../components/Modal';
+import Modal, { confirmCloseModal } from '../../components/Modal';
 import MobileDrawer from '../../components/MobileDrawer';
 import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
@@ -119,6 +119,28 @@ export default function FinanceScreen({ navigation, route }) {
     notes: '',
   });
   const [isSubmittingExpense, setIsSubmittingExpense] = useState(false);
+  const [expenseErrors, setExpenseErrors] = useState({});
+  const EMPTY_EXPENSE = {
+    category: 'Rent',
+    amount: '',
+    paymentMode: 'CASH',
+    description: '',
+    date: getTodayDateString(),
+    notes: '',
+  };
+  const isExpenseDirty =
+    !!(expenseForm.amount || expenseForm.description.trim() || expenseForm.notes) ||
+    expenseForm.category !== 'Rent' ||
+    expenseForm.paymentMode !== 'CASH';
+  const setExpenseField = (field, value) => {
+    setExpenseForm((prev) => ({ ...prev, [field]: value }));
+    setExpenseErrors((e) => (e[field] ? { ...e, [field]: undefined } : e));
+  };
+  const closeExpenseModal = () => {
+    setIsAddExpenseModalOpen(false);
+    setExpenseForm({ ...EMPTY_EXPENSE, date: getTodayDateString() });
+    setExpenseErrors({});
+  };
 
   // -------------------------------------------------------------
   // DATA FETCHING
@@ -479,14 +501,14 @@ export default function FinanceScreen({ navigation, route }) {
       showToast('Please select a category', 'error');
       return;
     }
-    if (isNaN(amountNum) || amountNum <= 0) {
-      showToast('Please enter a valid expense amount', 'error');
+    const errs = {};
+    if (isNaN(amountNum) || amountNum <= 0) errs.amount = 'Amount is required';
+    if (!expenseForm.description.trim()) errs.description = 'Description is required';
+    if (Object.keys(errs).length) {
+      setExpenseErrors(errs);
       return;
     }
-    if (!expenseForm.description.trim()) {
-      showToast('Please enter a description for the expense', 'error');
-      return;
-    }
+    setExpenseErrors({});
 
     setIsSubmittingExpense(true);
     try {
@@ -505,15 +527,7 @@ export default function FinanceScreen({ navigation, route }) {
           res.queued ? 'Saved offline, will sync' : 'Expense added successfully',
           'success'
         );
-        setIsAddExpenseModalOpen(false);
-        setExpenseForm({
-          category: 'Rent',
-          amount: '',
-          paymentMode: 'CASH',
-          description: '',
-          date: getTodayDateString(),
-          notes: '',
-        });
+        closeExpenseModal();
         if (!res.queued) {
           await fetchExpenses();
         }
@@ -1264,7 +1278,8 @@ export default function FinanceScreen({ navigation, route }) {
       {/* ------------------------------------------------------------- */}
       <Modal
         visible={isAddExpenseModalOpen}
-        onClose={() => setIsAddExpenseModalOpen(false)}
+        onClose={closeExpenseModal}
+        isDirty={isExpenseDirty}
         title="Add Expense"
         subtitle="Log operational costs and overheads"
       >
@@ -1302,9 +1317,12 @@ export default function FinanceScreen({ navigation, route }) {
           </View>
 
           <Input
+            testID="expense-amount-input"
             label="Amount (₹)"
             value={expenseForm.amount}
-            onChangeText={(txt) => setExpenseForm((prev) => ({ ...prev, amount: txt }))}
+            onChangeText={(txt) => setExpenseField('amount', txt)}
+            error={expenseErrors.amount}
+            errorTestID="error-amount"
             placeholder="e.g. 5000"
             keyboardType="numeric"
             required
@@ -1312,9 +1330,12 @@ export default function FinanceScreen({ navigation, route }) {
           />
 
           <Input
+            testID="expense-description-input"
             label="Description"
             value={expenseForm.description}
-            onChangeText={(txt) => setExpenseForm((prev) => ({ ...prev, description: txt }))}
+            onChangeText={(txt) => setExpenseField('description', txt)}
+            error={expenseErrors.description}
+            errorTestID="error-description"
             placeholder="e.g. November Gym Floor Rent"
             required
             containerStyle={{ marginTop: 8 }}
@@ -1375,7 +1396,7 @@ export default function FinanceScreen({ navigation, route }) {
             <Button
               title="Cancel"
               variant="outline"
-              onPress={() => setIsAddExpenseModalOpen(false)}
+              onPress={() => confirmCloseModal(isExpenseDirty, closeExpenseModal)}
               style={{ flex: 1, marginRight: 8 }}
             />
             <Button

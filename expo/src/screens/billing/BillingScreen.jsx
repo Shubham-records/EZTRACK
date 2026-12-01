@@ -71,6 +71,7 @@ export default function BillingScreen({ navigation, route }) {
     quantity: '1',
     paymentMode: 'CASH',
   });
+  const [saleErrors, setSaleErrors] = useState({});
 
   useEffect(() => {
     if (route?.params?.tab || route?.params?.action) {
@@ -245,20 +246,16 @@ export default function BillingScreen({ navigation, route }) {
 
   // Submit Supplement Sale (ordered stock adjustment + invoice creation)
   const handleSubmitSupplementSale = async () => {
-    if (!selectedSupplement) {
-      showToast('Please select a supplement', 'error');
+    const errs = {};
+    if (!selectedSupplement) errs.product = 'Please select a product';
+    if (!supplementForm.customerName.trim()) errs.customerName = 'Customer name is required';
+    const qty = parseInt(supplementForm.quantity, 10);
+    if (isNaN(qty) || qty <= 0) errs.quantity = 'Enter a valid positive quantity';
+    if (Object.keys(errs).length) {
+      setSaleErrors(errs);
       return;
     }
-    if (!supplementForm.customerName.trim()) {
-      showToast('Please enter customer name', 'error');
-      return;
-    }
-
-    const qty = parseInt(supplementForm.quantity, 10) || 1;
-    if (qty <= 0) {
-      showToast('Please enter a valid positive quantity', 'error');
-      return;
-    }
+    setSaleErrors({});
 
     const pendingSold = pendingStockDeductions[selectedSupplement.id] || 0;
     const availableStock = Math.max(0, (selectedSupplement.Quantity || 0) - pendingSold);
@@ -613,6 +610,11 @@ export default function BillingScreen({ navigation, route }) {
                   No products available. Open this screen once while online to save the product list for offline sales.
                 </Text>
               )}
+              {!!saleErrors.product && (
+                <Text testID="error-product" style={{ color: colors.danger, fontSize: 12, marginBottom: 8 }}>
+                  {saleErrors.product}
+                </Text>
+              )}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.productScroll}>
                 {supplements.map((item) => {
                   const isSelected = selectedSupplement?.id === item.id;
@@ -621,7 +623,10 @@ export default function BillingScreen({ navigation, route }) {
                   return (
                     <TouchableOpacity
                       key={item.id}
-                      onPress={() => setSelectedSupplement(item)}
+                      onPress={() => {
+                        setSelectedSupplement(item);
+                        setSaleErrors((e) => (e.product ? { ...e, product: undefined } : e));
+                      }}
                       style={[
                         styles.productCard,
                         {
@@ -652,7 +657,12 @@ export default function BillingScreen({ navigation, route }) {
                     label="Customer Name"
                     placeholder="Buyer's name"
                     value={supplementForm.customerName}
-                    onChangeText={(t) => setSupplementForm((p) => ({ ...p, customerName: t }))}
+                    onChangeText={(t) => {
+                      setSupplementForm((p) => ({ ...p, customerName: t }));
+                      setSaleErrors((e) => (e.customerName ? { ...e, customerName: undefined } : e));
+                    }}
+                    error={saleErrors.customerName}
+                    errorTestID="error-customer-name"
                     required
                   />
 
@@ -661,7 +671,12 @@ export default function BillingScreen({ navigation, route }) {
                       label="Quantity"
                       keyboardType="numeric"
                       value={supplementForm.quantity}
-                      onChangeText={(t) => setSupplementForm((p) => ({ ...p, quantity: t }))}
+                      onChangeText={(t) => {
+                        setSupplementForm((p) => ({ ...p, quantity: t }));
+                        setSaleErrors((e) => (e.quantity ? { ...e, quantity: undefined } : e));
+                      }}
+                      error={saleErrors.quantity}
+                      errorTestID="error-quantity"
                       containerStyle={{ flex: 1, marginRight: 8 }}
                     />
                     <Input

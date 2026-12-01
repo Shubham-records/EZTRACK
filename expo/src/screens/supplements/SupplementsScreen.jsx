@@ -56,6 +56,29 @@ export default function SupplementsScreen({ navigation }) {
     Remark: '',
   });
   const [submitting, setSubmitting] = useState(false);
+  const [formErrors, setFormErrors] = useState({});
+  const EMPTY_FORM = {
+    Brand: '',
+    ProductName: '',
+    Flavour: '',
+    Weight: '1kg',
+    Quantity: '10',
+    MRPPrice: '',
+    SellingPrice: '',
+    LandingPrice: '',
+    ExpiryDate: '',
+    Remark: '',
+  };
+  const isFormDirty = Object.keys(EMPTY_FORM).some((k) => (form[k] ?? '') !== EMPTY_FORM[k]);
+  const setFormField = (field, value) => {
+    setForm((p) => ({ ...p, [field]: value }));
+    setFormErrors((e) => (e[field] ? { ...e, [field]: undefined } : e));
+  };
+  const closeAddModal = () => {
+    setIsAddModalOpen(false);
+    setForm(EMPTY_FORM);
+    setFormErrors({});
+  };
 
   const fetchSupplements = useCallback(async () => {
     if (userRole === 'STAFF') {
@@ -122,14 +145,15 @@ export default function SupplementsScreen({ navigation }) {
   };
 
   const handleAddSupplement = async () => {
-    if (!form.Brand.trim() || !form.ProductName.trim()) {
-      showToast('Brand and Product Name are required', 'error');
+    const errs = {};
+    if (!form.Brand.trim()) errs.Brand = 'Brand name is required';
+    if (!form.ProductName.trim()) errs.ProductName = 'Product name is required';
+    if (!form.SellingPrice.trim()) errs.SellingPrice = 'Selling price is required';
+    if (Object.keys(errs).length) {
+      setFormErrors(errs);
       return;
     }
-    if (!form.SellingPrice) {
-      showToast('Selling price is required', 'error');
-      return;
-    }
+    setFormErrors({});
 
     setSubmitting(true);
     try {
@@ -144,19 +168,7 @@ export default function SupplementsScreen({ navigation }) {
       const res = await api.post('/api/proteins', payload);
       if (res.ok) {
         showToast('Supplement added to inventory!', 'success');
-        setIsAddModalOpen(false);
-        setForm({
-          Brand: '',
-          ProductName: '',
-          Flavour: '',
-          Weight: '1kg',
-          Quantity: '10',
-          MRPPrice: '',
-          SellingPrice: '',
-          LandingPrice: '',
-          ExpiryDate: '',
-          Remark: '',
-        });
+        closeAddModal();
         fetchSupplements();
       } else {
         showToast(res.error || 'Failed to add supplement', 'error');
@@ -382,7 +394,8 @@ export default function SupplementsScreen({ navigation }) {
       {/* Add Supplement Modal */}
       <Modal
         visible={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
+        onClose={closeAddModal}
+        isDirty={isFormDirty}
         title="Add Supplement"
         subtitle="Register new inventory item"
       >
@@ -391,7 +404,9 @@ export default function SupplementsScreen({ navigation }) {
             label="Brand Name"
             placeholder="e.g. MuscleBlaze, ON"
             value={form.Brand}
-            onChangeText={(t) => setForm((p) => ({ ...p, Brand: t }))}
+            onChangeText={(t) => setFormField('Brand', t)}
+            error={formErrors.Brand}
+            errorTestID="error-brand"
             required
           />
 
@@ -399,7 +414,9 @@ export default function SupplementsScreen({ navigation }) {
             label="Product Name"
             placeholder="e.g. Gold Standard Whey"
             value={form.ProductName}
-            onChangeText={(t) => setForm((p) => ({ ...p, ProductName: t }))}
+            onChangeText={(t) => setFormField('ProductName', t)}
+            error={formErrors.ProductName}
+            errorTestID="error-product-name"
             required
           />
 
@@ -408,14 +425,14 @@ export default function SupplementsScreen({ navigation }) {
               label="Flavour"
               placeholder="e.g. Chocolate"
               value={form.Flavour}
-              onChangeText={(t) => setForm((p) => ({ ...p, Flavour: t }))}
+              onChangeText={(t) => setFormField('Flavour', t)}
               containerStyle={{ flex: 1, marginRight: 8 }}
             />
             <Input
               label="Weight"
               placeholder="e.g. 1kg, 2lbs"
               value={form.Weight}
-              onChangeText={(t) => setForm((p) => ({ ...p, Weight: t }))}
+              onChangeText={(t) => setFormField('Weight', t)}
               containerStyle={{ flex: 1 }}
             />
           </View>
@@ -425,7 +442,7 @@ export default function SupplementsScreen({ navigation }) {
               label="Quantity in Stock"
               keyboardType="numeric"
               value={form.Quantity}
-              onChangeText={(t) => setForm((p) => ({ ...p, Quantity: t }))}
+              onChangeText={(t) => setFormField('Quantity', t)}
               required
               containerStyle={{ flex: 1, marginRight: 8 }}
             />
@@ -433,7 +450,9 @@ export default function SupplementsScreen({ navigation }) {
               label="Selling Price (₹)"
               keyboardType="numeric"
               value={form.SellingPrice}
-              onChangeText={(t) => setForm((p) => ({ ...p, SellingPrice: t }))}
+              onChangeText={(t) => setFormField('SellingPrice', t)}
+              error={formErrors.SellingPrice}
+              errorTestID="error-selling-price"
               required
               containerStyle={{ flex: 1 }}
             />
@@ -444,7 +463,7 @@ export default function SupplementsScreen({ navigation }) {
             placeholder="Optional"
             keyboardType="numeric"
             value={form.MRPPrice}
-            onChangeText={(t) => setForm((p) => ({ ...p, MRPPrice: t }))}
+            onChangeText={(t) => setFormField('MRPPrice', t)}
           />
 
           <Button

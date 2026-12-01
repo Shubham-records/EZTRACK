@@ -16,6 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
+import { saveMembersCache, loadMembersCache, filterMembers } from '../../services/membersCache';
 import { OUTBOX_STATUS } from '../../services/outbox';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
@@ -28,7 +29,7 @@ import { colors } from '../../theme/colors';
 
 export default function MembersScreen({ navigation }) {
   const { theme } = useTheme();
-  const { userRole } = useAuth();
+  const { userRole, gymId, userId } = useAuth();
   const { showToast } = useToast();
   const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
 
@@ -60,6 +61,34 @@ export default function MembersScreen({ navigation }) {
     Remark: '',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formErrors, setFormErrors] = useState({});
+  const [showingCached, setShowingCached] = useState(false);
+
+  const EMPTY_MEMBER = {
+    Name: '',
+    Mobile: '',
+    Gender: 'Male',
+    Age: '',
+    PlanType: 'GYM',
+    PlanPeriod: '1',
+    LastPaymentAmount: '',
+    Billtype: 'CASH',
+    Remark: '',
+  };
+  const isAddDirty =
+    !!(newMember.Name || newMember.Mobile || newMember.Age || newMember.LastPaymentAmount || newMember.Remark) ||
+    newMember.PlanPeriod !== '1';
+
+  const setField = (field, value) => {
+    setNewMember((p) => ({ ...p, [field]: value }));
+    setFormErrors((e) => (e[field] ? { ...e, [field]: undefined } : e));
+  };
+
+  const closeAddModal = () => {
+    setIsAddModalOpen(false);
+    setNewMember(EMPTY_MEMBER);
+    setFormErrors({});
+  };
 
   const fetchMembers = useCallback(
     async (pageNum = 1, shouldAppend = false) => {
@@ -83,7 +112,9 @@ export default function MembersScreen({ navigation }) {
 
         if (res.ok && res.data) {
           setForbidden(false);
+          setShowingCached(false);
           const list = Array.isArray(res.data) ? res.data : res.data.data || [];
+          if (pageNum === 1 && !searchTerm.trim()) saveMembersCache(list, { gymId, userId });
           if (shouldAppend) {
             setMembers((prev) => [...prev, ...list]);
           } else {
@@ -92,7 +123,21 @@ export default function MembersScreen({ navigation }) {
           const total = res.data.total || 0;
           setHasMore(pageNum * 25 < total && list.length > 0);
           setPage(pageNum);
-        } else if (res.status !== 0) {
+        } else if (res.status === 0) {
+          // Offline / unreachable: fall back to the last saved list for this gym/user.
+          if (pageNum === 1) {
+            const cached = await loadMembersCache({ gymId, userId });
+            if (cached) {
+              setMembers(filterMembers(cached.list, searchTerm));
+              setHasMore(false);
+              setShowingCached(true);
+            } else {
+              setShowingCached(false);
+              if (!shouldAppend) setMembers([]);
+            }
+          }
+        } else {
+          setShowingCached(false);
           if (!shouldAppend) setMembers([]);
         }
       } catch (err) {
@@ -102,7 +147,7 @@ export default function MembersScreen({ navigation }) {
         setRefreshing(false);
       }
     },
-    [searchTerm, showToast, userRole]
+    [searchTerm, showToast, userRole, gymId, userId]
   );
 
   useEffect(() => {
@@ -203,14 +248,15 @@ export default function MembersScreen({ navigation }) {
   };
 
   const handleCreateMember = async () => {
-    if (!newMember.Name.trim()) {
-      showToast('Please enter member name', 'error');
+    const errs = {};
+    if (!newMember.Name.trim()) errs.Name = 'Full name is required';
+    if (!newMember.Mobile.trim()) errs.Mobile = 'Mobile number is required';
+    else if (newMember.Mobile.trim().length < 10) errs.Mobile = 'Enter a valid 10-digit mobile number';
+    if (Object.keys(errs).length) {
+      setFormErrors(errs);
       return;
     }
-    if (!newMember.Mobile.trim() || newMember.Mobile.length < 10) {
-      showToast('Please enter a valid 10-digit mobile number', 'error');
-      return;
-    }
+    setFormErrors({});
     setIsSubmitting(true);
     try {
       const ageNum = parseInt(newMember.Age, 10);
@@ -235,18 +281,7 @@ export default function MembersScreen({ navigation }) {
           res.queued ? 'Saved offline, will sync' : 'Member added successfully!',
           'success'
         );
-        setIsAddModalOpen(false);
-        setNewMember({
-          Name: '',
-          Mobile: '',
-          Gender: 'Male',
-          Age: '',
-          PlanType: 'GYM',
-          PlanPeriod: '1',
-          LastPaymentAmount: '',
-          Billtype: 'CASH',
-          Remark: '',
-        });
+        closeAddModal();
         if (!res.queued) {
           fetchMembers(1, false);
         }
@@ -465,6 +500,15 @@ export default function MembersScreen({ navigation }) {
         </ScrollView>
       </View>
 
+      {showingCached && (
+        <Text
+          testID="members-cached-note"
+          style={{ color: theme.colors.textDim, fontSize: 12, textAlign: 'center', paddingVertical: 6 }}
+        >
+          Showing saved list
+        </Text>
+      )}
+
       {/* Members FlatList */}
       <FlatList
         data={filteredMembers}
@@ -570,7 +614,8 @@ export default function MembersScreen({ navigation }) {
       {/* Add Member Modal */}
       <Modal
         visible={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
+        onClose={closeAddModal}
+        isDirty={isAddDirty}
         title="Add New Member"
         subtitle="Enter admission & membership details"
       >
@@ -580,7 +625,9 @@ export default function MembersScreen({ navigation }) {
             label="Full Name"
             placeholder="John Doe"
             value={newMember.Name}
-            onChangeText={(t) => setNewMember((p) => ({ ...p, Name: t }))}
+            onChangeText={(t) => setField('Name', t)}
+            error={formErrors.Name}
+            errorTestID="error-name"
             required
           />
 
@@ -590,7 +637,9 @@ export default function MembersScreen({ navigation }) {
             placeholder="9876543210"
             keyboardType="phone-pad"
             value={newMember.Mobile}
-            onChangeText={(t) => setNewMember((p) => ({ ...p, Mobile: t }))}
+            onChangeText={(t) => setField('Mobile', t)}
+            error={formErrors.Mobile}
+            errorTestID="error-mobile"
             required
             hint="10-digit mobile number"
           />
@@ -602,7 +651,7 @@ export default function MembersScreen({ navigation }) {
               placeholder="25"
               keyboardType="numeric"
               value={newMember.Age}
-              onChangeText={(t) => setNewMember((p) => ({ ...p, Age: t }))}
+              onChangeText={(t) => setField('Age', t)}
               containerStyle={{ flex: 1, marginRight: 8 }}
             />
             <Input
@@ -611,7 +660,7 @@ export default function MembersScreen({ navigation }) {
               placeholder="1"
               keyboardType="numeric"
               value={newMember.PlanPeriod}
-              onChangeText={(t) => setNewMember((p) => ({ ...p, PlanPeriod: t }))}
+              onChangeText={(t) => setField('PlanPeriod', t)}
               containerStyle={{ flex: 1 }}
             />
           </View>
@@ -622,7 +671,7 @@ export default function MembersScreen({ navigation }) {
             placeholder="1500"
             keyboardType="numeric"
             value={newMember.LastPaymentAmount}
-            onChangeText={(t) => setNewMember((p) => ({ ...p, LastPaymentAmount: t }))}
+            onChangeText={(t) => setField('LastPaymentAmount', t)}
             required
           />
 
@@ -631,7 +680,7 @@ export default function MembersScreen({ navigation }) {
             label="Remarks / Notes"
             placeholder="Optional notes or goals"
             value={newMember.Remark}
-            onChangeText={(t) => setNewMember((p) => ({ ...p, Remark: t }))}
+            onChangeText={(t) => setField('Remark', t)}
             multiline
             numberOfLines={2}
           />
