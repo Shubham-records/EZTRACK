@@ -1,0 +1,22 @@
+appId: host.exp.exponent
+---
+- runFlow: ../parity/login.yaml
+- runFlow: ../common/go_members_directory.yaml
+- tapOn:
+    id: "members-search-input"
+- inputText: "Overpay Member"
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: "member-card-.*"
+      containsDescendants:
+        - text: "Overpay Member"
+    timeout: 10000
+- tapOn:
+    id: "member-card-.*"
+    containsDescendants:
+      - text: "Overpay Member"
+- extendedWaitUntil:
+    visible:
+      id: "member-detail-edit-btn"
+    timeout: 10000

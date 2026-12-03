@@ -102,7 +102,7 @@ appId: host.exp.exponent
 - hideKeyboard
 - scrollUntilVisible:
     element:
-      id: "admission-agree-terms-switch"
+      id: "admission-submit-btn"
     direction: DOWN
     visibilityPercentage: 50
     timeout: 15000
@@ -110,15 +110,12 @@ appId: host.exp.exponent
 - assertVisible:
     id: "admission-agree-terms-switch"
     checked: true
-- scrollUntilVisible:
-    element:
-      id: "admission-submit-btn"
-    direction: DOWN
-    visibilityPercentage: 50
-    timeout: 15000
 - tapOn:
     id: "admission-submit-btn"
 # A save clears the form; any validation error means nothing was saved.
+# A duplicate modal would hide the form and fake a "cleared" form.
+- assertNotVisible:
+    id: "admission-dup-cancel-btn"
 - assertNotVisible:
     id: "error-admission-plan"
 - assertNotVisible:

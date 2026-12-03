@@ -50,6 +50,9 @@ env:
 - assertNotVisible:
     id: "error-edit-save"
 # The detail view must show the saved address.
-- extendedWaitUntil:
-    visible: "P5 New Addr"
-    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "detail-val-address"
+      text: ".*P5 New Addr.*"
+    direction: DOWN
+    timeout: 15000

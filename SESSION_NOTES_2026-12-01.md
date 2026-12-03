@@ -97,3 +97,9 @@ All changes below are **uncommitted on `mobile`**. Local servers are stopped and
 3. `run_parity.ps1 -Flows member_edit`, then the offline member edit sync check.
 4. Sonnet review → commit on `mobile` → merge to `main` → push (deploys; bug 1 is live in production).
 5. Then the APK build (Phase 4 background sync, PDF share).
+
+## Update 2026-12-03 (late): phone checks done
+- All changed flows pass on the phone: `admission_upi`, `admission_duplicate` (both with DB checks), `member_edit` (DB check), `bmi`, `global_search`.
+- Offline member edit syncs exactly once: `expo/.maestro/offline/run_member_edit_once.ps1` (one new audit row, address updated after reconnect).
+- If Maestro starts reporting on-screen elements as "not found" or hangs after many runs, its on-phone driver is broken: `adb uninstall dev.mobile.maestro` and `adb uninstall dev.mobile.maestro.test` (Maestro reinstalls them on the next run).
+- Still open: APK build (Phase 4 background sync, invoice PDF share re-check), `/health` commit SHA, bulk import.

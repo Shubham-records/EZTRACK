@@ -1,0 +1,23 @@
+appId: host.exp.exponent
+---
+- tapOn:
+    id: "member-detail-edit-btn"
+- extendedWaitUntil:
+    visible:
+      id: "edit-member-address-input"
+    timeout: 10000
+- tapOn:
+    id: "edit-member-address-input"
+- eraseText: 120
+- inputText: "Offline Once Addr"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-edit-save-btn"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: "member-edit-save-btn"
+- extendedWaitUntil:
+    visible: "Saved offline, will sync"
+    timeout: 10000

@@ -73,7 +73,7 @@ appId: host.exp.exponent
     id: "admission-period-select-option-Monthly"
 - scrollUntilVisible:
     element:
-      id: "admission-agree-terms-switch"
+      id: "admission-submit-btn"
     direction: DOWN
     visibilityPercentage: 50
     timeout: 15000
@@ -81,12 +81,6 @@ appId: host.exp.exponent
 - assertVisible:
     id: "admission-agree-terms-switch"
     checked: true
-- scrollUntilVisible:
-    element:
-      id: "admission-submit-btn"
-    direction: DOWN
-    visibilityPercentage: 50
-    timeout: 15000
 - tapOn:
     id: "admission-submit-btn"
 - extendedWaitUntil:
