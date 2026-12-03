@@ -1,9 +1,25 @@
 appId: host.exp.exponent
+env:
+  MEMBER_NAME: "Overpay Member"
 ---
-# Check 5: edit a member's Address and save. Run with -e MEMBER_NAME="<existing member>".
+# Check 5: edit a member's Address and save. MEMBER_NAME defaults to the seeded "Overpay Member".
 - runFlow: login.yaml
 - runFlow: ../common/go_members_directory.yaml
-- tapOn: "${MEMBER_NAME}"
+- tapOn:
+    id: "members-search-input"
+- inputText: "${MEMBER_NAME}"
+- hideKeyboard
+# Wait for the search to filter, then tap the card that holds this member.
+- extendedWaitUntil:
+    visible:
+      id: "member-card-.*"
+      containsDescendants:
+        - text: "Overpay Member"
+    timeout: 10000
+- tapOn:
+    id: "member-card-.*"
+    containsDescendants:
+      - text: "Overpay Member"
 - extendedWaitUntil:
     visible:
       id: "member-detail-edit-btn"
@@ -19,6 +35,12 @@ appId: host.exp.exponent
 - eraseText: 120
 - inputText: "P5 New Addr"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-edit-save-btn"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
 - tapOn:
     id: "member-edit-save-btn"
 - extendedWaitUntil:
@@ -27,3 +49,7 @@ appId: host.exp.exponent
     timeout: 10000
 - assertNotVisible:
     id: "error-edit-save"
+# The detail view must show the saved address.
+- extendedWaitUntil:
+    visible: "P5 New Addr"
+    timeout: 10000

@@ -5,9 +5,13 @@ appId: host.exp.exponent
 - tapOn:
     id: "header-menu-btn"
 - tapOn: "BMI & Diet Calc"
-- tapOn: "175"
+- tapOn:
+    id: "bmi-height-input"
+- eraseText: 10
 - inputText: "175"
-- tapOn: "70"
+- tapOn:
+    id: "bmi-weight-input"
+- eraseText: 10
 - inputText: "70"
 - hideKeyboard
 - extendedWaitUntil:

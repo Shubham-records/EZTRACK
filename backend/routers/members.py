@@ -191,7 +191,8 @@ async def get_members(
     # Caching every keystroke pollutes the 500-item LRU cache instantly.
     # CRIT-03: cache key must include branch_filter so STAFF sees their own count.
     branch_key = ",".join(sorted(str(b) for b in branch_filter)) if branch_filter else "all"
-    cache_key = f"{current_gym.id}:{branch_key}:{status_filter}"
+    # show_deleted must be in the key, or archived and live lists share entries.
+    cache_key = f"{current_gym.id}:{branch_key}:{status_filter}:{int(show_deleted)}"
     
     if search:
         res_count = await db.execute(count_stmt)
@@ -206,10 +207,13 @@ async def get_members(
             _member_count_cache.set(cache_key, {"data": total, "ts": datetime.now()})
 
     # HIGH-B-01: Check list-payload cache before running the lateral-join query
+    # Searches are never cached: the key has no search term, so a cached
+    # unfiltered page would be returned for every search.
     list_cache_key = f"{cache_key}:{page}:{page_size}:{cursor or ''}"
-    cached_list = _member_list_cache.get(list_cache_key)
-    if cached_list is not None:
-        return cached_list
+    if not search:
+        cached_list = _member_list_cache.get(list_cache_key)
+        if cached_list is not None:
+            return cached_list
 
     # PB-04: Keyset pagination
     if cursor:
@@ -274,7 +278,8 @@ async def get_members(
         "hasMore":    has_more,
         "nextCursor": next_cursor
     }
-    _member_list_cache.set(list_cache_key, response_payload)
+    if not search:
+        _member_list_cache.set(list_cache_key, response_payload)
     return response_payload
 
 

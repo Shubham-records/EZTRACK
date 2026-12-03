@@ -348,8 +348,14 @@ export default function MembersScreen({ navigation }) {
     }
   }, [isAddModalOpen, newMember.PlanPeriod, newMember.DateOfJoining, admissionExpiryDays]);
 
+  // Only the newest list request may update the screen; an older one that
+  // finishes later (e.g. the unfiltered list after a search) is ignored.
+  const fetchSeqRef = useRef(0);
+
   const fetchMembers = useCallback(
     async (pageNum = 1, shouldAppend = false, { forceCacheRefresh = false } = {}) => {
+      const seq = ++fetchSeqRef.current;
+      const isStale = () => seq !== fetchSeqRef.current;
       if (userRole === 'STAFF') {
         setForbidden(true);
         setLoading(false);
@@ -365,6 +371,7 @@ export default function MembersScreen({ navigation }) {
         const res = await api.get(
           `/api/members/?page=${pageNum}&page_size=25${searchParam}${deletedParam}`
         );
+        if (isStale()) return;
 
         if (res.status === 403) {
           setForbidden(true);
@@ -392,6 +399,7 @@ export default function MembersScreen({ navigation }) {
         } else if (res.status === 0) {
           if (pageNum === 1) {
             const cached = await loadMembersCache({ gymId, userId });
+            if (isStale()) return;
             if (cached) {
               setMembers(filterMembers(cached.list, searchTerm));
               setHasMore(false);
@@ -406,10 +414,12 @@ export default function MembersScreen({ navigation }) {
           if (!shouldAppend) setMembers([]);
         }
       } catch (err) {
-        showToast('Failed to load members', 'error');
+        if (!isStale()) showToast('Failed to load members', 'error');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (!isStale()) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [searchTerm, filterStatus, showToast, userRole, gymId, userId]

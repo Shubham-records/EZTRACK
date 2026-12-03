@@ -66,3 +66,34 @@ Mobile offline sync (Phases 2–4), full web→mobile parity, backend fixes. Eve
 4. **Optional:** return the commit SHA from `/health` so each deploy can be confirmed.
 5. **Low priority:** bulk Excel/CSV import (members, supplements, invoices, expenses) on mobile.
 6. **Before real gyms go live:** remove the "Testing phase" note in CLAUDE.md.
+
+---
+
+# Session 2026-12-03 (paused, nothing committed)
+
+All changes below are **uncommitted on `mobile`**. Local servers are stopped and the adb reverses are removed.
+
+## Bugs found by the flows and fixed (uncommitted)
+1. **Backend, affects web and production:** `GET /api/members/` list cache key had no search term and no `show_deleted`. After any unfiltered load, every search returned the cached unfiltered page for 60 s, and archived and live lists could share entries. Fix in `backend/routers/members.py`: searches skip the list cache, and `show_deleted` is now in the key. New test `test_member_search_not_served_from_unfiltered_list_cache` in `backend/tests/test_members.py`. **Full pytest run not confirmed yet.**
+2. **Mobile `MembersScreen.jsx`:** an older list request could overwrite a newer search result. Fixed with a request sequence guard (`fetchSeqRef`).
+3. **Mobile `BmiCalculatorScreen.jsx`:** `{bmi && ...}` rendered a bare `0` when the BMI rounded to 0, causing a "Text strings must be rendered within <Text>" error. Now `bmi > 0 &&`. Also added the `bmi-height-input` and `bmi-weight-input` testIDs.
+4. **Mobile `MemberDetailScreen.jsx`:** edit validation errors were off-screen with no message, so Save looked dead. A toast now shows the first error.
+
+## Flow and test changes
+- `run_parity.ps1`: optional `<flow>.pre.sql` runs before a flow; `<flow>.check.sql` must print `t` afterwards, otherwise exit code 99. Refuses non-local DBs.
+- Admission flows: pick options by testID (`admission-plan-select-option-Strength`, etc.). **Do not tap the terms switch**: the form defaults to `agreeTerms: true`, and tapping turned it off (the original failure). The flows now assert it is checked.
+- `member_edit`: searches and taps the card containing "Overpay Member", scrolls to Save, checks the DB. The seeded member was renamed from "E2E Overpay Member" to letters-only "Overpay Member" (`pre.sql` does it).
+- `bmi`: erases the pre-filled 175/72 before typing.
+- `.claude/hooks/graphify_gate.py` + `.claude/settings.json`: blocks grep/Glob until a `graphify query` has run in the session; reminds to run `graphify update .` after code edits.
+
+## Status
+- Pass: `bmi`, `admission_upi` (DB check), `admission_duplicate` (DB check).
+- `member_edit`: was failing because of bug 1. Rerun after restarting the backend.
+- Settings offline banner: pass. Invoice PDF share: fails in Expo Go ("Not allowed to read file"), probably Expo Go only; re-check on the APK.
+
+## Resume here
+1. Run backend pytest: expect 199 passed (198 + the new test).
+2. Start the local stack (backend :9000 needs `ENCRYPTION_KEY` = 64 hex chars), Metro in dev mode with `--clear`, adb reverse 9000/9081.
+3. `run_parity.ps1 -Flows member_edit`, then the offline member edit sync check.
+4. Sonnet review → commit on `mobile` → merge to `main` → push (deploys; bug 1 is live in production).
+5. Then the APK build (Phase 4 background sync, PDF share).

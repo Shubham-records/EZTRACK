@@ -50,3 +50,44 @@ async def test_put_member_returns_200_and_changed_field(
     ).scalar_one()
     assert refreshed.Address == "42 Updated Street"
     assert refreshed.Name == "Updated Member"
+
+
+async def test_member_search_not_served_from_unfiltered_list_cache(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    """A cached unfiltered page must not be returned for a search."""
+    gid = UUID(gym_a.id)
+    await set_rls_gym(db_session, gym_a.id)
+    for i, name in enumerate(["Alpha Searchable", "Beta Other", "Gamma Other"]):
+        db_session.add(
+            Member(
+                id=uuid4(),
+                gymId=gid,
+                Name=name,
+                MembershipReceiptnumber=2000 + i,
+                Mobile=f"+91987650000{i}",
+                branchId=UUID(gym_a.branch_id),
+                status_computed="Active",
+                isDeleted=False,
+            )
+        )
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {gym_a.owner_token}"}
+
+    # Warm the list cache with the unfiltered page.
+    full = await client.get("/api/members/?page=1&page_size=25", headers=headers)
+    assert full.status_code == 200, full.text
+    assert len(full.json()["data"]) == 3
+
+    found = await client.get("/api/members/?page=1&page_size=25&search=Alpha", headers=headers)
+    assert found.status_code == 200, found.text
+    assert [m["Name"] for m in found.json()["data"]] == ["Alpha Searchable"]
+
+    none = await client.get("/api/members/?page=1&page_size=25&search=zzzz", headers=headers)
+    assert none.json()["data"] == []
+
+    # Archived list must not reuse the live list's cache entry either.
+    archived = await client.get(
+        "/api/members/?page=1&page_size=25&show_deleted=true", headers=headers
+    )
+    assert archived.json()["data"] == []

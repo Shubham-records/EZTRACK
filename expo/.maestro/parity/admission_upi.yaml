@@ -19,7 +19,8 @@ appId: host.exp.exponent
     timeout: 15000
 - tapOn:
     id: "admission-gender-select"
-- tapOn: "Male"
+- tapOn:
+    id: "admission-gender-select-option-M"
 - scrollUntilVisible:
     element:
       id: "admission-age-input"
@@ -68,7 +69,8 @@ appId: host.exp.exponent
     timeout: 15000
 - tapOn:
     id: "admission-plan-select"
-- tapOn: "Strength"
+- tapOn:
+    id: "admission-plan-select-option-Strength"
 - scrollUntilVisible:
     element:
       id: "admission-period-select"
@@ -77,7 +79,8 @@ appId: host.exp.exponent
     timeout: 15000
 - tapOn:
     id: "admission-period-select"
-- tapOn: "Monthly"
+- tapOn:
+    id: "admission-period-select-option-Monthly"
 - scrollUntilVisible:
     element:
       id: "admission-payment-mode-UPI"
@@ -103,8 +106,10 @@ appId: host.exp.exponent
     direction: DOWN
     visibilityPercentage: 50
     timeout: 15000
-- tapOn:
+# Terms start agreed (form default); tapping would turn them off.
+- assertVisible:
     id: "admission-agree-terms-switch"
+    checked: true
 - scrollUntilVisible:
     element:
       id: "admission-submit-btn"
@@ -113,3 +118,12 @@ appId: host.exp.exponent
     timeout: 15000
 - tapOn:
     id: "admission-submit-btn"
+# A save clears the form; any validation error means nothing was saved.
+- assertNotVisible:
+    id: "error-admission-plan"
+- assertNotVisible:
+    id: "error-admission-period"
+- extendedWaitUntil:
+    notVisible:
+      text: "Upi Member"
+    timeout: 15000

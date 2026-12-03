@@ -1,6 +1,6 @@
 appId: host.exp.exponent
 ---
-# Check 4: existing member's mobile (9000000005 = E2E Overpay Member) shows the duplicate modal. Cancel creates nothing.
+# Check 4: existing member's mobile (9000000005 = Overpay Member) shows the duplicate modal. Cancel creates nothing.
 - runFlow: login.yaml
 - tapOn: "New Admission"
 - extendedWaitUntil:
@@ -19,7 +19,8 @@ appId: host.exp.exponent
     timeout: 15000
 - tapOn:
     id: "admission-gender-select"
-- tapOn: "Male"
+- tapOn:
+    id: "admission-gender-select-option-M"
 - scrollUntilVisible:
     element:
       id: "admission-age-input"
@@ -58,7 +59,8 @@ appId: host.exp.exponent
     timeout: 15000
 - tapOn:
     id: "admission-plan-select"
-- tapOn: "Strength"
+- tapOn:
+    id: "admission-plan-select-option-Strength"
 - scrollUntilVisible:
     element:
       id: "admission-period-select"
@@ -67,15 +69,18 @@ appId: host.exp.exponent
     timeout: 15000
 - tapOn:
     id: "admission-period-select"
-- tapOn: "Monthly"
+- tapOn:
+    id: "admission-period-select-option-Monthly"
 - scrollUntilVisible:
     element:
       id: "admission-agree-terms-switch"
     direction: DOWN
     visibilityPercentage: 50
     timeout: 15000
-- tapOn:
+# Terms start agreed (form default); tapping would turn them off.
+- assertVisible:
     id: "admission-agree-terms-switch"
+    checked: true
 - scrollUntilVisible:
     element:
       id: "admission-submit-btn"

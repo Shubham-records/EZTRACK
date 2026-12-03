@@ -165,6 +165,7 @@ export default function BmiCalculatorScreen({ navigation }) {
 
           <View style={styles.twoCol}>
             <Input
+              testID="bmi-height-input"
               label={`Height (${unit === 'metric' ? 'cm' : 'inches'})`}
               placeholder={unit === 'metric' ? '175' : '69'}
               keyboardType="numeric"
@@ -173,6 +174,7 @@ export default function BmiCalculatorScreen({ navigation }) {
               containerStyle={{ flex: 1, marginRight: 8 }}
             />
             <Input
+              testID="bmi-weight-input"
               label={`Weight (${unit === 'metric' ? 'kg' : 'lbs'})`}
               placeholder={unit === 'metric' ? '70' : '154'}
               keyboardType="numeric"
@@ -192,7 +194,7 @@ export default function BmiCalculatorScreen({ navigation }) {
         </View>
 
         {/* BMI Results Card */}
-        {bmi && (
+        {bmi > 0 && (
           <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
             <Text style={[styles.cardTitle, { color: theme.colors.text }]}>Your Body Mass Index</Text>
 

@@ -338,6 +338,8 @@ export default function MemberDetailScreen({ navigation, route }) {
     const errs = validateEditForm();
     if (Object.keys(errs).length > 0) {
       setFormErrors(errs);
+      // Errors can sit above the visible part of the form; say why nothing saved.
+      showToast(`Fix the form: ${Object.values(errs)[0]}`, 'error');
       return;
     }
 
