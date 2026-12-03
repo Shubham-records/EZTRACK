@@ -103,3 +103,68 @@ All changes below are **uncommitted on `mobile`**. Local servers are stopped and
 - Offline member edit syncs exactly once: `expo/.maestro/offline/run_member_edit_once.ps1` (one new audit row, address updated after reconnect).
 - If Maestro starts reporting on-screen elements as "not found" or hangs after many runs, its on-phone driver is broken: `adb uninstall dev.mobile.maestro` and `adb uninstall dev.mobile.maestro.test` (Maestro reinstalls them on the next run).
 - Still open: APK build (Phase 4 background sync, invoice PDF share re-check), `/health` commit SHA, bulk import.
+
+## Next: build the test APK (commands)
+
+Two things matter for this build:
+- `expo/.env` points at **production**, so the test APK must override the API URL.
+- A release APK blocks plain `http://` by default, so cleartext must be allowed for the local test backend.
+
+### Step 0: one-time setup (commit on `mobile` before building)
+```powershell
+cd C:\Users\KushagneeMohanta\Desktop\xyz\EZTRACK\expo
+npx expo install expo-build-properties
+```
+`expo/app.json`: add to `"plugins"`:
+```json
+["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]
+```
+`expo/eas.json`: add inside `"build"`:
+```json
+"test": {
+  "distribution": "internal",
+  "android": { "buildType": "apk" },
+  "env": { "EXPO_PUBLIC_API_URL": "http://localhost:9000" }
+}
+```
+
+### Option A: EAS cloud build (easier)
+```powershell
+npm install -g eas-cli
+eas login
+cd C:\Users\KushagneeMohanta\Desktop\xyz\EZTRACK\expo
+eas build:configure
+eas build --platform android --profile test
+adb install -r path\to\downloaded.apk
+```
+
+### Option B: local build (Android SDK at `%LOCALAPPDATA%\Android\Sdk`; JDK 17 is installed)
+```powershell
+robocopy C:\Users\KushagneeMohanta\Desktop\xyz\EZTRACK\expo C:\ez\expo /E /XD node_modules .expo android ios
+cd C:\ez\expo
+npm install
+$env:EXPO_PUBLIC_API_URL = "http://localhost:9000"
+npx expo prebuild --platform android --clean
+cd android
+.\gradlew.bat assembleRelease
+adb install -r app\build\outputs\apk\release\app-release.apk
+```
+If Gradle can't find the SDK, create `android\local.properties` containing `sdk.dir=C:\Users\KushagneeMohanta\AppData\Local\Android\Sdk`. The first build takes 20–40 minutes.
+
+### Test the APK against the local backend
+```powershell
+# Terminal 1: backend
+cd C:\Users\KushagneeMohanta\Desktop\xyz\EZTRACK\backend
+$env:DATABASE_URL = "postgresql://ez:ez@localhost:5432/eztrack_e2e"
+$env:JWT_SECRET_KEY = "local-e2e-secret"
+$env:ENCRYPTION_KEY = "ab" * 32
+venv\Scripts\python.exe -m uvicorn main:app --port 9000
+# Terminal 2: phone
+adb reverse tcp:9000 tcp:9000
+```
+- Log in as `owner_e2e` / `E2e-Owner-Pass1`.
+- **Invoice PDF share:** Finance → an invoice → Print / Share PDF. This failed in Expo Go only.
+- **Phase 4 background sync:** go offline, make an edit, close the app, reconnect, wait about 15 minutes, then check the change in the DB.
+- Afterwards: `adb reverse --remove tcp:9000`.
+
+The `test` APK works only with the phone plugged in, because of the adb reverse. For real users, build the `preview` profile with the production URL, and only after testing passes.
