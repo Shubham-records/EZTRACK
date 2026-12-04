@@ -414,7 +414,7 @@ export default function ProteinBilling() {
                     <img
                       src={specProduct.imageUrl}
                       alt={specProduct.ProductName}
-                      className="w-28 h-36 rounded-xl object-cover border border-zinc-200 dark:border-zinc-700 shadow-sm"
+                      className="w-[114px] h-[146px] rounded-xl object-cover border border-zinc-200 dark:border-zinc-700 shadow-sm"
                     />
                   </div>
                 )}
