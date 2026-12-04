@@ -176,7 +176,7 @@ export default function PhotoPicker({
             style={[
               styles.emptyWrap,
               {
-                backgroundColor: theme.dark ? '#27272a' : '#e8d5c0',
+                backgroundColor: theme.dark ? '#27272a' : '#e4e4e7',
               },
             ]}
           >
