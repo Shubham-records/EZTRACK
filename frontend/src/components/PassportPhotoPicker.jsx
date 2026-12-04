@@ -68,7 +68,7 @@ export default function PassportPhotoPicker({
         {value ? (
           <img src={value} alt={name || 'Photo'} className={`w-full h-full ${fitClass}`} />
         ) : (
-          <div className="w-full h-full bg-[#e8d5c0] dark:bg-zinc-800 flex items-center justify-center relative">
+          <div className="w-full h-full bg-zinc-200 dark:bg-zinc-800 flex items-center justify-center relative">
             {initials ? (
               <span className="text-5xl font-bold text-white/90 dark:text-zinc-600 tracking-tight">
                 {initials}
