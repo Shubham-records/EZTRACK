@@ -32,7 +32,7 @@ export default function PassportPhotoPicker({
 }) {
   const inputRef = useRef(null);
   const initials = getInitials(name);
-  const sizeClass = size === 'square' ? 'w-32 h-32' : 'w-28 h-36';
+  const sizeClass = size === 'square' ? 'w-32 h-32' : 'w-[114px] h-[146px]';
   const fitClass = objectFit === 'contain' ? 'object-contain p-1.5' : 'object-cover';
 
   const handleOpen = () => {
@@ -74,23 +74,23 @@ export default function PassportPhotoPicker({
                 {initials}
               </span>
             ) : (
-              <Camera size={28} className="text-white/80 dark:text-zinc-500" />
+              <Camera size={28} className="text-zinc-600/70 dark:text-zinc-300/70" />
             )}
           </div>
         )}
 
-        {/* White blur transparent overlay: visible on hover (and softly visible when empty) */}
+        {/* Theme-aware blur transparent overlay: white in light theme, grey in dark theme */}
         <div
           className={`absolute inset-0 flex items-center justify-center transition-all duration-150 ${
             value
-              ? 'opacity-0 group-hover:opacity-100 bg-white/75 backdrop-blur-[2px]'
-              : 'opacity-100 bg-white/10 group-hover:bg-white/75 group-hover:backdrop-blur-[2px]'
+              ? 'opacity-0 group-hover:opacity-100 bg-white/75 dark:bg-zinc-800/75 backdrop-blur-[2px]'
+              : 'opacity-100 bg-white/15 dark:bg-zinc-900/25 group-hover:bg-white/75 dark:group-hover:bg-zinc-800/75 group-hover:backdrop-blur-[2px]'
           }`}
         >
           {loading ? (
-            <div className="w-5 h-5 border-2 border-zinc-800 border-t-transparent rounded-full animate-spin" />
+            <div className="w-5 h-5 border-2 border-zinc-800 dark:border-zinc-200 border-t-transparent rounded-full animate-spin" />
           ) : (
-            <span className="text-sm font-semibold text-zinc-900 tracking-tight px-2 text-center">
+            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 tracking-tight px-2 text-center">
               Add Photo
             </span>
           )}
