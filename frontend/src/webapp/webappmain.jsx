@@ -413,7 +413,7 @@ export default function WebappMain() {
                   {currentUser?.role === 'STAFF' ? (currentUser.fullName || currentUser.username) : 'Admin'}
                 </p>
               </div>
-              <div className="h-9 w-9 rounded-full bg-gradient-to-tr from-[#20b2aa] to-primary p-[2px]">
+              <div className="h-9 w-9 rounded-full bg-gradient-to-tr from-[#16a34a] to-primary p-[2px]">
                 <div className="h-full w-full rounded-full border-2 border-white dark:border-zinc-800 bg-zinc-200 overflow-hidden flex items-center justify-center">
                   {currentUser?.role === 'STAFF' && currentUser?.photoUrl ? (
                     <img src={currentUser.photoUrl} alt="avatar" className="h-full w-full object-cover" />

@@ -5,8 +5,8 @@
 
 
 @theme {
-  --color-primary: #008080;
-  /* Vibrant Deep Teal */
+  --color-primary: #16a34a;
+  /* Vibrant Green */
   --color-secondary: #71717a;
   /* Zinc 500 */
   --color-background-light: #f8fafc;
@@ -32,7 +32,7 @@
 
 /* Legacy Variable Mapping for components still using var(--) */
 :root {
-  --primary: #008080;
+  --primary: #16a34a;
   --secondary: #71717a;
   --background-light: #f8fafc;
   --background-dark: #0c0c0e;
@@ -670,9 +670,17 @@ a {
 
 /* Invoice row blink animation — 3 blinks */
 @keyframes invoiceBlink {
-  0%, 100% { background-color: transparent; }
-  50% { background-color: rgba(0, 128, 128, 0.15); }
+
+  0%,
+  100% {
+    background-color: transparent;
+  }
+
+  50% {
+    background-color: rgba(0, 128, 128, 0.15);
+  }
 }
+
 .invoice-blink {
   animation: invoiceBlink 1s ease-in-out 3;
 }
@@ -737,6 +745,7 @@ input[type="range"].slider-sleek {
   border-radius: 9999px;
   outline: none;
 }
+
 input[type="range"].slider-sleek::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -749,10 +758,12 @@ input[type="range"].slider-sleek::-webkit-slider-thumb {
   cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
+
 input[type="range"].slider-sleek::-webkit-slider-thumb:hover {
   transform: scale(1.2);
   box-shadow: 0 0 18px rgba(123, 57, 252, 0.9);
 }
+
 input[type="range"].slider-sleek::-moz-range-thumb {
   width: 18px;
   height: 18px;
@@ -762,5 +773,3 @@ input[type="range"].slider-sleek::-moz-range-thumb {
   box-shadow: 0 0 12px rgba(123, 57, 252, 0.6);
   cursor: pointer;
 }
-
-
