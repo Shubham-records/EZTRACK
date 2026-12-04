@@ -210,9 +210,9 @@ export default function LoginScreen({ navigation }) {
               New gym owner? Create your gym account on{' '}
               <Text
                 style={{ color: colors.primary, fontWeight: '600' }}
-                onPress={() => Linking.openURL('https://eztrack.in').catch(() => {})}
+                onPress={() => Linking.openURL('https://eztrack.pages.dev').catch(() => { })}
               >
-                eztrack.in
+                eztrack.pages.dev
               </Text>
             </Text>
           </View>
