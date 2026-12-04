@@ -181,12 +181,43 @@ export default function PhotoPicker({
             ]}
           >
             {initials ? (
-              <Text style={styles.initialsText}>{initials}</Text>
+              <Text
+                style={[
+                  styles.initialsText,
+                  {
+                    color: theme.dark
+                      ? 'rgba(255, 255, 255, 0.16)'
+                      : 'rgba(255, 255, 255, 0.9)',
+                  },
+                ]}
+              >
+                {initials}
+              </Text>
             ) : (
-              <Ionicons name="camera-outline" size={28} color="rgba(255,255,255,0.85)" />
+              <Ionicons
+                name="camera-outline"
+                size={28}
+                color={theme.dark ? '#a1a1aa' : 'rgba(24, 24, 27, 0.6)'}
+              />
             )}
-            <View style={styles.emptyOverlay}>
-              <Text style={styles.overlayTitle}>Add Photo</Text>
+            <View
+              style={[
+                styles.emptyOverlay,
+                {
+                  backgroundColor: theme.dark
+                    ? 'rgba(63, 63, 70, 0.45)'
+                    : 'rgba(255, 255, 255, 0.22)',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.overlayTitle,
+                  { color: theme.dark ? '#f4f4f5' : '#18181b' },
+                ]}
+              >
+                Add Photo
+              </Text>
             </View>
           </View>
         )}
@@ -207,8 +238,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.1,
   },
   previewBox: {
-    width: 112,
-    height: 144,
+    width: 114,
+    height: 146,
     borderRadius: 12,
     borderWidth: 1,
     overflow: 'hidden',

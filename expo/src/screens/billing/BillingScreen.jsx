@@ -2580,8 +2580,8 @@ export default function BillingScreen({ navigation, route }) {
                       testID="supplement-product-details-image"
                       source={{ uri: specProduct.imageUrl }}
                       style={{
-                        width: 112,
-                        height: 144,
+                        width: 114,
+                        height: 146,
                         borderRadius: 12,
                         alignSelf: 'center',
                         marginBottom: 12,
