@@ -60,3 +60,6 @@ code-review-graph/
 
 # Maestro parity run logs
 expo/.maestro/parity/*.log
+expo/dist
+expo/android
+expo/.expo
