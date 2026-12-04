@@ -8,6 +8,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Switch,
+  Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
@@ -34,6 +35,7 @@ import {
 } from '../../services/pricing';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
+import PhotoPicker from '../../components/PhotoPicker';
 import DateField from '../../components/DateField';
 import SelectField from '../../components/SelectField';
 import Button from '../../components/Button';
@@ -191,6 +193,8 @@ export default function BillingScreen({ navigation, route }) {
   // New Admission State
   const [clientNumber, setClientNumber] = useState(null);
   const [admissionForm, setAdmissionForm] = useState(() => createEmptyAdmissionForm(0, null));
+  const [admissionPhoto, setAdmissionPhoto] = useState(null);
+  const [renewalPhoto, setRenewalPhoto] = useState(null);
   const [applyAdmissionFee, setApplyAdmissionFee] = useState(true);
   const [admissionErrors, setAdmissionErrors] = useState({});
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
@@ -665,12 +669,23 @@ export default function BillingScreen({ navigation, route }) {
       });
 
       if (res.ok) {
+        if (admissionPhoto && !res.queued && res.data?.id) {
+          try {
+            await api.uploadFile(
+              `/api/members/${res.data.id}/image`,
+              admissionPhoto.uri,
+              admissionPhoto.fileName,
+              admissionPhoto.mimeType
+            );
+          } catch (_) {}
+        }
         showToast(
           res.queued ? 'Saved offline, will sync' : 'Admission saved successfully!',
           'success'
         );
         const nextNum = res.queued ? null : await fetchClientNumber();
         setApplyAdmissionFee(true);
+        setAdmissionPhoto(null);
         setAdmissionForm(createEmptyAdmissionForm(gymSettings.admissionFee, nextNum));
         setAdmissionErrors({});
       } else {
@@ -784,6 +799,7 @@ export default function BillingScreen({ navigation, route }) {
   const handleSelectRenewalMember = (member) => {
     const lastExp = member.NextDuedate ? String(member.NextDuedate).split('T')[0] : '';
     setSelectedRenewalMember(member);
+    setRenewalPhoto(null);
     setRenewalErrors({});
     setRenewalForm({
       ...createEmptyRenewalForm(),
@@ -860,11 +876,22 @@ export default function BillingScreen({ navigation, route }) {
       });
 
       if (res.ok) {
+        if (renewalPhoto && !res.queued && res.data?.id) {
+          try {
+            await api.uploadFile(
+              `/api/members/${res.data.id}/image`,
+              renewalPhoto.uri,
+              renewalPhoto.fileName,
+              renewalPhoto.mimeType
+            );
+          } catch (_) {}
+        }
         showToast(
           res.queued ? 'Saved offline, will sync' : 'Membership renewed successfully!',
           'success'
         );
         setSelectedRenewalMember(null);
+        setRenewalPhoto(null);
         setRenewalSearch('');
         setSearchedMembers([]);
         setRenewalForm(createEmptyRenewalForm());
@@ -1213,6 +1240,15 @@ export default function BillingScreen({ navigation, route }) {
                   Offline - showing saved pricing & terms
                 </Text>
               )}
+
+              <PhotoPicker
+                testID="admission-photo-picker"
+                label=""
+                value={admissionPhoto?.uri || null}
+                name={admissionForm.Name}
+                onChange={setAdmissionPhoto}
+                onRemove={() => setAdmissionPhoto(null)}
+              />
 
               <Input
                 testID="admission-name-input"
@@ -1804,8 +1840,18 @@ export default function BillingScreen({ navigation, route }) {
                 <View style={styles.selectedMemberBox}>
                   <View
                     testID="renewal-selected-banner"
-                    style={[styles.selectedHeader, { backgroundColor: `${colors.primary}15` }]}
+                    style={[styles.selectedHeader, { backgroundColor: `${colors.primary}15`, alignItems: 'center' }]}
                   >
+                    <View style={{ marginRight: 12 }}>
+                      <PhotoPicker
+                        testID="renewal-photo-picker"
+                        label=""
+                        value={renewalPhoto?.uri || selectedRenewalMember?.imageUrl || null}
+                        name={selectedRenewalMember?.Name || ''}
+                        onChange={setRenewalPhoto}
+                        onRemove={() => setRenewalPhoto(null)}
+                      />
+                    </View>
                     <View style={{ flex: 1, marginRight: 8 }}>
                       <Text style={[styles.selectedName, { color: colors.primary }]}>
                         {selectedRenewalMember.Name}
@@ -2529,6 +2575,20 @@ export default function BillingScreen({ navigation, route }) {
                       <Ionicons name="close" size={18} color={theme.colors.textDim} />
                     </TouchableOpacity>
                   </View>
+                  {specProduct.imageUrl ? (
+                    <Image
+                      testID="supplement-product-details-image"
+                      source={{ uri: specProduct.imageUrl }}
+                      style={{
+                        width: 112,
+                        height: 144,
+                        borderRadius: 12,
+                        alignSelf: 'center',
+                        marginBottom: 12,
+                      }}
+                      resizeMode="cover"
+                    />
+                  ) : null}
                   {[
                     { label: 'Product', value: specProduct.ProductName },
                     { label: 'Brand', value: specProduct.Brand },

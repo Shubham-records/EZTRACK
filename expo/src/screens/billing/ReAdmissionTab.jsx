@@ -28,6 +28,7 @@ import {
   computeExpiryDate,
 } from '../../services/pricing';
 import Input from '../../components/Input';
+import PhotoPicker from '../../components/PhotoPicker';
 import DateField from '../../components/DateField';
 import SelectField from '../../components/SelectField';
 import Button from '../../components/Button';
@@ -96,6 +97,8 @@ export default function ReAdmissionTab({ navigation }) {
   const [submitting, setSubmitting] = useState(false);
   const [paidError, setPaidError] = useState('');
   const [formData, setFormData] = useState(EMPTY_FORM);
+  const [photo, setPhoto] = useState(null);
+  const [existingImageUrl, setExistingImageUrl] = useState(null);
 
   const [plans, setPlans] = useState([]);
   const [pricingMatrix, setPricingMatrix] = useState({});
@@ -254,6 +257,8 @@ export default function ReAdmissionTab({ navigation }) {
 
       const data = res.data;
       showToast('Client found', 'success');
+      setPhoto(null);
+      setExistingImageUrl(data.imageUrl || null);
 
       let admissionActive = false;
       let computedAdmissionPrice = gymSettings.reAdmissionFee;
@@ -384,11 +389,23 @@ export default function ReAdmissionTab({ navigation }) {
         entityType: 'member_readmission',
       });
       if (res.ok) {
+        if (photo && !res.queued && res.data?.id) {
+          try {
+            await api.uploadFile(
+              `/api/members/${res.data.id}/image`,
+              photo.uri,
+              photo.fileName,
+              photo.mimeType
+            );
+          } catch (_) {}
+        }
         showToast(
           res.queued ? 'Saved offline, will sync' : res.data?.message || 'Re-Admission saved successfully!',
           'success'
         );
         setClientNumber('');
+        setPhoto(null);
+        setExistingImageUrl(null);
         setIsAdmissionActive(false);
         setFormData({
           ...EMPTY_FORM(),
@@ -484,11 +501,23 @@ export default function ReAdmissionTab({ navigation }) {
       {formData.Name ? (
         <View
           testID="readmission-found-banner"
-          style={[styles.foundBanner, { backgroundColor: `${colors.success}15`, borderColor: `${colors.success}40` }]}
+          style={[styles.foundBanner, { backgroundColor: `${colors.success}15`, borderColor: `${colors.success}40`, alignItems: 'center' }]}
         >
-          <Ionicons name="checkmark-circle" size={20} color={colors.success} style={{ marginRight: 8 }} />
+          <View style={{ marginRight: 12 }}>
+            <PhotoPicker
+              testID="readmission-photo-picker"
+              label=""
+              value={photo?.uri || existingImageUrl}
+              name={formData.Name}
+              onChange={setPhoto}
+              onRemove={() => {
+                setPhoto(null);
+                setExistingImageUrl(null);
+              }}
+            />
+          </View>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.foundName, { color: theme.colors.text }]}>{formData.Name}</Text>
+            <Text style={[styles.foundName, { color: theme.colors.text }]}>✓ {formData.Name}</Text>
             <Text style={[styles.foundMeta, { color: theme.colors.textMuted }]}>
               Client #{formData.MembershipReceiptnumber} • {formData.PlanType || 'N/A'} ({formData.PlanPeriod || 'N/A'}) • {formData.computed_status || 'Expired'}
             </Text>

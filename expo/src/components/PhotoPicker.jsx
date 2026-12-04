@@ -14,14 +14,19 @@ import { useTheme } from '../context/ThemeContext';
 import { colors } from '../theme/colors';
 
 const getInitials = (name) =>
-  (name || '?')
-    .split(' ')
+  (name || '')
+    .trim()
+    .split(/\s+/)
     .filter(Boolean)
     .map((w) => w[0])
     .join('')
     .slice(0, 2)
-    .toUpperCase() || '?';
+    .toUpperCase() || '';
 
+/**
+ * Compact passport-sized photo picker (112x144, >=70% of real passport photo size).
+ * Tapping the box opens a minimal Camera / Gallery / Remove sheet — no button clutter.
+ */
 export default function PhotoPicker({
   label = 'Passport Photo',
   value = null,
@@ -119,7 +124,21 @@ export default function PhotoPicker({
     }
   };
 
+  const handlePress = () => {
+    if (disabled || loading) return;
+    const buttons = [
+      { text: 'Take Photo', onPress: handleCamera },
+      { text: 'Choose from Gallery', onPress: handleGallery },
+    ];
+    if (value) {
+      buttons.push({ text: 'Remove Photo', style: 'destructive', onPress: handleRemove });
+    }
+    buttons.push({ text: 'Cancel', style: 'cancel' });
+    Alert.alert('Add Photo', 'Select a photo source', buttons);
+  };
+
   const hasValidPreview = Boolean(value && !imgError);
+  const initials = getInitials(name);
 
   return (
     <View testID={testID} style={styles.container}>
@@ -127,120 +146,59 @@ export default function PhotoPicker({
         <Text style={[styles.label, { color: theme.colors.text }]}>{label}</Text>
       ) : null}
 
-      <View
+      <TouchableOpacity
+        testID={`${testID}-box`}
+        onPress={handlePress}
+        disabled={disabled || loading}
+        activeOpacity={0.8}
         style={[
-          styles.card,
+          styles.previewBox,
           {
-            backgroundColor: theme.colors.inputBg,
             borderColor: theme.colors.border,
+            opacity: disabled ? 0.6 : 1,
           },
         ]}
       >
-        <View
-          style={[
-            styles.previewBox,
-            {
-              backgroundColor: theme.colors.surfaceElevated,
-              borderColor: theme.colors.border,
-            },
-          ]}
-        >
-          {loading ? (
+        {loading ? (
+          <View style={[styles.emptyWrap, { backgroundColor: theme.colors.surfaceElevated }]}>
             <ActivityIndicator size="small" color={colors.primary} />
-          ) : hasValidPreview ? (
-            <Image
-              testID={`${testID}-preview`}
-              source={{ uri: value }}
-              style={styles.previewImage}
-              resizeMode="cover"
-              onError={() => setImgError(true)}
-            />
-          ) : name ? (
-            <View style={styles.initialsWrap}>
-              <Text style={styles.initialsText}>{getInitials(name)}</Text>
-            </View>
-          ) : (
-            <View style={styles.placeholderWrap}>
-              <Ionicons name="camera-outline" size={24} color={theme.colors.textDim} />
-              <Text style={[styles.placeholderText, { color: theme.colors.textDim }]}>
-                No Photo
-              </Text>
-            </View>
-          )}
-        </View>
-
-        <View style={styles.controlsCol}>
-          <View style={styles.buttonRow}>
-            <TouchableOpacity
-              testID={`${testID}-camera-btn`}
-              onPress={handleCamera}
-              disabled={disabled || loading}
-              activeOpacity={0.75}
-              style={[
-                styles.actionBtn,
-                {
-                  backgroundColor: colors.primaryMuted,
-                  borderColor: 'rgba(32, 178, 170, 0.35)',
-                  opacity: disabled || loading ? 0.5 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="camera-outline" size={16} color={colors.primary} />
-              <Text style={[styles.actionBtnText, { color: colors.primary }]}>Camera</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              testID={`${testID}-gallery-btn`}
-              onPress={handleGallery}
-              disabled={disabled || loading}
-              activeOpacity={0.75}
-              style={[
-                styles.actionBtn,
-                {
-                  backgroundColor: theme.colors.surfaceElevated,
-                  borderColor: theme.colors.border,
-                  opacity: disabled || loading ? 0.5 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="images-outline" size={16} color={theme.colors.text} />
-              <Text style={[styles.actionBtnText, { color: theme.colors.text }]}>Gallery</Text>
-            </TouchableOpacity>
           </View>
-
-          {value ? (
-            <TouchableOpacity
-              testID={`${testID}-remove-btn`}
-              onPress={handleRemove}
-              disabled={disabled || loading}
-              activeOpacity={0.75}
-              style={[
-                styles.removeBtn,
-                {
-                  backgroundColor: colors.dangerBg,
-                  borderColor: 'rgba(239, 68, 68, 0.3)',
-                  opacity: disabled || loading ? 0.5 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="trash-outline" size={14} color={colors.danger} />
-              <Text style={[styles.removeBtnText, { color: colors.danger }]}>Remove Photo</Text>
-            </TouchableOpacity>
-          ) : (
-            <Text style={[styles.hintText, { color: theme.colors.textDim }]}>
-              JPG, PNG or WebP (compressed)
-            </Text>
-          )}
-        </View>
-      </View>
+        ) : hasValidPreview ? (
+          <Image
+            testID={`${testID}-preview`}
+            source={{ uri: value }}
+            style={styles.previewImage}
+            resizeMode="cover"
+            onError={() => setImgError(true)}
+          />
+        ) : (
+          <View
+            style={[
+              styles.emptyWrap,
+              {
+                backgroundColor: theme.dark ? '#27272a' : '#e8d5c0',
+              },
+            ]}
+          >
+            {initials ? (
+              <Text style={styles.initialsText}>{initials}</Text>
+            ) : (
+              <Ionicons name="camera-outline" size={28} color="rgba(255,255,255,0.85)" />
+            )}
+            <View style={styles.emptyOverlay}>
+              <Text style={styles.overlayTitle}>Add Photo</Text>
+            </View>
+          </View>
+        )}
+      </TouchableOpacity>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    marginBottom: 16,
-    width: '100%',
+    marginBottom: 12,
+    alignSelf: 'flex-start',
   },
   label: {
     fontSize: 13,
@@ -248,18 +206,10 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     letterSpacing: 0.1,
   },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 12,
-    borderWidth: 1.2,
-    padding: 12,
-    gap: 12,
-  },
   previewBox: {
-    width: 72,
-    height: 92,
-    borderRadius: 10,
+    width: 112,
+    height: 144,
+    borderRadius: 12,
     borderWidth: 1,
     overflow: 'hidden',
     alignItems: 'center',
@@ -269,67 +219,26 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  initialsWrap: {
+  emptyWrap: {
     width: '100%',
     height: '100%',
-    backgroundColor: `${colors.primary}20`,
     alignItems: 'center',
     justifyContent: 'center',
   },
   initialsText: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: colors.primary,
+    fontSize: 44,
+    fontWeight: '700',
+    color: 'rgba(255, 255, 255, 0.9)',
   },
-  placeholderWrap: {
+  emptyOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 4,
   },
-  placeholderText: {
-    fontSize: 10,
+  overlayTitle: {
+    fontSize: 13,
     fontWeight: '600',
-    marginTop: 4,
-    textAlign: 'center',
-  },
-  controlsCol: {
-    flex: 1,
-    gap: 8,
-  },
-  buttonRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  actionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    gap: 5,
-  },
-  actionBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  removeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    gap: 5,
-  },
-  removeBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  hintText: {
-    fontSize: 11,
+    color: '#18181b',
   },
 });
