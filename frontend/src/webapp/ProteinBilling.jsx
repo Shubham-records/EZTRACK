@@ -409,6 +409,15 @@ export default function ProteinBilling() {
             {specProduct ? (
               <div className="bg-gradient-to-br from-zinc-50 to-white dark:from-zinc-800 dark:to-zinc-800/50 rounded-xl p-5 border border-zinc-200 dark:border-zinc-700">
                 <h3 className="text-xs font-bold text-zinc-500 uppercase tracking-wider mb-3">Product Details</h3>
+                {specProduct.imageUrl && (
+                  <div className="mb-3 flex justify-center">
+                    <img
+                      src={specProduct.imageUrl}
+                      alt={specProduct.ProductName}
+                      className="w-28 h-36 rounded-xl object-cover border border-zinc-200 dark:border-zinc-700 shadow-sm"
+                    />
+                  </div>
+                )}
                 <div className="space-y-2.5">
                   {[
                     { label: 'Product', value: specProduct.ProductName },

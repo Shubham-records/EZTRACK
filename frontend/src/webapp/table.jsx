@@ -10,6 +10,7 @@ import AddMemberModal from './components/AddMemberModal';
 import AddProteinModal from './components/AddProteinModal';
 import ConfirmModal from './components/ConfirmModal';
 import useIsMobile from './utils/useIsMobile';
+import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 
 // ── Image cache to avoid re-fetching signed URLs every render ─────────────
 const _imgCache = new Map();
@@ -672,18 +673,16 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
               })}
             </div>
 
-            {/* Passport Photo Preview on the right (Wikipedia style layout) */}
-            {cardImageUrl && (
-              <div className="w-full lg:w-44 shrink-0 flex flex-col items-center justify-start border border-zinc-200 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-800/20 p-4 rounded-xl h-fit">
-                <img
-                  src={cardImageUrl}
-                  alt={cardName}
-                  className="w-28 h-36 rounded-md object-cover border-2 border-primary/30"
-                  loading="lazy"
-                />
-                <span className="text-[10px] text-zinc-400 font-medium mt-2">Uploaded Photo</span>
-              </div>
-            )}
+            {/* Passport Photo Preview & Upload on the right */}
+            <div className="w-full lg:w-44 shrink-0 flex flex-col items-center justify-start border border-zinc-200 dark:border-zinc-700 bg-zinc-50/50 dark:bg-zinc-800/20 p-4 rounded-xl h-fit">
+              <PassportPhotoPicker
+                value={cardImageUrl}
+                name={cardName}
+                onSelect={(file) => handleImageUpload(cardId, file)}
+                onRemove={cardImageUrl ? () => handleImageDelete(cardId) : undefined}
+                testId="table-detail-photo"
+              />
+            </div>
           </div>
           <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2 bg-zinc-50 dark:bg-zinc-900/50">
             {isEditing ? (
@@ -697,34 +696,6 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
               </>
             ) : (
               <>
-                {/* Image upload button */}
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleImageUpload(cardId, file);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => imageInputRef.current?.click()}
-                  className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-teal-400 text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-900/20 transition-colors"
-                >
-                  <Camera size={16} /> {cardImageUrl ? 'Change Photo' : 'Add Photo'}
-                </button>
-                {cardImageUrl && (
-                  <button
-                    type="button"
-                    onClick={() => handleImageDelete(cardId)}
-                    className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-rose-400 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors"
-                  >
-                    <Trash2 size={16} /> Remove Photo
-                  </button>
-                )}
                 <button type="button" onClick={() => handleEdit(activeCard)} className="flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors">
                   <Edit2 size={16} /> Edit
                 </button>

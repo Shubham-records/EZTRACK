@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
+import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
 import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
 import {
@@ -71,6 +72,8 @@ export default function NewAdmission() {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
   const [clientNumber, setClientNumber] = useState(null);
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState(null);
   const [formData, setFormData] = useState({
     Name: '',
     MembershipReceiptnumber: null,
@@ -294,6 +297,14 @@ export default function NewAdmission() {
       const responseData = response.data;
       if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save admission`));
 
+      if (imageFile && responseData?.id) {
+        try {
+          await api.uploadFile(`/api/members/${responseData.id}/image`, imageFile);
+        } catch (imgErr) {
+          console.error('Admission photo upload failed', imgErr);
+        }
+      }
+
       try {
         const branchDetails = await fetchBranchDetailsForInvoice();
         const invoicePayload = buildAdmissionInvoiceData(responseData);
@@ -382,9 +393,26 @@ export default function NewAdmission() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="col-span-1 md:col-span-2">
-            <label className={labelStyle}>Full Name <span className="text-rose-500">*</span></label>
-            <input type="text" name="Name" value={formData.Name} onChange={handleInputChange} placeholder="John Doe" className={inputStyle} required pattern="^[A-Za-z\s]{2,50}$" title="Name must contain between 2 and 50 letters (letters and spaces only)" maxLength="50" />
+          <div className="col-span-1 md:col-span-2 flex flex-col sm:flex-row gap-6 items-start">
+            <div className="shrink-0">
+              <PassportPhotoPicker
+                value={imagePreview}
+                name={formData.Name}
+                onSelect={(file) => {
+                  setImageFile(file);
+                  setImagePreview(URL.createObjectURL(file));
+                }}
+                onRemove={() => {
+                  setImageFile(null);
+                  setImagePreview(null);
+                }}
+                testId="admission-photo-picker"
+              />
+            </div>
+            <div className="flex-1 w-full">
+              <label className={labelStyle}>Full Name <span className="text-rose-500">*</span></label>
+              <input type="text" name="Name" value={formData.Name} onChange={handleInputChange} placeholder="John Doe" className={inputStyle} required pattern="^[A-Za-z\s]{2,50}$" title="Name must contain between 2 and 50 letters (letters and spaces only)" maxLength="50" />
+            </div>
           </div>
 
           <div>

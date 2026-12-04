@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Save, Camera } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import { getAuthHeaders, api } from '@/lib/api';
+import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 
 const inputClass = "w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-primary outline-none transition-all";
 const labelClass = "text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider";
@@ -227,50 +228,21 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                                 </div>
                             </div>
 
-                            {/* Wikipedia-style Passport Photo sidebar */}
+                            {/* Passport Photo sidebar */}
                             <div className="w-full lg:w-44 shrink-0 flex flex-col items-center justify-start border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-800/20 p-4 rounded-xl h-fit">
-                                <div className="relative mb-3">
-                                    {imagePreview ? (
-                                        <img src={imagePreview} alt="Preview" className="w-28 h-36 rounded-md object-cover border-2 border-primary/30" />
-                                    ) : (
-                                        <div className="w-28 h-36 rounded-md bg-gradient-to-br from-primary/10 to-teal-500/10 border border-dashed border-zinc-300 dark:border-zinc-600 flex flex-col items-center justify-center text-center p-2">
-                                            <Camera size={20} className="text-zinc-400 mb-1" />
-                                            <span className="text-[10px] text-zinc-400 font-medium">Passport Photo</span>
-                                        </div>
-                                    )}
-                                    <input
-                                        ref={imageInputRef}
-                                        type="file"
-                                        accept="image/jpeg,image/png,image/webp"
-                                        className="hidden"
-                                        onChange={(e) => {
-                                            const file = e.target.files?.[0];
-                                            if (file) {
-                                                setImageFile(file);
-                                                setImagePreview(URL.createObjectURL(file));
-                                            }
-                                        }}
-                                    />
-                                </div>
-                                <div className="flex flex-col gap-1 w-full">
-                                    <button
-                                        type="button"
-                                        onClick={() => imageInputRef.current?.click()}
-                                        className="w-full px-3 py-1.5 text-xs font-semibold rounded-lg border border-primary text-primary hover:bg-primary/10 transition-colors"
-                                    >
-                                        {imagePreview ? 'Change Photo' : 'Add Photo'}
-                                    </button>
-                                    {imagePreview && (
-                                        <button
-                                            type="button"
-                                            onClick={() => { setImageFile(null); setImagePreview(null); if (imageInputRef.current) imageInputRef.current.value = ''; }}
-                                            className="w-full px-3 py-1 text-xs text-rose-500 hover:text-rose-600 transition-colors"
-                                        >
-                                            Remove
-                                        </button>
-                                    )}
-                                    <p className="text-[9px] text-zinc-400 text-center leading-tight mt-1">JPG, PNG or WebP.<br />Max 5MB.</p>
-                                </div>
+                                <PassportPhotoPicker
+                                    value={imagePreview}
+                                    name={formData.Name}
+                                    onSelect={(file) => {
+                                        setImageFile(file);
+                                        setImagePreview(URL.createObjectURL(file));
+                                    }}
+                                    onRemove={() => {
+                                        setImageFile(null);
+                                        setImagePreview(null);
+                                    }}
+                                    testId="add-member-photo"
+                                />
                             </div>
                         </div>
                     </div>

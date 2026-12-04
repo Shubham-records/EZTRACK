@@ -4,6 +4,7 @@ import { getAuthHeaders, api } from '@/lib/api';
 import { Save, Settings, DollarSign, Bell, Package, FileText, Plus, Trash2, Dumbbell, Pencil, Check, Building2, MessageSquare, Upload, Image as ImageIcon, ArrowLeft } from 'lucide-react';
 import AddPlanModal from './components/AddPlanModal';
 import ConfirmModal from './components/ConfirmModal';
+import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 
 const inputStyle = "w-full bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-3 text-sm text-zinc-900 dark:text-white focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all";
 const labelStyle = "block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1";
@@ -1390,31 +1391,23 @@ export default function AdminSettings() {
 
                             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                                 {/* Logo Section */}
-                                <div className="flex flex-col items-center gap-4">
-                                    <div className="w-32 h-32 rounded-xl border-2 border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-center overflow-hidden bg-zinc-50 dark:bg-zinc-800">
-                                        {branchLogoPreview ? (
-                                            <img src={branchLogoPreview} alt="Logo" className="w-full h-full object-contain" />
-                                        ) : (
-                                            <ImageIcon size={40} className="text-zinc-300" />
-                                        )}
-                                    </div>
-                                    <div className="flex gap-2">
-                                        <label className="cursor-pointer flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm font-medium transition-colors">
-                                            <Upload size={16} />
-                                            {branchLogoPreview ? 'Change Logo' : 'Upload Logo'}
-                                            <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleBranchLogoSelect} />
-                                        </label>
-                                        {branchLogoPreview && (
-                                            <button
-                                                type="button"
-                                                onClick={handleDeleteBranchLogo}
-                                                className="flex items-center gap-2 px-4 py-2 rounded-lg border border-rose-200 dark:border-rose-800/50 hover:bg-rose-50 dark:hover:bg-rose-950/20 text-rose-600 dark:text-rose-400 text-sm font-medium transition-colors"
-                                            >
-                                                <Trash2 size={16} />
-                                                Delete Logo
-                                            </button>
-                                        )}
-                                    </div>
+                                <div className="flex flex-col items-center gap-3">
+                                    <PassportPhotoPicker
+                                        value={branchLogoPreview}
+                                        name={branchForm.gymName}
+                                        objectFit="contain"
+                                        accept="image/png,image/jpeg,image/webp"
+                                        onSelect={(file) => {
+                                            if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+                                                showToast('Only PNG, JPEG, or WebP images are allowed', 'error');
+                                                return;
+                                            }
+                                            setBranchLogoFile(file);
+                                            setBranchLogoPreview(URL.createObjectURL(file));
+                                        }}
+                                        onRemove={branchLogoPreview ? handleDeleteBranchLogo : undefined}
+                                        testId="branch-logo-picker"
+                                    />
                                 </div>
 
                                 {/* Details Fields */}
