@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import ConfirmModal from './components/ConfirmModal';
+import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 
 const AVAILABLE_PERMISSIONS = [
     { value: 'view_members', label: 'View Members' },
@@ -1033,44 +1034,21 @@ export default function StaffComponent() {
                                 {activeTab === 'photo' && (
                                     <div className="space-y-6 animate-in slide-in-from-right duration-200">
                                         <h4 className="text-lg font-bold border-b border-zinc-200 dark:border-zinc-800 pb-2 text-zinc-900 dark:text-white">Profile Avatar Picture</h4>
-                                        <div className="flex flex-col items-center gap-6 py-6">
-                                            {photoPreview ? (
-                                                <div className="relative">
-                                                    <img 
-                                                        src={photoPreview} 
-                                                        alt="Avatar Preview" 
-                                                        className="w-32 h-32 rounded-3xl object-cover ring-4 ring-zinc-200 dark:ring-zinc-800"
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setPhotoPreview(null);
-                                                            setPhotoFile(null);
-                                                            if (selectedStaff && selectedStaff.photoUrl) removeExistingPhoto();
-                                                        }}
-                                                        className="absolute -top-2 -right-2 bg-red-500/90 border border-red-400 hover:bg-red-600 text-white p-1.5 rounded-full shadow-lg transition-colors">
-                                                        <Trash2 size={14} />
-                                                    </button>
-                                                </div>
-                                            ) : (
-                                                <div className="w-32 h-32 rounded-3xl bg-zinc-50 dark:bg-zinc-900 border-2 border-dashed border-zinc-300 dark:border-zinc-800 flex flex-col items-center justify-center gap-2 text-zinc-400 dark:text-zinc-500">
-                                                    <User size={32} />
-                                                    <span className="text-[10px] uppercase font-semibold tracking-wider">No Photo</span>
-                                                </div>
-                                            )}
-
-                                            <div className="text-center space-y-3">
-                                                <label className="bg-orange-500 hover:bg-orange-600 active:scale-95 text-white text-xs px-4 py-2.5 rounded-xl font-semibold cursor-pointer shadow-lg shadow-orange-500/10 transition-all inline-block">
-                                                    Upload New Photo
-                                                    <input 
-                                                        type="file" 
-                                                        accept="image/jpeg,image/png,image/webp" 
-                                                        className="hidden" 
-                                                        onChange={handlePhotoChange}
-                                                    />
-                                                </label>
-                                                <p className="text-[10px] opacity-50">JPEG, PNG, or WebP. Max 5MB size.</p>
-                                            </div>
+                                        <div className="flex flex-col items-center gap-4 py-6">
+                                            <PassportPhotoPicker
+                                                value={photoPreview}
+                                                name={formData.fullName || formData.username}
+                                                onSelect={(file) => {
+                                                    setPhotoFile(file);
+                                                    setPhotoPreview(URL.createObjectURL(file));
+                                                }}
+                                                onRemove={() => {
+                                                    setPhotoPreview(null);
+                                                    setPhotoFile(null);
+                                                    if (selectedStaff && selectedStaff.photoUrl) removeExistingPhoto();
+                                                }}
+                                                testId="staff-photo-picker"
+                                            />
                                         </div>
                                     </div>
                                 )}

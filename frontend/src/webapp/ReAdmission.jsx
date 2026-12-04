@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
+import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
 import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
 import {
@@ -15,6 +16,8 @@ export default function ReAdmission() {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
   const [clientNumber, setClientNumber] = useState('');
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState(null);
   const [formData, setFormData] = useState({
     Name: '', MembershipReceiptnumber: '', Gender: '', Age: '', height: '', weight: '',
     DateOfJoining: '', DateOfReJoin: format(new Date(), 'yyyy-MM-dd'), Billtype: '', Address: '', Whatsapp: '',
@@ -114,6 +117,8 @@ export default function ReAdmission() {
       }
       const data = response.data;
       showToast('Client found', 'success');
+      setImageFile(null);
+      setImagePreview(data.imageUrl || null);
 
       let admissionActive = false;
       let computedAdmissionPrice = gymSettings.reAdmissionFee;
@@ -245,6 +250,14 @@ export default function ReAdmission() {
       const responseData = response.data;
       if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save readmission`));
 
+      if (imageFile && responseData?.id) {
+        try {
+          await api.uploadFile(`/api/members/${responseData.id}/image`, imageFile);
+        } catch (imgErr) {
+          console.error('Re-admission photo upload failed', imgErr);
+        }
+      }
+
       return responseData;
     } catch (error) {
       showToast(error.message, 'error');
@@ -349,10 +362,22 @@ export default function ReAdmission() {
               </button>
             </div>
             {formData.Name && (
-              <div className="mt-2 p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg flex items-center gap-3">
-                <span className="text-green-600 dark:text-green-400 text-lg">✓</span>
+              <div className="mt-3 p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg flex items-center gap-4">
+                <PassportPhotoPicker
+                  value={imagePreview}
+                  name={formData.Name}
+                  onSelect={(file) => {
+                    setImageFile(file);
+                    setImagePreview(URL.createObjectURL(file));
+                  }}
+                  onRemove={() => {
+                    setImageFile(null);
+                    setImagePreview(null);
+                  }}
+                  testId="readmission-photo-picker"
+                />
                 <div>
-                  <p className="font-bold text-green-800 dark:text-green-300 text-sm">{formData.Name}</p>
+                  <p className="font-bold text-green-800 dark:text-green-300 text-sm">✓ {formData.Name}</p>
                   <p className="text-xs text-green-600 dark:text-green-400">ID: {formData.MembershipReceiptnumber} · {formData.PlanType} {formData.PlanPeriod} · {formData.computed_status || 'Expired'}</p>
                 </div>
               </div>
