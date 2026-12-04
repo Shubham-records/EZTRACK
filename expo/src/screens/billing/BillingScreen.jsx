@@ -780,18 +780,21 @@ export default function BillingScreen({ navigation, route }) {
   // ── Renewal Handlers ─────────────────────────────────────────────────────────
   const handleSearchRenewal = async (term) => {
     setRenewalSearch(term);
-    if (!term || term.length < 2) {
+    const trimmed = (term || '').trim();
+    const isNumeric = /^\d+$/.test(trimmed);
+    if (!trimmed || (!isNumeric && trimmed.length < 2)) {
       setSearchedMembers([]);
       return;
     }
+    const query = isNumeric ? String(parseInt(trimmed, 10)) : trimmed;
     try {
-      const res = await api.get(`/api/members/?page=1&page_size=10&search=${encodeURIComponent(term)}`);
+      const res = await api.get(`/api/members/?page=1&page_size=10&search=${encodeURIComponent(query)}`);
       if (res.ok && res.data) {
         const list = Array.isArray(res.data) ? res.data : res.data.data || [];
         setSearchedMembers(list);
       } else if (res.status === 0) {
         const cached = await loadMembersCache({ gymId, userId });
-        setSearchedMembers(cached ? filterMembers(cached.list, term).slice(0, 10) : []);
+        setSearchedMembers(cached ? filterMembers(cached.list, query).slice(0, 10) : []);
       }
     } catch (_) {}
   };
