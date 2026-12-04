@@ -1,10 +1,10 @@
 // EZTRACK Design System Colors & Theme
 export const colors = {
   // Brand colors
-  primary: '#20b2aa',       // Light Sea Green / Teal brand
-  primaryDark: '#0d9488',   // Darker teal for active/pressed
-  primaryLight: '#5eead4',  // Light teal for badges/highlights
-  primaryMuted: 'rgba(32, 178, 170, 0.15)',
+  primary: '#16a34a',       // Vibrant Green brand
+  primaryDark: '#15803d',   // Darker green for active/pressed
+  primaryLight: '#86efac',  // Light green for badges/highlights
+  primaryMuted: 'rgba(22, 163, 74, 0.15)',
 
   // Dark Mode Palette (Default for modern sleek gym tech)
   dark: {

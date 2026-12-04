@@ -444,7 +444,7 @@ export default function SyncStatusScreen({ navigation }) {
               <TouchableOpacity
                 testID={`sync-retry-${item.id}`}
                 onPress={() => handleRetry(item)}
-                style={[styles.actionBtn, { backgroundColor: colors.primaryMuted, borderColor: 'rgba(32, 178, 170, 0.35)' }]}
+                style={[styles.actionBtn, { backgroundColor: colors.primaryMuted, borderColor: 'rgba(22, 163, 74, 0.35)' }]}
                 activeOpacity={0.8}
               >
                 <Ionicons name="refresh-outline" size={14} color={colors.primary} style={{ marginRight: 4 }} />

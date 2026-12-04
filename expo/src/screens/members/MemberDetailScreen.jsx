@@ -725,7 +725,7 @@ export default function MemberDetailScreen({ navigation, route }) {
               onPress={handleStartEdit}
               style={[
                 styles.iconActionBtn,
-                { backgroundColor: colors.primaryMuted, borderColor: 'rgba(32,178,170,0.35)' },
+                { backgroundColor: colors.primaryMuted, borderColor: 'rgba(22, 163, 74, 0.35)' },
               ]}
             >
               <Ionicons name="create-outline" size={18} color={colors.primary} />
