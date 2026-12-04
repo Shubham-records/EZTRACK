@@ -117,7 +117,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
 
     const typeLabels = {
         'new-admission': { label: '🆕 New Admission', color: 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' },
-        'renewal': { label: '🔄 Renewal', color: 'bg-teal-50 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300' },
+        'renewal': { label: '🔄 Renewal', color: 'bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300' },
         're-admission': { label: '🔁 Re-Admission', color: 'bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300' },
         'protein': { label: '🥤 Protein/Supplement', color: 'bg-orange-50 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300' },
         'general': { label: '📄 Invoice', color: 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300' },
@@ -149,7 +149,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                 onClick={e => e.stopPropagation()}
             >
                 {/* Header */}
-                <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 bg-gradient-to-r from-primary/5 to-teal-500/5 flex-shrink-0">
+                <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 bg-gradient-to-r from-primary/5 to-green-500/5 flex-shrink-0">
                     <div className="flex items-center gap-3">
                         <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center">
                             <FileText size={20} className="text-primary" />
@@ -187,7 +187,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                                         className="w-12 h-12 rounded-xl object-cover flex-shrink-0 border border-zinc-200 dark:border-zinc-700"
                                     />
                                 ) : (
-                                    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary/20 to-teal-500/20 flex items-center justify-center flex-shrink-0">
+                                    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary/20 to-green-500/20 flex items-center justify-center flex-shrink-0">
                                         <User size={20} className="text-primary" />
                                     </div>
                                 )}

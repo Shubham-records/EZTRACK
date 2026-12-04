@@ -347,7 +347,7 @@ export default function ImportDataModal({ isOpen, onClose, onSuccess, dataType =
                 onClick={() => fileInputRef.current?.click()}
                 className={`border-2 border-dashed rounded-xl p-10 flex flex-col items-center justify-center cursor-pointer transition-all ${
                   file
-                    ? 'border-primary bg-teal-50 dark:bg-teal-900/10'
+                    ? 'border-primary bg-green-50 dark:bg-green-900/10'
                     : 'border-zinc-300 dark:border-zinc-700 hover:border-zinc-400 dark:hover:border-zinc-600 hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
                 }`}
               >

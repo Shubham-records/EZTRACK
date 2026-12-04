@@ -39,7 +39,7 @@ function Avatar({ src, name, size = 40, className = '', roundedClass = 'rounded-
 
   return (
     <div
-      className={`${roundedClass} bg-gradient-to-br from-primary/20 to-teal-500/20 flex items-center justify-center flex-shrink-0 ${className}`}
+      className={`${roundedClass} bg-gradient-to-br from-primary/20 to-green-500/20 flex items-center justify-center flex-shrink-0 ${className}`}
       style={{ width: size, height: size }}
     >
       <span className="text-xs font-bold text-primary select-none" style={{ fontSize: size * 0.32 }}>{initials}</span>
@@ -806,7 +806,7 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
 
           <button
             onClick={() => setIsImportModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 border bg-teal-50 dark:bg-teal-900/20 border-teal-200 dark:border-teal-800 text-primary hover:bg-teal-100 dark:hover:bg-teal-900/40">
+            className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 border bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 text-primary hover:bg-green-100 dark:hover:bg-green-900/40">
             Import
           </button>
 

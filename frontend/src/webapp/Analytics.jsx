@@ -204,7 +204,7 @@ export default function Analytics() {
                         { label: 'Total Members',   value: m.total,          icon: <Users size={16} /> },
                         { label: 'Active',           value: m.active,         icon: <TrendingUp size={16} />, color: 'text-emerald-500' },
                         { label: 'New This Period',  value: m.newThisMonth,   icon: <ArrowUp size={16} />, color: 'text-blue-500' },
-                        { label: 'Retention Rate',   value: `${m.retentionRate}%`, icon: <Percent size={16} />, color: 'text-teal-500' },
+                        { label: 'Retention Rate',   value: `${m.retentionRate}%`, icon: <Percent size={16} />, color: 'text-green-500' },
                     ].map(k => (
                         <div key={k.label} className={cardStyle}>
                             <div className="flex items-center gap-2 mb-2 text-zinc-400">{k.icon}<span className="text-xs uppercase tracking-wider">{k.label}</span></div>
@@ -302,7 +302,7 @@ export default function Analytics() {
                     {[
                         { label: 'Total Revenue',     value: `₹${r.total.toLocaleString()}`,        color: 'text-emerald-500' },
                         { label: 'This Month',        value: `₹${r.thisMonth.toLocaleString()}`,     color: 'text-blue-500' },
-                        { label: 'Avg Transaction',   value: `₹${r.avgTransaction.toLocaleString()}`, color: 'text-teal-500' },
+                        { label: 'Avg Transaction',   value: `₹${r.avgTransaction.toLocaleString()}`, color: 'text-green-500' },
                         { label: 'Growth (vs prev)',  value: `${r.revenueGrowth}%`, color: growthPositive ? 'text-emerald-500' : 'text-rose-500' },
                     ].map(k => (
                         <div key={k.label} className={cardStyle}>
@@ -366,7 +366,7 @@ export default function Analytics() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     {[
                         { label: 'Total Products',    value: p.totalProducts },
-                        { label: 'Stock Value',       value: `₹${p.totalStockValue.toLocaleString()}`, color: 'text-teal-500' },
+                        { label: 'Stock Value',       value: `₹${p.totalStockValue.toLocaleString()}`, color: 'text-green-500' },
                         { label: 'Low Stock Items',   value: p.lowStockCount, color: p.lowStockCount > 0 ? 'text-rose-500' : 'text-emerald-500' },
                         { label: 'Avg Margin',        value: `${p.avgMargin.toFixed(1)}%`, color: 'text-blue-500' },
                     ].map(k => (
@@ -425,7 +425,7 @@ export default function Analytics() {
                         { label: 'Total Expenses',  value: `₹${e.total.toLocaleString()}`,     color: 'text-rose-500' },
                         { label: 'This Month',      value: `₹${e.thisMonth.toLocaleString()}`,  color: 'text-amber-500' },
                         { label: 'Net Profit',      value: `₹${e.netProfit.toLocaleString()}`,  color: e.netProfit >= 0 ? 'text-emerald-500' : 'text-rose-500' },
-                        { label: 'Profit Margin',   value: `${e.profitMargin}%`,                color: e.profitMargin >= 0 ? 'text-teal-500' : 'text-rose-500' },
+                        { label: 'Profit Margin',   value: `${e.profitMargin}%`,                color: e.profitMargin >= 0 ? 'text-green-500' : 'text-rose-500' },
                     ].map(k => (
                         <div key={k.label} className={cardStyle}>
                             <div className="text-xs text-zinc-400 uppercase tracking-wider mb-2">{k.label}</div>
