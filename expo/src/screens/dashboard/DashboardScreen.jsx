@@ -636,7 +636,7 @@ export default function DashboardScreen({ navigation }) {
                     { color: alertFilter === 'OVERDUE' ? colors.white : theme.colors.textMuted },
                   ]}
                 >
-                  Overdue ({counts.overdue})
+                  Membership Overdue ({counts.overdue})
                 </Text>
               </TouchableOpacity>
             </ScrollView>
