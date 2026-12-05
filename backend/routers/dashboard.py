@@ -492,8 +492,8 @@ async def get_dashboard_stock_alerts(
 
 
     settings = await get_async_gym_settings(current_gym.id, db)
-    default_threshold   = settings.lowStockThreshold if settings else 5
-    expiry_warning_days = (settings.expiryWarningDays or 30) if settings else 30
+    default_threshold   = int(getattr(settings, "lowStockThreshold", None) or 5)
+    expiry_warning_days = int(getattr(settings, "expiryWarningDays", None) or 30)
 
     today      = datetime.now().date()
     expiry_end = today + timedelta(days=expiry_warning_days)
@@ -513,13 +513,16 @@ async def get_dashboard_stock_alerts(
         ProteinStock, ProteinLot.proteinId == ProteinStock.id
     ).where(
         ProteinLot.gymId == current_gym.id,
+        ProteinStock.isDeleted == False,
         ProteinLot.quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold),
     ).order_by(ProteinLot.quantity).limit(50)
     res_low_stock = await db.execute(stmt_low_stock)
     low_stock_rows = res_low_stock.all()
 
     low_stock_lots = []
+    seen_protein_ids = set()
     for row in low_stock_rows:
+        seen_protein_ids.add(str(row.proteinId))
         flavor    = f" - {row.Flavour}" if row.Flavour else ""
         full_name = f"{row.ProductName or row.Brand or 'Unknown'}{flavor}"
         threshold = row.StockThreshold or default_threshold
@@ -530,11 +533,32 @@ async def get_dashboard_stock_alerts(
             "sellingPrice": row.sellingPrice or row.proteinSellingPrice or 0,
         })
 
+    # Also include ProteinStock rows below threshold that have no matching ProteinLot alert
+    stmt_stock_low = select(ProteinStock).where(
+        ProteinStock.gymId == current_gym.id,
+        ProteinStock.isDeleted == False,
+        ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold),
+    ).order_by(ProteinStock.Quantity).limit(50)
+    res_stock_low = await db.execute(stmt_stock_low)
+    for p in res_stock_low.scalars().all():
+        if str(p.id) in seen_protein_ids:
+            continue
+        flavor = f" - {p.Flavour}" if p.Flavour else ""
+        full_name = f"{p.ProductName or p.Brand or 'Unknown'}{flavor}"
+        threshold = p.StockThreshold if p.StockThreshold is not None else default_threshold
+        low_stock_lots.append({
+            "lotId": str(p.id), "lotNumber": getattr(p, "LotNumber", None) or "Main",
+            "productName": full_name,
+            "quantity": p.Quantity, "threshold": threshold,
+            "sellingPrice": p.SellingPrice or 0,
+        })
+
     stmt_expiring = select(
         ProteinLot.id.label("lotId"),
         ProteinLot.lotNumber,
         ProteinLot.quantity,
         ProteinLot.expiryDate,
+        ProteinStock.id.label("proteinId"),
         ProteinStock.ProductName,
         ProteinStock.Brand,
         ProteinStock.Flavour,
@@ -542,6 +566,7 @@ async def get_dashboard_stock_alerts(
         ProteinStock, ProteinLot.proteinId == ProteinStock.id
     ).where(
         ProteinLot.gymId == current_gym.id,
+        ProteinStock.isDeleted == False,
         ProteinLot.expiryDate.isnot(None),
         ProteinLot.expiryDate <= expiry_end,
     ).order_by(ProteinLot.expiryDate).limit(50)
@@ -549,8 +574,10 @@ async def get_dashboard_stock_alerts(
     expiring_rows = res_expiring.all()
 
     expiring_lots = []
+    seen_expiring_protein_ids = set()
     for row in expiring_rows:
         try:
+            seen_expiring_protein_ids.add(str(row.proteinId))
             days_to_expiry = (row.expiryDate - today).days
             flavor    = f" - {row.Flavour}" if row.Flavour else ""
             full_name = f"{row.ProductName or row.Brand or 'Unknown'}{flavor}"
@@ -560,6 +587,31 @@ async def get_dashboard_stock_alerts(
                 "expiryDate": row.expiryDate.strftime("%d/%m/%Y"),
                 "daysToExpiry": days_to_expiry,
                 "quantity": row.quantity,
+            })
+        except (TypeError, AttributeError):
+            pass
+
+    # Also include ProteinStock rows expiring soon that have no matching ProteinLot alert
+    stmt_stock_expiring = select(ProteinStock).where(
+        ProteinStock.gymId == current_gym.id,
+        ProteinStock.isDeleted == False,
+        ProteinStock.ExpiryDate.isnot(None),
+        ProteinStock.ExpiryDate <= expiry_end,
+    ).order_by(ProteinStock.ExpiryDate).limit(50)
+    res_stock_expiring = await db.execute(stmt_stock_expiring)
+    for p in res_stock_expiring.scalars().all():
+        if str(p.id) in seen_expiring_protein_ids:
+            continue
+        try:
+            days_to_expiry = (p.ExpiryDate - today).days
+            flavor = f" - {p.Flavour}" if p.Flavour else ""
+            full_name = f"{p.ProductName or p.Brand or 'Unknown'}{flavor}"
+            expiring_lots.append({
+                "lotId": str(p.id), "lotNumber": getattr(p, "LotNumber", None) or "Main",
+                "productName": full_name,
+                "expiryDate": p.ExpiryDate.strftime("%d/%m/%Y"),
+                "daysToExpiry": days_to_expiry,
+                "quantity": p.Quantity,
             })
         except (TypeError, AttributeError):
             pass
