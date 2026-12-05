@@ -149,20 +149,14 @@ export default function NewAdmission() {
   }, []);
 
   useEffect(() => {
-    const { total } = computeTotal(formData, pricingMatrix, ptPricingMatrix, { applyAdmissionFee });
+    const { total } = computeTotal({ ...formData, extraAmount: 0 }, pricingMatrix, ptPricingMatrix, { applyAdmissionFee });
     setFormData(prev => ({ ...prev, LastPaymentAmount: total, paidAmount: total }));
-  }, [formData.PlanType, formData.PlanPeriod, formData.admissionPrice, formData.extraAmount, applyAdmissionFee, formData.ptPlanType, formData.ptAmount, pricingMatrix, ptPricingMatrix]);
+  }, [formData.PlanType, formData.PlanPeriod, formData.admissionPrice, applyAdmissionFee, formData.ptPlanType, formData.ptAmount, pricingMatrix, ptPricingMatrix]);
 
   useEffect(() => {
     const pt = computePtAmount(formData, ptPricingMatrix);
     setFormData(prev => ({ ...prev, ptAmount: pt }));
   }, [formData.ptPlanType, formData.PlanPeriod, ptPricingMatrix]);
-
-  useEffect(() => {
-    const base = computeBasePrice(formData, pricingMatrix);
-    const calculatedExtra = computeExtraAmount(base, formData.PlanPeriod, formData.extraDays);
-    setFormData(prev => ({ ...prev, extraAmount: calculatedExtra }));
-  }, [formData.extraDays, formData.PlanType, formData.PlanPeriod, pricingMatrix]);
 
   useEffect(() => {
     const fetchClientNumber = async () => {
@@ -250,13 +244,11 @@ export default function NewAdmission() {
   const buildAdmissionInvoiceData = (responseData) => {
     const basePrice = computeBasePrice(formData, pricingMatrix);
     const admFee = applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0;
-    const extraAmt = parseFloat(formData.extraAmount) || 0;
     const ptAmt = formData.ptPlanType ? (parseFloat(formData.ptAmount) || 0) : 0;
 
     const items = [];
     if (basePrice > 0) items.push({ description: formData.PlanType || 'Membership', quantity: 1, rate: basePrice, amount: basePrice });
     if (admFee > 0) items.push({ description: 'Admission Fee', quantity: 1, rate: admFee, amount: admFee });
-    if (extraAmt > 0) items.push({ description: 'Extra Charges', quantity: 1, rate: extraAmt, amount: extraAmt });
     if (ptAmt > 0) items.push({ description: `Personal Training - ${formData.ptPlanType}`, quantity: 1, rate: ptAmt, amount: ptAmt });
 
     return {
@@ -517,7 +509,7 @@ export default function NewAdmission() {
             <div className="space-y-3 text-sm">
               <div className="flex justify-between items-center">
                 <span className="text-zinc-600 dark:text-zinc-400">Base Plan Price ({formData.PlanType} - {formData.PlanPeriod})</span>
-                <span className="font-medium">₹{(formData.LastPaymentAmount - (parseFloat(formData.admissionPrice) || 0) - (parseFloat(formData.extraAmount) || 0)).toLocaleString()}</span>
+                <span className="font-medium">₹{computeBasePrice(formData, pricingMatrix).toLocaleString()}</span>
               </div>
               <div className="flex justify-between items-center group">
                 <span className="text-zinc-600 dark:text-zinc-400">Admission Fee</span>
@@ -530,13 +522,6 @@ export default function NewAdmission() {
                   <input type="number" name="admissionPrice" value={formData.admissionPrice} onChange={handleInputChange} className={`w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none ${!applyAdmissionFee && 'opacity-50'}`} min="0" max="99999999" disabled={!applyAdmissionFee} onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
-              <div className="flex justify-between items-center group">
-                <span className="text-zinc-600 dark:text-zinc-400">Extra Charges</span>
-                <div className="flex items-center gap-2">
-                  <span className="text-zinc-400 text-xs mr-2">Editable</span>
-                  <input type="number" name="extraAmount" value={formData.extraAmount} onChange={handleInputChange} className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none" min="0" max="99999999" onWheel={(e) => e.target.blur()} />
-                </div>
-              </div>
               {formData.ptPlanType && formData.ptAmount > 0 && (
                 <div className="flex justify-between items-center">
                   <span className="text-zinc-600 dark:text-zinc-400">🏋️ Personal Training ({formData.ptPlanType})</span>
@@ -546,7 +531,22 @@ export default function NewAdmission() {
               <div className="pt-3 border-t border-zinc-200 dark:border-zinc-700 space-y-3">
                 <div className="flex justify-between items-center">
                   <span className="font-bold text-zinc-900 dark:text-white">Total Payable</span>
-                  <span className="font-bold text-xl text-primary">₹{(parseFloat(formData.LastPaymentAmount) || 0).toLocaleString()}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-zinc-400 text-xs">Editable</span>
+                    <input
+                      type="number"
+                      name="LastPaymentAmount"
+                      value={formData.LastPaymentAmount ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFormData(prev => ({ ...prev, LastPaymentAmount: val, paidAmount: val }));
+                      }}
+                      className="w-28 text-right font-bold text-lg text-primary bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 focus:ring-1 focus:ring-primary outline-none"
+                      min="0"
+                      max="99999999"
+                      onWheel={(e) => e.target.blur()}
+                    />
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
