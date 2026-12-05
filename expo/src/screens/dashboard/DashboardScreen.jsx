@@ -571,6 +571,27 @@ export default function DashboardScreen({ navigation }) {
                 </Text>
               </TouchableOpacity>
 
+              <TouchableOpacity
+                style={[
+                  styles.pillButton,
+                  {
+                    backgroundColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.card,
+                    borderColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.border,
+                  },
+                ]}
+                onPress={() => setAlertFilter('OVERDUE')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.pillText,
+                    { color: alertFilter === 'OVERDUE' ? colors.white : theme.colors.textMuted },
+                  ]}
+                >
+                  Membership Overdue ({counts.overdue})
+                </Text>
+              </TouchableOpacity>
+
               {canViewStockAlerts && (
                 <>
                   <TouchableOpacity
@@ -618,27 +639,6 @@ export default function DashboardScreen({ navigation }) {
                   </TouchableOpacity>
                 </>
               )}
-
-              <TouchableOpacity
-                style={[
-                  styles.pillButton,
-                  {
-                    backgroundColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.card,
-                    borderColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.border,
-                  },
-                ]}
-                onPress={() => setAlertFilter('OVERDUE')}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[
-                    styles.pillText,
-                    { color: alertFilter === 'OVERDUE' ? colors.white : theme.colors.textMuted },
-                  ]}
-                >
-                  Membership Overdue ({counts.overdue})
-                </Text>
-              </TouchableOpacity>
             </ScrollView>
 
             {/* Alerts List */}
