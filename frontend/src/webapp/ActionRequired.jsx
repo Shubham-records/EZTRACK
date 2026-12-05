@@ -3,6 +3,7 @@ import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 
 export default function ActionRequired({ hideStockAlerts = false }) {
+    const [display, setDisplay] = useState("EX"); // EX: Expiring Soon, OV: Overdue, ST: Stock Expiry/Low
     const [alerts, setAlerts] = useState({ expiries: [], overdues: [], stocks: [] });
     const [loading, setLoading] = useState(true);
     const { showToast } = useToast();
@@ -58,14 +59,45 @@ export default function ActionRequired({ hideStockAlerts = false }) {
         fetchAllAlerts();
     }, []);
 
-    const currentList = [
-        ...alerts.expiries,
-        ...alerts.overdues,
-        ...(hideStockAlerts ? [] : alerts.stocks),
-    ];
+    let currentList = [];
+    if (display === "EX") currentList = alerts.expiries;
+    else if (display === "OV") currentList = alerts.overdues;
+    else if (display === "ST") currentList = alerts.stocks;
 
     return (
         <div className="w-full">
+            <div className="flex gap-6 border-b border-zinc-200 dark:border-zinc-800 mb-4 px-2">
+                <button
+                    onClick={() => setDisplay("EX")}
+                    className={`pb-3 pt-2 text-sm font-semibold transition-colors border-b-2 ${display === "EX"
+                        ? 'text-primary border-primary'
+                        : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 border-transparent'
+                        }`}
+                >
+                    Expiring Soon ({alerts.expiries.length})
+                </button>
+                <button
+                    onClick={() => setDisplay("OV")}
+                    className={`pb-3 pt-2 text-sm font-semibold transition-colors border-b-2 ${display === "OV"
+                        ? 'text-primary border-primary'
+                        : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 border-transparent'
+                        }`}
+                >
+                    Overdue ({alerts.overdues.length})
+                </button>
+                {!hideStockAlerts && (
+                    <button
+                        onClick={() => setDisplay("ST")}
+                        className={`pb-3 pt-2 text-sm font-semibold transition-colors border-b-2 ${display === "ST"
+                            ? 'text-primary border-primary'
+                            : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 border-transparent'
+                            }`}
+                    >
+                        Stock Alerts ({alerts.stocks.length})
+                    </button>
+                )}
+            </div>
+
             <div className="min-h-[240px] max-h-[400px] overflow-y-auto pr-2 stitch-scrollbar">
                 {loading ? (
                     <div className="flex items-center justify-center h-40">
@@ -100,7 +132,7 @@ export default function ActionRequired({ hideStockAlerts = false }) {
                 ) : (
                     <div className="flex items-center justify-center h-40 bg-zinc-50 dark:bg-zinc-900/50 rounded-lg border border-dashed border-zinc-200 dark:border-zinc-800">
                         <p className="text-zinc-500 dark:text-zinc-400 text-sm font-medium">
-                            No Action Required
+                            {display === "EX" ? 'No Expiries Coming Soon' : display === "OV" ? 'No Overdues Found' : 'No Stock Alerts'}
                         </p>
                     </div>
                 )}
