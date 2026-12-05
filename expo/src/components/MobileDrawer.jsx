@@ -4,6 +4,8 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
+  Pressable,
+  Modal,
   ScrollView,
   Animated,
   Dimensions,
@@ -63,9 +65,7 @@ export default function MobileDrawer({
   }, [isOpen, slideAnim, fadeAnim]);
 
   const isStaff = userRole === 'STAFF';
-  const hasBranchAccess =
-    !isStaff || (Array.isArray(currentUser?.branches) && currentUser.branches.length > 0);
-  const canViewFinance = !isStaff || hasBranchAccess;
+  const canViewFinance = !isStaff;
   const navItems = [
     { name: 'Dashboard', label: 'Dashboard', icon: 'grid-outline', route: 'Dashboard' },
     ...(!isStaff
@@ -94,7 +94,7 @@ export default function MobileDrawer({
       : []),
   ];
 
-  const TAB_ROUTES = ['Dashboard', 'Members', 'Billing', 'Finance', 'Settings'];
+  const TAB_ROUTES = ['Billing', 'Members', 'Dashboard', 'Supplements', 'Finance'];
 
   const handleNavigate = (route) => {
     onClose();
@@ -121,15 +121,23 @@ export default function MobileDrawer({
   if (!isOpen) return null;
 
   return (
-    <View style={StyleSheet.absoluteFill} zIndex={100}>
-      {/* Dim Backdrop */}
-      <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]}>
-        <TouchableOpacity
+    <Modal
+      visible={isOpen}
+      transparent
+      statusBarTranslucent
+      animationType="none"
+      onRequestClose={onClose}
+    >
+      <View style={styles.root}>
+        {/* Dim Backdrop (visual only) */}
+        <Animated.View pointerEvents="none" style={[styles.backdrop, { opacity: fadeAnim }]} />
+
+        {/* Full-screen tap target behind the drawer */}
+        <Pressable
           style={StyleSheet.absoluteFill}
-          activeOpacity={1}
           onPress={onClose}
+          accessibilityLabel="Close navigation drawer"
         />
-      </Animated.View>
 
       {/* Slide-out Drawer Panel */}
       <Animated.View
@@ -277,11 +285,15 @@ export default function MobileDrawer({
           </TouchableOpacity>
         </View>
       </Animated.View>
-    </View>
+      </View>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0, 0, 0, 0.65)',

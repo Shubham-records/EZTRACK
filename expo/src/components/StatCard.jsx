@@ -30,7 +30,6 @@ export default function StatCard({
   };
 
   const metricColor = getMetricColor();
-  const isTrendPositive = type !== 'danger';
 
   return (
     <View
@@ -43,6 +42,10 @@ export default function StatCard({
         style,
       ]}
     >
+      <Text style={[styles.value, { color: metricColor }]} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
+
       <View style={styles.topRow}>
         <View style={[styles.iconWrapper, { backgroundColor: `${metricColor}15` }]}>
           <Ionicons name={icon} size={18} color={metricColor} />
@@ -50,36 +53,6 @@ export default function StatCard({
         <Text style={[styles.title, { color: theme.colors.textMuted }]}>
           {title}
         </Text>
-      </View>
-
-      <Text style={[styles.value, { color: metricColor }]} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
-
-      <View style={styles.bottomRow}>
-        {trendValue && (
-          <View style={styles.trendRow}>
-            <Ionicons
-              name={isTrendPositive ? 'arrow-up' : 'arrow-down'}
-              size={12}
-              color={isTrendPositive ? colors.success : colors.danger}
-              style={{ marginRight: 2 }}
-            />
-            <Text
-              style={[
-                styles.trendText,
-                { color: isTrendPositive ? colors.success : colors.danger },
-              ]}
-            >
-              {trendValue}
-            </Text>
-          </View>
-        )}
-        {subtext && (
-          <Text style={[styles.subtext, { color: theme.colors.textDim }]} numberOfLines={1}>
-            {subtext}
-          </Text>
-        )}
       </View>
     </View>
   );
@@ -101,7 +74,6 @@ const styles = StyleSheet.create({
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 10,
   },
   iconWrapper: {
     width: 32,
@@ -119,10 +91,10 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   value: {
-    fontSize: 26,
+    fontSize: 34,
     fontWeight: '800',
     letterSpacing: -0.5,
-    marginBottom: 8,
+    marginBottom: 6,
   },
   bottomRow: {
     flexDirection: 'row',

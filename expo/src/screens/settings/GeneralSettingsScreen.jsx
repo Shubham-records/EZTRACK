@@ -13,6 +13,7 @@ import {
   DEFAULT_SETTINGS,
   SettingsSubHeader,
   OfflineOnlineOnlyNotice,
+  SettingSwitchRow,
   ensureOnlineOrToast,
   syncSettingsCache,
 } from './settingsShared';
@@ -48,6 +49,14 @@ const pickFields = (src = {}) => ({
   postExpiryGraceDays: String(src.postExpiryGraceDays ?? DEFAULT_SETTINGS.postExpiryGraceDays),
   admissionExpiryDays: String(src.admissionExpiryDays ?? DEFAULT_SETTINGS.admissionExpiryDays),
   readmissionDiscount: String(src.readmissionDiscount ?? DEFAULT_SETTINGS.readmissionDiscount),
+  invoicePrefix: src.invoicePrefix ?? DEFAULT_SETTINGS.invoicePrefix,
+  receiptPrefix: src.receiptPrefix ?? DEFAULT_SETTINGS.receiptPrefix,
+  invoiceStartNumber: String(src.invoiceStartNumber ?? DEFAULT_SETTINGS.invoiceStartNumber),
+  admissionFee: String(src.admissionFee ?? DEFAULT_SETTINGS.admissionFee),
+  showLogoOnInvoice:
+    src.showLogoOnInvoice !== undefined
+      ? Boolean(src.showLogoOnInvoice)
+      : DEFAULT_SETTINGS.showLogoOnInvoice,
 });
 
 export default function GeneralSettingsScreen({ navigation }) {
@@ -59,6 +68,7 @@ export default function GeneralSettingsScreen({ navigation }) {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(() => pickFields(DEFAULT_SETTINGS));
   const [initialForm, setInitialForm] = useState(() => pickFields(DEFAULT_SETTINGS));
+  const [errors, setErrors] = useState({});
 
   const fetchSettings = useCallback(async () => {
     if (userRole === 'STAFF') {
@@ -102,6 +112,18 @@ export default function GeneralSettingsScreen({ navigation }) {
   const handleSave = async () => {
     if (!(await ensureOnlineOrToast(showToast))) return;
 
+    const admFee = parseFloat(form.admissionFee);
+    const startNum = parseInt(form.invoiceStartNumber, 10);
+    const nextErrors = {};
+    if (form.admissionFee !== '' && (Number.isNaN(admFee) || admFee < 0)) {
+      nextErrors.admissionFee = 'Admission fee must be 0 or greater';
+    }
+    if (form.invoiceStartNumber !== '' && (Number.isNaN(startNum) || startNum < 0)) {
+      nextErrors.invoiceStartNumber = 'Starting invoice number must be 0 or greater';
+    }
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+
     setSaving(true);
     try {
       const payload = {
@@ -113,6 +135,11 @@ export default function GeneralSettingsScreen({ navigation }) {
         postExpiryGraceDays: parseInt(form.postExpiryGraceDays, 10) || 0,
         admissionExpiryDays: parseInt(form.admissionExpiryDays, 10) || 0,
         readmissionDiscount: parseInt(form.readmissionDiscount, 10) || 0,
+        invoicePrefix: form.invoicePrefix,
+        receiptPrefix: form.receiptPrefix,
+        invoiceStartNumber: Number.isNaN(startNum) ? 1 : startNum,
+        admissionFee: Number.isNaN(admFee) ? 0 : admFee,
+        showLogoOnInvoice: form.showLogoOnInvoice,
       };
       const res = await api.put('/api/settings', payload, { skipOfflineQueue: true });
       if (res.ok && res.data) {
@@ -148,7 +175,7 @@ export default function GeneralSettingsScreen({ navigation }) {
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <SettingsSubHeader
         title="General Settings"
-        subtitle="Currency, dates, expiry & grace"
+        subtitle="Currency, dates, expiry & billing"
         onBack={() => navigation.goBack()}
         testIDPrefix="settings-general"
       />
@@ -236,6 +263,64 @@ export default function GeneralSettingsScreen({ navigation }) {
               onChangeText={(t) => setForm((p) => ({ ...p, readmissionDiscount: t.replace(/[^0-9]/g, '') }))}
               hint="Discount for returning members"
               containerStyle={{ marginBottom: 0 }}
+            />
+          </View>
+
+          <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Invoice Numbering</Text>
+
+            <Input
+              testID="settings-billing-invoice-prefix"
+              label="Invoice Prefix"
+              autoCapitalize="characters"
+              value={form.invoicePrefix}
+              onChangeText={(t) => setForm((p) => ({ ...p, invoicePrefix: t }))}
+            />
+
+            <Input
+              testID="settings-billing-receipt-prefix"
+              label="Receipt Prefix"
+              autoCapitalize="characters"
+              value={form.receiptPrefix}
+              onChangeText={(t) => setForm((p) => ({ ...p, receiptPrefix: t }))}
+            />
+
+            <Input
+              testID="settings-billing-invoice-start"
+              label="Starting Invoice Number"
+              keyboardType="numeric"
+              value={form.invoiceStartNumber}
+              onChangeText={(t) => {
+                setErrors((e) => ({ ...e, invoiceStartNumber: undefined }));
+                setForm((p) => ({ ...p, invoiceStartNumber: t.replace(/[^0-9]/g, '') }));
+              }}
+              error={errors.invoiceStartNumber}
+              errorTestID="settings-billing-invoice-start-error"
+              containerStyle={{ marginBottom: 0 }}
+            />
+          </View>
+
+          <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Fees & Invoice Logo</Text>
+
+            <Input
+              testID="settings-billing-admission-fee"
+              label="Admission Fee (₹)"
+              keyboardType="decimal-pad"
+              value={form.admissionFee}
+              onChangeText={(t) => {
+                setErrors((e) => ({ ...e, admissionFee: undefined }));
+                setForm((p) => ({ ...p, admissionFee: t }));
+              }}
+              error={errors.admissionFee}
+              errorTestID="settings-billing-admission-fee-error"
+            />
+
+            <SettingSwitchRow
+              testID="settings-billing-show-logo"
+              label="Show logo on invoices"
+              value={form.showLogoOnInvoice}
+              onValueChange={(val) => setForm((p) => ({ ...p, showLogoOnInvoice: val }))}
             />
           </View>
 

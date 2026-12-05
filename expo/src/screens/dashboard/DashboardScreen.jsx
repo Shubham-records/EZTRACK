@@ -18,7 +18,6 @@ import { api } from '../../services/api';
 import Header from '../../components/Header';
 import StatCard from '../../components/StatCard';
 import GlobalSearchBar from '../../components/GlobalSearchBar';
-import DashboardKpis from '../../components/dashboard/DashboardKpis';
 import IncomeExpenseFlow from '../../components/dashboard/IncomeExpenseFlow';
 import RevenueGrowthChart from '../../components/dashboard/RevenueGrowthChart';
 import Badge from '../../components/Badge';
@@ -359,30 +358,6 @@ export default function DashboardScreen({ navigation }) {
           style={{ marginBottom: 16 }}
         />
 
-        {/* Welcome Banner */}
-        <View style={styles.welcomeBanner}>
-          <View>
-            <Text style={[styles.welcomeGreeting, { color: theme.colors.textMuted }]}>
-              {new Date().getHours() < 12
-                ? 'Good Morning'
-                : new Date().getHours() < 17
-                ? 'Good Afternoon'
-                : 'Good Evening'}
-              , {currentUser?.fullName?.split(' ')[0] || currentUser?.username || 'Admin'}
-            </Text>
-            <Text style={[styles.gymTitle, { color: theme.colors.text }]}>
-              {gymInfo.gymName || 'EZTRACK Fitness'}
-            </Text>
-          </View>
-          {userRole && (
-            <Badge
-              label={userRole}
-              type={userRole === 'OWNER' ? 'primary' : 'info'}
-              size="sm"
-            />
-          )}
-        </View>
-
         {/* Quick Actions Bar */}
         <View style={styles.sectionHeader}>
           <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Quick Actions</Text>
@@ -486,78 +461,77 @@ export default function DashboardScreen({ navigation }) {
 
             {/* Stat Cards 2-Column Responsive Grid */}
             <View style={styles.statsGrid}>
-          {/* 1. Active Members */}
-          <StatCard
-            title="Active Members"
-            value={stats.activeMembers || 0}
-            subtext="Current registered"
-            type="primary"
-            icon="people"
-            style={styles.statGridItem}
-          />
+              {/* 1. Today Collection */}
+              <StatCard
+                title="Today Collection"
+                value={formatCurrency(stats.todayCollection)}
+                subtext="Cash & Online"
+                type="success"
+                icon="cash"
+                style={styles.statGridItem}
+              />
 
-          {/* 2. Today Collection */}
-          <StatCard
-            title="Today Collection"
-            value={formatCurrency(stats.todayCollection)}
-            subtext="Cash & Online"
-            type="success"
-            icon="cash"
-            style={styles.statGridItem}
-          />
+              {/* 2. Month Collection */}
+              <StatCard
+                title="Month Collection"
+                value={formatCurrency(stats.monthCollection)}
+                subtext="Current month total"
+                type="success"
+                icon="trending-up"
+                style={styles.statGridItem}
+              />
 
-          {/* 3. Month Collection */}
-          <StatCard
-            title="Month Collection"
-            value={formatCurrency(stats.monthCollection)}
-            subtext="Current month total"
-            type="success"
-            icon="trending-up"
-            style={styles.statGridItem}
-          />
+              {/* 3. Pending Balance */}
+              <StatCard
+                title="Pending Balance"
+                value={formatCurrency(stats.pendingBalance)}
+                subtext="Unpaid dues"
+                type="danger"
+                icon="alert-circle"
+                style={styles.statGridItem}
+              />
 
-          {/* 4. Expiring Soon / Today */}
-          <StatCard
-            title="Expiring Soon"
-            value={(stats.expiringToday || 0) + (stats.expiringThisWeek || 0)}
-            subtext={`${stats.expiringToday || 0} today • ${stats.expiringThisWeek || 0} this week`}
-            type={(stats.expiringToday || 0) > 0 ? 'danger' : 'warning'}
-            icon="time"
-            style={styles.statGridItem}
-          />
+              {/* 4. Expiring Soon */}
+              <StatCard
+                title="Expiring Soon"
+                value={(stats.expiringToday || 0) + (stats.expiringThisWeek || 0)}
+                subtext={`${stats.expiringToday || 0} today • ${stats.expiringThisWeek || 0} this week`}
+                type={(stats.expiringToday || 0) > 0 ? 'danger' : 'warning'}
+                icon="time"
+                style={styles.statGridItem}
+              />
 
-          {/* 5. Pending Balance */}
-          <StatCard
-            title="Pending Balance"
-            value={formatCurrency(stats.pendingBalance)}
-            subtext="Unpaid dues"
-            type="danger"
-            icon="alert-circle"
-            style={styles.statGridItem}
-          />
+              {/* 5. Active Members */}
+              <StatCard
+                title="Active Members"
+                value={stats.activeMembers || 0}
+                subtext="Current registered"
+                type="primary"
+                icon="people"
+                style={styles.statGridItem}
+              />
 
-          {/* 6. Net Profit */}
-          <StatCard
-            title="Net Profit"
-            value={formatCurrency(stats.netProfit)}
-            subtext={`Expenses: ${formatCurrency(stats.monthExpenses)}`}
-            type="primary"
-            icon="wallet"
-            style={styles.statGridItem}
-          />
-
-              {/* 7. Low Stock Items */}
+              {/* 6. Low Stock Items */}
               <StatCard
                 title="Low Stock Items"
                 value={stats.lowStockItems || 0}
                 subtext="Supplements below minimum"
                 type={(stats.lowStockItems || 0) > 0 ? 'warning' : 'primary'}
                 icon="cube"
+                style={styles.statGridItem}
+              />
+
+              {/* 7. Net Profit */}
+              <StatCard
+                title="Net Profit"
+                value={formatCurrency(stats.netProfit)}
+                subtext={`Expenses: ${formatCurrency(stats.monthExpenses)}`}
+                type="primary"
+                icon="wallet"
                 style={[styles.statGridItem, { minWidth: '100%' }]}
               />
             </View>
 
-            <DashboardKpis gymId={gymId} />
             <IncomeExpenseFlow gymId={gymId} />
             <RevenueGrowthChart gymId={gymId} />
           </>
@@ -575,100 +549,6 @@ export default function DashboardScreen({ navigation }) {
                 <Badge label={`${alerts.length} Tasks`} type="warning" size="sm" />
               )}
             </View>
-
-            {/* Alert Category Filter Pills */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.filterPillsContainer}
-            >
-              <TouchableOpacity
-                style={[
-                  styles.pillButton,
-                  {
-                    backgroundColor: alertFilter === 'ALL' ? colors.primary : theme.colors.card,
-                    borderColor: alertFilter === 'ALL' ? colors.primary : theme.colors.border,
-                  },
-                ]}
-                onPress={() => setAlertFilter('ALL')}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[
-                    styles.pillText,
-                    { color: alertFilter === 'ALL' ? colors.white : theme.colors.textMuted },
-                  ]}
-                >
-                  All ({counts.all})
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.pillButton,
-                  {
-                    backgroundColor: alertFilter === 'EXPIRING' ? colors.primary : theme.colors.card,
-                    borderColor: alertFilter === 'EXPIRING' ? colors.primary : theme.colors.border,
-                  },
-                ]}
-                onPress={() => setAlertFilter('EXPIRING')}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[
-                    styles.pillText,
-                    { color: alertFilter === 'EXPIRING' ? colors.white : theme.colors.textMuted },
-                  ]}
-                >
-                  Expiries ({counts.expiring})
-                </Text>
-              </TouchableOpacity>
-
-              {canViewStockAlerts && (
-                <TouchableOpacity
-                  testID="dashboard-filter-stock"
-                  style={[
-                    styles.pillButton,
-                    {
-                      backgroundColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.card,
-                      borderColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.border,
-                    },
-                  ]}
-                  onPress={() => setAlertFilter('STOCK')}
-                  activeOpacity={0.8}
-                >
-                  <Text
-                    style={[
-                      styles.pillText,
-                      { color: alertFilter === 'STOCK' ? colors.white : theme.colors.textMuted },
-                    ]}
-                  >
-                    Stock Alerts ({counts.stock})
-                  </Text>
-                </TouchableOpacity>
-              )}
-
-              <TouchableOpacity
-                style={[
-                  styles.pillButton,
-                  {
-                    backgroundColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.card,
-                    borderColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.border,
-                  },
-                ]}
-                onPress={() => setAlertFilter('OVERDUE')}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[
-                    styles.pillText,
-                    { color: alertFilter === 'OVERDUE' ? colors.white : theme.colors.textMuted },
-                  ]}
-                >
-                  Overdue ({counts.overdue})
-                </Text>
-              </TouchableOpacity>
-            </ScrollView>
 
             {/* Alerts List */}
             <View style={styles.alertsContainer}>
@@ -1147,9 +1027,10 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   welcomeGreeting: {
-    fontSize: 13,
-    fontWeight: '500',
-    marginBottom: 2,
+    fontSize: 20,
+    fontWeight: '700',
+    flexShrink: 1,
+    marginRight: 10,
   },
   gymTitle: {
     fontSize: 22,

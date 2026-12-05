@@ -10,21 +10,20 @@ import { colors } from '../theme/colors';
 import DashboardScreen from '../screens/dashboard/DashboardScreen';
 import MembersScreen from '../screens/members/MembersScreen';
 import BillingScreen from '../screens/billing/BillingScreen';
+import SupplementsScreen from '../screens/supplements/SupplementsScreen';
 import FinanceScreen from '../screens/finance/FinanceScreen';
-import SettingsScreen from '../screens/settings/SettingsScreen';
 
 const Tab = createBottomTabNavigator();
 
 export default function MainTabNavigator() {
   const { theme } = useTheme();
-  const { currentUser, userRole } = useAuth();
+  const { userRole } = useAuth();
   const isStaff = userRole === 'STAFF';
-  const hasBranchAccess =
-    !isStaff || (Array.isArray(currentUser?.branches) && currentUser.branches.length > 0);
-  const canViewFinance = !isStaff || hasBranchAccess;
+  const canViewFinance = !isStaff;
 
   return (
     <Tab.Navigator
+      initialRouteName="Dashboard"
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarShowLabel: true,
@@ -50,20 +49,26 @@ export default function MainTabNavigator() {
             iconName = focused ? 'people' : 'people-outline';
           } else if (route.name === 'Billing') {
             iconName = focused ? 'card' : 'card-outline';
+          } else if (route.name === 'Supplements') {
+            iconName = focused ? 'cube' : 'cube-outline';
           } else if (route.name === 'Finance') {
             iconName = focused ? 'cash' : 'cash-outline';
-          } else if (route.name === 'Settings') {
-            iconName = focused ? 'settings' : 'settings-outline';
           }
           return <Ionicons name={iconName} size={size} color={color} />;
         },
       })}
     >
-      <Tab.Screen name="Dashboard" component={DashboardScreen} />
-      {!isStaff && <Tab.Screen name="Members" component={MembersScreen} />}
       <Tab.Screen name="Billing" component={BillingScreen} />
+      {!isStaff && <Tab.Screen name="Members" component={MembersScreen} />}
+      <Tab.Screen name="Dashboard" component={DashboardScreen} />
+      {!isStaff && (
+        <Tab.Screen
+          name="Supplements"
+          component={SupplementsScreen}
+          options={{ tabBarLabel: 'Stock' }}
+        />
+      )}
       {canViewFinance && <Tab.Screen name="Finance" component={FinanceScreen} />}
-      {!isStaff && <Tab.Screen name="Settings" component={SettingsScreen} />}
     </Tab.Navigator>
   );
 }

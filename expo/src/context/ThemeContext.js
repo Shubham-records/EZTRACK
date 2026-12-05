@@ -6,7 +6,7 @@ const ThemeContext = createContext();
 
 export const ThemeProvider = ({ children }) => {
   const systemScheme = useColorScheme();
-  const [isDark, setIsDark] = useState(true); // Default to sleek gym dark mode
+  const [isDark, setIsDark] = useState(false); // Default to clean light theme
 
   const toggleTheme = () => setIsDark((prev) => !prev);
 

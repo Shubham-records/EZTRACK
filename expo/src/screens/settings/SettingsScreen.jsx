@@ -34,7 +34,7 @@ const ADMIN_SECTIONS = [
     route: 'SettingsGeneral',
     testID: 'settings-nav-general',
     title: 'General',
-    subtitle: 'Currency, date format, expiry & grace',
+    subtitle: 'Currency, date format, expiry & billing',
     icon: 'options-outline',
   },
   {
@@ -57,13 +57,6 @@ const ADMIN_SECTIONS = [
     title: 'PT Pricing',
     subtitle: 'Personal training toggle & rate matrix',
     icon: 'barbell-outline',
-  },
-  {
-    route: 'SettingsBilling',
-    testID: 'settings-nav-billing',
-    title: 'Billing & Invoices',
-    subtitle: 'Prefixes, admission fees & invoice logo',
-    icon: 'document-text-outline',
   },
   {
     route: 'SettingsStock',
@@ -256,107 +249,6 @@ export default function SettingsScreen({ navigation }) {
                 <Ionicons name="chevron-forward" size={18} color={theme.colors.textDim} />
               </TouchableOpacity>
             ))}
-          </View>
-
-          {/* Audit Logs shortcut (OWNER only) */}
-          {userRole === 'OWNER' && (
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder },
-              ]}
-            >
-              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-                Security & Oversight
-              </Text>
-              <TouchableOpacity
-                testID="settings-nav-audit-logs"
-                activeOpacity={0.7}
-                onPress={() => navigation.navigate('AuditLogs')}
-                style={styles.menuRow}
-              >
-                <View style={[styles.menuIconWrap, { backgroundColor: colors.infoBg }]}>
-                  <Ionicons name="time-outline" size={18} color={colors.info} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.menuTitle, { color: theme.colors.text }]}>Audit Logs</Text>
-                  <Text style={[styles.menuSub, { color: theme.colors.textDim }]}>
-                    Track system changes and field diffs
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={theme.colors.textDim} />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Server & Network Configuration (OWNER only) */}
-          {userRole === 'OWNER' && (
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder },
-              ]}
-            >
-              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-                Server & API Configuration
-              </Text>
-              <Text style={[styles.sectionDesc, { color: theme.colors.textDim }]}>
-                Change the backend host if testing on physical phone or emulator:
-              </Text>
-
-              <Input
-                testID="settings-api-url-input"
-                label="Backend API Base URL"
-                value={apiUrl}
-                onChangeText={setApiUrlState}
-                placeholder="http://192.168.1.X:8000"
-                autoCapitalize="none"
-                hint="e.g. http://10.0.2.2:8000 for Android or http://192.168.X.X:8000 for physical device"
-              />
-
-              <View style={styles.buttonRow}>
-                <Button
-                  testID="settings-save-url-btn"
-                  title="Save URL"
-                  onPress={handleSaveApiUrl}
-                  style={{ flex: 1, marginRight: 8 }}
-                />
-                <Button
-                  testID="settings-test-ping-btn"
-                  title="Test Ping"
-                  variant="outline"
-                  loading={testingConnection}
-                  onPress={handleTestConnection}
-                  style={{ flex: 1 }}
-                />
-              </View>
-            </View>
-          )}
-
-          {/* Preferences */}
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder },
-            ]}
-          >
-            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Preferences</Text>
-
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.switchTitle, { color: theme.colors.text }]}>Dark Theme</Text>
-                <Text style={[styles.switchDesc, { color: theme.colors.textDim }]}>
-                  High-contrast sleek aesthetic
-                </Text>
-              </View>
-              <Switch
-                testID="settings-dark-theme-switch"
-                value={isDark}
-                onValueChange={toggleTheme}
-                thumbColor={isDark ? colors.primary : '#f4f3f4'}
-                trackColor={{ false: '#767577', true: `${colors.primary}50` }}
-              />
-            </View>
           </View>
 
           {/* Log Out */}

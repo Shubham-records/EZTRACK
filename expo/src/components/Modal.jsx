@@ -48,7 +48,7 @@ export default function Modal({
       onRequestClose={requestClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior="padding"
         style={[
           styles.backdrop,
           {

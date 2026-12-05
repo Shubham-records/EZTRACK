@@ -756,7 +756,7 @@ export default function MemberDetailScreen({ navigation, route }) {
         </View>
       ) : (
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
           style={{ flex: 1 }}
         >
           <ScrollView
@@ -1088,21 +1088,33 @@ export default function MemberDetailScreen({ navigation, route }) {
                   ]}
                 >
                   <View style={styles.profileTop}>
-                    <View style={styles.photoPreviewBox}>
-                      {member.imageUrl && !avatarImgError ? (
-                        <Image
-                          testID="member-detail-photo"
-                          source={{ uri: member.imageUrl }}
-                          style={styles.photoPreviewImg}
-                          resizeMode="cover"
-                          onError={() => setAvatarImgError(true)}
-                        />
-                      ) : (
-                        <Text testID="member-detail-initials" style={styles.photoInitials}>
-                          {initials}
-                        </Text>
-                      )}
-                    </View>
+                    {!isPendingOnly ? (
+                      <PhotoPicker
+                        testID="member-detail-photo-picker"
+                        label={null}
+                        value={member.imageUrl || null}
+                        name={member.Name}
+                        loading={uploadingPhoto}
+                        onChange={handlePhotoPick}
+                        onRemove={handlePhotoRemove}
+                      />
+                    ) : (
+                      <View style={styles.photoPreviewBox}>
+                        {member.imageUrl && !avatarImgError ? (
+                          <Image
+                            testID="member-detail-photo"
+                            source={{ uri: member.imageUrl }}
+                            style={styles.photoPreviewImg}
+                            resizeMode="cover"
+                            onError={() => setAvatarImgError(true)}
+                          />
+                        ) : (
+                          <Text testID="member-detail-initials" style={styles.photoInitials}>
+                            {initials}
+                          </Text>
+                        )}
+                      </View>
+                    )}
                     <View style={{ flex: 1, marginLeft: 14 }}>
                       <Text style={[styles.profileName, { color: theme.colors.text }]}>
                         {member.Name}
@@ -1115,20 +1127,6 @@ export default function MemberDetailScreen({ navigation, route }) {
                       </View>
                     </View>
                   </View>
-
-                  {!isPendingOnly && (
-                    <View style={{ marginTop: 14 }}>
-                      <PhotoPicker
-                        testID="member-detail-photo-picker"
-                        label="Member Photo"
-                        value={member.imageUrl || null}
-                        name={member.Name}
-                        loading={uploadingPhoto}
-                        onChange={handlePhotoPick}
-                        onRemove={handlePhotoRemove}
-                      />
-                    </View>
-                  )}
 
                   {/* Quick Call / WhatsApp */}
                   {(member.Mobile || member.Whatsapp) && (

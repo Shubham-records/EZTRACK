@@ -19,6 +19,7 @@ import SearchResultsScreen from '../screens/search/SearchResultsScreen';
 import SyncStatusScreen from '../screens/sync/SyncStatusScreen';
 import MemberDetailScreen from '../screens/members/MemberDetailScreen';
 import AuditLogsScreen from '../screens/audit/AuditLogsScreen';
+import SettingsScreen from '../screens/settings/SettingsScreen';
 import BranchDetailsSettingsScreen from '../screens/settings/BranchDetailsSettingsScreen';
 import GeneralSettingsScreen from '../screens/settings/GeneralSettingsScreen';
 import GstSettingsScreen from '../screens/settings/GstSettingsScreen';
@@ -93,6 +94,11 @@ export default function AppNavigator() {
                 <Stack.Screen
                   name="MemberDetail"
                   component={MemberDetailScreen}
+                  options={{ animation: 'slide_from_right' }}
+                />
+                <Stack.Screen
+                  name="Settings"
+                  component={SettingsScreen}
                   options={{ animation: 'slide_from_right' }}
                 />
                 <Stack.Screen

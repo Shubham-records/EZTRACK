@@ -16,11 +16,11 @@ function Tile({ title, value, sub, color, icon, testID, onPress }) {
       activeOpacity={0.8}
       style={[styles.tile, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}
     >
+      <Text style={[styles.value, { color }]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
       <View style={styles.row}>
         <Ionicons name={icon} size={14} color={theme.colors.textDim} />
         <Text style={[styles.title, { color: theme.colors.textMuted }]}>{title}</Text>
       </View>
-      <Text style={[styles.value, { color }]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
       <Text style={[styles.sub, { color: theme.colors.textDim }]}>{sub}</Text>
     </Wrap>
   );
@@ -65,8 +65,8 @@ export default function DashboardKpis({ gymId, onPressExpiry }) {
 const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
   tile: { width: '48.5%', borderWidth: 1, borderRadius: 14, padding: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
   title: { fontSize: 10, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.5 },
-  value: { fontSize: 24, fontWeight: '800' },
+  value: { fontSize: 32, fontWeight: '800', marginBottom: 6 },
   sub: { fontSize: 10, textTransform: 'uppercase', marginTop: 4, letterSpacing: 0.4 },
 });
