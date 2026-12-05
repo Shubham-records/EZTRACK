@@ -25,6 +25,13 @@ appId: host.exp.exponent
 - tapOn:
     id: "admission-period-select"
 - tapOn: "Monthly"
+- assertNotVisible: "Extra Charges (₹)"
+- scrollUntilVisible:
+    element:
+      id: "admission-total-payable"
+    direction: DOWN
+    visibilityPercentage: 50
+    timeout: 15000
 - scrollUntilVisible:
     element:
       id: "admission-paid-amount-input"

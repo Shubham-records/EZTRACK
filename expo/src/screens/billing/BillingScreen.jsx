@@ -366,19 +366,9 @@ export default function BillingScreen({ navigation, route }) {
   }, [admissionForm.ptPlanType, admissionForm.PlanPeriod, ptMatrix]);
 
   useEffect(() => {
-    const extraAmt = computeExtraAmount(
-      admissionBasePrice,
-      admissionForm.PlanPeriod,
-      admissionForm.extraDays
-    );
-    setAdmissionForm((prev) => ({ ...prev, extraAmount: String(extraAmt) }));
-  }, [admissionBasePrice, admissionForm.PlanPeriod, admissionForm.extraDays]);
-
-  useEffect(() => {
     const admFee = applyAdmissionFee ? parseFloat(admissionForm.admissionPrice) || 0 : 0;
-    const extraAmt = parseFloat(admissionForm.extraAmount) || 0;
     const ptAmt = admissionForm.ptPlanType ? parseFloat(admissionForm.ptAmount) || 0 : 0;
-    const total = admissionBasePrice + admFee + extraAmt + ptAmt;
+    const total = admissionBasePrice + admFee + ptAmt;
     setAdmissionForm((prev) => ({
       ...prev,
       LastPaymentAmount: String(total),
@@ -387,7 +377,6 @@ export default function BillingScreen({ navigation, route }) {
   }, [
     admissionBasePrice,
     admissionForm.admissionPrice,
-    admissionForm.extraAmount,
     admissionForm.ptPlanType,
     admissionForm.ptAmount,
     applyAdmissionFee,
@@ -437,24 +426,14 @@ export default function BillingScreen({ navigation, route }) {
   }, [renewalForm.ptPlanType, renewalForm.PlanPeriod, ptMatrix]);
 
   useEffect(() => {
-    const extraAmt = computeExtraAmount(
-      renewalBasePrice,
-      renewalForm.PlanPeriod,
-      renewalForm.extraDays
-    );
-    setRenewalForm((prev) => ({ ...prev, extraAmount: String(extraAmt) }));
-  }, [renewalBasePrice, renewalForm.PlanPeriod, renewalForm.extraDays]);
-
-  useEffect(() => {
-    const extraAmt = parseFloat(renewalForm.extraAmount) || 0;
     const ptAmt = renewalForm.ptPlanType ? parseFloat(renewalForm.ptAmount) || 0 : 0;
-    const total = renewalBasePrice + extraAmt + ptAmt;
+    const total = renewalBasePrice + ptAmt;
     setRenewalForm((prev) => ({
       ...prev,
       LastPaymentAmount: String(total),
       paidAmount: String(total),
     }));
-  }, [renewalBasePrice, renewalForm.extraAmount, renewalForm.ptPlanType, renewalForm.ptAmount]);
+  }, [renewalBasePrice, renewalForm.ptPlanType, renewalForm.ptAmount]);
 
   useEffect(() => {
     if (!renewalForm.PlanPeriod || !renewalForm.DateOfRenewal) {
@@ -655,7 +634,7 @@ export default function BillingScreen({ navigation, route }) {
         extraDays: parseInt(admissionForm.extraDays, 10) || 0,
         agreeTerms: !!admissionForm.agreeTerms,
         admissionPrice: applyAdmissionFee ? parseFloat(admissionForm.admissionPrice) || 0 : 0,
-        extraAmount: parseFloat(admissionForm.extraAmount) || 0,
+        extraAmount: 0,
         paymentMode: admissionForm.paymentMode || 'CASH',
         paidAmount: paidNum,
         ptPlanType: admissionForm.ptPlanType || null,
@@ -863,7 +842,7 @@ export default function BillingScreen({ navigation, route }) {
         paidAmount: paidNum,
         paymentMode: renewalForm.paymentMode || 'CASH',
         extraDays: parseInt(renewalForm.extraDays, 10) || 0,
-        extraAmount: parseFloat(renewalForm.extraAmount) || 0,
+        extraAmount: 0,
         RenewalReceiptNumber: !isNaN(renewalReceiptNum) ? renewalReceiptNum : null,
         ptPlanType: renewalForm.ptPlanType || null,
         ptPlanPeriod: renewalForm.ptPlanType ? renewalForm.PlanPeriod : null,
@@ -1568,14 +1547,6 @@ export default function BillingScreen({ navigation, route }) {
                     editable={applyAdmissionFee}
                     value={admissionForm.admissionPrice}
                     onChangeText={(t) => setAdmissionForm((p) => ({ ...p, admissionPrice: t }))}
-                    containerStyle={{ flex: 1, marginRight: 8 }}
-                  />
-                  <Input
-                    testID="admission-extra-amount-input"
-                    label="Extra Charges (₹)"
-                    keyboardType="numeric"
-                    value={admissionForm.extraAmount}
-                    onChangeText={(t) => setAdmissionForm((p) => ({ ...p, extraAmount: t }))}
                     containerStyle={{ flex: 1 }}
                   />
                 </View>
@@ -1594,15 +1565,15 @@ export default function BillingScreen({ navigation, route }) {
                   </View>
                 )}
 
-                <View style={[styles.totalRow, { borderTopColor: theme.colors.border }]}>
-                  <Text style={[styles.totalLabel, { color: theme.colors.text }]}>Total Payable</Text>
-                  <Text
-                    testID="admission-total-payable"
-                    style={[styles.totalValue, { color: colors.primary }]}
-                  >
-                    ₹{admissionTotalNum.toLocaleString('en-IN')}
-                  </Text>
-                </View>
+                <Input
+                  testID="admission-total-payable"
+                  label="Total Payable (₹)"
+                  keyboardType="numeric"
+                  value={admissionForm.LastPaymentAmount}
+                  onChangeText={(t) => {
+                    setAdmissionForm((p) => ({ ...p, LastPaymentAmount: t, paidAmount: t }));
+                  }}
+                />
 
                 <Input
                   testID="admission-paid-amount-input"
@@ -2054,14 +2025,6 @@ export default function BillingScreen({ navigation, route }) {
                       </Text>
                     </View>
 
-                    <Input
-                      testID="renewal-extra-amount-input"
-                      label="Extra Charges (₹)"
-                      keyboardType="numeric"
-                      value={renewalForm.extraAmount}
-                      onChangeText={(t) => setRenewalForm((p) => ({ ...p, extraAmount: t }))}
-                    />
-
                     {renewalForm.ptPlanType && renewalPtAmt > 0 && (
                       <View style={[styles.summaryLineRow, { marginBottom: 10 }]}>
                         <Text style={[styles.summaryLineLabel, { color: theme.colors.textMuted }]}>
@@ -2076,17 +2039,15 @@ export default function BillingScreen({ navigation, route }) {
                       </View>
                     )}
 
-                    <View style={[styles.totalRow, { borderTopColor: theme.colors.border }]}>
-                      <Text style={[styles.totalLabel, { color: theme.colors.text }]}>
-                        Total Payable
-                      </Text>
-                      <Text
-                        testID="renewal-total-payable"
-                        style={[styles.totalValue, { color: colors.primary }]}
-                      >
-                        ₹{renewalTotalNum.toLocaleString('en-IN')}
-                      </Text>
-                    </View>
+                    <Input
+                      testID="renewal-total-payable"
+                      label="Total Payable (₹)"
+                      keyboardType="numeric"
+                      value={renewalForm.LastPaymentAmount}
+                      onChangeText={(t) => {
+                        setRenewalForm((p) => ({ ...p, LastPaymentAmount: t, paidAmount: t }));
+                      }}
+                    />
 
                     <Input
                       testID="renewal-paid-amount-input"

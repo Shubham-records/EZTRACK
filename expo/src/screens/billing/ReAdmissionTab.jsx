@@ -168,21 +168,13 @@ export default function ReAdmissionTab({ navigation }) {
     setFormData((prev) => ({ ...prev, ptAmount: String(amt) }));
   }, [formData.ptPlanType, formData.PlanPeriod, ptPricingMatrix]);
 
-  // Recompute extra amount when extraDays / plan changes
-  useEffect(() => {
-    const base = computeBasePrice(formData.PlanType, formData.PlanPeriod);
-    const calc = computeExtraAmount(base, formData.PlanPeriod, formData.extraDays);
-    setFormData((prev) => ({ ...prev, extraAmount: String(calc) }));
-  }, [formData.extraDays, formData.PlanType, formData.PlanPeriod, computeBasePrice]);
-
   // Recompute total when pricing inputs change
   useEffect(() => {
     const base = computeBasePrice(formData.PlanType, formData.PlanPeriod);
     if (plans.length === 0 && base === 0) return;
     const adm = applyAdmissionFee ? parseFloat(formData.admissionPrice) || 0 : 0;
-    const extra = parseFloat(formData.extraAmount) || 0;
     const pt = formData.ptPlanType ? parseFloat(formData.ptAmount) || 0 : 0;
-    const total = base + adm + extra + pt;
+    const total = base + adm + pt;
     setFormData((prev) => ({
       ...prev,
       LastPaymentAmount: String(total),
@@ -192,7 +184,6 @@ export default function ReAdmissionTab({ navigation }) {
     formData.PlanType,
     formData.PlanPeriod,
     formData.admissionPrice,
-    formData.extraAmount,
     formData.ptPlanType,
     formData.ptAmount,
     applyAdmissionFee,
@@ -374,7 +365,7 @@ export default function ReAdmissionTab({ navigation }) {
         paidAmount: paidNum,
         paymentMode: formData.paymentMode || 'CASH',
         admissionPrice: applyAdmissionFee ? parseFloat(formData.admissionPrice) || 0 : 0,
-        extraAmount: parseFloat(formData.extraAmount) || 0,
+        extraAmount: 0,
         extraDays: parseInt(formData.extraDays, 10) || 0,
         RenewalReceiptNumber: !isNaN(renewalReceiptNum) ? renewalReceiptNum : null,
         Remark: formData.Remark ? String(formData.Remark).trim() || null : null,
@@ -676,14 +667,6 @@ export default function ReAdmissionTab({ navigation }) {
             editable={applyAdmissionFee}
             value={formData.admissionPrice}
             onChangeText={(t) => setFormData((p) => ({ ...p, admissionPrice: t }))}
-            containerStyle={{ flex: 1, marginRight: 8 }}
-          />
-          <Input
-            testID="readmission-extra-amount-input"
-            label="Extra Charges (₹)"
-            keyboardType="numeric"
-            value={formData.extraAmount}
-            onChangeText={(t) => setFormData((p) => ({ ...p, extraAmount: t }))}
             containerStyle={{ flex: 1 }}
           />
         </View>
@@ -699,12 +682,15 @@ export default function ReAdmissionTab({ navigation }) {
           </View>
         )}
 
-        <View style={[styles.totalRow, { borderTopColor: theme.colors.border }]}>
-          <Text style={[styles.totalLabel, { color: theme.colors.text }]}>Total Payable</Text>
-          <Text testID="readmission-total-payable" style={[styles.totalValue, { color: colors.primary }]}>
-            ₹{totalPayable.toLocaleString('en-IN')}
-          </Text>
-        </View>
+        <Input
+          testID="readmission-total-payable"
+          label="Total Payable (₹)"
+          keyboardType="numeric"
+          value={formData.LastPaymentAmount}
+          onChangeText={(t) => {
+            setFormData((p) => ({ ...p, LastPaymentAmount: t, paidAmount: t }));
+          }}
+        />
 
         <Input
           testID="readmission-paid-amount-input"
