@@ -103,7 +103,7 @@ export default function ActionRequired({ hideStockAlerts = false }) {
                         : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 border-transparent'
                         }`}
                 >
-                    Overdue ({alerts.overdues.length})
+                    Membership Overdue ({alerts.overdues.length})
                 </button>
             </div>
 
@@ -141,7 +141,7 @@ export default function ActionRequired({ hideStockAlerts = false }) {
                 ) : (
                     <div className="flex items-center justify-center h-40 bg-zinc-50 dark:bg-zinc-900/50 rounded-lg border border-dashed border-zinc-200 dark:border-zinc-800">
                         <p className="text-zinc-500 dark:text-zinc-400 text-sm font-medium">
-                            {display === "EX" ? 'No Member Expiries Coming Soon' : display === "LS" ? 'No Low Stock Items' : display === "SE" ? 'No Stock Expiring Soon' : 'No Overdues Found'}
+                            {display === "EX" ? 'No Member Expiries Coming Soon' : display === "LS" ? 'No Low Stock Items' : display === "SE" ? 'No Stock Expiring Soon' : 'No Membership Overdues Found'}
                         </p>
                     </div>
                 )}
