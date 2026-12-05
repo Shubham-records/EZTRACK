@@ -623,12 +623,9 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
       <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => { if (!isEditing) setSelectedCardId(null); }}>
         <form onSubmit={handleSubmitLocal} className="bg-white dark:bg-zinc-900 rounded-xl w-full max-w-[95%] md:max-w-[80%] h-[90vh] max-h-[90vh] overflow-hidden flex flex-col shadow-2xl" onClick={e => e.stopPropagation()}>
           <div className="flex justify-between items-center p-4 border-b border-zinc-200 dark:border-zinc-800">
-            <div className="flex items-center gap-3">
-              <Avatar src={cardImageUrl} name={cardName} size={44} />
-              <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
-                {cardName}
-              </h3>
-            </div>
+            <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+              Details
+            </h3>
             <button type="button" onClick={() => { if (isEditing) handleCancel(); setSelectedCardId(null); }} className="text-zinc-500 hover:text-rose-500 transition-colors">
               <X size={20} />
             </button>

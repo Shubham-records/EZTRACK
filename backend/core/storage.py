@@ -58,9 +58,15 @@ from typing import Optional
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from dotenv import load_dotenv
 from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
+
+# Ensure .env / ../.env values are loaded into os.environ for local dev
+for _env_candidate in (".env", "EZTRACK.env", "../.env"):
+    if os.path.exists(_env_candidate):
+        load_dotenv(_env_candidate, override=False)
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 

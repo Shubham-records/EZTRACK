@@ -55,6 +55,7 @@ async def get_expenses(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     branch_filter: list | None = Depends(get_branch_filter),
+    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
     """ARCH-06: Paginated expenses. max page_size=200. Supports cursor pagination."""
@@ -343,6 +344,7 @@ async def get_receipt(
     expense_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
     """
@@ -373,6 +375,7 @@ async def get_expense_summary(
     end_date: Optional[str] = None,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
     """Get expense summary by category.

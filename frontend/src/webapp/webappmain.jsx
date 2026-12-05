@@ -66,7 +66,7 @@ export default function WebappMain() {
 
   useEffect(() => {
     if (currentUser?.role === 'STAFF') {
-      const hiddenForStaff = ["AllMember", "Protein", "AllStaff", "Settings", "Pending", "Analytics", "AuditLogs", "Attendance", "Attendance data", "Add face"];
+      const hiddenForStaff = ["AllMember", "Protein", "AllStaff", "Settings", "Pending", "Analytics", "AuditLogs", "Attendance", "Attendance data", "Add face", "Finance", "Invoices", "Expenses"];
       if (hiddenForStaff.includes(selectedPage)) {
         setSelectedPage("Dashboard");
       }
@@ -394,7 +394,7 @@ export default function WebappMain() {
 
               {showDropdown && searchTerm && (
                 <div className="absolute top-full mt-2 w-full bg-white dark:bg-zinc-900 rounded-xl shadow-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-200">
-                  {['Member', 'Protein', 'Invoice', 'Expense'].map((cat) => (
+                  {(currentUser?.role === 'STAFF' ? ['Member'] : ['Member', 'Protein', 'Invoice', 'Expense']).map((cat) => (
                     <div
                       key={cat}
                       className="px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300 transition-colors"
@@ -448,7 +448,7 @@ export default function WebappMain() {
 
           {selectedPage === "Billing" && <Billing />}
           {selectedPage === "Bmi" && <BmiCalculator />}
-          {selectedPage === "Invoices" && <Invoices
+          {selectedPage === "Invoices" && currentUser?.role !== 'STAFF' && <Invoices
             initialFilter={pageSearchFilter}
             highlightInvoiceId={highlightInvoiceId}
             onHighlightClear={() => setHighlightInvoiceId('')}
@@ -458,7 +458,7 @@ export default function WebappMain() {
               setSelectedPage(page);
             }}
           />}
-          {selectedPage === "Expenses" && <Expenses initialFilter={pageSearchFilter} />}
+          {selectedPage === "Expenses" && currentUser?.role !== 'STAFF' && <Expenses initialFilter={pageSearchFilter} />}
           {selectedPage === "AllMember" && <TableComponent initialFilter={pageSearchFilter} highlightId={highlightId} gymmemberdata={gymmemberdata} allColumns={memberscol} onUpdateData={handleUpdateData} dataType="member" onNavigate={handlenavbarClick} />}
 
           {selectedPage === "Protein" && <TableComponent initialFilter={pageSearchFilter} highlightId={highlightId} gymmemberdata={proteinsdata} allColumns={proteins} dataType="protein" onUpdateData={handleproteinsData} />}

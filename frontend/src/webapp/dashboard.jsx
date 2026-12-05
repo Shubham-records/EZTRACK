@@ -7,33 +7,17 @@ import { Calendar } from 'lucide-react';
 import ActionRequired from './ActionRequired';
 import { api } from '@/lib/api';
 
-const StatItem = ({ title, value, subtext, trendValue, type = "primary", icon = "group" }) => {
+const StatItem = ({ title, value, type = "primary", icon = "group" }) => {
   let valueColor = "text-slate-600 dark:text-slate-300";
   if (type === "success") valueColor = "text-emerald-500 dark:text-emerald-400";
   if (type === "danger")  valueColor = "text-rose-500 dark:text-rose-400";
 
-  const trendColor = type === "danger"
-    ? "text-rose-500 dark:text-rose-400"
-    : "text-emerald-500 dark:text-emerald-400";
-  const trendIcon = type === "danger" ? "▼" : "▲";
-
   return (
     <div className="flex flex-col py-5 px-6 min-w-[200px] flex-1 bg-surface-light dark:bg-surface-dark">
-      <div className="flex items-center text-zinc-400 dark:text-zinc-500 mb-2">
+      <h3 className={`text-4xl font-extrabold ${valueColor} mb-2 tracking-tight`}>{value}</h3>
+      <div className="flex items-center text-zinc-400 dark:text-zinc-500">
         <span className="material-symbols-outlined text-[16px] mr-2">{icon}</span>
         <span className="text-xs font-bold uppercase tracking-wider">{title}</span>
-      </div>
-      <h3 className={`text-4xl font-extrabold ${valueColor} mb-2 tracking-tight`}>{value}</h3>
-      <div className="flex items-center text-xs font-medium text-zinc-400 whitespace-nowrap mt-1">
-        {trendValue && (
-          <span className={`${trendColor} mr-2 flex items-center font-bold`}>
-            <span className="mr-1">{trendIcon}</span>
-            {trendValue}
-          </span>
-        )}
-        {subtext && (
-          <span className="text-zinc-400 text-[10px] uppercase tracking-wide">{subtext}</span>
-        )}
       </div>
     </div>
   );
@@ -131,13 +115,12 @@ export default function Dashboard() {
         {/* Left: Stat cards */}
         <div className="col-span-12 lg:col-span-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-[1px] bg-zinc-200 dark:bg-zinc-800 rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800 shadow-sm">
-            <StatItem title="Active Members"    value={stats.activeMembers}                                 trendValue="Active"  subtext="Current Users"  type="primary" icon="group" />
-            <StatItem title="Week Collection"   value={`₹${stats.weekCollection.toLocaleString()}`}         trendValue="Revenue" subtext="This Week"      type="success" icon="payments" />
-            <StatItem title="Today Expiry"      value={stats.expiringToday}                                 trendValue={String(stats.expiringToday)} subtext="Action Needed" type={stats.expiringToday > 0 ? "danger" : "primary"} icon="warning" />
-            <StatItem title="Low Stock"         value={stats.lowStockItems}                                 trendValue={String(stats.lowStockItems)} subtext={stats.lowStockItems > 0 ? "Restock" : "OK"} type={stats.lowStockItems > 0 ? "danger" : "success"} icon="inventory" />
             <StatItem title="Today Collection"  value={`₹${stats.todayCollection.toLocaleString()}`}        trendValue="Daily"   subtext="Today's Revenue" type="success" icon="account_balance_wallet" />
             <StatItem title="Month Collection"  value={`₹${stats.monthCollection.toLocaleString()}`}        trendValue="Monthly" subtext="This Month"     type="primary" icon="account_balance" />
             <StatItem title="Pending Balance"   value={`₹${stats.pendingBalance.toLocaleString()}`}         trendValue={stats.pendingBalance > 0 ? "Overdue" : "Clear"} subtext="Total Pending" type={stats.pendingBalance > 0 ? "danger" : "success"} icon="pending_actions" />
+            <StatItem title="Expiring Soon"     value={(stats.expiringToday || 0) + (stats.expiringThisWeek || 0)} trendValue={`${stats.expiringToday || 0} today`} subtext={`${stats.expiringThisWeek || 0} this week`} type={(stats.expiringToday || 0) > 0 ? "danger" : "primary"} icon="warning" />
+            <StatItem title="Active Members"    value={stats.activeMembers}                                 trendValue="Active"  subtext="Current Users"  type="primary" icon="group" />
+            <StatItem title="Low Stock Items"   value={stats.lowStockItems}                                 trendValue={String(stats.lowStockItems)} subtext={stats.lowStockItems > 0 ? "Restock" : "OK"} type={stats.lowStockItems > 0 ? "danger" : "success"} icon="inventory" />
             <StatItem title="Net Profit"        value={`₹${stats.netProfit.toLocaleString()}`}              trendValue={stats.netProfit >= 0 ? "Profit" : "Loss"}         subtext="This Month"   type={stats.netProfit >= 0 ? "success" : "danger"} icon="query_stats" />
             <div className="bg-surface-light dark:bg-surface-dark flex-1"></div>
           </div>

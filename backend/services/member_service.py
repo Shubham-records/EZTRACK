@@ -106,8 +106,8 @@ async def process_member_creation(
         PlanPeriod=data.PlanPeriod,
         PlanType=data.PlanType,
         NextDuedate=parse_date(data.NextDuedate),
-        # WA-02 Phase 1: Terminating writes to denormalized fields (LastPaymentAmount, Date, Receipt)
-        # These will henceforth be derived from the Invoice system for consistency.
+        LastPaymentDate=parse_date(getattr(data, 'LastPaymentDate', None)),
+        LastPaymentAmount=getattr(data, 'LastPaymentAmount', None),
         Aadhaar=aadhaar_encrypted,
         AadhaarHash=aadhaar_hash,
         Remark=data.Remark,
@@ -156,6 +156,8 @@ async def _apply_member_payment(
     if not (data.LastPaymentAmount and getattr(data, 'LastPaymentAmount', 0) > 0):
         return
     total_amount = float(data.LastPaymentAmount)
+    member.LastPaymentAmount = total_amount
+    member.LastPaymentDate = parse_date(getattr(data, 'LastPaymentDate', None)) or datetime.now().date()
     paid = float(data.paidAmount) if getattr(data, 'paidAmount', None) is not None else total_amount
     await create_membership_invoice(
         db=db,
@@ -210,10 +212,8 @@ async def process_re_admission(
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
     member.NextDuedate = parse_date(data.NextDuedate)
-    # WA-02 Phase 1: Stopped writes to Member.LastPayment*
-    # member.LastPaymentDate = parse_date(data.LastPaymentDate)
-    # member.LastPaymentAmount = data.LastPaymentAmount
-    # member.RenewalReceiptNumber = data.RenewalReceiptNumber
+    member.LastPaymentDate = parse_date(getattr(data, 'LastPaymentDate', None))
+    member.LastPaymentAmount = getattr(data, 'LastPaymentAmount', None)
     
     raw_aadhaar = str(getattr(data, 'Aadhaar', None) or '').strip() or None
     if raw_aadhaar:
@@ -268,10 +268,10 @@ async def process_renew_member(
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
     member.NextDuedate = parse_date(data.NextDuedate)
-    # WA-02 Phase 1: Stopped writes to Member.LastPayment*
-    # member.LastPaymentDate = parse_date(data.LastPaymentDate)
-    # member.LastPaymentAmount = data.LastPaymentAmount
-    # member.RenewalReceiptNumber = data.RenewalReceiptNumber
+    member.LastPaymentDate = parse_date(getattr(data, 'LastPaymentDate', None))
+    member.LastPaymentAmount = getattr(data, 'LastPaymentAmount', None)
+    if getattr(data, 'RenewalReceiptNumber', None) is not None:
+        member.RenewalReceiptNumber = data.RenewalReceiptNumber
     
     member.Remark = data.Remark
     member.extraDays = data.extraDays
@@ -323,7 +323,7 @@ def calculate_member_status(member: Member, admission_expiry_days: int = 365) ->
 
     return status_data
 
-def map_member_response(member: Member, admission_expiry_days: int = 365, decrypt: bool = True, resolve_image: bool = True):
+def map_member_response(member: Member, admission_expiry_days: int = 365, decrypt: bool = True, resolve_image: bool = True, mask_aadhaar_value: bool = True):
     """
     Map a Member ORM object to a response dict.
 
@@ -338,7 +338,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     # DATA-02: Explicit allowlist — never expose gymId, branchId, or ORM internals
     _MEMBER_ALLOWED_FIELDS = {
         'id', 'Name', 'MembershipReceiptnumber', 'Gender', 'Mobile', 'Whatsapp',
-        'DateOfJoining', 'DateOfReJoin', 'NextDuedate',
+        'DateOfJoining', 'DateOfReJoin', 'NextDuedate', 'LastPaymentDate', 'LastPaymentAmount',
         'PlanType', 'PlanPeriod',
         'Address', 'Age', 'height', 'weight', 'EMAILID',
         'Aadhaar', 'imageUrl', 'hasImage',
@@ -364,7 +364,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
         if raw_aadhaar:
             try:
                 plaintext = decrypt_aadhaar(raw_aadhaar)   # decrypt encrypted DB value
-                m_dict['Aadhaar'] = mask_aadhaar(plaintext)  # mask to XXXX-XXXX-NNNN
+                m_dict['Aadhaar'] = mask_aadhaar(plaintext) if mask_aadhaar_value else plaintext
             except AadhaarDecryptionError:
                 # SEC-5.3: Fail-loud: surface error to API caller so operator knows
                 # decryption is broken for this member (key rotation mismatch or corruption).
@@ -386,7 +386,7 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     m_dict['hasImage'] = bool(getattr(member, 'hasImage', False))
 
     # Format all date fields as DD/MM/YYYY
-    for field in ('DateOfJoining', 'DateOfReJoin', 'NextDuedate'):
+    for field in ('DateOfJoining', 'DateOfReJoin', 'NextDuedate', 'LastPaymentDate'):
         m_dict[field] = format_date(getattr(member, field, None))
 
     status_info = calculate_member_status(member, admission_expiry_days)

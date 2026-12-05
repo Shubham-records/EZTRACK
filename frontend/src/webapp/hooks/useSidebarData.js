@@ -83,6 +83,7 @@ export default function useSidebarData() {
                name !== 'staff' &&
                name !== 'protein' &&
                name !== 'allmember' &&
+               name !== 'finance' &&
                name !== 'attendance' &&
                name !== 'auditlogs';
       })

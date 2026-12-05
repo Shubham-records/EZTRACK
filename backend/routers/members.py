@@ -8,7 +8,7 @@ from typing import List, Optional
 from datetime import datetime, date, timedelta
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, invalidate_member_branch_cache
+from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, get_caller_role, invalidate_member_branch_cache
 from core.format_utils import parse_date, format_date, safe_orm_to_dict, normalize_phone
 from core.cache import get_async_gym_settings, LRUTTLCache, broadcast_member_mutation
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar, AadhaarDecryptionError
@@ -678,6 +678,7 @@ async def re_admission(
     data: MemberCreate, 
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
+    caller_info: tuple = Depends(get_caller_role),
     background_tasks: BackgroundTasks = None,
 ):
     """Re-activate a member and create invoice. STAFF allowed to process readmissions."""
@@ -709,7 +710,7 @@ async def re_admission(
     await broadcast_member_mutation(str(current_gym.id), db)
     await db.refresh(member)
     # MED-04: Fernet decrypt + boto3 signing are CPU/IO-bound — run in thread pool
-    response_data = await asyncio.to_thread(map_member_response, member)
+    response_data = await asyncio.to_thread(map_member_response, member, 365, True, True, caller_info[0] != "OWNER")
     return {
         "message": "Re-instate member successfully",
         "id": member.id,
@@ -722,6 +723,7 @@ async def renew_member(
     data: MemberCreate, 
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
+    caller_info: tuple = Depends(get_caller_role),
     background_tasks: BackgroundTasks = None,
 ):
     """Renew a member's plan and create invoice. STAFF allowed to process renewals."""
@@ -752,7 +754,7 @@ async def renew_member(
 
     await broadcast_member_mutation(str(current_gym.id), db)
     await db.refresh(member)
-    response_data = await asyncio.to_thread(map_member_response, member)
+    response_data = await asyncio.to_thread(map_member_response, member, 365, True, True, caller_info[0] != "OWNER")
     return {
         "message": "Renewal successful",
         "id": member.id,
@@ -768,6 +770,7 @@ async def create_member(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    caller_info: tuple = Depends(get_caller_role),
     background_tasks: BackgroundTasks = None,
 ):
     """Create a new member (admission). STAFF allowed to process new admissions."""
@@ -793,7 +796,7 @@ async def create_member(
     await db.commit()
     await broadcast_member_mutation(str(current_gym.id), db)
 
-    response_data = await asyncio.to_thread(map_member_response, new_member)
+    response_data = await asyncio.to_thread(map_member_response, new_member, 365, True, True, caller_info[0] != "OWNER")
     return {
         "message": "New admission added successfully",
         "id": new_member.id,
@@ -810,6 +813,7 @@ async def update_member(
     data: MemberUpdate,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    caller_info: tuple = Depends(get_caller_role),
     background_tasks: BackgroundTasks = None,
 ):
     """Update member details. Used by both PUT and PATCH for compatibility. STAFF allowed."""
@@ -824,7 +828,7 @@ async def update_member(
     await db.refresh(member)
     invalidate_member_branch_cache(str(member.id))
     await broadcast_member_mutation(str(current_gym.id), db)
-    return await asyncio.to_thread(map_member_response, member)
+    return await asyncio.to_thread(map_member_response, member, 365, True, True, caller_info[0] != "OWNER")
 
 
 
@@ -943,6 +947,7 @@ async def get_member_by_client_number(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     branch_filter: list | None = Depends(get_branch_filter),
+    caller_info: tuple = Depends(get_caller_role),
     background_tasks: BackgroundTasks = None
 ):
     """Get member details by client number (receipt number)"""
@@ -963,7 +968,7 @@ async def get_member_by_client_number(
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
-    return await asyncio.to_thread(map_member_response, member, admission_expiry_days)
+    return await asyncio.to_thread(map_member_response, member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
 
 
 @router.get("/{member_id}", response_model=MemberResponse)
@@ -972,6 +977,7 @@ async def get_member_by_id(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     branch_filter: list | None = Depends(get_branch_filter),
+    caller_info: tuple = Depends(get_caller_role),
     background_tasks: BackgroundTasks = None
 ):
     """Get a single member by their UUID (used by invoice detail view)"""
@@ -991,5 +997,5 @@ async def get_member_by_id(
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
-    return await asyncio.to_thread(map_member_response, member, admission_expiry_days)
+    return await asyncio.to_thread(map_member_response, member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
 

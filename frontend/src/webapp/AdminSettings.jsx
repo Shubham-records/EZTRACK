@@ -103,7 +103,6 @@ export default function AdminSettings() {
         { id: 'gst', label: 'GST & Tax', icon: FileText },
         { id: 'pricing', label: 'Member Pricing', icon: DollarSign },
         { id: 'ptPricing', label: 'PT Pricing', icon: Dumbbell },
-        { id: 'billing', label: 'Billing', icon: FileText },
         { id: 'stock', label: 'Stock Settings', icon: Package },
         { id: 'notifications', label: 'Notifications', icon: Bell },
         { id: 'terms', label: 'Terms & Conditions', icon: FileText },
@@ -749,6 +748,45 @@ export default function AdminSettings() {
                             <p className="text-xs text-zinc-500 mt-1">Discount for returning members</p>
                         </div>
                     </div>
+
+                    <div className="mt-6 pt-6 border-t border-zinc-200 dark:border-zinc-700">
+                        <h3 className="text-sm font-bold text-zinc-900 dark:text-white uppercase tracking-wider mb-4">Billing & Invoice Settings</h3>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div>
+                                <label className={labelStyle}>Invoice Prefix</label>
+                                <input type="text" name="invoicePrefix" value={settings.invoicePrefix} onChange={handleChange} className={inputStyle} />
+                            </div>
+                            <div>
+                                <label className={labelStyle}>Receipt Prefix</label>
+                                <input type="text" name="receiptPrefix" value={settings.receiptPrefix} onChange={handleChange} className={inputStyle} />
+                            </div>
+                            <div>
+                                <label className={labelStyle}>Starting Invoice Number</label>
+                                <input type="number" name="invoiceStartNumber" value={settings.invoiceStartNumber} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
+                            </div>
+                        </div>
+
+                        <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label className={labelStyle}>Admission Fee (₹)</label>
+                                <input type="number" name="admissionFee" value={settings.admissionFee} onChange={handleChange} className={inputStyle} min="0" onWheel={(e) => e.target.blur()} />
+                            </div>
+                        </div>
+
+                        <div className="mt-4 flex items-center gap-3">
+                            <input
+                                type="checkbox"
+                                id="showLogoOnInvoice"
+                                name="showLogoOnInvoice"
+                                checked={settings.showLogoOnInvoice}
+                                onChange={handleChange}
+                                className="w-4 h-4 text-primary rounded focus:ring-primary"
+                            />
+                            <label htmlFor="showLogoOnInvoice" className="text-sm text-zinc-700 dark:text-zinc-300">
+                                Show logo on invoices
+                            </label>
+                        </div>
+                    </div>
                 </div>
             )}
 
@@ -1084,57 +1122,6 @@ export default function AdminSettings() {
                                 ))}
                             </tbody>
                         </table>
-                    </div>
-                </div>
-            )}
-
-            {/* Billing Tab */}
-            {activeTab === 'billing' && (
-                <div className={cardStyle}>
-                    <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-4">Billing & Invoice Settings</h2>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div>
-                            <label className={labelStyle}>Invoice Prefix</label>
-                            <input type="text" name="invoicePrefix" value={settings.invoicePrefix} onChange={handleChange} className={inputStyle} />
-                        </div>
-                        <div>
-                            <label className={labelStyle}>Receipt Prefix</label>
-                            <input type="text" name="receiptPrefix" value={settings.receiptPrefix} onChange={handleChange} className={inputStyle} />
-                        </div>
-                        <div>
-                            <label className={labelStyle}>Starting Invoice Number</label>
-                            <input type="number" name="invoiceStartNumber" value={settings.invoiceStartNumber} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
-                        </div>
-                    </div>
-
-                    <div className="mt-6 pt-6 border-t border-zinc-200 dark:border-zinc-700">
-                        <h3 className="text-sm font-bold text-zinc-900 dark:text-white uppercase tracking-wider mb-4">Default Fees</h3>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                                <label className={labelStyle}>Admission Fee (₹)</label>
-                                <input type="number" name="admissionFee" value={settings.admissionFee} onChange={handleChange} className={inputStyle} min="0" onWheel={(e) => e.target.blur()} />
-                            </div>
-                            <div>
-                                <label className={labelStyle}>Re-Admission Fee (₹)</label>
-                                <input type="number" name="reAdmissionFee" value={settings.reAdmissionFee} onChange={handleChange} className={inputStyle} min="0" onWheel={(e) => e.target.blur()} />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="mt-6 space-y-3">
-                        <div className="flex items-center gap-3">
-                            <input
-                                type="checkbox"
-                                id="showLogoOnInvoice"
-                                name="showLogoOnInvoice"
-                                checked={settings.showLogoOnInvoice}
-                                onChange={handleChange}
-                                className="w-4 h-4 text-primary rounded focus:ring-primary"
-                            />
-                            <label htmlFor="showLogoOnInvoice" className="text-sm text-zinc-700 dark:text-zinc-300">
-                                Show logo on invoices
-                            </label>
-                        </div>
                     </div>
                 </div>
             )}
