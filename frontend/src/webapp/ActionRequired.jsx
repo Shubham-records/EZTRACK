@@ -74,6 +74,15 @@ export default function ActionRequired({ hideStockAlerts = false }) {
                 >
                     Member Expiries ({alerts.expiries.length})
                 </button>
+                <button
+                    onClick={() => setDisplay("OV")}
+                    className={`pb-3 pt-2 text-sm font-semibold transition-colors border-b-2 ${display === "OV"
+                        ? 'text-primary border-primary'
+                        : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 border-transparent'
+                        }`}
+                >
+                    Membership Overdue ({alerts.overdues.length})
+                </button>
                 {!hideStockAlerts && (
                     <>
                         <button
@@ -96,15 +105,6 @@ export default function ActionRequired({ hideStockAlerts = false }) {
                         </button>
                     </>
                 )}
-                <button
-                    onClick={() => setDisplay("OV")}
-                    className={`pb-3 pt-2 text-sm font-semibold transition-colors border-b-2 ${display === "OV"
-                        ? 'text-primary border-primary'
-                        : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 border-transparent'
-                        }`}
-                >
-                    Membership Overdue ({alerts.overdues.length})
-                </button>
             </div>
 
             <div className="min-h-[240px] max-h-[400px] overflow-y-auto pr-2 stitch-scrollbar">
