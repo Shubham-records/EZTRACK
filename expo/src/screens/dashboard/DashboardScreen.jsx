@@ -49,8 +49,7 @@ export default function DashboardScreen({ navigation }) {
   // Action Required Alerts State
   const [alerts, setAlerts] = useState([]);
   const [stockAlerts, setStockAlerts] = useState({ lowStock: [], expiring: [] });
-  const [alertFilter, setAlertFilter] = useState('EXPIRING'); // 'EXPIRING' | 'STOCK' | 'OVERDUE'
-  const [stockSubView, setStockSubView] = useState('ALL'); // 'ALL' | 'LOW_STOCK' | 'EXPIRING'
+  const [alertFilter, setAlertFilter] = useState('EXPIRING'); // 'EXPIRING' | 'LOW_STOCK' | 'STOCK_EXPIRING' | 'OVERDUE'
   const [statsForbidden, setStatsForbidden] = useState(false);
   const [alertsForbidden, setAlertsForbidden] = useState(false);
   const hasLoadedRef = useRef(false);
@@ -562,38 +561,62 @@ export default function DashboardScreen({ navigation }) {
                 onPress={() => setAlertFilter('EXPIRING')}
                 activeOpacity={0.8}
               >
-                <Text
+                  <Text
                   style={[
                     styles.pillText,
                     { color: alertFilter === 'EXPIRING' ? colors.white : theme.colors.textMuted },
                   ]}
                 >
-                  Expiries ({counts.expiring})
+                  Member Expiries ({counts.expiring})
                 </Text>
               </TouchableOpacity>
 
               {canViewStockAlerts && (
-                <TouchableOpacity
-                  testID="dashboard-filter-stock"
-                  style={[
-                    styles.pillButton,
-                    {
-                      backgroundColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.card,
-                      borderColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.border,
-                    },
-                  ]}
-                  onPress={() => setAlertFilter('STOCK')}
-                  activeOpacity={0.8}
-                >
-                  <Text
+                <>
+                  <TouchableOpacity
+                    testID="dashboard-filter-low-stock"
                     style={[
-                      styles.pillText,
-                      { color: alertFilter === 'STOCK' ? colors.white : theme.colors.textMuted },
+                      styles.pillButton,
+                      {
+                        backgroundColor: alertFilter === 'LOW_STOCK' ? colors.primary : theme.colors.card,
+                        borderColor: alertFilter === 'LOW_STOCK' ? colors.primary : theme.colors.border,
+                      },
                     ]}
+                    onPress={() => setAlertFilter('LOW_STOCK')}
+                    activeOpacity={0.8}
                   >
-                    Stock Alerts ({counts.stock})
-                  </Text>
-                </TouchableOpacity>
+                    <Text
+                      style={[
+                        styles.pillText,
+                        { color: alertFilter === 'LOW_STOCK' ? colors.white : theme.colors.textMuted },
+                      ]}
+                    >
+                      Low Stock ({stockAlerts.lowStock.length})
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    testID="dashboard-filter-stock-expiring"
+                    style={[
+                      styles.pillButton,
+                      {
+                        backgroundColor: alertFilter === 'STOCK_EXPIRING' ? colors.primary : theme.colors.card,
+                        borderColor: alertFilter === 'STOCK_EXPIRING' ? colors.primary : theme.colors.border,
+                      },
+                    ]}
+                    onPress={() => setAlertFilter('STOCK_EXPIRING')}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.pillText,
+                        { color: alertFilter === 'STOCK_EXPIRING' ? colors.white : theme.colors.textMuted },
+                      ]}
+                    >
+                      Stock Expiring Soon ({stockAlerts.expiring.length})
+                    </Text>
+                  </TouchableOpacity>
+                </>
               )}
 
               <TouchableOpacity
@@ -620,262 +643,138 @@ export default function DashboardScreen({ navigation }) {
 
             {/* Alerts List */}
             <View style={styles.alertsContainer}>
-          {alertFilter === 'STOCK' && canViewStockAlerts ? (
-            <View testID="dashboard-stock-alerts-section" style={styles.stockAlertsWrapper}>
-              {/* Separate view switcher for Low Stock vs Expiring Soon */}
-              <View style={styles.stockSubViewRow}>
-                <TouchableOpacity
-                  testID="stock-view-all"
-                  onPress={() => setStockSubView('ALL')}
-                  style={[
-                    styles.stockSubPill,
-                    {
-                      backgroundColor:
-                        stockSubView === 'ALL' ? colors.primaryMuted : theme.colors.card,
-                      borderColor:
-                        stockSubView === 'ALL' ? colors.primary : theme.colors.border,
-                    },
-                  ]}
-                >
-                  <Text
+          {alertFilter === 'LOW_STOCK' && canViewStockAlerts ? (
+            <View testID="stock-low-section" style={styles.stockGroup}>
+              {stockAlerts.lowStock.length > 0 ? (
+                stockAlerts.lowStock.map((lot, idx) => (
+                  <View
+                    key={lot.lotId || `low-${idx}`}
+                    testID={`stock-low-card-${lot.lotId || idx}`}
                     style={[
-                      styles.stockSubPillText,
+                      styles.alertCard,
                       {
-                        color:
-                          stockSubView === 'ALL' ? colors.primary : theme.colors.textMuted,
+                        backgroundColor: theme.colors.card,
+                        borderColor: 'rgba(239, 68, 68, 0.28)',
                       },
                     ]}
                   >
-                    All ({stockAlerts.lowStock.length + stockAlerts.expiring.length})
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  testID="stock-view-low"
-                  onPress={() => setStockSubView('LOW_STOCK')}
-                  style={[
-                    styles.stockSubPill,
-                    {
-                      backgroundColor:
-                        stockSubView === 'LOW_STOCK' ? colors.dangerBg : theme.colors.card,
-                      borderColor:
-                        stockSubView === 'LOW_STOCK' ? colors.danger : theme.colors.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.stockSubPillText,
-                      {
-                        color:
-                          stockSubView === 'LOW_STOCK' ? colors.danger : theme.colors.textMuted,
-                      },
-                    ]}
-                  >
-                    Low Stock ({stockAlerts.lowStock.length})
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  testID="stock-view-expiring"
-                  onPress={() => setStockSubView('EXPIRING')}
-                  style={[
-                    styles.stockSubPill,
-                    {
-                      backgroundColor:
-                        stockSubView === 'EXPIRING' ? colors.warningBg : theme.colors.card,
-                      borderColor:
-                        stockSubView === 'EXPIRING' ? colors.warning : theme.colors.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.stockSubPillText,
-                      {
-                        color:
-                          stockSubView === 'EXPIRING' ? colors.warning : theme.colors.textMuted,
-                      },
-                    ]}
-                  >
-                    Expiring Soon ({stockAlerts.expiring.length})
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              {stockAlerts.lowStock.length === 0 && stockAlerts.expiring.length === 0 ? (
+                    <View style={styles.stockCardRow}>
+                      <View style={{ flex: 1, marginRight: 10 }}>
+                        <Text
+                          style={[styles.alertTitle, { color: theme.colors.text }]}
+                          numberOfLines={2}
+                        >
+                          {lot.productName}
+                        </Text>
+                        <Text style={[styles.stockMetaText, { color: theme.colors.textDim }]}>
+                          Lot: {lot.lotNumber || 'N/A'}
+                        </Text>
+                      </View>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={[styles.stockHighlightVal, { color: colors.danger }]}>
+                          {lot.quantity} left
+                        </Text>
+                        <Text style={[styles.stockMetaText, { color: theme.colors.textDim }]}>
+                          (Threshold: {lot.threshold})
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.alertActionRow}>
+                      <TouchableOpacity
+                        style={[styles.miniBtn, { backgroundColor: `${colors.warning}18` }]}
+                        onPress={() => navigation?.navigate('Supplements')}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="cube" size={14} color={colors.warning} />
+                        <Text style={[styles.miniBtnText, { color: colors.warning }]}>
+                          Restock Inventory
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
+              ) : (
                 <View
-                  testID="stock-alerts-empty"
+                  testID="stock-low-empty"
                   style={[
-                    styles.emptyAlertsCard,
+                    styles.splitEmptyCard,
                     {
                       backgroundColor: theme.colors.card,
-                      borderColor: theme.colors.cardBorder,
+                      borderColor: theme.colors.border,
                     },
                   ]}
                 >
-                  <View style={[styles.emptyIconBadge, { backgroundColor: `${colors.success}15` }]}>
-                    <Ionicons name="cube-outline" size={32} color={colors.success} />
-                  </View>
-                  <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>
-                    No stock alerts
-                  </Text>
-                  <Text style={[styles.emptySub, { color: theme.colors.textDim }]}>
-                    Stocks and expiries are looking good.
+                  <Text style={[styles.splitEmptyText, { color: theme.colors.textDim }]}>
+                    No low stock items
                   </Text>
                 </View>
+              )}
+            </View>
+          ) : alertFilter === 'STOCK_EXPIRING' && canViewStockAlerts ? (
+            <View testID="stock-expiring-section" style={styles.stockGroup}>
+              {stockAlerts.expiring.length > 0 ? (
+                stockAlerts.expiring.map((lot, idx) => (
+                  <View
+                    key={lot.lotId || `exp-${idx}`}
+                    testID={`stock-expiring-card-${lot.lotId || idx}`}
+                    style={[
+                      styles.alertCard,
+                      {
+                        backgroundColor: theme.colors.card,
+                        borderColor: 'rgba(245, 158, 11, 0.28)',
+                      },
+                    ]}
+                  >
+                    <View style={styles.stockCardRow}>
+                      <View style={{ flex: 1, marginRight: 10 }}>
+                        <Text
+                          style={[styles.alertTitle, { color: theme.colors.text }]}
+                          numberOfLines={2}
+                        >
+                          {lot.productName}
+                        </Text>
+                        <Text style={[styles.stockMetaText, { color: theme.colors.textDim }]}>
+                          Lot: {lot.lotNumber || 'N/A'} • Qty: {lot.quantity}
+                        </Text>
+                      </View>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={[styles.stockHighlightVal, { color: colors.warning }]}>
+                          {formatStockExpiryStatus(lot.daysToExpiry)}
+                        </Text>
+                        <Text style={[styles.stockMetaText, { color: theme.colors.textMuted }]}>
+                          {lot.expiryDate || '-'}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.alertActionRow}>
+                      <TouchableOpacity
+                        style={[styles.miniBtn, { backgroundColor: `${colors.warning}18` }]}
+                        onPress={() => navigation?.navigate('Supplements')}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="cube" size={14} color={colors.warning} />
+                        <Text style={[styles.miniBtnText, { color: colors.warning }]}>
+                          Restock Inventory
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
               ) : (
-                <>
-                  {(stockSubView === 'ALL' || stockSubView === 'LOW_STOCK') && (
-                    <View testID="stock-low-section" style={styles.stockGroup}>
-                      <View style={styles.stockGroupHeader}>
-                        <Ionicons name="warning-outline" size={16} color={colors.danger} />
-                        <Text style={[styles.stockGroupTitle, { color: colors.danger }]}>
-                          Low Stock Supplements ({stockAlerts.lowStock.length})
-                        </Text>
-                      </View>
-                      {stockAlerts.lowStock.length > 0 ? (
-                        stockAlerts.lowStock.map((lot, idx) => (
-                          <View
-                            key={lot.lotId || `low-${idx}`}
-                            testID={`stock-low-card-${lot.lotId || idx}`}
-                            style={[
-                              styles.alertCard,
-                              {
-                                backgroundColor: theme.colors.card,
-                                borderColor: 'rgba(239, 68, 68, 0.28)',
-                              },
-                            ]}
-                          >
-                            <View style={styles.stockCardRow}>
-                              <View style={{ flex: 1, marginRight: 10 }}>
-                                <Text
-                                  style={[styles.alertTitle, { color: theme.colors.text }]}
-                                  numberOfLines={2}
-                                >
-                                  {lot.productName}
-                                </Text>
-                                <Text style={[styles.stockMetaText, { color: theme.colors.textDim }]}>
-                                  Lot: {lot.lotNumber || 'N/A'}
-                                </Text>
-                              </View>
-                              <View style={{ alignItems: 'flex-end' }}>
-                                <Text style={[styles.stockHighlightVal, { color: colors.danger }]}>
-                                  {lot.quantity} left
-                                </Text>
-                                <Text style={[styles.stockMetaText, { color: theme.colors.textDim }]}>
-                                  (Threshold: {lot.threshold})
-                                </Text>
-                              </View>
-                            </View>
-                            <View style={styles.alertActionRow}>
-                              <TouchableOpacity
-                                style={[styles.miniBtn, { backgroundColor: `${colors.warning}18` }]}
-                                onPress={() => navigation?.navigate('Supplements')}
-                                activeOpacity={0.7}
-                              >
-                                <Ionicons name="cube" size={14} color={colors.warning} />
-                                <Text style={[styles.miniBtnText, { color: colors.warning }]}>
-                                  Restock Inventory
-                                </Text>
-                              </TouchableOpacity>
-                            </View>
-                          </View>
-                        ))
-                      ) : (
-                        <View
-                          testID="stock-low-empty"
-                          style={[
-                            styles.splitEmptyCard,
-                            {
-                              backgroundColor: theme.colors.card,
-                              borderColor: theme.colors.border,
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.splitEmptyText, { color: theme.colors.textDim }]}>
-                            No low stock items
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                  )}
-
-                  {(stockSubView === 'ALL' || stockSubView === 'EXPIRING') && (
-                    <View testID="stock-expiring-section" style={styles.stockGroup}>
-                      <View style={styles.stockGroupHeader}>
-                        <Ionicons name="calendar-outline" size={16} color={colors.warning} />
-                        <Text style={[styles.stockGroupTitle, { color: colors.warning }]}>
-                          Expiring Soon ({stockAlerts.expiring.length})
-                        </Text>
-                      </View>
-                      {stockAlerts.expiring.length > 0 ? (
-                        stockAlerts.expiring.map((lot, idx) => (
-                          <View
-                            key={lot.lotId || `exp-${idx}`}
-                            testID={`stock-expiring-card-${lot.lotId || idx}`}
-                            style={[
-                              styles.alertCard,
-                              {
-                                backgroundColor: theme.colors.card,
-                                borderColor: 'rgba(245, 158, 11, 0.28)',
-                              },
-                            ]}
-                          >
-                            <View style={styles.stockCardRow}>
-                              <View style={{ flex: 1, marginRight: 10 }}>
-                                <Text
-                                  style={[styles.alertTitle, { color: theme.colors.text }]}
-                                  numberOfLines={2}
-                                >
-                                  {lot.productName}
-                                </Text>
-                                <Text style={[styles.stockMetaText, { color: theme.colors.textDim }]}>
-                                  Lot: {lot.lotNumber || 'N/A'} • Qty: {lot.quantity}
-                                </Text>
-                              </View>
-                              <View style={{ alignItems: 'flex-end' }}>
-                                <Text style={[styles.stockHighlightVal, { color: colors.warning }]}>
-                                  {formatStockExpiryStatus(lot.daysToExpiry)}
-                                </Text>
-                                <Text style={[styles.stockMetaText, { color: theme.colors.textMuted }]}>
-                                  {lot.expiryDate || '-'}
-                                </Text>
-                              </View>
-                            </View>
-                            <View style={styles.alertActionRow}>
-                              <TouchableOpacity
-                                style={[styles.miniBtn, { backgroundColor: `${colors.warning}18` }]}
-                                onPress={() => navigation?.navigate('Supplements')}
-                                activeOpacity={0.7}
-                              >
-                                <Ionicons name="cube" size={14} color={colors.warning} />
-                                <Text style={[styles.miniBtnText, { color: colors.warning }]}>
-                                  Restock Inventory
-                                </Text>
-                              </TouchableOpacity>
-                            </View>
-                          </View>
-                        ))
-                      ) : (
-                        <View
-                          testID="stock-expiring-empty"
-                          style={[
-                            styles.splitEmptyCard,
-                            {
-                              backgroundColor: theme.colors.card,
-                              borderColor: theme.colors.border,
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.splitEmptyText, { color: theme.colors.textDim }]}>
-                            No items expiring soon
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                  )}
-                </>
+                <View
+                  testID="stock-expiring-empty"
+                  style={[
+                    styles.splitEmptyCard,
+                    {
+                      backgroundColor: theme.colors.card,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.splitEmptyText, { color: theme.colors.textDim }]}>
+                    No stock expiring soon
+                  </Text>
+                </View>
               )}
             </View>
           ) : filteredAlerts.length > 0 ? (
