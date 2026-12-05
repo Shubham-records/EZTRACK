@@ -856,13 +856,29 @@ export default function SupplementsScreen({ navigation }) {
           },
         ]}
       >
-        <View style={styles.cardTopRow}>
+        <View style={styles.thumbWrap}>
           <ProductThumb uri={item.imageUrl} name={item.ProductName || item.Brand} />
-          <View style={styles.cardTopMeta}>
-            <View style={styles.brandRow}>
-              <Text style={[styles.brandText, { color: theme.colors.textDim }]} numberOfLines={1}>
-                {item.Brand || 'Brand'}
-              </Text>
+        </View>
+
+        <View style={styles.cardBody}>
+          <View style={styles.brandRow}>
+            <Text style={[styles.brandText, { color: theme.colors.textDim }]} numberOfLines={1}>
+              {item.Brand || 'Brand'}
+            </Text>
+            <View style={styles.topRightRow}>
+              {item._isPendingSync ? (
+                getPendingSyncBadge(item._syncStatus)
+              ) : item.isDeleted ? (
+                <Badge label="Archived" type="danger" size="sm" />
+              ) : pendingSold > 0 ? (
+                <Badge label={`Pending -${pendingSold}`} type="warning" size="sm" />
+              ) : isOutOfStock ? (
+                <Badge label="Out of Stock" type="danger" size="sm" />
+              ) : isLowStock ? (
+                <Badge label={`Low: ${effectiveQty}`} type="warning" size="sm" />
+              ) : (
+                <Badge label={`Stock: ${effectiveQty}`} type="success" size="sm" />
+              )}
               {!item._isPendingSync && (
                 <TouchableOpacity
                   testID={`supplement-select-${itemId}`}
@@ -879,65 +895,49 @@ export default function SupplementsScreen({ navigation }) {
                 </TouchableOpacity>
               )}
             </View>
-            <View style={styles.statusRow}>
-              {item._isPendingSync ? (
-                getPendingSyncBadge(item._syncStatus)
-              ) : item.isDeleted ? (
-                <Badge label="Archived" type="danger" size="sm" />
-              ) : pendingSold > 0 ? (
-                <Badge label={`Pending -${pendingSold}`} type="warning" size="sm" />
-              ) : isOutOfStock ? (
-                <Badge label="Out of Stock" type="danger" size="sm" />
-              ) : isLowStock ? (
-                <Badge label={`Low: ${effectiveQty}`} type="warning" size="sm" />
-              ) : (
-                <Badge label={`Stock: ${effectiveQty}`} type="success" size="sm" />
-              )}
-            </View>
           </View>
-        </View>
 
-        <Text style={[styles.productTitle, { color: theme.colors.text }]} numberOfLines={2}>
-          {item.ProductName}
-        </Text>
-
-        <View style={styles.variantRow}>
-          {item.Flavour ? (
-            <Text style={[styles.flavourTag, { color: theme.colors.textMuted }]} numberOfLines={1}>
-              {item.Flavour}
-            </Text>
-          ) : null}
-          {weightDisplay ? (
-            <Text style={[styles.weightTag, { color: theme.colors.textDim }]} numberOfLines={1}>
-              {weightDisplay}
-            </Text>
-          ) : null}
-        </View>
-
-        {(item.Month || item.Year) && (
-          <Text style={[styles.periodText, { color: theme.colors.textDim }]} numberOfLines={1}>
-            {[item.Month, item.Year].filter(Boolean).join(' ')}
+          <Text style={[styles.productTitle, { color: theme.colors.text }]} numberOfLines={2}>
+            {item.ProductName}
           </Text>
-        )}
 
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-
-        <View style={styles.priceRow}>
-          <View>
-            <Text style={[styles.priceLabel, { color: theme.colors.textDim }]}>Selling Price</Text>
-            <Text style={[styles.priceValue, { color: colors.primary }]}>
-              ₹{item.SellingPrice || item.MRPPrice || 0}
-            </Text>
+          <View style={styles.variantRow}>
+            {item.Flavour ? (
+              <Text style={[styles.flavourTag, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                {item.Flavour}
+              </Text>
+            ) : null}
+            {weightDisplay ? (
+              <Text style={[styles.weightTag, { color: theme.colors.textDim }]} numberOfLines={1}>
+                {weightDisplay}
+              </Text>
+            ) : null}
+            {(item.Month || item.Year) ? (
+              <Text style={[styles.periodText, { color: theme.colors.textDim }]} numberOfLines={1}>
+                {[item.Month, item.Year].filter(Boolean).join(' ')}
+              </Text>
+            ) : null}
           </View>
 
-          {item.MRPPrice && item.MRPPrice > item.SellingPrice ? (
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text style={[styles.priceLabel, { color: theme.colors.textDim }]}>MRP</Text>
-              <Text style={[styles.mrpStrike, { color: theme.colors.textDim }]}>
-                ₹{item.MRPPrice}
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+
+          <View style={styles.priceRow}>
+            <View>
+              <Text style={[styles.priceLabel, { color: theme.colors.textDim }]}>Selling Price</Text>
+              <Text style={[styles.priceValue, { color: colors.primary }]}>
+                ₹{item.SellingPrice || item.MRPPrice || 0}
               </Text>
             </View>
-          ) : null}
+
+            {item.MRPPrice && item.MRPPrice > item.SellingPrice ? (
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[styles.priceLabel, { color: theme.colors.textDim }]}>MRP</Text>
+                <Text style={[styles.mrpStrike, { color: theme.colors.textDim }]}>
+                  ₹{item.MRPPrice}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         </View>
       </TouchableOpacity>
     );
@@ -948,19 +948,6 @@ export default function SupplementsScreen({ navigation }) {
       <Header
         title="Supplements"
         onOpenDrawer={() => setIsDrawerOpen(true)}
-        rightAction={
-          !forbidden ? (
-            <TouchableOpacity
-              testID="supplements-add-btn"
-              onPress={openAddModal}
-              style={styles.headerAddBtn}
-              activeOpacity={0.8}
-              accessibilityLabel="Add Supplement"
-            >
-              <Ionicons name="add" size={20} color="#fff" />
-            </TouchableOpacity>
-          ) : null
-        }
       />
 
       <MobileDrawer
@@ -1246,14 +1233,12 @@ export default function SupplementsScreen({ navigation }) {
             )}
           </View>
 
-          {/* Grid FlatList */}
+          {/* Full-Row FlatList */}
           <FlatList
             data={filteredSupplements}
             keyExtractor={(item, index) => item.id?.toString() || index.toString()}
             renderItem={renderProductItem}
-            numColumns={2}
             contentContainerStyle={styles.listContent}
-            columnWrapperStyle={styles.columnWrapper}
             onEndReached={loadMore}
             onEndReachedThreshold={0.3}
             refreshControl={
@@ -1523,6 +1508,16 @@ export default function SupplementsScreen({ navigation }) {
               />
             </View>
           </Modal>
+
+          <TouchableOpacity
+            testID="supplements-add-btn"
+            onPress={openAddModal}
+            style={styles.fabAddBtn}
+            activeOpacity={0.85}
+            accessibilityLabel="Add Supplement"
+          >
+            <Ionicons name="add" size={26} color="#fff" />
+          </TouchableOpacity>
         </>
       )}
     </View>
@@ -1533,13 +1528,22 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  headerAddBtn: {
+  fabAddBtn: {
+    position: 'absolute',
+    bottom: 16,
+    right: 16,
     backgroundColor: colors.primary,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 6,
+    zIndex: 20,
   },
   searchSection: {
     paddingHorizontal: 16,
@@ -1615,39 +1619,46 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   productCard: {
-    width: '48%',
+    flexDirection: 'row',
+    width: '100%',
     borderRadius: 16,
-    padding: 12,
     borderWidth: 1,
     marginBottom: 12,
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
     elevation: 2,
   },
-  cardTopRow: {
+  thumbWrap: {
+    width: 92,
+    alignSelf: 'stretch',
+  },
+  cardBody: {
+    flex: 1,
+    padding: 12,
+  },
+  topRightRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-    gap: 8,
+    alignItems: 'center',
+    gap: 6,
   },
   thumbImage: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
+    flex: 1,
+    width: '100%',
+    height: '100%',
   },
   thumbPlaceholder: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
+    flex: 1,
+    width: '100%',
     backgroundColor: `${colors.primary}20`,
     alignItems: 'center',
     justifyContent: 'center',
   },
   thumbInitials: {
     color: colors.primary,
-    fontSize: 13,
+    fontSize: 18,
     fontWeight: '800',
   },
   cardTopMeta: {

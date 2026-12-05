@@ -18,8 +18,6 @@ import { api } from '../../services/api';
 import Header from '../../components/Header';
 import StatCard from '../../components/StatCard';
 import GlobalSearchBar from '../../components/GlobalSearchBar';
-import IncomeExpenseFlow from '../../components/dashboard/IncomeExpenseFlow';
-import RevenueGrowthChart from '../../components/dashboard/RevenueGrowthChart';
 import Badge from '../../components/Badge';
 import MobileDrawer from '../../components/MobileDrawer';
 import { colors } from '../../theme/colors';
@@ -51,7 +49,7 @@ export default function DashboardScreen({ navigation }) {
   // Action Required Alerts State
   const [alerts, setAlerts] = useState([]);
   const [stockAlerts, setStockAlerts] = useState({ lowStock: [], expiring: [] });
-  const [alertFilter, setAlertFilter] = useState('ALL'); // 'ALL' | 'EXPIRING' | 'STOCK' | 'OVERDUE'
+  const [alertFilter, setAlertFilter] = useState('EXPIRING'); // 'EXPIRING' | 'STOCK' | 'OVERDUE'
   const [stockSubView, setStockSubView] = useState('ALL'); // 'ALL' | 'LOW_STOCK' | 'EXPIRING'
   const [statsForbidden, setStatsForbidden] = useState(false);
   const [alertsForbidden, setAlertsForbidden] = useState(false);
@@ -531,9 +529,6 @@ export default function DashboardScreen({ navigation }) {
                 style={[styles.statGridItem, { minWidth: '100%' }]}
               />
             </View>
-
-            <IncomeExpenseFlow gymId={gymId} />
-            <RevenueGrowthChart gymId={gymId} />
           </>
         )}
 
@@ -549,6 +544,79 @@ export default function DashboardScreen({ navigation }) {
                 <Badge label={`${alerts.length} Tasks`} type="warning" size="sm" />
               )}
             </View>
+
+            {/* Alert Category Filter Pills */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.filterPillsContainer}
+            >
+              <TouchableOpacity
+                style={[
+                  styles.pillButton,
+                  {
+                    backgroundColor: alertFilter === 'EXPIRING' ? colors.primary : theme.colors.card,
+                    borderColor: alertFilter === 'EXPIRING' ? colors.primary : theme.colors.border,
+                  },
+                ]}
+                onPress={() => setAlertFilter('EXPIRING')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.pillText,
+                    { color: alertFilter === 'EXPIRING' ? colors.white : theme.colors.textMuted },
+                  ]}
+                >
+                  Expiries ({counts.expiring})
+                </Text>
+              </TouchableOpacity>
+
+              {canViewStockAlerts && (
+                <TouchableOpacity
+                  testID="dashboard-filter-stock"
+                  style={[
+                    styles.pillButton,
+                    {
+                      backgroundColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.card,
+                      borderColor: alertFilter === 'STOCK' ? colors.primary : theme.colors.border,
+                    },
+                  ]}
+                  onPress={() => setAlertFilter('STOCK')}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.pillText,
+                      { color: alertFilter === 'STOCK' ? colors.white : theme.colors.textMuted },
+                    ]}
+                  >
+                    Stock Alerts ({counts.stock})
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                style={[
+                  styles.pillButton,
+                  {
+                    backgroundColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.card,
+                    borderColor: alertFilter === 'OVERDUE' ? colors.primary : theme.colors.border,
+                  },
+                ]}
+                onPress={() => setAlertFilter('OVERDUE')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.pillText,
+                    { color: alertFilter === 'OVERDUE' ? colors.white : theme.colors.textMuted },
+                  ]}
+                >
+                  Overdue ({counts.overdue})
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
 
             {/* Alerts List */}
             <View style={styles.alertsContainer}>

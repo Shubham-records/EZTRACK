@@ -21,7 +21,9 @@ appId: host.exp.exponent
     id: "login-password-input"
 - eraseText: 120
 - inputText: "${OWNER_PASSWORD}"
-- hideKeyboard
+- tapOn:
+    text: "Sign In"
+    optional: true
 - tapOn:
     id: "login-submit-btn"
 - runFlow:
@@ -32,7 +34,6 @@ appId: host.exp.exponent
 - extendedWaitUntil:
     visible: "Overview & Metrics"
     timeout: 15000
-- assertVisible: "OWNER"
 # "Action Required" only appears when the account has pending actions, so it is not a stable
 # post-login marker. "Quick Actions" is always on the dashboard.
 - assertVisible: "Quick Actions"

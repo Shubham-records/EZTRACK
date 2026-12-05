@@ -19,7 +19,9 @@ appId: host.exp.exponent
     optional: true
 - eraseText: 120
 - inputText: "${OWNER_PASSWORD}"
-- hideKeyboard
+- tapOn:
+    text: "Sign In"
+    optional: true
 - tapOn:
     id: "login-submit-btn"
 - tapOn:

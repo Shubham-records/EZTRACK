@@ -17,7 +17,7 @@ export default function Header({
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { theme } = useTheme();
-  const { gymInfo, gymLogoUrl, currentUser } = useAuth();
+  const { gymInfo, gymLogoUrl } = useAuth();
   const { waitingCount, failedCount, isSyncing } = useSync();
 
   const openSyncStatus = () => {
@@ -109,17 +109,7 @@ export default function Header({
             </TouchableOpacity>
           )}
 
-          {rightAction ? (
-            rightAction
-          ) : (
-            <View style={styles.userBadge}>
-              <View style={styles.avatarCircle}>
-                <Text style={styles.avatarText}>
-                  {currentUser?.fullName?.charAt(0) || currentUser?.username?.charAt(0) || 'A'}
-                </Text>
-              </View>
-            </View>
-          )}
+          {rightAction || null}
         </View>
       </View>
 

@@ -194,7 +194,7 @@ export default function MembersScreen({ navigation }) {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterStatus, setFilterStatus] = useState('ACTIVE');
   const [filterGender, setFilterGender] = useState('All');
   const [filterBilltype, setFilterBilltype] = useState('All');
   const [filterPlanType, setFilterPlanType] = useState('All');
@@ -923,7 +923,6 @@ export default function MembersScreen({ navigation }) {
   const renderMemberItem = ({ item }) => {
     const itemId = String(item.id || item._id || '');
     const isSelected = !item._isPendingSync && selectedIds.includes(itemId);
-    const expiryDate = item.MembershipExpiryDate || item.admission_expiry_date || null;
 
     return (
       <TouchableOpacity
@@ -942,147 +941,117 @@ export default function MembersScreen({ navigation }) {
           },
         ]}
       >
-        <View style={styles.cardHeader}>
+        <View style={styles.avatarWrap}>
           <MemberAvatar uri={item.imageUrl} name={item.Name} />
+        </View>
 
-          <View style={styles.headerInfo}>
-            <Text style={[styles.memberName, { color: theme.colors.text }]} numberOfLines={1}>
-              {item.Name}
-            </Text>
-            <View style={styles.receiptRow}>
-              <Text
-                style={[
-                  styles.receiptText,
-                  { color: item._isPendingSync ? colors.warning : theme.colors.textDim },
-                ]}
-              >
-                {item._isPendingSync
-                  ? 'Pending sync'
-                  : `#${item.MembershipReceiptnumber || 'REC-N/A'}`}
+        <View style={styles.cardBody}>
+          <View style={styles.cardHeader}>
+            <View style={styles.headerInfo}>
+              <Text style={[styles.memberName, { color: theme.colors.text }]} numberOfLines={1}>
+                {item.Name}
               </Text>
-              {(item.PlanType || item.PlanPeriod) && (
-                <>
-                  <Text style={[styles.bullet, { color: theme.colors.textDim }]}>•</Text>
-                  <Text style={[styles.planText, { color: colors.primary }]} numberOfLines={1}>
-                    {item.PlanType || 'Standard'}
-                    {item.PlanPeriod ? ` (${item.PlanPeriod})` : ''}
-                  </Text>
-                </>
+              <View style={styles.receiptRow}>
+                <Text
+                  style={[
+                    styles.receiptText,
+                    { color: item._isPendingSync ? colors.warning : theme.colors.textDim },
+                  ]}
+                >
+                  {item._isPendingSync
+                    ? 'Pending sync'
+                    : `#${item.MembershipReceiptnumber || 'REC-N/A'}`}
+                </Text>
+                {(item.PlanType || item.PlanPeriod) && (
+                  <>
+                    <Text style={[styles.bullet, { color: theme.colors.textDim }]}>•</Text>
+                    <Text style={[styles.planText, { color: colors.primary }]} numberOfLines={1}>
+                      {item.PlanType || 'Standard'}
+                      {item.PlanPeriod ? ` (${item.PlanPeriod})` : ''}
+                    </Text>
+                  </>
+                )}
+              </View>
+            </View>
+
+            <View style={styles.rightHeaderControls}>
+              <View style={styles.badgeContainer}>
+                {item._isPendingSync
+                  ? getPendingSyncBadge(item._syncStatus)
+                  : getStatusBadge(
+                      item.isDeleted
+                        ? 'Archived'
+                        : item.computed_status || deriveStatusFromDueDate(item.NextDuedate)
+                    )}
+              </View>
+              {!item._isPendingSync && (
+                <TouchableOpacity
+                  testID={`member-select-${itemId}`}
+                  onPress={() => toggleSelectId(itemId)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  style={styles.checkboxBtn}
+                  accessibilityLabel="Select member"
+                >
+                  <Ionicons
+                    name={isSelected ? 'checkbox' : 'square-outline'}
+                    size={20}
+                    color={isSelected ? colors.primary : theme.colors.textDim}
+                  />
+                </TouchableOpacity>
               )}
             </View>
           </View>
 
-          <View style={styles.rightHeaderControls}>
-            <View style={styles.badgeContainer}>
-              {item._isPendingSync
-                ? getPendingSyncBadge(item._syncStatus)
-                : getStatusBadge(
-                    item.isDeleted
-                      ? 'Archived'
-                      : item.computed_status || deriveStatusFromDueDate(item.NextDuedate)
-                  )}
-            </View>
-            {!item._isPendingSync && (
-              <TouchableOpacity
-                testID={`member-select-${itemId}`}
-                onPress={() => toggleSelectId(itemId)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                style={styles.checkboxBtn}
-                accessibilityLabel="Select member"
-              >
-                <Ionicons
-                  name={isSelected ? 'checkbox' : 'square-outline'}
-                  size={20}
-                  color={isSelected ? colors.primary : theme.colors.textDim}
-                />
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-
-        <View style={[styles.metaLines, { borderTopColor: theme.colors.border }]}>
-          <View style={styles.metaGrid}>
-            <View style={styles.metaCell}>
-              <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>Due</Text>
-              <Text
-                style={[
-                  styles.metaValue,
-                  { color: item._isPendingSync ? colors.warning : theme.colors.text },
-                ]}
-                numberOfLines={1}
-              >
-                {item._isPendingSync
-                  ? 'Pending sync'
-                  : item.NextDuedate
-                  ? String(item.NextDuedate).split('T')[0]
-                  : 'N/A'}
-              </Text>
-            </View>
-
-            <View style={styles.metaCell}>
-              <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>WhatsApp</Text>
-              <Text style={[styles.metaValue, { color: theme.colors.text }]} numberOfLines={1}>
-                {item.Whatsapp || 'N/A'}
-              </Text>
-            </View>
-
-            <View style={styles.metaCell}>
-              <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>Mobile</Text>
-              <Text style={[styles.metaValue, { color: theme.colors.text }]} numberOfLines={1}>
-                {item.Mobile || 'N/A'}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.cardFooter}>
-          <View style={styles.expiryCol}>
-            <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>
-              {item._hasPendingEdit ? 'Expires (Edited offline)' : 'Expires'}
-            </Text>
-            <Text
-              style={[
-                styles.expiryDate,
-                { color: item._isPendingSync ? colors.warning : theme.colors.text },
-              ]}
-            >
-              {item._isPendingSync
-                ? 'Pending sync'
-                : expiryDate
-                ? String(expiryDate).split('T')[0]
-                : 'N/A'}
-            </Text>
-          </View>
-
-          <View style={styles.actionsRow}>
-            {item.Mobile || item.Whatsapp ? (
-              <>
-                {item.Mobile ? (
-                  <TouchableOpacity
-                    onPress={() => handleCall(item.Mobile)}
-                    style={[styles.actionBtn, { backgroundColor: `${colors.info}15` }]}
-                    accessibilityLabel="Call Member"
-                  >
-                    <Ionicons name="call" size={16} color={colors.info} />
-                  </TouchableOpacity>
-                ) : null}
-
-                <TouchableOpacity
-                  onPress={() => handleWhatsApp(item.Whatsapp || item.Mobile, item.Name)}
-                  style={[styles.actionBtn, { backgroundColor: `${colors.success}15` }]}
-                  accessibilityLabel="WhatsApp Member"
+          <View style={[styles.metaLines, { borderTopColor: theme.colors.border }]}>
+            <View style={styles.metaGrid}>
+              <View style={styles.metaCell}>
+                <Text style={[styles.footerLabel, { color: theme.colors.textDim }]}>Due</Text>
+                <Text
+                  style={[
+                    styles.metaValue,
+                    { color: item._isPendingSync ? colors.warning : theme.colors.text },
+                  ]}
+                  numberOfLines={1}
                 >
-                  <Ionicons name="logo-whatsapp" size={16} color={colors.success} />
-                </TouchableOpacity>
-              </>
-            ) : null}
+                  {item._isPendingSync
+                    ? 'Pending sync'
+                    : item.NextDuedate
+                    ? String(item.NextDuedate).split('T')[0]
+                    : 'N/A'}
+                </Text>
+              </View>
+            </View>
 
-            <TouchableOpacity
-              onPress={() => openMemberDetail(item)}
-              style={[styles.actionBtn, { backgroundColor: theme.colors.surfaceElevated }]}
-            >
-              <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
-            </TouchableOpacity>
+            <View style={styles.actionsRow}>
+              {item.Mobile || item.Whatsapp ? (
+                <>
+                  {item.Mobile ? (
+                    <TouchableOpacity
+                      onPress={() => handleCall(item.Mobile)}
+                      style={[styles.actionBtn, { backgroundColor: `${colors.info}15` }]}
+                      accessibilityLabel="Call Member"
+                    >
+                      <Ionicons name="call" size={16} color={colors.info} />
+                    </TouchableOpacity>
+                  ) : null}
+
+                  <TouchableOpacity
+                    onPress={() => handleWhatsApp(item.Whatsapp || item.Mobile, item.Name)}
+                    style={[styles.actionBtn, { backgroundColor: `${colors.success}15` }]}
+                    accessibilityLabel="WhatsApp Member"
+                  >
+                    <Ionicons name="logo-whatsapp" size={16} color={colors.success} />
+                  </TouchableOpacity>
+                </>
+              ) : null}
+
+              <TouchableOpacity
+                onPress={() => openMemberDetail(item)}
+                style={[styles.actionBtn, { backgroundColor: theme.colors.surfaceElevated }]}
+              >
+                <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </TouchableOpacity>
@@ -1094,19 +1063,6 @@ export default function MembersScreen({ navigation }) {
       <Header
         title="Members"
         onOpenDrawer={() => setIsDrawerOpen(true)}
-        rightAction={
-          !forbidden ? (
-            <TouchableOpacity
-              testID="members-add-btn"
-              onPress={() => setIsAddModalOpen(true)}
-              style={styles.headerAddBtn}
-              activeOpacity={0.8}
-              accessibilityLabel="Add New Member"
-            >
-              <Ionicons name="person-add" size={18} color="#fff" />
-            </TouchableOpacity>
-          ) : null
-        }
       />
 
       <MobileDrawer
@@ -1641,6 +1597,16 @@ export default function MembersScreen({ navigation }) {
               />
             </View>
           </Modal>
+
+          <TouchableOpacity
+            testID="members-add-btn"
+            onPress={() => setIsAddModalOpen(true)}
+            style={styles.fabAddBtn}
+            activeOpacity={0.85}
+            accessibilityLabel="Add New Member"
+          >
+            <Ionicons name="person-add" size={24} color="#fff" />
+          </TouchableOpacity>
         </>
       )}
     </View>
@@ -1651,13 +1617,22 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  headerAddBtn: {
+  fabAddBtn: {
+    position: 'absolute',
+    bottom: 16,
+    right: 16,
     backgroundColor: colors.primary,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 6,
+    zIndex: 20,
   },
   searchSection: {
     paddingHorizontal: 16,
@@ -1744,34 +1719,40 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   memberCard: {
+    flexDirection: 'row',
     borderRadius: 16,
-    padding: 14,
     borderWidth: 1,
     marginBottom: 12,
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.15,
     shadowRadius: 4,
     elevation: 2,
   },
+  avatarWrap: {
+    width: 88,
+    alignSelf: 'stretch',
+  },
+  cardBody: {
+    flex: 1,
+    padding: 12,
+  },
   cardHeader: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
   },
   avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
+    flex: 1,
+    width: '100%',
     backgroundColor: `${colors.primary}25`,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
   },
   avatarImage: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    marginRight: 12,
+    flex: 1,
+    width: '100%',
+    height: '100%',
   },
   avatarText: {
     color: colors.primary,
@@ -1817,13 +1798,17 @@ const styles = StyleSheet.create({
   },
   metaLines: {
     borderTopWidth: 1,
-    marginTop: 10,
+    marginTop: 8,
     paddingTop: 8,
-    marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   metaGrid: {
+    flex: 1,
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
   },
   metaCell: {
     flex: 1,

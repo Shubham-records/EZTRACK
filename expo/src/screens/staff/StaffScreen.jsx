@@ -1158,19 +1158,6 @@ export default function StaffScreen({ navigation }) {
       <Header
         title="Staff Team"
         onOpenDrawer={() => setIsDrawerOpen(true)}
-        rightAction={
-          !forbidden && isOwner ? (
-            <TouchableOpacity
-              testID="staff-add-btn"
-              onPress={openAddModal}
-              style={styles.headerAddBtn}
-              activeOpacity={0.8}
-              accessibilityLabel="Add Staff Member"
-            >
-              <Ionicons name="person-add" size={18} color="#fff" />
-            </TouchableOpacity>
-          ) : null
-        }
       />
 
       <MobileDrawer
@@ -1983,6 +1970,17 @@ export default function StaffScreen({ navigation }) {
             )}
           </Modal>
 
+          {isOwner && (
+            <TouchableOpacity
+              testID="staff-add-btn"
+              onPress={openAddModal}
+              style={styles.fabAddBtn}
+              activeOpacity={0.85}
+              accessibilityLabel="Add Staff Member"
+            >
+              <Ionicons name="person-add" size={24} color="#fff" />
+            </TouchableOpacity>
+          )}
         </>
       )}
     </View>
@@ -1993,13 +1991,22 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  headerAddBtn: {
+  fabAddBtn: {
+    position: 'absolute',
+    bottom: 16,
+    right: 16,
     backgroundColor: colors.primary,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 6,
+    zIndex: 20,
   },
   offlineBanner: {
     flexDirection: 'row',

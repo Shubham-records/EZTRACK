@@ -1899,18 +1899,6 @@ export default function FinanceScreen({ navigation, route }) {
       <Header
         title="Finance"
         onOpenDrawer={() => setIsDrawerOpen(true)}
-        rightAction={
-          activeTab === 'expenses' && showExpensesTab && canCreateExpense ? (
-            <TouchableOpacity
-              testID="finance-add-expense-header-btn"
-              onPress={() => setIsAddExpenseModalOpen(true)}
-              style={styles.headerAddBtn}
-              accessibilityLabel="Add Expense"
-            >
-              <Ionicons name="add" size={20} color={colors.white} />
-            </TouchableOpacity>
-          ) : null
-        }
       />
 
       {/* Segmented Tab Bar */}
@@ -3254,6 +3242,18 @@ export default function FinanceScreen({ navigation, route }) {
         )}
       </Modal>
 
+      {activeTab === 'expenses' && showExpensesTab && canCreateExpense && (
+        <TouchableOpacity
+          testID="finance-add-expense-header-btn"
+          onPress={() => setIsAddExpenseModalOpen(true)}
+          style={styles.fabAddBtn}
+          activeOpacity={0.85}
+          accessibilityLabel="Add Expense"
+        >
+          <Ionicons name="add" size={26} color={colors.white} />
+        </TouchableOpacity>
+      )}
+
       {/* Navigation Drawer */}
       <MobileDrawer
         isOpen={isDrawerOpen}
@@ -3269,13 +3269,22 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  headerAddBtn: {
+  fabAddBtn: {
+    position: 'absolute',
+    bottom: 16,
+    right: 16,
     backgroundColor: colors.primary,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 6,
+    zIndex: 20,
   },
   segmentContainer: {
     flexDirection: 'row',
