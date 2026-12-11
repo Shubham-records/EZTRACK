@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = 3
     DB_MAX_OVERFLOW: int = 7
     DB_POOL_THRESHOLD: int = 60
+    SUPERADMIN_USERNAME: str | None = None
+    SUPERADMIN_PASSWORD_HASH: str | None = None
 
     @field_validator("ENCRYPTION_KEY")
     @classmethod

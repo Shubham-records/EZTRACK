@@ -67,6 +67,8 @@ CSRF_EXEMPT_PATHS = frozenset({
     # Remove together with the shim route in rollout step 4.
     "/api/auth/staff-login",
     "/api/auth/staff-login/",
+    "/api/superadmin/login",
+    "/api/superadmin/login/",
     "/",
     "/health",
     "/health/",
@@ -113,6 +115,23 @@ class CSRFMiddleware(BaseHTTPMiddleware):
             path = path.replace("//", "/")
         path = path.rstrip("/")
         if path in CSRF_EXEMPT_PATHS or f"{path}/" in CSRF_EXEMPT_PATHS:
+            return await call_next(request)
+
+        # Superadmin endpoints never use cookies; require a non-empty Bearer token
+        # on state-changing paths and skip cookie-based CSRF validation.
+        if path == "/api/superadmin" or path.startswith("/api/superadmin/"):
+            auth_header = request.headers.get("Authorization", "")
+            bearer_parts = auth_header.split(" ", 1)
+            has_bearer = (
+                len(bearer_parts) == 2
+                and bearer_parts[0] == "Bearer"
+                and bool(bearer_parts[1].strip())
+            )
+            if not has_bearer:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Missing superadmin bearer token."},
+                )
             return await call_next(request)
 
         # Mobile / pure-Bearer requests with no auth cookies are immune to browser

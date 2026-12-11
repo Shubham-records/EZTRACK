@@ -121,6 +121,8 @@ async def get_jwt_payload(token: str = Depends(get_token)) -> dict:
         raise _creds_exc
     if payload.get("ui_only"):
         raise _creds_exc
+    if payload.get("scope") == "superadmin":
+        raise _creds_exc
     return payload
 
 ROLE_RANK = {"OWNER": 3, "MANAGER": 2, "STAFF": 1}
@@ -143,6 +145,8 @@ async def get_current_gym(
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    if payload.get("scope") == "superadmin":
+        raise credentials_exception
     gymId: str | None = payload.get("sub") or payload.get("gymId")
     if gymId is None:
         raise credentials_exception
