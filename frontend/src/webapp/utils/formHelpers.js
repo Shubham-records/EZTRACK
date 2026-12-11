@@ -67,14 +67,6 @@ export function computePtAmount(formData, ptPricingMatrix) {
   return cfg && cfg.price ? parseFloat(cfg.price) || 0 : 0;
 }
 
-export function computeExtraAmount(basePrice, planPeriod, extraDays) {
-  const days = parseInt(extraDays) || 0;
-  if (days <= 0) return 0;
-  const durationMap = { Monthly: 30, Quaterly: 90, HalfYearly: 180, Yearly: 365 };
-  const duration = durationMap[planPeriod] || 30;
-  return Math.round((basePrice / duration) * days);
-}
-
 export function computeTotal(formData, pricingMatrix, ptPricingMatrix, options = {}) {
   const base = computeBasePrice(formData, pricingMatrix);
   const admission = options.applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0;

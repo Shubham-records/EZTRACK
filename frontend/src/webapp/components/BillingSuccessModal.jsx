@@ -1,0 +1,172 @@
+"use client";
+import React, { useState } from 'react';
+import { CheckCircle, Download, MessageCircle, Loader2 } from 'lucide-react';
+import { useToast } from '@/context/ToastContext';
+import { generateInvoicePDF } from '../utils/generateInvoicePDF';
+import {
+  shareViaWhatsApp,
+  renderTemplate,
+  fetchWhatsAppTemplate,
+  fetchBranchDetailsForInvoice,
+} from '../utils/whatsappShare';
+
+/**
+ * Reusable post-billing modal allowing PDF download, WhatsApp sharing, or finishing.
+ */
+export default function BillingSuccessModal({
+  isOpen,
+  onClose,
+  invoicePayload,
+  branchDetails = null,
+  fetchBranchDetails = null,
+  gymSettings = {},
+  termsPoints = [],
+  phone = '',
+  templateType = 'Admission',
+  memberName = '',
+  amount = null,
+}) {
+  const { showToast } = useToast();
+  const [downloading, setDownloading] = useState(false);
+  const [sharing, setSharing] = useState(false);
+
+  if (!isOpen || !invoicePayload) return null;
+
+  const displayName = memberName || invoicePayload.customerName || 'Customer';
+  const rawAmount = amount !== null && amount !== undefined ? amount : invoicePayload.total;
+  const numericAmount = parseFloat(rawAmount);
+  const formattedAmount = Number.isFinite(numericAmount) ? numericAmount.toLocaleString() : '0';
+  const isBusy = downloading || sharing;
+
+  const resolveBranchDetails = async () => {
+    if (branchDetails && Object.keys(branchDetails).length > 0) {
+      return branchDetails;
+    }
+    const fetcher = fetchBranchDetails || fetchBranchDetailsForInvoice;
+    return (await fetcher()) || {};
+  };
+
+  const buildPdf = async () => {
+    const resolvedBranch = await resolveBranchDetails();
+    const doc = generateInvoicePDF(
+      invoicePayload,
+      resolvedBranch,
+      gymSettings || {},
+      termsPoints || []
+    );
+    return { pdfBlob: doc.output('blob'), resolvedBranch };
+  };
+
+  const downloadPdfBlob = (pdfBlob) => {
+    const safeName = String(displayName).trim() || 'Customer';
+    const url = URL.createObjectURL(pdfBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Invoice_${safeName}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 100);
+  };
+
+  const handleDownload = async () => {
+    if (isBusy) return;
+    setDownloading(true);
+    try {
+      const { pdfBlob } = await buildPdf();
+      downloadPdfBlob(pdfBlob);
+    } catch (err) {
+      console.error('PDF generation failed', err);
+      showToast('Failed to generate PDF', 'error');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleWhatsApp = async () => {
+    if (isBusy) return;
+    setSharing(true);
+    try {
+      const { pdfBlob, resolvedBranch } = await buildPdf();
+      downloadPdfBlob(pdfBlob);
+
+      if (!phone) {
+        showToast('No phone number found for WhatsApp sharing', 'error');
+        return;
+      }
+
+      const template = await fetchWhatsAppTemplate(templateType);
+      const renderedMsg = renderTemplate(template, {
+        ...invoicePayload,
+        gymName:
+          resolvedBranch.gymName ||
+          localStorage.getItem('eztracker_jwt_gymName_control_token') ||
+          '',
+      });
+      await shareViaWhatsApp(phone, pdfBlob, invoicePayload, renderedMsg);
+    } catch (err) {
+      console.error(err);
+      showToast('Failed to generate PDF for sharing', 'error');
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl w-full max-w-sm border border-zinc-200 dark:border-zinc-800 overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="p-6 text-center">
+          <div className="w-12 h-12 rounded-xl bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-4">
+            <CheckCircle size={24} />
+          </div>
+          <h2 className="text-xl font-bold text-zinc-900 dark:text-white mb-1">Bill saved</h2>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+            <span className="font-semibold text-zinc-900 dark:text-white">{displayName}</span>
+            {' · '}
+            <span className="font-bold text-primary">₹{formattedAmount}</span>
+          </p>
+
+          <div className="flex gap-3 mt-6">
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={isBusy}
+              data-testid="billing-download-btn"
+              className="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 border-2 border-primary text-primary font-bold rounded-xl hover:bg-primary/5 transition-colors text-sm disabled:opacity-50"
+            >
+              {downloading ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+              {downloading ? 'Generating...' : 'Download'}
+            </button>
+            <button
+              type="button"
+              onClick={handleWhatsApp}
+              disabled={isBusy}
+              data-testid="billing-whatsapp-btn"
+              className="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 bg-primary hover:bg-teal-700 text-white font-bold rounded-xl shadow-sm transition-colors text-sm disabled:opacity-50"
+            >
+              {sharing ? <Loader2 size={16} className="animate-spin" /> : <MessageCircle size={16} />}
+              {sharing ? 'Generating...' : 'WhatsApp'}
+            </button>
+          </div>
+        </div>
+
+        <div className="px-6 py-4 bg-zinc-50 dark:bg-zinc-800/50 border-t border-zinc-100 dark:border-zinc-800 rounded-b-2xl">
+          <button
+            type="button"
+            onClick={onClose}
+            data-testid="billing-done-btn"
+            className="w-full px-4 py-2.5 rounded-xl text-sm font-semibold text-zinc-700 dark:text-zinc-200 bg-zinc-200/70 dark:bg-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-600 transition-colors"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

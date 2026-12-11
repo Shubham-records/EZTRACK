@@ -4,11 +4,10 @@ import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
-import { generateInvoicePDF } from './utils/generateInvoicePDF';
-import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
+import BillingSuccessModal from './components/BillingSuccessModal';
 import {
   validateContactFields, loadPricingAndSettings,
-  computeBasePrice, computePtAmount, computeExtraAmount, computeTotal,
+  computeBasePrice, computePtAmount, computeTotal,
   inputStyle, labelStyle, selectStyle,
 } from './utils/formHelpers';
 
@@ -23,7 +22,7 @@ export default function ReAdmission() {
     DateOfJoining: '', DateOfReJoin: format(new Date(), 'yyyy-MM-dd'), Billtype: '', Address: '', Whatsapp: '',
     PlanPeriod: '', PlanType: '', computed_status: '', MembershipExpiryDate: '', LastPaymentDate: '',
     NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', Aadhaar: '', Remark: '', Mobile: '',
-    extraDays: '0', agreeTerms: false,
+    agreeTerms: false,
     admissionPrice: 0, extraAmount: 0,
     paymentMode: 'CASH', paidAmount: null,
     ptPlanType: '', ptAmount: 0
@@ -43,6 +42,7 @@ export default function ReAdmission() {
   const [ptPlans, setPtPlans] = useState([]);
   const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
   const [termsPoints, setTermsPoints] = useState([]);
+  const [successModalData, setSuccessModalData] = useState(null);
 
   useEffect(() => {
     const init = async () => {
@@ -100,7 +100,7 @@ export default function ReAdmission() {
             DateOfJoining: '', DateOfReJoin: format(new Date(), 'yyyy-MM-dd'), Billtype: '', Address: '', Whatsapp: '',
             PlanPeriod: '', PlanType: '', computed_status: '', MembershipExpiryDate: '', LastPaymentDate: '',
             NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', Aadhaar: '', Remark: '', Mobile: '',
-            extraDays: '0', agreeTerms: false,
+            agreeTerms: false,
             admissionPrice: gymSettings?.reAdmissionFee || 0, extraAmount: 0,
             paymentMode: 'CASH', paidAmount: null,
             ptPlanType: '', ptAmount: 0
@@ -156,8 +156,6 @@ export default function ReAdmission() {
       case 'Daily': expiryDate = joinDate; break;
     }
 
-    if (formData.extraDays) expiryDate = addDays(expiryDate, parseInt(formData.extraDays));
-
     const isDaily = formData.PlanPeriod === 'Daily';
     const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
 
@@ -182,7 +180,7 @@ export default function ReAdmission() {
         DateOfJoining: '', DateOfReJoin: format(new Date(), 'yyyy-MM-dd'), Billtype: '', Address: '', Whatsapp: '',
         PlanPeriod: '', PlanType: '', computed_status: '', MembershipExpiryDate: '', LastPaymentDate: '',
         NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', Aadhaar: '', Remark: '', Mobile: '',
-        extraDays: '0', agreeTerms: false,
+        agreeTerms: false,
         admissionPrice: gymSettings?.reAdmissionFee || 0, extraAmount: 0,
         paymentMode: 'CASH', paidAmount: null,
         ptPlanType: '', ptAmount: 0
@@ -195,7 +193,7 @@ export default function ReAdmission() {
 
   useEffect(() => {
     if (formData.PlanPeriod && formData.DateOfReJoin && gymSettings) updateExpiryDate();
-  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.extraDays, gymSettings]);
+  }, [formData.PlanPeriod, formData.DateOfReJoin, gymSettings]);
 
   const buildReAdmissionInvoiceData = (responseData) => {
     const basePrice = computeBasePrice(formData, pricingMatrix);
@@ -231,13 +229,31 @@ export default function ReAdmission() {
     };
   };
 
+  const resetForm = () => {
+    setClientNumber('');
+    setImageFile(null);
+    setImagePreview(null);
+    setApplyAdmissionFee(true);
+    setIsAdmissionActive(false);
+    setFormData({
+      Name: '', MembershipReceiptnumber: '', Gender: '', Age: '', height: '', weight: '',
+      DateOfJoining: '', DateOfReJoin: format(new Date(), 'yyyy-MM-dd'), Billtype: '', Address: '', Whatsapp: '',
+      PlanPeriod: '', PlanType: '', computed_status: '', MembershipExpiryDate: '', LastPaymentDate: '',
+      NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', Aadhaar: '', Remark: '', Mobile: '',
+      agreeTerms: false,
+      admissionPrice: gymSettings?.reAdmissionFee || 0, extraAmount: 0,
+      paymentMode: 'CASH', paidAmount: null,
+      ptPlanType: '', ptAmount: 0
+    });
+  };
+
   const submitReAdmission = async (e) => {
     if (e) e.preventDefault();
     setLoading(true);
     try {
       validateContactFields(formData);
 
-      const response = await api.post('/api/members/re-admission', { ...formData, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin });
+      const response = await api.post('/api/members/re-admission', { ...formData, extraDays: 0, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin });
 
       const responseData = response.data;
       if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save readmission`));
@@ -253,37 +269,9 @@ export default function ReAdmission() {
       return responseData;
     } catch (error) {
       showToast(error.message, 'error');
-      setLoading(false);
       return null;
-    }
-  };
-
-  const handleSaveAndShare = async (e) => {
-    e.preventDefault();
-
-    const invoiceData = await submitReAdmission(e);
-
-    if (invoiceData) {
-      try {
-        const branchDetails = await fetchBranchDetailsForInvoice();
-        const invoicePayload = buildReAdmissionInvoiceData(invoiceData);
-        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
-        const pdfBlob = doc.output('blob');
-
-        const template = await fetchWhatsAppTemplate('Re-Admission');
-        const renderedMsg = renderTemplate(template, {
-          ...invoicePayload,
-          gymName: branchDetails.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || '',
-        });
-
-        const sharePhone = formData.Whatsapp || formData.Mobile;
-        await shareViaWhatsApp(sharePhone, pdfBlob, invoicePayload, renderedMsg);
-      } catch (err) {
-        console.error(err);
-        showToast('Failed to generate PDF for sharing', 'error');
-      } finally {
-        setLoading(false);
-      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -291,26 +279,14 @@ export default function ReAdmission() {
     e.preventDefault();
     const inv = await submitReAdmission(e);
     if (inv) {
-      try {
-        const branchDetails = await fetchBranchDetailsForInvoice();
-        const invoicePayload = buildReAdmissionInvoiceData(inv);
-        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
-        const pdfBlob = doc.output('blob');
-        const url = URL.createObjectURL(pdfBlob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Invoice_${formData.Name}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(url), 100);
-      } catch (pdfErr) {
-        console.error('PDF generation failed', pdfErr);
-      }
-
       showToast('Re-Admission saved successfully!', 'success');
       if (inv.id) sessionStorage.setItem('highlightInvoiceId', inv.id);
-      setTimeout(() => { window.location.href = '/webapp?page=Invoices'; }, 1500);
+      setSuccessModalData({
+        invoicePayload: buildReAdmissionInvoiceData(inv),
+        phone: formData.Whatsapp || formData.Mobile || '',
+        memberName: formData.Name,
+        amount: formData.LastPaymentAmount,
+      });
     }
   };
 
@@ -418,7 +394,7 @@ export default function ReAdmission() {
             </select>
           </div>
 
-          <div className="grid grid-cols-3 gap-4 col-span-1 md:col-span-2">
+          <div className="grid grid-cols-2 gap-4 col-span-1 md:col-span-2">
             <div>
               <label className={labelStyle}>Re-Join Date</label>
               <input type="date" name="DateOfReJoin" value={formData.DateOfReJoin} onChange={handleInputChange} className={inputStyle} required />
@@ -426,10 +402,6 @@ export default function ReAdmission() {
             <div>
               <label className={labelStyle}>Admission Expiry Date</label>
               <input type="date" name="MembershipExpiryDate" value={formData.MembershipExpiryDate} readOnly className={`${inputStyle} bg-zinc-50 dark:bg-zinc-900 cursor-not-allowed`} />
-            </div>
-            <div>
-              <label className={labelStyle}>Extra Days</label>
-              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} min="0" max="365" onWheel={(e) => e.target.blur()} />
             </div>
           </div>
 
@@ -575,15 +547,33 @@ export default function ReAdmission() {
           </div>
         )}
 
-        <div className="flex gap-3 mt-4">
-          <button type="submit" onClick={handleSubmit} disabled={loading} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5 disabled:opacity-50">
-            {loading ? 'Saving...' : 'Save Re-Admission'}
-          </button>
-          <button type="button" onClick={handleSaveAndShare} disabled={loading} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50">
-            <span className="text-lg">💬</span> {loading ? 'Saving...' : 'Save & Share via WhatsApp'}
+        <div className="mt-4">
+          <button
+            type="submit"
+            disabled={loading}
+            aria-label="Confirm"
+            data-testid="billing-confirm-btn"
+            className="w-full bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            {loading ? 'Saving...' : 'Confirm'}
           </button>
         </div>
       </form>
+
+      <BillingSuccessModal
+        isOpen={!!successModalData}
+        onClose={() => {
+          setSuccessModalData(null);
+          resetForm();
+        }}
+        invoicePayload={successModalData?.invoicePayload}
+        gymSettings={gymSettings}
+        termsPoints={termsPoints}
+        phone={successModalData?.phone}
+        templateType="Re-Admission"
+        memberName={successModalData?.memberName}
+        amount={successModalData?.amount}
+      />
     </div>
   );
 }

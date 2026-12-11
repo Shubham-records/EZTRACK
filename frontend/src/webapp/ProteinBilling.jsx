@@ -2,8 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
-import { generateInvoicePDF } from './utils/generateInvoicePDF';
-import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
+import BillingSuccessModal from './components/BillingSuccessModal';
 import { inputStyle, labelStyle, selectStyle } from './utils/formHelpers';
 
 export default function ProteinBilling() {
@@ -26,6 +25,7 @@ export default function ProteinBilling() {
 
   const [termsPoints, setTermsPoints] = useState([]);
   const [gymSettings, setGymSettings] = useState(null);
+  const [successModalData, setSuccessModalData] = useState(null);
 
   useEffect(() => {
     fetchProteins();
@@ -198,67 +198,35 @@ export default function ProteinBilling() {
     status: responseData.status || 'PAID',
   });
 
+  const resetForm = () => {
+    setSelectedItems([]);
+    setHighlightedProduct(null);
+    setDiscount(0);
+    setSearchQuery('');
+    setIsDropdownOpen(false);
+    setFormData({
+      customerName: '',
+      customerPhone: '',
+      customerWhatsapp: '',
+      paymentMode: 'CASH',
+      paymentStatus: 'PAID',
+      paidAmount: '',
+      remarks: '',
+    });
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     const inv = await submitProteinBill(e);
     if (inv) {
-      try {
-        const branchDetails = await fetchBranchDetailsForInvoice();
-        const invoicePayload = buildProteinInvoiceData(inv);
-        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
-        const pdfBlob = doc.output('blob');
-        const url = URL.createObjectURL(pdfBlob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Invoice_${formData.customerName}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(url), 100);
-      } catch (pdfErr) {
-        console.error('PDF generation failed', pdfErr);
-      }
-
       showToast('Protein sale recorded!', 'success');
-      setSelectedItems([]);
-      setHighlightedProduct(null);
-      setDiscount(0);
-      setFormData({ customerName: '', customerWhatsapp: '', paymentMode: 'CASH', paymentStatus: 'PAID', paidAmount: '', remarks: '' });
       if (inv.id) sessionStorage.setItem('highlightInvoiceId', inv.id);
-      setTimeout(() => { window.location.href = '/webapp?page=Invoices'; }, 1500);
-    }
-  };
-
-  const handleSaveAndShare = async (e) => {
-    e.preventDefault();
-    const invoiceData = await submitProteinBill(e);
-
-    if (invoiceData) {
-      try {
-        const branchDetails = await fetchBranchDetailsForInvoice();
-        const invoicePayload = buildProteinInvoiceData(invoiceData);
-        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
-        const pdfBlob = doc.output('blob');
-
-        if (formData.customerWhatsapp) {
-          const template = await fetchWhatsAppTemplate('Protein');
-          const renderedMsg = renderTemplate(template, {
-            ...invoicePayload,
-            gymName: branchDetails.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || '',
-          });
-          await shareViaWhatsApp(formData.customerWhatsapp, pdfBlob, invoicePayload, renderedMsg);
-        }
-
-        setSelectedItems([]);
-        setHighlightedProduct(null);
-        setDiscount(0);
-        setFormData({ customerName: '', customerWhatsapp: '', paymentMode: 'CASH', paymentStatus: 'PAID', paidAmount: '', remarks: '' });
-        if (invoiceData.id) sessionStorage.setItem('highlightInvoiceId', invoiceData.id);
-        setTimeout(() => { window.location.href = '/webapp?page=Invoices'; }, 2000);
-      } catch (err) {
-        console.error(err);
-        showToast('Failed to generate PDF for sharing', 'error');
-      }
+      setSuccessModalData({
+        invoicePayload: buildProteinInvoiceData(inv),
+        phone: formData.customerWhatsapp || formData.customerPhone || '',
+        memberName: formData.customerName,
+        amount: total,
+      });
     }
   };
 
@@ -554,15 +522,33 @@ export default function ProteinBilling() {
           </div>
         </div>
 
-        <div className="flex gap-3 mt-4">
-          <button type="button" onClick={handleSubmit} disabled={loading || selectedItems.length === 0} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5 disabled:opacity-50">
-            {loading ? 'Processing...' : formData.paymentStatus === 'PAID' ? `Complete Sale (₹${total.toLocaleString()})` : formData.paymentStatus === 'PARTIAL' ? `Complete Sale — Paying ₹${(parseFloat(formData.paidAmount) || 0).toLocaleString()} of ₹${total.toLocaleString()}` : `Record Sale (₹${total.toLocaleString()} — Unpaid)`}
-          </button>
-          <button type="button" onClick={handleSaveAndShare} disabled={loading || selectedItems.length === 0} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50">
-            <span className="text-lg">💬</span> Save & Share via WhatsApp
+        <div className="mt-4">
+          <button
+            type="submit"
+            disabled={loading || selectedItems.length === 0}
+            aria-label="Confirm"
+            data-testid="billing-confirm-btn"
+            className="w-full bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            {loading ? 'Processing...' : 'Confirm'}
           </button>
         </div>
       </form>
+
+      <BillingSuccessModal
+        isOpen={!!successModalData}
+        onClose={() => {
+          setSuccessModalData(null);
+          resetForm();
+        }}
+        invoicePayload={successModalData?.invoicePayload}
+        gymSettings={gymSettings}
+        termsPoints={termsPoints}
+        phone={successModalData?.phone}
+        templateType="Protein"
+        memberName={successModalData?.memberName}
+        amount={successModalData?.amount}
+      />
     </div>
   );
 }

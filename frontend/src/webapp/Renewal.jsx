@@ -4,11 +4,10 @@ import { addMonths, addYears, addDays, subDays, format, parse, parseISO } from '
 import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
-import { generateInvoicePDF } from './utils/generateInvoicePDF';
-import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
+import BillingSuccessModal from './components/BillingSuccessModal';
 import {
   validateContactFields, loadPricingAndSettings,
-  computeBasePrice, computePtAmount, computeExtraAmount, computeTotal,
+  computeBasePrice, computePtAmount, computeTotal,
   inputStyle, labelStyle, selectStyle,
 } from './utils/formHelpers';
 
@@ -21,7 +20,7 @@ export default function Renewal() {
   const [formData, setFormData] = useState({
     Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
     Mobile: '', PlanPeriod: '', PlanType: '', DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
-    MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', extraDays: '0', agreeTerms: false,
+    MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', agreeTerms: false,
     LastExpiryDate: '',
     extraAmount: 0, paymentMode: 'CASH', paidAmount: null,
     ptPlanType: '', ptAmount: 0
@@ -35,6 +34,7 @@ export default function Renewal() {
   const [dateFormat, setDateFormat] = useState('dd/MM/yyyy');
   const [gymSettings, setGymSettings] = useState(null);
   const [termsPoints, setTermsPoints] = useState([]);
+  const [successModalData, setSuccessModalData] = useState(null);
 
   useEffect(() => {
     const init = async () => {
@@ -86,7 +86,7 @@ export default function Renewal() {
           setFormData({
             Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
             Mobile: '', PlanPeriod: '', PlanType: '', DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
-            MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', extraDays: '0', agreeTerms: false,
+            MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', agreeTerms: false,
             LastExpiryDate: '',
             extraAmount: 0, paymentMode: 'CASH', paidAmount: null,
             ptPlanType: '', ptAmount: 0
@@ -109,7 +109,6 @@ export default function Renewal() {
         NextDuedate: '',
         admissionPrice: 0,
         extraAmount: 0,
-        extraDays: '0',
         ptPlanType: '',
         ptAmount: 0
       }));
@@ -135,7 +134,7 @@ export default function Renewal() {
       setFormData({
         Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
         Mobile: '', PlanPeriod: '', PlanType: '', DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
-        MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', extraDays: '0', agreeTerms: false,
+        MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', agreeTerms: false,
         LastExpiryDate: '',
         extraAmount: 0, paymentMode: 'CASH', paidAmount: null,
         ptPlanType: '', ptAmount: 0
@@ -156,7 +155,6 @@ export default function Renewal() {
       case 'Yearly': expiryDate = subDays(addYears(renewalDate, 1), 1); break;
       case 'Daily': expiryDate = renewalDate; break;
     }
-    if (formData.extraDays) expiryDate = addDays(expiryDate, parseInt(formData.extraDays));
 
     const isDaily = formData.PlanPeriod === 'Daily';
     const nextDueDate = isDaily ? addDays(expiryDate, 1) : expiryDate;
@@ -176,7 +174,7 @@ export default function Renewal() {
 
   useEffect(() => {
     if (formData.PlanPeriod && formData.DateOfRenewal && gymSettings) updateExpiryDate();
-  }, [formData.PlanPeriod, formData.DateOfRenewal, formData.extraDays, gymSettings]);
+  }, [formData.PlanPeriod, formData.DateOfRenewal, gymSettings]);
 
   const buildRenewalInvoiceData = (responseData) => {
     const basePrice = computeBasePrice(formData, pricingMatrix);
@@ -210,6 +208,20 @@ export default function Renewal() {
     };
   };
 
+  const resetForm = () => {
+    setClientNumber('');
+    setImageFile(null);
+    setImagePreview(null);
+    setFormData({
+      Name: '', MembershipReceiptnumber: '', LastPaymentDate: '', LastValidityDate: '', LastMembershipType: '',
+      Mobile: '', PlanPeriod: '', PlanType: '', DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
+      MembershipExpiryDate: '', NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', agreeTerms: false,
+      LastExpiryDate: '',
+      extraAmount: 0, paymentMode: 'CASH', paidAmount: null,
+      ptPlanType: '', ptAmount: 0
+    });
+  };
+
   const submitRenewal = async (e) => {
     if (e) e.preventDefault();
     setLoading(true);
@@ -223,6 +235,7 @@ export default function Renewal() {
 
       const payload = {
         ...formData,
+        extraDays: 0,
         Billtype: 'Renewal',
         LastPaymentDate: formData.DateOfRenewal,
         DateOfReJoin: formData.DateOfRenewal,
@@ -246,8 +259,9 @@ export default function Renewal() {
       return responseData;
     } catch (error) {
       showToast(error.message, 'error');
-      setLoading(false);
       return null;
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -255,55 +269,14 @@ export default function Renewal() {
     if (e) e.preventDefault();
     const inv = await submitRenewal(e);
     if (inv) {
-      try {
-        const branchDetails = await fetchBranchDetailsForInvoice();
-        const invoicePayload = buildRenewalInvoiceData(inv);
-        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
-        const pdfBlob = doc.output('blob');
-        const url = URL.createObjectURL(pdfBlob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Invoice_${formData.Name}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(url), 100);
-      } catch (pdfErr) {
-        console.error('PDF generation failed', pdfErr);
-      }
-
       showToast('Renewal saved successfully!', 'success');
       if (inv.id) sessionStorage.setItem('highlightInvoiceId', inv.id);
-      setTimeout(() => { window.location.href = '/webapp?page=Invoices'; }, 1500);
-    }
-  };
-
-  const handleSaveAndShare = async (e) => {
-    e.preventDefault();
-
-    const invoiceData = await submitRenewal(e);
-
-    if (invoiceData) {
-      try {
-        const branchDetails = await fetchBranchDetailsForInvoice();
-        const invoicePayload = buildRenewalInvoiceData(invoiceData);
-        const doc = generateInvoicePDF(invoicePayload, branchDetails, gymSettings, termsPoints);
-        const pdfBlob = doc.output('blob');
-
-        const template = await fetchWhatsAppTemplate('Renewal');
-        const renderedMsg = renderTemplate(template, {
-          ...invoicePayload,
-          gymName: branchDetails.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || '',
-        });
-
-        const sharePhone = formData.Whatsapp || formData.Mobile;
-        await shareViaWhatsApp(sharePhone, pdfBlob, invoicePayload, renderedMsg);
-      } catch (err) {
-        console.error(err);
-        showToast('Failed to generate PDF for sharing', 'error');
-      } finally {
-        setLoading(false);
-      }
+      setSuccessModalData({
+        invoicePayload: buildRenewalInvoiceData(inv),
+        phone: formData.Whatsapp || formData.Mobile || '',
+        memberName: formData.Name,
+        amount: formData.LastPaymentAmount,
+      });
     }
   };
 
@@ -414,10 +387,6 @@ export default function Renewal() {
                 readOnly
                 className={`${inputStyle} bg-zinc-50 dark:bg-zinc-900 cursor-not-allowed`}
               />
-            </div>
-            <div>
-              <label className={labelStyle}>Extra Days</label>
-              <input type="number" name="extraDays" value={formData.extraDays || ''} onChange={handleInputChange} className={inputStyle} min="0" max="365" onWheel={(e) => e.target.blur()} />
             </div>
             <div>
               <label className={labelStyle}>Receipt No.</label>
@@ -539,15 +508,33 @@ export default function Renewal() {
           </div>
         )}
 
-        <div className="flex gap-3 mt-4">
-          <button type="submit" onClick={handleSubmit} disabled={loading} className="flex-1 bg-zinc-800 dark:bg-zinc-700 hover:bg-zinc-900 dark:hover:bg-zinc-600 text-white font-bold py-4 rounded-xl shadow-lg transition-all transform hover:-translate-y-0.5 disabled:opacity-50">
-            {loading ? 'Saving...' : 'Save Renewal'}
-          </button>
-          <button type="button" onClick={handleSaveAndShare} disabled={loading} className="flex-[2] bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50">
-            <span className="text-lg">💬</span> {loading ? 'Saving...' : 'Save & Share via WhatsApp'}
+        <div className="mt-4">
+          <button
+            type="submit"
+            disabled={loading}
+            aria-label="Confirm"
+            data-testid="billing-confirm-btn"
+            className="w-full bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            {loading ? 'Saving...' : 'Confirm'}
           </button>
         </div>
       </form>
+
+      <BillingSuccessModal
+        isOpen={!!successModalData}
+        onClose={() => {
+          setSuccessModalData(null);
+          resetForm();
+        }}
+        invoicePayload={successModalData?.invoicePayload}
+        gymSettings={gymSettings}
+        termsPoints={termsPoints}
+        phone={successModalData?.phone}
+        templateType="Renewal"
+        memberName={successModalData?.memberName}
+        amount={successModalData?.amount}
+      />
     </div>
   );
 }
