@@ -21,6 +21,7 @@ import Invoices from './Invoices';
 import Expenses from './Expenses';
 
 import SearchResultsPage from './SearchResults';
+import AccessBanner from './components/AccessBanner';
 
 export default function WebappMain() {
   const { isMobile, isLoading: isDeviceLoading } = useIsMobile();
@@ -429,6 +430,7 @@ export default function WebappMain() {
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 stitch-scrollbar">
+          <AccessBanner />
           {isSearching && (
             <div className="flex justify-center items-center h-64">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>

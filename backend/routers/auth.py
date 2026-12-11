@@ -33,10 +33,12 @@ from sqlalchemy import update, delete
 from core import identity
 from core.database import get_async_db
 from core.dependencies import get_current_gym, get_jwt_payload
+from core.gym_access import get_gym_access_state
+from core.platform_settings import get_setting
 from core.security import verify_password, verify_password_async, create_access_token, get_password_hash, DUMMY_HASH
 from core.csrf import generate_csrf_token
 from core.config import settings
-from models import Gym, Branch, WhatsAppTemplate, RefreshToken, User
+from models import Gym, GymSubscription, Branch, PlanTier, WhatsAppTemplate, RefreshToken, User
 from schemas.auth import LoginRequest, LoginResponse, RefreshRequest, RequestOTPRequest, VerifySignupRequest, VerifyOTPRequest, ResetPasswordRequest
 from routers.whatsapp_templates import DEFAULT_TEMPLATES
 
@@ -581,6 +583,39 @@ async def signup(body: VerifySignupRequest, request: Request, db: AsyncSession =
             isActive=True,
         ))
 
+    lowest_tier = (
+        await db.execute(
+            select(PlanTier)
+            .where(PlanTier.isActive == True)
+            .order_by(PlanTier.sortOrder.asc(), PlanTier.createdAt.asc())
+            .limit(1)
+        )
+    ).scalars().first()
+    trial_days_val = await get_setting(db, "trial_days")
+    trial_days = int(trial_days_val) if trial_days_val is not None else 7
+    trial_ends_at = datetime.now(timezone.utc) + timedelta(days=trial_days)
+
+    if lowest_tier is not None:
+        trial_sub = GymSubscription(
+            gymId=new_gym.id,
+            plan=lowest_tier.code,
+            planTierId=lowest_tier.id,
+            status="trial",
+            maxBranches=lowest_tier.maxBranches,
+            maxMembers=lowest_tier.maxMembers,
+            maxStaff=lowest_tier.maxStaff,
+            trialEndsAt=trial_ends_at,
+        )
+    else:
+        trial_sub = GymSubscription(
+            gymId=new_gym.id,
+            plan="basic",
+            planTierId=None,
+            status="trial",
+            trialEndsAt=trial_ends_at,
+        )
+    db.add(trial_sub)
+
     await db.commit()
     logger.info("New gym '%s' registered with OTP", body.username)
     return "User registered successfully!"
@@ -817,3 +852,13 @@ async def get_me(
         "isMultiBranch": len(branch_list) > 1 if is_owner else None,
         "csrf_token": csrf_token,
     }
+
+
+@router.get("/access-state")
+@router.get("/access-state/", include_in_schema=False)
+async def get_access_state(
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """Return read-only/trial/plan/maintenance access state for the authenticated gym."""
+    return await get_gym_access_state(db, current_gym.id)

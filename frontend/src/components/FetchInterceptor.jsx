@@ -21,18 +21,31 @@ export default function FetchInterceptor() {
     const backendUrl = rawBackendUrl.endsWith('/') ? rawBackendUrl.slice(0, -1) : rawBackendUrl;
 
     window.fetch = async function (resource, config = {}) {
-      // DATA-05 / P1-4: Force cookies on all backend requests
-      config.credentials = 'include';
+      const resourceUrl =
+        typeof resource === 'string'
+          ? resource
+          : resource instanceof URL
+            ? resource.href
+            : resource instanceof Request
+              ? resource.url
+              : '';
+      const isSuperadminRequest =
+        config.credentials === 'omit' || resourceUrl.includes('/api/superadmin');
 
-      // SEC-VULN-10: Automatically inject X-CSRF-Token for state-changing requests
-      const method = (config.method || 'GET').toUpperCase();
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-        const csrfToken = getCsrfToken();
-        if (csrfToken) {
-          config.headers = {
-            ...config.headers,
-            'X-CSRF-Token': csrfToken
-          };
+      if (!isSuperadminRequest) {
+        // DATA-05 / P1-4: Force cookies on all gym-app backend requests
+        config.credentials = 'include';
+
+        // SEC-VULN-10: Automatically inject X-CSRF-Token for state-changing requests
+        const method = (config.method || 'GET').toUpperCase();
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+          const csrfToken = getCsrfToken();
+          if (csrfToken) {
+            config.headers = {
+              ...config.headers,
+              'X-CSRF-Token': csrfToken
+            };
+          }
         }
       }
       

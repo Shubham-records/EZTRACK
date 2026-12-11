@@ -18,14 +18,21 @@ from schemas.whatsapp import (
 
 router = APIRouter()
 
-VALID_TYPES = ["Admission", "Re-Admission", "Renewal", "Protein"]
+VALID_TYPES = [
+    "Admission",
+    "Re-Admission",
+    "Renewal",
+    "Protein",
+    "Membership Expiring",
+    "Membership Expired",
+]
 
 # SEC-11: Allowlist of supported template placeholder names.
 # Any {unknown_var} in a template is rejected at save time to prevent injection.
 ALLOWED_PLACEHOLDERS = frozenset({
     "customerName", "gymName", "total", "paidAmount", "balance",
     "planType", "planPeriod", "date", "paymentMode", "branchName",
-    "expiryDate", "receiptNumber",
+    "expiryDate", "receiptNumber", "daysLeft",
 })
 
 
@@ -45,6 +52,8 @@ DEFAULT_TEMPLATES = {
     "Re-Admission": "Hi {customerName}! 🙏 Welcome back to {gymName}! Great to see you again. Please find your invoice attached. Let's crush it! 💪",
     "Renewal": "Hi {customerName}! 🙏 Thank you for renewing with {gymName}! Your membership has been updated. Please find your invoice attached. Keep going strong! 💪",
     "Protein": "Hi {customerName}! 🙏 Thank you for your purchase from {gymName}! Please find your invoice attached. Fuel your fitness! 💪",
+    "Membership Expiring": "Hi {customerName}, your membership at {gymName} will expire in {daysLeft} day(s) on {expiryDate}. Renew now to keep your fitness journey going!",
+    "Membership Expired": "Hi {customerName}, your membership at {gymName} expired on {expiryDate}. Renew today to continue your workouts!",
 }
 
 from core.cache import LRUTTLCache
@@ -54,10 +63,13 @@ from datetime import datetime
 _initialized_gyms = LRUTTLCache(maxsize=1000, ttl=3600 * 24)
 
 def _is_initialized(gym_id: str) -> bool:
-    return _initialized_gyms.get(gym_id) is not None
+    return _initialized_gyms.get(f"{gym_id}:{len(DEFAULT_TEMPLATES)}") is not None
 
 def _set_initialized(gym_id: str) -> None:
-    _initialized_gyms.set(gym_id, {"ts": datetime.now(), "initialized": True})
+    _initialized_gyms.set(
+        f"{gym_id}:{len(DEFAULT_TEMPLATES)}",
+        {"ts": datetime.now(), "initialized": True},
+    )
 
 from sqlalchemy import func
 
@@ -171,7 +183,7 @@ async def update_template(
             gymId=current_gym.id,
             templateType=template_type,
             messageTemplate=data.messageTemplate or DEFAULT_TEMPLATES.get(template_type, ""),
-            isActive=True,
+            isActive=data.isActive if data.isActive is not None else True,
         )
         db.add(template)
     else:
@@ -223,6 +235,8 @@ async def preview_template(
         "date": "25/02/2026",
         "paymentMode": "CASH",
         "branchName": "Main Branch",
+        "daysLeft": "3",
+        "expiryDate": "28/02/2026",
     }
     defaults.update(sample_data)
 

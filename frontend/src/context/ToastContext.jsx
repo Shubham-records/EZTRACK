@@ -1,5 +1,5 @@
 "use client";
-import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
 import Toast from '@/components/Toast';
 
 const ToastContext = createContext();
@@ -18,6 +18,16 @@ export function ToastProvider({ children }) {
             timeoutRef.current = null;
         }, 10000); // Auto dismiss after 10 seconds
     }, []);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        window.__eztShowToast = showToast;
+        return () => {
+            if (window.__eztShowToast === showToast) {
+                delete window.__eztShowToast;
+            }
+        };
+    }, [showToast]);
 
     const hideToast = useCallback(() => {
         if (timeoutRef.current) {

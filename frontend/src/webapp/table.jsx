@@ -259,6 +259,13 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
     }
   }, [serverFilters, searchQuery]);
 
+  // The parent only snapshots page 1 once at app load, so data created afterwards
+  // (e.g. a new admission) is missing from that prop. Revalidate on mount.
+  useEffect(() => {
+    fetchDATA(1, searchQuery);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function fetchDATA(page = currentPage, search = searchQuery, pageSizeOverride = null) {
     const pageNum = (typeof page === 'number' || (typeof page === 'string' && !isNaN(Number(page)))) ? Number(page) : currentPage;
     const searchVal = typeof search === 'string' ? search : searchQuery;

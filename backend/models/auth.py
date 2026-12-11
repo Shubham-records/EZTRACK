@@ -92,10 +92,16 @@ class GymSubscription(Base):
     # External billing reference (Razorpay / Stripe subscription id)
     externalSubId = Column(String, nullable=True, index=True)
 
+    # Platform tier linkage & lifecycle enforcement metadata
+    planTierId     = Column(UUID(as_uuid=True), ForeignKey("PlanTier.id", ondelete="SET NULL"), nullable=True)
+    purgeAfter     = Column(DateTime(timezone=True), nullable=True)
+    readOnlyReason = Column(String, nullable=True)
+
     createdAt   = Column(DateTime(timezone=True), default=func.now())
     updatedAt   = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
-    gym = relationship("Gym", back_populates="subscription")  # RR-2: explicit, no hidden backref
+    gym      = relationship("Gym", back_populates="subscription")  # RR-2: explicit, no hidden backref
+    planTier = relationship("PlanTier", lazy="noload")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

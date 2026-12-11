@@ -4,6 +4,8 @@ import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
+from services.gym_purge import run_trial_lifecycle
+
 logger = logging.getLogger(__name__)
 
 async def _audit_watchdog(audit_task_ref: list):
@@ -120,6 +122,34 @@ async def _periodic_member_status_refresh():
             logger.error("HIGH-04: Periodic member status refresh failed (non-fatal): %s", exc)
 
 
+async def _periodic_trial_lifecycle(
+    initial_delay_seconds: int = 5 * 60,
+    interval_seconds: int = 6 * 3600,
+):
+    """Mark expired trials for grace-window purge, then permanently purge past-due trials."""
+    import core.database as core_database
+
+    delay = initial_delay_seconds
+    while True:
+        try:
+            await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            break
+        delay = interval_seconds
+        try:
+            async with core_database.AsyncSessionLocal() as db:
+                stats = await run_trial_lifecycle(db)
+            logger.info(
+                "Trial lifecycle sweep completed: graceMarked=%d purged=%d",
+                stats["graceMarked"],
+                stats["purged"],
+            )
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.error("Periodic trial lifecycle failed (non-fatal): %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup: verify DB tables. No background jobs — SSE handles live data."""
@@ -154,6 +184,8 @@ async def lifespan(app: FastAPI):
         idempotency_cleanup_task = asyncio.create_task(_periodic_idempotency_cleanup())
         # HIGH-04: nightly refresh of Member.status_computed (time-decaying field)
         member_status_refresh_task = asyncio.create_task(_periodic_member_status_refresh())
+        # Trial lifecycle: mark expired trials for purge and remove past-grace trial gyms
+        trial_lifecycle_task = asyncio.create_task(_periodic_trial_lifecycle())
     else:
         logger.warning(
             "ARCH-WARN: Running on Vercel — pg_notify LISTEN/NOTIFY is disabled. "
@@ -169,6 +201,7 @@ async def lifespan(app: FastAPI):
         token_cleanup_task = None
         idempotency_cleanup_task = None
         member_status_refresh_task = None
+        trial_lifecycle_task = None
     
     # BN-BULK-FIX: Orphan-claim stale running jobs from a previous crashed worker.
     try:
@@ -234,3 +267,5 @@ async def lifespan(app: FastAPI):
         idempotency_cleanup_task.cancel()
     if member_status_refresh_task:
         member_status_refresh_task.cancel()
+    if trial_lifecycle_task:
+        trial_lifecycle_task.cancel()

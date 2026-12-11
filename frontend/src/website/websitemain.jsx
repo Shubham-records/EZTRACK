@@ -66,8 +66,10 @@ export default function WebsiteMain() {
   const [monthlyDues, setMonthlyDues] = useState(65);
   const [leakageRate, setLeakageRate] = useState(14); // % unpaid or tailgating leakage
 
-  // Pricing Toggle (Monthly vs Annual)
+  // Pricing Toggle (Monthly vs Annual) & Dynamic Public Plans
   const [annualBilling, setAnnualBilling] = useState(true);
+  const [publicPlans, setPublicPlans] = useState(null);
+  const [trialDays, setTrialDays] = useState(7);
 
   // Interactive POS widget state inside Bento
   const [selectedPosItem, setSelectedPosItem] = useState(1);
@@ -292,6 +294,35 @@ export default function WebsiteMain() {
 
     return () => ctx.revert();
   }, [mounted]);
+
+  // Fetch public pricing plans from backend (keep hardcoded fallback on failure)
+  useEffect(() => {
+    let active = true;
+    const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "";
+    const apiBase = rawApiUrl.endsWith("/") ? rawApiUrl.slice(0, -1) : rawApiUrl;
+    fetch(`${apiBase}/api/public/plans`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.plans) || data.plans.length === 0) return;
+        setPublicPlans(data.plans);
+        if (data.trialDays != null) {
+          setTrialDays(data.trialDays);
+        }
+      })
+      .catch(() => {
+        // Keep hardcoded fallback pricing cards if fetch fails
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (mounted && publicPlans && typeof window !== "undefined") {
+      const t = setTimeout(() => ScrollTrigger.refresh(), 100);
+      return () => clearTimeout(t);
+    }
+  }, [mounted, publicPlans]);
 
   // Simulated real-time check-in stream
   useEffect(() => {
@@ -1385,6 +1416,132 @@ export default function WebsiteMain() {
           </div>
         </div>
 
+        {publicPlans ? (
+          <div
+            className={
+              publicPlans.length === 1
+                ? "grid grid-cols-1 max-w-md mx-auto gap-8 items-stretch"
+                : publicPlans.length === 2
+                  ? "grid grid-cols-1 md:grid-cols-2 max-w-4xl mx-auto gap-8 items-stretch"
+                  : publicPlans.length === 4
+                    ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-8 items-stretch"
+                    : "grid grid-cols-1 lg:grid-cols-3 gap-8 items-stretch"
+            }
+          >
+            {publicPlans.map((plan) => {
+              const isHighlighted = Boolean(plan.isHighlighted);
+              const effectivePaise = annualBilling
+                ? (plan.priceYearlyPaise != null
+                    ? plan.priceYearlyPaise
+                    : (plan.priceMonthlyPaise || 0) * 12)
+                : (plan.priceMonthlyPaise || 0);
+              const rupees = Number(((effectivePaise || 0) / 100).toFixed(2));
+              const formattedPrice = `₹${rupees.toLocaleString("en-IN")}`;
+              const periodLabel = annualBilling ? " / year" : " / month";
+
+              const bullets = [
+                plan.whatsappCreditsMonthly != null
+                  ? `${Number(plan.whatsappCreditsMonthly).toLocaleString("en-IN")} WhatsApp credits / month`
+                  : null,
+                plan.maxMembers == null || plan.maxMembers === 0
+                  ? "Unlimited Members"
+                  : `Up to ${Number(plan.maxMembers).toLocaleString("en-IN")} Members`,
+                plan.maxStaff == null || plan.maxStaff === 0
+                  ? "Unlimited Staff"
+                  : `Up to ${Number(plan.maxStaff).toLocaleString("en-IN")} Staff`,
+                plan.maxBranches == null || plan.maxBranches === 0
+                  ? "Unlimited Branches"
+                  : `${Number(plan.maxBranches).toLocaleString("en-IN")} ${plan.maxBranches === 1 ? "Branch" : "Branches"}`,
+                ...(Array.isArray(plan.features) ? plan.features : []),
+              ].filter(Boolean);
+
+              return (
+                <div
+                  key={plan.code || plan.name}
+                  className={
+                    isHighlighted
+                      ? "gsap-pricing-card p-8 sm:p-9 rounded-2xl bg-[#120c2b] border-2 border-[#7b39fc] flex flex-col justify-between relative shadow-2xl purple-glow-box"
+                      : "gsap-pricing-card p-8 sm:p-9 rounded-2xl bg-[#0b0817] border border-white/[0.08] hover:border-white/20 transition-all flex flex-col justify-between"
+                  }
+                >
+                  {isHighlighted && (
+                    <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-4 py-1 rounded-full bg-[#7b39fc] text-white font-cabin font-semibold text-[11px] uppercase tracking-wider shadow-lg">
+                      RECOMMENDED FOR OPERATORS
+                    </div>
+                  )}
+
+                  <div>
+                    <span
+                      className={`font-mono text-xs uppercase tracking-wider ${
+                        isHighlighted ? "text-[#a78bfa]" : "text-white/40"
+                      }`}
+                    >
+                      {plan.code || "PLAN"}
+                    </span>
+                    <h3 className="font-manrope font-bold text-2xl text-white mt-2">
+                      {plan.name}
+                    </h3>
+                    {plan.description && (
+                      <p
+                        className={`font-inter text-xs mt-1 mb-6 ${
+                          isHighlighted ? "text-white/60" : "text-white/50"
+                        }`}
+                      >
+                        {plan.description}
+                      </p>
+                    )}
+
+                    <div className="font-manrope mb-2">
+                      <span className="text-5xl font-extrabold text-white">
+                        {formattedPrice}
+                      </span>
+                      <span
+                        className={`text-xs ${
+                          isHighlighted ? "text-white/50" : "text-white/40"
+                        }`}
+                      >
+                        {periodLabel}
+                      </span>
+                    </div>
+
+                    <p className="font-inter text-xs text-[#a78bfa] mb-6">
+                      Free {trialDays}-day trial
+                    </p>
+
+                    <ul
+                      className={`space-y-3.5 font-manrope text-sm border-t border-white/10 pt-6 ${
+                        isHighlighted ? "text-white/90" : "text-white/80"
+                      }`}
+                    >
+                      {bullets.map((item, bIdx) => (
+                        <li key={bIdx} className="flex items-center gap-2.5">
+                          <Check
+                            size={16}
+                            className={`shrink-0 ${
+                              isHighlighted ? "text-[#a78bfa]" : "text-[#7b39fc]"
+                            }`}
+                          />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <Link
+                    href="/Signup"
+                    className={
+                      isHighlighted
+                        ? "mt-8 w-full py-3.5 bg-[#7b39fc] hover:bg-[#8f55fd] text-white font-cabin font-semibold text-sm text-center rounded-xl transition-colors block shadow-lg shadow-[#7b39fc]/30"
+                        : "mt-8 w-full py-3.5 bg-white/5 hover:bg-white/15 text-white font-cabin font-medium text-sm text-center rounded-xl transition-colors block border border-white/10"
+                    }
+                  >
+                    Start {trialDays}-Day Free Trial
+                  </Link>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-stretch">
           
           {/* Tier 1: Starter */}
@@ -1516,6 +1673,7 @@ export default function WebsiteMain() {
           </div>
 
         </div>
+        )}
 
       </section>
 

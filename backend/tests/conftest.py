@@ -57,6 +57,9 @@ from models import (  # noqa: E402
     GymSettings,
     GymSubscription,
     LoginIdentity,
+    PlanTier,
+    PlatformSetting,
+    SuperAdmin,
     User,
     UserBranchAccess,
 )
@@ -119,6 +122,8 @@ def _clear_app_caches() -> None:
     """Clear in-process LRU caches and rate-limit buckets between tests."""
     import core.cache as cache_mod
     import core.dependencies as deps_mod
+    import core.gym_access as gym_access_mod
+    import core.platform_settings as ps_mod
     import core.rate_limit as rl_mod
     import core.subscription as sub_mod
 
@@ -129,6 +134,8 @@ def _clear_app_caches() -> None:
         (deps_mod, "_member_branch_cache"),
         (cache_mod, "_settings_cache"),
         (cache_mod, "_expense_cache"),
+        (gym_access_mod, "_gym_access_cache"),
+        (ps_mod, "_platform_settings_cache"),
         (sub_mod, "_plan_limit_count_cache"),
     ):
         obj = getattr(mod, attr, None)

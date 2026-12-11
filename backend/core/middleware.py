@@ -169,3 +169,73 @@ class RequestTimeoutMiddleware(BaseHTTPMiddleware):
                 status_code=504,
                 content={"detail": "Request timed out after 60s. Please retry or contact support if the issue persists."},
             )
+
+
+# ─── Gym Read-Only Access Middleware ─────────────────────────────────────────
+
+_READ_ONLY_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_READ_ONLY_EXEMPT_PREFIXES = ("/api/auth", "/api/superadmin", "/api/public")
+
+
+class GymReadOnlyMiddleware(BaseHTTPMiddleware):
+    """Block authenticated gym write requests with HTTP 423 when the gym is read-only."""
+
+    async def dispatch(self, request: Request, call_next):
+        if request.method not in _READ_ONLY_METHODS:
+            return await call_next(request)
+
+        path = request.url.path
+        while "//" in path:
+            path = path.replace("//", "/")
+        for prefix in _READ_ONLY_EXEMPT_PREFIXES:
+            if path == prefix or path.startswith(f"{prefix}/"):
+                return await call_next(request)
+
+        token = request.cookies.get("access_token")
+        if not token:
+            auth_header = request.headers.get("Authorization")
+            if auth_header and auth_header.startswith("Bearer "):
+                token = auth_header.split(" ", 1)[1].strip()
+        if not token:
+            return await call_next(request)
+
+        from jose import JWTError
+        from core.security import decode_access_token
+
+        try:
+            payload = decode_access_token(token)
+        except JWTError:
+            return await call_next(request)
+
+        if not isinstance(payload, dict):
+            return await call_next(request)
+        if payload.get("ui_only") or payload.get("scope") == "superadmin":
+            return await call_next(request)
+
+        gym_id = payload.get("sub") or payload.get("gymId")
+        if not gym_id:
+            return await call_next(request)
+        try:
+            uuid.UUID(str(gym_id))
+        except (ValueError, TypeError):
+            return await call_next(request)
+
+        import core.database as core_database
+        from core.gym_access import get_cached_gym_access_state, get_gym_access_state
+
+        access_state = get_cached_gym_access_state(gym_id)
+        if access_state is None:
+            async with core_database.AsyncSessionLocal() as db:
+                access_state = await get_gym_access_state(db, gym_id)
+
+        if access_state.get("readOnly"):
+            return JSONResponse(
+                status_code=423,
+                content={
+                    "detail": access_state.get("message") or "Account is in read-only mode.",
+                    "code": "READ_ONLY",
+                    "reason": access_state.get("reason"),
+                },
+            )
+
+        return await call_next(request)

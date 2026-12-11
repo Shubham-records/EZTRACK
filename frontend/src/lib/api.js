@@ -171,6 +171,30 @@ export const attemptRefresh = async () => {
     return refreshPromise;
 };
 
+const throwIfReadOnly = (response, data) => {
+    if (response.status === 423 && data && typeof data === 'object' && data.code === 'READ_ONLY') {
+        const detailMsg = data.detail || data.message || 'Account is in read-only mode.';
+        if (typeof window !== 'undefined') {
+            if (typeof window.__eztShowToast === 'function') {
+                window.__eztShowToast(detailMsg, 'error');
+            }
+            window.dispatchEvent(new CustomEvent('ezt-read-only', {
+                detail: {
+                    detail: detailMsg,
+                    message: detailMsg,
+                    reason: data.reason || null,
+                },
+            }));
+        }
+        const readOnlyError = new Error(detailMsg);
+        readOnlyError.status = 423;
+        readOnlyError.code = 'READ_ONLY';
+        readOnlyError.reason = data.reason || null;
+        readOnlyError.isReadOnly = true;
+        throw readOnlyError;
+    }
+};
+
 /**
  * Wrapper around fetch that automatically handles:
  * - Adding auth headers
@@ -273,6 +297,9 @@ export const apiFetch = async (url, options = {}) => {
             data = await response.text();
         }
 
+        // Handle 423 Locked (read-only trial/plan expiry or maintenance) — never log out
+        throwIfReadOnly(response, data);
+
         // Cache store logic and cache clear logic
         if (response.ok) {
             if (isCacheable && typeof window !== 'undefined') {
@@ -293,6 +320,9 @@ export const apiFetch = async (url, options = {}) => {
             status: response.status,
         };
     } catch (error) {
+        if (error?.isReadOnly) {
+            throw error;
+        }
         console.error('API Error:', error);
         return {
             ok: false,
@@ -382,12 +412,17 @@ export const api = {
                 data = await response.text();
             }
 
+            throwIfReadOnly(response, data);
+
             if (response.ok) {
                 clearSettingsCache();
             }
 
             return { ok: response.ok, data, status: response.status };
         } catch (error) {
+            if (error?.isReadOnly) {
+                throw error;
+            }
             console.error('Upload Error:', error);
             return { ok: false, data: null, status: 0, error: error.message };
         }

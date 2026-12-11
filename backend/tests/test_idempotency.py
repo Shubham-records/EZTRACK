@@ -555,6 +555,7 @@ async def test_finalize_failure_does_not_delete_claim_or_break_response(
 ):
     import core.database as core_database
     import core.idempotency as idem_mod
+    from core.gym_access import get_gym_access_state
 
     orig_session_local = core_database.AsyncSessionLocal
     calls = {"n": 0}
@@ -582,6 +583,10 @@ async def test_finalize_failure_does_not_delete_claim_or_break_response(
         return orig_session_local()
 
     monkeypatch.setattr(core_database, "AsyncSessionLocal", _session_factory_wrapper)
+
+    # Warm the GymReadOnlyMiddleware access-state cache so it does not consume a session call.
+    await get_gym_access_state(db_session, gym_a.id)
+    calls["n"] = 0
 
     key = str(uuid4())
     headers = {**gym_a.owner_headers, "Idempotency-Key": key}

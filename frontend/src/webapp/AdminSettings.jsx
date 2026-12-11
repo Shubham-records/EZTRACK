@@ -10,6 +10,23 @@ const inputStyle = "w-full bg-white dark:bg-zinc-800 border border-zinc-200 dark
 const labelStyle = "block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1";
 const cardStyle = "bg-surface-light dark:bg-surface-dark p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm";
 
+const WA_TEMPLATE_TYPES = [
+    'Admission',
+    'Re-Admission',
+    'Renewal',
+    'Protein',
+    'Membership Expiring',
+    'Membership Expired',
+];
+const EXPIRY_TEMPLATE_TYPES = new Set(['Membership Expiring', 'Membership Expired']);
+const BILLING_PLACEHOLDERS = [
+    '{customerName}', '{gymName}', '{total}', '{paidAmount}', '{balance}',
+    '{planType}', '{planPeriod}', '{date}', '{paymentMode}', '{branchName}',
+];
+const EXPIRY_PLACEHOLDERS = [
+    '{customerName}', '{gymName}', '{daysLeft}', '{expiryDate}', '{planType}',
+];
+
 export default function AdminSettings() {
     const { showToast } = useToast();
     const [activeTab, setActiveTab] = useState('general');
@@ -419,9 +436,7 @@ export default function AdminSettings() {
 
     useEffect(() => {
         const active = waTemplates.find(t => t.templateType === activeTemplateType);
-        if (active) {
-            setEditingTemplate(active.messageTemplate);
-        }
+        setEditingTemplate(active ? active.messageTemplate : '');
     }, [activeTemplateType, waTemplates]);
 
     // Live preview
@@ -437,22 +452,24 @@ export default function AdminSettings() {
             .replace(/{planPeriod}/g, 'Monthly')
             .replace(/{date}/g, new Date().toLocaleDateString())
             .replace(/{paymentMode}/g, 'CASH')
-            .replace(/{branchName}/g, 'Main Branch');
+            .replace(/{branchName}/g, 'Main Branch')
+            .replace(/{daysLeft}/g, '3')
+            .replace(/{expiryDate}/g, '28/02/2026');
         setTemplatePreview(rendered);
     }, [editingTemplate, gymDetails.gymName]);
 
     const handleSaveTemplate = async () => {
         setSavingTemplate(true);
         try {
-            const res = await api.put(`/api/whatsapp-templates/${activeTemplateType}`, { messageTemplate: editingTemplate });
+            const res = await api.put(`/api/whatsapp-templates/${encodeURIComponent(activeTemplateType)}`, { messageTemplate: editingTemplate });
             if (res.ok) {
                 showToast('Template saved successfully', 'success');
                 fetchWaTemplates();
             } else {
-                showToast('Failed to save template', 'error');
+                showToast(api.extractErrorMessage(res.data, 'Failed to save template'), 'error');
             }
         } catch (e) {
-            showToast('Failed to save template', 'error');
+            showToast(e.message || 'Failed to save template', 'error');
         } finally {
             setSavingTemplate(false);
         }
@@ -1490,7 +1507,7 @@ export default function AdminSettings() {
 
                     {/* Template Type Selector */}
                     <div className="flex gap-2 mb-6 flex-wrap">
-                        {['Admission', 'Re-Admission', 'Renewal', 'Protein'].map(type => (
+                        {WA_TEMPLATE_TYPES.map(type => (
                             <button
                                 key={type}
                                 onClick={() => setActiveTemplateType(type)}
@@ -1517,7 +1534,7 @@ export default function AdminSettings() {
                             <div className="mt-3">
                                 <p className="text-xs font-bold text-zinc-500 uppercase tracking-wider mb-2">Available Placeholders (click to insert):</p>
                                 <div className="flex flex-wrap gap-1.5">
-                                    {['{customerName}', '{gymName}', '{total}', '{paidAmount}', '{balance}', '{planType}', '{planPeriod}', '{date}', '{paymentMode}', '{branchName}'].map(ph => (
+                                    {(EXPIRY_TEMPLATE_TYPES.has(activeTemplateType) ? EXPIRY_PLACEHOLDERS : BILLING_PLACEHOLDERS).map(ph => (
                                         <button
                                             key={ph}
                                             type="button"

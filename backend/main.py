@@ -36,7 +36,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from routers import (
     auth, members, staff, proteins, invoices, dashboard,
     settings, expenses, contacts, automation, audit,
-    terms, branch_details, whatsapp_templates, analytics, superadmin,
+    terms, branch_details, whatsapp_templates, analytics, superadmin, public,
 )
 from core.dependencies import require_owner, get_current_gym
 from core.lifespan import lifespan
@@ -46,6 +46,7 @@ from core.middleware import (
     RequestIPMiddleware,
     RequestIDMiddleware,
     RequestTimeoutMiddleware,
+    GymReadOnlyMiddleware,
 )
 from core.csrf import CSRFMiddleware
 
@@ -98,6 +99,18 @@ if _env == "production":
             _http_origins,
         )
 
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(GymReadOnlyMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(CSRFMiddleware)
+app.add_middleware(ContentSizeLimitMiddleware)
+app.add_middleware(RequestIPMiddleware)
+app.add_middleware(RequestIDMiddleware)
+app.add_middleware(RequestTimeoutMiddleware)
+
+# CORS must be added LAST so it is the outermost middleware: responses
+# short-circuited by inner middleware (CSRF 403, read-only 423) still get CORS headers.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -106,14 +119,6 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID", "Authorization", "Idempotency-Key"],
     expose_headers=["Idempotent-Replay"],
 )
-
-app.add_middleware(GZipMiddleware, minimum_size=1000)
-app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(CSRFMiddleware)
-app.add_middleware(ContentSizeLimitMiddleware)
-app.add_middleware(RequestIPMiddleware)
-app.add_middleware(RequestIDMiddleware)
-app.add_middleware(RequestTimeoutMiddleware)
 
 # ─── Global 500 Handler (CORS-safe) ─────────────────────────────────────────
 
@@ -154,6 +159,7 @@ app.include_router(whatsapp_templates.router, prefix="/api/whatsapp-templates", 
 app.include_router(dashboard.jobs_router,     prefix="/api/jobs",                tags=["Jobs"])
 app.include_router(analytics.router,          prefix="/api/analytics",           tags=["Analytics"])
 app.include_router(superadmin.router,         prefix="/api/superadmin",          tags=["Superadmin"])
+app.include_router(public.router,             prefix="/api/public",              tags=["Public"])
 
 # ─── Health ───────────────────────────────────────────────────────────────────
 

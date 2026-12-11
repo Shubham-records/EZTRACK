@@ -63,3 +63,6 @@ expo/.maestro/parity/*.log
 expo/dist
 expo/android
 expo/.expo
+# Playwright e2e artifacts
+frontend/test-results/
+frontend/playwright-report/

@@ -7,23 +7,35 @@ import urllib.parse
 
 from core.database import get_async_db  # RD-01: removed unused sync get_db
 from core.dependencies import get_current_gym, require_owner_or_manager
+from core.platform_settings import get_setting
 from core.rate_limit import rate_limit
 from core.queries import low_stock_predicate, invoice_overdue_filters
-from models import Gym, Member, ProteinStock, Invoice
+from models import Gym, Member, ProteinStock, Invoice, WhatsAppTemplate
 
 router = APIRouter()
 
 
+async def _resolve_expiry_window_days(db: AsyncSession, days: Optional[int]) -> int:
+    """Use caller's explicit `days` or fall back to max(expiry_reminder_days)."""
+    if days is not None:
+        return days
+    reminder_days = await get_setting(db, "expiry_reminder_days")
+    if isinstance(reminder_days, list) and reminder_days:
+        return max(int(d) for d in reminder_days)
+    return 7
+
+
 @router.get("/expiring-memberships")
 async def get_expiring_memberships(
-    days: int = 7,
+    days: Optional[int] = None,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager)
 ):
     """Get memberships expiring within the specified days."""
+    window_days = await _resolve_expiry_window_days(db, days)
     today = datetime.now().date()
-    end_date = today + timedelta(days=days)
+    end_date = today + timedelta(days=window_days)
 
     # SW-08: Use stored column for index-backed filtering
     stmt = select(Member).where(
@@ -173,21 +185,48 @@ async def get_smart_suggestions(
     return suggestions
 
 
+def _render_reminder_template(template_text: str, placeholders: dict[str, str]) -> str:
+    """Substitute supported reminder placeholders without failing on literal braces."""
+    rendered = template_text
+    for key, value in placeholders.items():
+        rendered = rendered.replace("{" + key + "}", str(value))
+    return rendered
+
+
 @router.post("/bulk-whatsapp-reminder")
 @rate_limit("10/minute")
 async def generate_bulk_whatsapp_links(
     request: Request,
     reminder_type: str = "expiring",   # 'expiring' | 'overdue'
+    days: Optional[int] = None,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager)
 ):
     """Generate WhatsApp links for bulk reminders."""
     links = []
+    today = datetime.now().date()
+
+    template_type = None
+    if reminder_type == "expiring":
+        template_type = "Membership Expiring"
+    elif reminder_type == "overdue":
+        template_type = "Membership Expired"
+
+    active_template: str | None = None
+    if template_type is not None:
+        tpl_stmt = select(WhatsAppTemplate).where(
+            WhatsAppTemplate.gymId == current_gym.id,
+            WhatsAppTemplate.templateType == template_type,
+            WhatsAppTemplate.isActive == True,
+        )
+        tpl = (await db.execute(tpl_stmt)).scalars().first()
+        if tpl and tpl.messageTemplate:
+            active_template = tpl.messageTemplate
 
     if reminder_type == "expiring":
-        today = datetime.now().date()
-        end_date = today + timedelta(days=7)
+        window_days = await _resolve_expiry_window_days(db, days)
+        end_date = today + timedelta(days=window_days)
 
         # SW-08: Use stored column for index-backed filtering. Cap at 100 to prevent large payloads.
         stmt = select(Member).where(
@@ -208,18 +247,31 @@ async def generate_bulk_whatsapp_links(
                     phone_clean = "91" + phone_clean
 
                 days_left = (exp_date - today).days
-                message = (
-                    f"Hi {m.Name}, your gym membership expires in {days_left} day(s) "
-                    f"on {exp_date.strftime('%d/%m/%Y')}. "
-                    "Please renew to continue your fitness journey! "
-                    "Visit us or call for renewal."
-                )
+                expiry_str = exp_date.strftime("%d/%m/%Y")
+                if active_template:
+                    message = _render_reminder_template(
+                        active_template,
+                        {
+                            "customerName": m.Name or "",
+                            "gymName": current_gym.gymname or "",
+                            "daysLeft": str(days_left),
+                            "expiryDate": expiry_str,
+                            "planType": m.PlanType or "",
+                        },
+                    )
+                else:
+                    message = (
+                        f"Hi {m.Name}, your gym membership expires in {days_left} day(s) "
+                        f"on {expiry_str}. "
+                        "Please renew to continue your fitness journey! "
+                        "Visit us or call for renewal."
+                    )
                 encoded = urllib.parse.quote(message)
 
                 links.append({
                     "name":       m.Name,
                     "phone":      str(phone),
-                    "expiryDate": exp_date.strftime("%d/%m/%Y"),
+                    "expiryDate": expiry_str,
                     "daysLeft":   days_left,
                     "link":       f"https://web.whatsapp.com/send?phone={phone_clean}&text={encoded}",
                 })
@@ -228,7 +280,7 @@ async def generate_bulk_whatsapp_links(
         from sqlalchemy.orm import joinedload
         stmt = select(Invoice).options(joinedload(Invoice.member)).where(
             Invoice.gymId == current_gym.id,
-            *invoice_overdue_filters(),
+            *invoice_overdue_filters(today),
         ).limit(100)
         res = await db.execute(stmt)
         pending = res.scalars().all()
@@ -243,11 +295,28 @@ async def generate_bulk_whatsapp_links(
                     phone_clean = "91" + phone_clean
 
                 remaining = (p.total or 0) - (p.paidAmount or 0)
-                message = (
-                    f"Hi {p.customerName}, this is a reminder about your pending payment "
-                    f"of ₹{remaining:.2f}. The due date was {p.dueDate}. "
-                    "Please clear at your earliest convenience. Thank you!"
-                )
+                if active_template:
+                    ref_date = p.dueDate or (p.member.NextDuedate if p.member else None)
+                    expiry_str = ref_date.strftime("%d/%m/%Y") if ref_date else ""
+                    days_left_val = max(0, (ref_date - today).days) if ref_date else 0
+                    customer_name = p.customerName or (p.member.Name if p.member else "") or ""
+                    plan_type = p.member.PlanType if p.member and p.member.PlanType else ""
+                    message = _render_reminder_template(
+                        active_template,
+                        {
+                            "customerName": customer_name,
+                            "gymName": current_gym.gymname or "",
+                            "daysLeft": str(days_left_val),
+                            "expiryDate": expiry_str,
+                            "planType": plan_type,
+                        },
+                    )
+                else:
+                    message = (
+                        f"Hi {p.customerName}, this is a reminder about your pending payment "
+                        f"of ₹{remaining:.2f}. The due date was {p.dueDate}. "
+                        "Please clear at your earliest convenience. Thank you!"
+                    )
                 encoded = urllib.parse.quote(message)
 
                 links.append({

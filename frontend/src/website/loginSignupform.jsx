@@ -9,7 +9,9 @@ import {
   EyeOff, 
   ArrowLeft,
   KeyRound,
-  Check
+  Check,
+  Info,
+  AlertTriangle
 } from "lucide-react";
 import { useToast } from "@/context/ToastContext";
 import { attemptRefresh, storeCsrfToken } from "@/lib/api";
@@ -193,6 +195,63 @@ function AuthFormPanel({ children }) {
   );
 }
 
+function usePublicMaintenance() {
+  const [maintenance, setMaintenance] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "";
+    const baseUrl = rawApiUrl.endsWith("/") ? rawApiUrl.slice(0, -1) : rawApiUrl;
+    fetch(`${baseUrl}/api/public/maintenance`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) setMaintenance(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return maintenance;
+}
+
+function MaintenanceNoticeBanners({ maintenance }) {
+  if (!maintenance?.noticeVisible && !maintenance?.restrictInEffect) {
+    return null;
+  }
+  return (
+    <div className="space-y-2.5">
+      {maintenance?.noticeVisible && (
+        <div
+          data-testid="login-maintenance-notice"
+          role="status"
+          className="flex items-start gap-3 px-4 py-3 rounded-xl border border-blue-400/30 bg-blue-500/10 text-blue-200 text-sm"
+        >
+          <Info size={18} className="shrink-0 mt-0.5 text-blue-400" />
+          <p className="leading-snug">
+            {maintenance.noticeMessage || "Scheduled platform maintenance notice."}
+          </p>
+        </div>
+      )}
+      {maintenance?.restrictInEffect && (
+        <div
+          data-testid="login-maintenance-restrict"
+          role="alert"
+          className="flex items-start gap-3 px-4 py-3 rounded-xl border border-amber-400/30 bg-amber-500/10 text-amber-200 text-sm"
+        >
+          <AlertTriangle size={18} className="shrink-0 mt-0.5 text-amber-400" />
+          <p className="leading-snug">
+            {maintenance.restrictMessage
+              ? `${maintenance.restrictMessage} (Operations are paused for maintenance; logins still work.)`
+              : "Operations are paused for maintenance. You can still sign in."}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ==========================================================================
    EZTRACK Sign Up Form
    ========================================================================== */
@@ -207,6 +266,7 @@ export function Signupform() {
   const [otpToken, setOtpToken] = useState("");
   const [showOtpInput, setShowOtpInput] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const maintenance = usePublicMaintenance();
   const router = useRouter();
   const { showToast } = useToast();
 
@@ -291,6 +351,9 @@ export function Signupform() {
           transition={{ duration: 0.8, ease: "easeOut" }}
           className="w-full max-w-xl space-y-6 sm:space-y-8"
         >
+          {/* Maintenance Notice / Restriction Banners */}
+          <MaintenanceNoticeBanners maintenance={maintenance} />
+
           {/* Header */}
           <div className="space-y-1">
             <h1 className="text-3xl font-medium tracking-tight text-white">
@@ -454,6 +517,7 @@ export function Loginform() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const maintenance = usePublicMaintenance();
   const router = useRouter();
   const { showToast } = useToast();
 
@@ -526,6 +590,9 @@ export function Loginform() {
           transition={{ duration: 0.8, ease: "easeOut" }}
           className="w-full max-w-xl space-y-8 lg:space-y-6 sm:space-y-10"
         >
+          {/* Maintenance Notice / Restriction Banners */}
+          <MaintenanceNoticeBanners maintenance={maintenance} />
+
           {/* Header */}
           <div className="space-y-1">
             <h1 className="text-3xl font-medium tracking-tight text-white">
@@ -615,6 +682,7 @@ export function ForgotPassword() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const maintenance = usePublicMaintenance();
   const router = useRouter();
   const { showToast } = useToast();
 
@@ -707,6 +775,9 @@ export function ForgotPassword() {
           transition={{ duration: 0.8, ease: "easeOut" }}
           className="w-full max-w-xl space-y-8 lg:space-y-6 sm:space-y-10"
         >
+          {/* Maintenance Notice / Restriction Banners */}
+          <MaintenanceNoticeBanners maintenance={maintenance} />
+
           {/* Header */}
           <div className="space-y-1">
             <h1 className="text-3xl font-medium tracking-tight text-white">

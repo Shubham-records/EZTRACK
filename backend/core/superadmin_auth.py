@@ -2,25 +2,30 @@
 core/superadmin_auth.py — Platform Superadmin Authentication
 ==============================================================
 Isolated from gym/staff auth:
-  - Tokens carry {"scope": "superadmin", "sa": <username>} with 60-minute expiry.
+  - Tokens carry {"scope": "superadmin", "sa": <SuperAdmin.id>} with 60-minute expiry.
   - Tokens have NO 'sub' and NO 'gymId' claims, so gym dependencies reject them.
-  - require_superadmin() reads ONLY the Authorization: Bearer <token> header (never cookies).
+  - require_superadmin() reads ONLY the Authorization: Bearer <token> header (never cookies)
+    and verifies the SuperAdmin row exists in PostgreSQL.
 """
 
-import secrets
+import uuid
 from datetime import timedelta
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 from jose import JWTError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 
 from core.config import settings
+from core.database import get_async_db
 from core.security import create_access_token, decode_access_token
+from models.platform import SuperAdmin
 
 SUPERADMIN_TOKEN_EXPIRE_MINUTES = 60
 
 
 def is_superadmin_configured() -> bool:
-    """Return True when both SUPERADMIN_USERNAME and SUPERADMIN_PASSWORD_HASH are non-empty."""
+    """Return True when both bootstrap env vars SUPERADMIN_USERNAME and SUPERADMIN_PASSWORD_HASH are set."""
     return bool(
         settings.SUPERADMIN_USERNAME
         and settings.SUPERADMIN_USERNAME.strip()
@@ -29,33 +34,31 @@ def is_superadmin_configured() -> bool:
     )
 
 
-def create_superadmin_token() -> str:
+def create_superadmin_token(superadmin_id: str | uuid.UUID) -> str:
     """Create a 60-minute superadmin JWT with no 'sub' or 'gymId' claims."""
-    if not is_superadmin_configured():
-        raise RuntimeError("Superadmin credentials are not configured.")
     return create_access_token(
         data={
             "scope": "superadmin",
-            "sa": settings.SUPERADMIN_USERNAME,
+            "sa": str(superadmin_id),
         },
         expires_delta=timedelta(minutes=SUPERADMIN_TOKEN_EXPIRE_MINUTES),
     )
 
 
-async def require_superadmin(request: Request) -> str:
+async def require_superadmin(
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+) -> SuperAdmin:
     """Validate Authorization Bearer token for platform superadmin access.
 
     Reads exclusively from the Authorization header (never cookies).
-    Rejects with 401 unless scope == 'superadmin' and sa matches SUPERADMIN_USERNAME.
+    Rejects with 401 unless scope == 'superadmin' and sa resolves to a SuperAdmin row.
     """
     creds_exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate superadmin credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-
-    if not is_superadmin_configured():
-        raise creds_exc
 
     auth_header = request.headers.get("Authorization")
     if not auth_header:
@@ -78,13 +81,19 @@ async def require_superadmin(request: Request) -> str:
     if "sub" in payload or "gymId" in payload:
         raise creds_exc
 
-    sa = payload.get("sa")
-    configured_user = settings.SUPERADMIN_USERNAME
-    if (
-        not isinstance(sa, str)
-        or not configured_user
-        or not secrets.compare_digest(sa.encode("utf-8"), configured_user.encode("utf-8"))
-    ):
+    sa_id = payload.get("sa")
+    if not isinstance(sa_id, str) or not sa_id.strip():
+        raise creds_exc
+
+    try:
+        parsed_id = uuid.UUID(sa_id)
+    except (ValueError, TypeError):
+        raise creds_exc
+
+    sa = (
+        await db.execute(select(SuperAdmin).where(SuperAdmin.id == parsed_id))
+    ).scalars().first()
+    if sa is None:
         raise creds_exc
 
     return sa

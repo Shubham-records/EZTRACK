@@ -208,7 +208,7 @@ class WhatsAppTemplate(Base):
     id    = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
-    templateType    = Column(String, nullable=False)   # Admission | Re-Admission | Renewal | Protein
+    templateType    = Column(String, nullable=False)   # Admission | Re-Admission | Renewal | Protein | Membership Expiring | Membership Expired
     messageTemplate = Column(Text, nullable=False)
     isActive        = Column(Boolean, default=True)
 

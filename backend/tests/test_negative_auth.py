@@ -497,7 +497,9 @@ async def test_user_deactivated_mid_session_loses_access_immediately(
     client: AsyncClient, gym_a: GymContext
 ):
     # warm caches
-    r = await client.get("/api/expenses", headers=gym_a.staff_headers)
+    r = await client.get("/api/auth/me", headers=gym_a.staff_headers)
+    assert r.status_code == 200, r.text
+    r = await client.get("/api/expenses", headers=gym_a.manager_headers)
     assert r.status_code == 200, r.text
     r = await client.get("/api/staff", headers=gym_a.manager_headers)
     assert r.status_code == 200, r.text
@@ -505,8 +507,8 @@ async def test_user_deactivated_mid_session_loses_access_immediately(
     for uid in (gym_a.staff_id, gym_a.manager_id):
         assert (await client.delete(f"/api/staff/{uid}", headers=gym_a.owner_headers)).status_code == 204
 
-    r = await client.get("/api/expenses", headers=gym_a.staff_headers)
-    assert r.status_code in (401, 403), f"staff expenses after deactivation: {r.status_code}"
+    r = await client.get("/api/expenses", headers=gym_a.manager_headers)
+    assert r.status_code in (401, 403), f"manager expenses after deactivation: {r.status_code}"
     r = await client.get("/api/staff", headers=gym_a.manager_headers)
     assert r.status_code in (401, 403), f"manager staff list after deactivation (cache?): {r.status_code}"
     r = await client.get("/api/auth/me", headers=gym_a.staff_headers)

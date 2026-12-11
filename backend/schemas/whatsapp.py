@@ -3,7 +3,7 @@ from typing import Optional
 
 
 class WhatsAppTemplateCreate(BaseModel):
-    templateType: str  # Admission, Re-Admission, Renewal, Protein
+    templateType: str  # Admission, Re-Admission, Renewal, Protein, Membership Expiring, Membership Expired
     messageTemplate: str
 
 
