@@ -106,8 +106,6 @@ async def process_member_creation(
         PlanPeriod=data.PlanPeriod,
         PlanType=data.PlanType,
         NextDuedate=parse_date(data.NextDuedate),
-        LastPaymentDate=parse_date(getattr(data, 'LastPaymentDate', None)),
-        LastPaymentAmount=getattr(data, 'LastPaymentAmount', None),
         Aadhaar=aadhaar_encrypted,
         AadhaarHash=aadhaar_hash,
         Remark=data.Remark,
@@ -156,8 +154,7 @@ async def _apply_member_payment(
     if not (data.LastPaymentAmount and getattr(data, 'LastPaymentAmount', 0) > 0):
         return
     total_amount = float(data.LastPaymentAmount)
-    member.LastPaymentAmount = total_amount
-    member.LastPaymentDate = parse_date(getattr(data, 'LastPaymentDate', None)) or datetime.now().date()
+    invoice_date = parse_date(getattr(data, 'LastPaymentDate', None)) or datetime.now().date()
     paid = float(data.paidAmount) if getattr(data, 'paidAmount', None) is not None else total_amount
     await create_membership_invoice(
         db=db,
@@ -176,6 +173,7 @@ async def _apply_member_payment(
         pt_plan_type=getattr(data, 'ptPlanType', None),
         pt_plan_period=getattr(data, 'ptPlanPeriod', None),
         invoice_type=invoice_type,
+        invoice_date=invoice_date,
     )
 
 
@@ -212,8 +210,6 @@ async def process_re_admission(
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
     member.NextDuedate = parse_date(data.NextDuedate)
-    member.LastPaymentDate = parse_date(getattr(data, 'LastPaymentDate', None))
-    member.LastPaymentAmount = getattr(data, 'LastPaymentAmount', None)
     
     raw_aadhaar = str(getattr(data, 'Aadhaar', None) or '').strip() or None
     if raw_aadhaar:
@@ -268,8 +264,6 @@ async def process_renew_member(
     member.PlanPeriod = data.PlanPeriod
     member.PlanType = data.PlanType
     member.NextDuedate = parse_date(data.NextDuedate)
-    member.LastPaymentDate = parse_date(getattr(data, 'LastPaymentDate', None))
-    member.LastPaymentAmount = getattr(data, 'LastPaymentAmount', None)
     if getattr(data, 'RenewalReceiptNumber', None) is not None:
         member.RenewalReceiptNumber = data.RenewalReceiptNumber
     

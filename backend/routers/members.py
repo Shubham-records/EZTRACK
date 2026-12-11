@@ -47,6 +47,32 @@ def _invalidate_member_caches_for_gym(gym_id: str) -> None:
     _member_count_cache.pop(gym_id, None)
 
 
+async def _attach_latest_invoice(db: AsyncSession, gym_id, member: Member) -> Member:
+    """Attach latest non-deleted Invoice total/date so map_member_response populates payment fields."""
+    inv_stmt = (
+        select(
+            Invoice.total.label("latest_invoice_total"),
+            Invoice.invoiceDate.label("latest_invoice_date"),
+        )
+        .where(
+            Invoice.gymId == gym_id,
+            Invoice.memberId == member.id,
+            Invoice.isDeleted == False,
+        )
+        .order_by(desc(Invoice.invoiceDate), desc(Invoice.createdAt))
+        .limit(1)
+    )
+    inv_res = await db.execute(inv_stmt)
+    row = inv_res.first()
+    if row is not None:
+        member.latest_invoice_total = float(row.latest_invoice_total) if row.latest_invoice_total is not None else None
+        member.latest_invoice_date = row.latest_invoice_date
+    else:
+        member.latest_invoice_total = None
+        member.latest_invoice_date = None
+    return member
+
+
 
 
 
@@ -709,6 +735,7 @@ async def re_admission(
 
     await broadcast_member_mutation(str(current_gym.id), db)
     await db.refresh(member)
+    await _attach_latest_invoice(db, current_gym.id, member)
     # MED-04: Fernet decrypt + boto3 signing are CPU/IO-bound — run in thread pool
     response_data = await asyncio.to_thread(map_member_response, member, 365, True, True, caller_info[0] != "OWNER")
     return {
@@ -754,6 +781,7 @@ async def renew_member(
 
     await broadcast_member_mutation(str(current_gym.id), db)
     await db.refresh(member)
+    await _attach_latest_invoice(db, current_gym.id, member)
     response_data = await asyncio.to_thread(map_member_response, member, 365, True, True, caller_info[0] != "OWNER")
     return {
         "message": "Renewal successful",
@@ -795,6 +823,7 @@ async def create_member(
               current_gym.username, background_tasks=background_tasks)
     await db.commit()
     await broadcast_member_mutation(str(current_gym.id), db)
+    await _attach_latest_invoice(db, current_gym.id, new_member)
 
     response_data = await asyncio.to_thread(map_member_response, new_member, 365, True, True, caller_info[0] != "OWNER")
     return {
@@ -828,6 +857,7 @@ async def update_member(
     await db.refresh(member)
     invalidate_member_branch_cache(str(member.id))
     await broadcast_member_mutation(str(current_gym.id), db)
+    await _attach_latest_invoice(db, current_gym.id, member)
     return await asyncio.to_thread(map_member_response, member, 365, True, True, caller_info[0] != "OWNER")
 
 
@@ -968,6 +998,7 @@ async def get_member_by_client_number(
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
+    await _attach_latest_invoice(db, current_gym.id, member)
     return await asyncio.to_thread(map_member_response, member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
 
 
@@ -997,5 +1028,6 @@ async def get_member_by_id(
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)
     admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
+    await _attach_latest_invoice(db, current_gym.id, member)
     return await asyncio.to_thread(map_member_response, member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
 

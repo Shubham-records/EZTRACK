@@ -98,7 +98,8 @@ async def create_membership_invoice(
     pt_amount: Union[Decimal, float] = Decimal("0.00"),
     pt_plan_type: Optional[str] = None,
     pt_plan_period: Optional[str] = None,
-    invoice_type: str = "New Admission"
+    invoice_type: str = "New Admission",
+    invoice_date: Optional[date] = None,
 ) -> Invoice:
     """
     Creates an Invoice and PaymentEvent for a new admission, re-admission, or renewal.
@@ -169,7 +170,7 @@ async def create_membership_invoice(
         gymId=gym_id,
         memberId=member_id,
         customerName=member_name,
-        invoiceDate=datetime.now().date(),
+        invoiceDate=invoice_date or datetime.now().date(),
         lineItems=line_models,
         subTotal=total_amount,
         total=total_amount,
