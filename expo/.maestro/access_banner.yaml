@@ -1,0 +1,25 @@
+appId: host.exp.exponent
+---
+# Access banner is only visible when the account is on trial / read-only / under maintenance,
+# so banner assertions are optional. The flow checks the home loads with the banner mounted.
+- runFlow: login_owner.yaml
+- assertVisible: "Quick Actions"
+- runFlow:
+    when:
+      visible:
+        id: "access-banner-trial"
+    commands:
+      - assertVisible: "(?i).*free trial.*"
+- runFlow:
+    when:
+      visible:
+        id: "access-banner-readonly"
+    commands:
+      - assertVisible: "(?i).*read-only.*|.*trial has ended.*"
+- runFlow:
+    when:
+      visible:
+        id: "access-banner-maintenance"
+    commands:
+      - assertVisible:
+          id: "access-banner-maintenance"

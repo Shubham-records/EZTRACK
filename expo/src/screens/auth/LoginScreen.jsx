@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,8 @@ import { useToast } from '../../context/ToastContext';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
 import { colors } from '../../theme/colors';
+import { getBaseUrl } from '../../services/api';
+import { BannerList } from '../../components/AccessBanner';
 
 export default function LoginScreen({ navigation }) {
   const insets = useSafeAreaInsets();
@@ -28,6 +30,34 @@ export default function LoginScreen({ navigation }) {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Public maintenance notice (unauthenticated)
+  const [maintenance, setMaintenance] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = setTimeout(() => controller?.abort(), 8000);
+    (async () => {
+      try {
+        const res = await fetch(`${getBaseUrl()}/api/public/maintenance`, {
+          credentials: 'omit',
+          signal: controller?.signal,
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && data && typeof data === 'object') setMaintenance(data);
+      } catch (_) {
+        // ignore: offline or server error
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+      controller?.abort();
+    };
+  }, []);
 
   // Validation & Touched state
   const [errors, setErrors] = useState({});
@@ -98,6 +128,21 @@ export default function LoginScreen({ navigation }) {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          {maintenance && (maintenance.noticeVisible || maintenance.restrictInEffect) ? (
+            <View style={{ marginHorizontal: -20, marginBottom: 12 }}>
+              <BannerList
+                banners={[
+                  ...(maintenance.noticeVisible
+                    ? [{ type: 'maintenance', tone: 'info', icon: 'construct-outline', text: maintenance.noticeMessage || 'Scheduled maintenance is planned.' }]
+                    : []),
+                  ...(maintenance.restrictInEffect
+                    ? [{ type: 'restrict', tone: 'warning', icon: 'pause-circle-outline', text: maintenance.restrictMessage || 'Operations are paused for maintenance.' }]
+                    : []),
+                ]}
+              />
+            </View>
+          ) : null}
+
           {/* Brand Header */}
           <View style={styles.brandContainer}>
             <View style={styles.logoBadge}>

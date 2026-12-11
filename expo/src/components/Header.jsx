@@ -7,6 +7,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { useSync } from '../context/SyncContext';
 import OfflineBanner from './OfflineBanner';
+import AccessBanner from './AccessBanner';
 import { colors } from '../theme/colors';
 
 export default function Header({
@@ -114,6 +115,7 @@ export default function Header({
       </View>
 
       <OfflineBanner onPress={openSyncStatus} />
+      <AccessBanner />
     </View>
   );
 }

@@ -619,6 +619,11 @@ const classifyFailure = (item, response) => {
     return { action: 'done', detail: null };
   }
 
+  // 423 READ_ONLY: account is read-only (trial/plan ended). Permanent for this item; never retry.
+  if (status === 423) {
+    return { action: 'terminal', status: OUTBOX_STATUS.FAILED, detail };
+  }
+
   if (status === 422) {
     if (detailNormalized === IDEMPOTENCY_422_KEY_REUSED) {
       return { action: 'terminal', status: OUTBOX_STATUS.NEEDS_REVIEW, detail };

@@ -17,12 +17,20 @@ import Button from '../../components/Button';
 import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
 import {
-  BILLING_TYPES,
   SettingsSubHeader,
   OfflineOnlineOnlyNotice,
   ensureOnlineOrToast,
   syncWhatsappTemplatesCache,
 } from './settingsShared';
+
+const WA_TEMPLATE_TYPES = [
+  'Admission',
+  'Re-Admission',
+  'Renewal',
+  'Protein',
+  'Membership Expiring',
+  'Membership Expired',
+];
 
 const PLACEHOLDERS = [
   '{customerName}',
@@ -35,6 +43,8 @@ const PLACEHOLDERS = [
   '{date}',
   '{paymentMode}',
   '{branchName}',
+  '{daysLeft}',
+  '{expiryDate}',
 ];
 
 export default function WhatsappTemplatesSettingsScreen({ navigation }) {
@@ -113,7 +123,9 @@ export default function WhatsappTemplatesSettingsScreen({ navigation }) {
       .replace(/{planPeriod}/g, 'Monthly')
       .replace(/{date}/g, new Date().toLocaleDateString())
       .replace(/{paymentMode}/g, 'CASH')
-      .replace(/{branchName}/g, 'Main Branch');
+      .replace(/{branchName}/g, 'Main Branch')
+      .replace(/{daysLeft}/g, '3')
+      .replace(/{expiryDate}/g, new Date(Date.now() + 3 * 86400000).toLocaleDateString());
   }, [editingTemplate, gymName]);
 
   const handleSaveTemplate = async () => {
@@ -170,12 +182,12 @@ export default function WhatsappTemplatesSettingsScreen({ navigation }) {
           <OfflineOnlineOnlyNotice />
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.typeTabs}>
-            {BILLING_TYPES.map((type) => {
+            {WA_TEMPLATE_TYPES.map((type) => {
               const active = activeType === type;
               return (
                 <TouchableOpacity
                   key={type}
-                  testID={`settings-wa-type-${type.toLowerCase()}`}
+                  testID={`settings-wa-type-${type.toLowerCase().replace(/\s+/g, '-')}`}
                   onPress={() => setActiveType(type)}
                   style={[
                     styles.typePill,

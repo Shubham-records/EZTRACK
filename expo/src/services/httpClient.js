@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { emitAccessChanged } from './accessEvents';
 
 export const STORAGE_KEYS = {
   ACCESS_TOKEN: 'ezt_access_token',
@@ -414,6 +415,16 @@ export const parseResponseBody = async (response) => {
   }
 };
 
+const isReadOnlyBody = (data) =>
+  Boolean(data && typeof data === 'object' && (data.code === 'READ_ONLY' || data.detail?.code === 'READ_ONLY'));
+
+const readOnlyMessage = (data) => {
+  if (typeof data?.detail === 'string' && data.detail.trim()) return data.detail.trim();
+  if (typeof data?.detail?.message === 'string' && data.detail.message.trim()) return data.detail.message.trim();
+  if (typeof data?.message === 'string' && data.message.trim()) return data.message.trim();
+  return 'Your account is read-only.';
+};
+
 export const buildFullUrl = (url) => {
   const cleanUrl = url.trim();
   return cleanUrl.startsWith('http')
@@ -553,11 +564,17 @@ export const sendNetworkRequest = async (url, options = {}) => {
       '';
     const isReplay = String(replayRaw).toLowerCase() === 'true';
 
+    let errorMessage = response.ok ? null : extractErrorMessage(data);
+    if (response.status === 423 && isReadOnlyBody(data)) {
+      errorMessage = readOnlyMessage(data) || errorMessage;
+      emitAccessChanged();
+    }
+
     return {
       ok: response.ok,
       data,
       status: response.status,
-      error: response.ok ? null : extractErrorMessage(data),
+      error: errorMessage,
       isReplay,
       authFailed: false,
     };
