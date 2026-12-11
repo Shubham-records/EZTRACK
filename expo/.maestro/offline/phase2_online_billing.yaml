@@ -36,7 +36,13 @@ appId: host.exp.exponent
 - tapOn: "e.g. 1500"
 - inputText: "1500"
 - hideKeyboard
-- tapOn: "Confirm Renewal"
+- tapOn: "Confirm"
+- extendedWaitUntil:
+    visible:
+      id: "billing-done-btn"
+    timeout: 15000
+- tapOn:
+    id: "billing-done-btn"
 # success resets the form back to the member search
 - extendedWaitUntil:
     visible: "Search member by name or phone..."

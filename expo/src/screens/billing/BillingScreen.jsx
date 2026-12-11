@@ -29,7 +29,6 @@ import {
   getPlanPrice,
   getPtPlans,
   getPtPrice,
-  computeExtraAmount,
   computeNextDueDate,
   computeExpiryDate,
 } from '../../services/pricing';
@@ -42,6 +41,7 @@ import Button from '../../components/Button';
 import Badge from '../../components/Badge';
 import Modal from '../../components/Modal';
 import MobileDrawer from '../../components/MobileDrawer';
+import BillingSuccessModal from '../../components/BillingSuccessModal';
 import PendingBalancesTab from './PendingBalancesTab';
 import ReAdmissionTab from './ReAdmissionTab';
 import { colors } from '../../theme/colors';
@@ -84,7 +84,6 @@ const createEmptyAdmissionForm = (admissionFee = 0, clientNumber = null) => ({
   Aadhaar: '',
   Remark: '',
   Mobile: '',
-  extraDays: '0',
   agreeTerms: true,
   admissionPrice: String(admissionFee || 0),
   extraAmount: '0',
@@ -101,7 +100,6 @@ const createEmptyRenewalForm = () => ({
   DateOfRenewal: format(new Date(), 'yyyy-MM-dd'),
   MembershipExpiryDate: '',
   NextDuedate: '',
-  extraDays: '0',
   extraAmount: '0',
   RenewalReceiptNumber: '',
   ptPlanType: '',
@@ -174,6 +172,7 @@ export default function BillingScreen({ navigation, route }) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [supplementsForbidden, setSupplementsForbidden] = useState(false);
+  const [successModalData, setSuccessModalData] = useState(null);
 
   // Shared pricing / settings / terms / branch state
   const [memberMatrix, setMemberMatrix] = useState({});
@@ -394,12 +393,12 @@ export default function BillingScreen({ navigation, route }) {
     const nextDue = computeNextDueDate(
       admissionForm.DateOfJoining,
       admissionForm.PlanPeriod,
-      admissionForm.extraDays
+      0
     );
     const expiry = computeExpiryDate(
       admissionForm.DateOfJoining,
       admissionForm.PlanPeriod,
-      admissionForm.extraDays,
+      0,
       gymSettings.admissionExpiryDays
     );
     setAdmissionForm((prev) => ({
@@ -410,7 +409,6 @@ export default function BillingScreen({ navigation, route }) {
   }, [
     admissionForm.PlanPeriod,
     admissionForm.DateOfJoining,
-    admissionForm.extraDays,
     gymSettings.admissionExpiryDays,
   ]);
 
@@ -447,12 +445,12 @@ export default function BillingScreen({ navigation, route }) {
     const nextDue = computeNextDueDate(
       renewalForm.DateOfRenewal,
       renewalForm.PlanPeriod,
-      renewalForm.extraDays
+      0
     );
     const expiry = computeExpiryDate(
       renewalForm.DateOfRenewal,
       renewalForm.PlanPeriod,
-      renewalForm.extraDays,
+      0,
       gymSettings.admissionExpiryDays
     );
     setRenewalForm((prev) => ({
@@ -463,7 +461,6 @@ export default function BillingScreen({ navigation, route }) {
   }, [
     renewalForm.PlanPeriod,
     renewalForm.DateOfRenewal,
-    renewalForm.extraDays,
     gymSettings.admissionExpiryDays,
   ]);
 
@@ -595,6 +592,40 @@ export default function BillingScreen({ navigation, route }) {
     return true;
   };
 
+  const resetAdmissionForm = useCallback(() => {
+    setApplyAdmissionFee(true);
+    setAdmissionPhoto(null);
+    setAdmissionForm(createEmptyAdmissionForm(gymSettings.admissionFee, null));
+    setAdmissionErrors({});
+    fetchClientNumber();
+  }, [gymSettings.admissionFee, fetchClientNumber]);
+
+  const resetRenewalForm = useCallback(() => {
+    setSelectedRenewalMember(null);
+    setRenewalPhoto(null);
+    setRenewalSearch('');
+    setSearchedMembers([]);
+    setRenewalForm(createEmptyRenewalForm());
+    setRenewalErrors({});
+  }, []);
+
+  const resetSupplementForm = useCallback(() => {
+    setCartItems([]);
+    setHighlightedProduct(null);
+    setDiscount('0');
+    setSupplementSearch('');
+    setSupplementForm(createEmptySupplementForm());
+    setSaleErrors({});
+  }, []);
+
+  const handleCloseSuccessModal = useCallback(() => {
+    const modalType = successModalData?.type;
+    setSuccessModalData(null);
+    if (modalType === 'admission') resetAdmissionForm();
+    else if (modalType === 'renewal') resetRenewalForm();
+    else if (modalType === 'supplement') resetSupplementForm();
+  }, [successModalData?.type, resetAdmissionForm, resetRenewalForm, resetSupplementForm]);
+
   const submitAdmission = async () => {
     setSubmitting(true);
     try {
@@ -631,7 +662,6 @@ export default function BillingScreen({ navigation, route }) {
         Aadhaar: aadhaarTrimmed || null,
         Remark: admissionForm.Remark.trim() || null,
         Mobile: mobileTrimmed,
-        extraDays: parseInt(admissionForm.extraDays, 10) || 0,
         agreeTerms: !!admissionForm.agreeTerms,
         admissionPrice: applyAdmissionFee ? parseFloat(admissionForm.admissionPrice) || 0 : 0,
         extraAmount: 0,
@@ -648,25 +678,101 @@ export default function BillingScreen({ navigation, route }) {
       });
 
       if (res.ok) {
-        if (admissionPhoto && !res.queued && res.data?.id) {
-          try {
-            await api.uploadFile(
-              `/api/members/${res.data.id}/image`,
-              admissionPhoto.uri,
-              admissionPhoto.fileName,
-              admissionPhoto.mimeType
-            );
-          } catch (_) {}
+        if (res.queued) {
+          showToast('Saved offline, will sync', 'success');
+          setApplyAdmissionFee(true);
+          setAdmissionPhoto(null);
+          setAdmissionForm(createEmptyAdmissionForm(gymSettings.admissionFee, null));
+          setAdmissionErrors({});
+        } else {
+          if (admissionPhoto && res.data?.id) {
+            try {
+              await api.uploadFile(
+                `/api/members/${res.data.id}/image`,
+                admissionPhoto.uri,
+                admissionPhoto.fileName,
+                admissionPhoto.mimeType
+              );
+            } catch (_) {}
+          }
+          const admFee = applyAdmissionFee ? parseFloat(admissionForm.admissionPrice) || 0 : 0;
+          const ptAmt = admissionForm.ptPlanType ? parseFloat(admissionForm.ptAmount) || 0 : 0;
+          const effectiveBase = Math.max(0, totalNum - admFee - ptAmt);
+          const items = [];
+          if (effectiveBase > 0) {
+            items.push({
+              description: admissionForm.PlanType || 'Membership',
+              quantity: 1,
+              rate: effectiveBase,
+              amount: effectiveBase,
+            });
+          }
+          if (admFee > 0) {
+            items.push({
+              description: 'Admission Fee',
+              quantity: 1,
+              rate: admFee,
+              amount: admFee,
+            });
+          }
+          if (ptAmt > 0) {
+            items.push({
+              description: `Personal Training - ${admissionForm.ptPlanType}`,
+              quantity: 1,
+              rate: ptAmt,
+              amount: ptAmt,
+            });
+          }
+          if (items.length === 0 && totalNum > 0) {
+            items.push({
+              description: admissionForm.PlanType || 'Membership Fees',
+              quantity: 1,
+              rate: totalNum,
+              amount: totalNum,
+            });
+          }
+          const status = paidNum >= totalNum ? 'PAID' : paidNum > 0 ? 'PARTIAL' : 'PENDING';
+          const resolvedClientNo =
+            res.data?.MembershipReceiptnumber ?? payload.MembershipReceiptnumber ?? null;
+          setSuccessModalData({
+            type: 'admission',
+            invoicePayload: {
+              memberId: res.data?.id || null,
+              invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+              customerName: nameTrimmed,
+              customerWhatsapp: whatsappTrimmed || res.data?.Whatsapp || null,
+              customerPhone: mobileTrimmed || res.data?.Mobile || null,
+              customerAddress: admissionForm.Address.trim() || null,
+              Aadhaar: res.data?.Aadhaar || aadhaarTrimmed || null,
+              clientNumber: resolvedClientNo,
+              receiptNumber: resolvedClientNo ?? '',
+              invoiceDate: admissionForm.DateOfJoining,
+              subTotal: totalNum,
+              tax: 0,
+              discount: 0,
+              total: totalNum,
+              paidAmount: paidNum,
+              balance: Math.max(0, totalNum - paidNum),
+              billType: 'Admission',
+              planType: admissionForm.PlanType,
+              planPeriod: admissionForm.PlanPeriod,
+              dateOfJoining: admissionForm.DateOfJoining,
+              expiryDate: admissionForm.MembershipExpiryDate,
+              nextDueDate: admissionForm.NextDuedate,
+              paymentMode: admissionForm.paymentMode || 'CASH',
+              status,
+              items,
+            },
+            member: res.data || null,
+            invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+            termsPoints: admissionTerms,
+            phone:
+              whatsappTrimmed || mobileTrimmed || res.data?.Whatsapp || res.data?.Mobile || '',
+            templateType: 'Admission',
+            memberName: nameTrimmed,
+            amount: totalNum,
+          });
         }
-        showToast(
-          res.queued ? 'Saved offline, will sync' : 'Admission saved successfully!',
-          'success'
-        );
-        const nextNum = res.queued ? null : await fetchClientNumber();
-        setApplyAdmissionFee(true);
-        setAdmissionPhoto(null);
-        setAdmissionForm(createEmptyAdmissionForm(gymSettings.admissionFee, nextNum));
-        setAdmissionErrors({});
       } else {
         showToast(
           api.extractErrorMessage(res.data, res.error || 'Failed to create admission'),
@@ -841,7 +947,6 @@ export default function BillingScreen({ navigation, route }) {
         LastPaymentAmount: totalNum,
         paidAmount: paidNum,
         paymentMode: renewalForm.paymentMode || 'CASH',
-        extraDays: parseInt(renewalForm.extraDays, 10) || 0,
         extraAmount: 0,
         RenewalReceiptNumber: !isNaN(renewalReceiptNum) ? renewalReceiptNum : null,
         ptPlanType: renewalForm.ptPlanType || null,
@@ -858,26 +963,88 @@ export default function BillingScreen({ navigation, route }) {
       });
 
       if (res.ok) {
-        if (renewalPhoto && !res.queued && res.data?.id) {
-          try {
-            await api.uploadFile(
-              `/api/members/${res.data.id}/image`,
-              renewalPhoto.uri,
-              renewalPhoto.fileName,
-              renewalPhoto.mimeType
-            );
-          } catch (_) {}
+        if (res.queued) {
+          showToast('Saved offline, will sync', 'success');
+          resetRenewalForm();
+        } else {
+          if (renewalPhoto && res.data?.id) {
+            try {
+              await api.uploadFile(
+                `/api/members/${res.data.id}/image`,
+                renewalPhoto.uri,
+                renewalPhoto.fileName,
+                renewalPhoto.mimeType
+              );
+            } catch (_) {}
+          }
+          const ptAmt = renewalForm.ptPlanType ? parseFloat(renewalForm.ptAmount) || 0 : 0;
+          const effectiveBase = Math.max(0, totalNum - ptAmt);
+          const items = [];
+          if (effectiveBase > 0) {
+            items.push({
+              description: renewalForm.PlanType || 'Membership',
+              quantity: 1,
+              rate: effectiveBase,
+              amount: effectiveBase,
+            });
+          }
+          if (ptAmt > 0) {
+            items.push({
+              description: `Personal Training - ${renewalForm.ptPlanType}`,
+              quantity: 1,
+              rate: ptAmt,
+              amount: ptAmt,
+            });
+          }
+          if (items.length === 0 && totalNum > 0) {
+            items.push({
+              description: renewalForm.PlanType || 'Renewal Fees',
+              quantity: 1,
+              rate: totalNum,
+              amount: totalNum,
+            });
+          }
+          const status = paidNum >= totalNum ? 'PAID' : paidNum > 0 ? 'PARTIAL' : 'PENDING';
+          const mergedMember = { ...selectedRenewalMember, ...(res.data || {}) };
+          const resolvedClientNo = mergedMember.MembershipReceiptnumber ?? null;
+          setSuccessModalData({
+            type: 'renewal',
+            invoicePayload: {
+              memberId: mergedMember.id || null,
+              invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+              customerName: renewalName,
+              customerWhatsapp: mergedMember.Whatsapp || null,
+              customerPhone: mergedMember.Mobile || null,
+              customerAddress: mergedMember.Address || null,
+              Aadhaar: mergedMember.Aadhaar || null,
+              clientNumber: resolvedClientNo,
+              receiptNumber: renewalReceiptNum ?? resolvedClientNo ?? '',
+              invoiceDate: renewalForm.DateOfRenewal,
+              subTotal: totalNum,
+              tax: 0,
+              discount: 0,
+              total: totalNum,
+              paidAmount: paidNum,
+              balance: Math.max(0, totalNum - paidNum),
+              billType: 'Renewal',
+              planType: renewalForm.PlanType,
+              planPeriod: renewalForm.PlanPeriod,
+              dateOfJoining: mergedMember.DateOfJoining || renewalForm.DateOfRenewal,
+              expiryDate: renewalForm.MembershipExpiryDate,
+              nextDueDate: renewalForm.NextDuedate,
+              paymentMode: renewalForm.paymentMode || 'CASH',
+              status,
+              items,
+            },
+            member: mergedMember,
+            invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+            termsPoints: renewalTerms,
+            phone: mergedMember.Whatsapp || mergedMember.Mobile || '',
+            templateType: 'Renewal',
+            memberName: renewalName,
+            amount: totalNum,
+          });
         }
-        showToast(
-          res.queued ? 'Saved offline, will sync' : 'Membership renewed successfully!',
-          'success'
-        );
-        setSelectedRenewalMember(null);
-        setRenewalPhoto(null);
-        setRenewalSearch('');
-        setSearchedMembers([]);
-        setRenewalForm(createEmptyRenewalForm());
-        setRenewalErrors({});
       } else {
         showToast(
           api.extractErrorMessage(res.data, res.error || 'Failed to renew membership'),
@@ -1036,18 +1203,46 @@ export default function BillingScreen({ navigation, route }) {
       const res = await api.postGroup([invoiceStep, ...stockSteps]);
 
       if (res.ok) {
-        showToast(
-          res.queued ? 'Saved offline, will sync' : 'Supplement sale recorded!',
-          'success'
-        );
-        setCartItems([]);
-        setHighlightedProduct(null);
-        setDiscount('0');
-        setSupplementSearch('');
-        setSupplementForm(createEmptySupplementForm());
-        setSaleErrors({});
-        if (!res.queued) {
+        if (res.queued) {
+          showToast('Saved offline, will sync', 'success');
+          resetSupplementForm();
+        } else {
           fetchSupplements();
+          const createdInvoice = res.results?.[0]?.data || null;
+          const resolvedTotal = createdInvoice?.total ?? supplementTotal;
+          const resolvedPaid = createdInvoice?.paidAmount ?? paidAmt;
+          setSuccessModalData({
+            type: 'supplement',
+            invoicePayload: {
+              ...(createdInvoice || {}),
+              customerName: createdInvoice?.customerName || custName,
+              customerWhatsapp: whatsapp || createdInvoice?.customerPhone || null,
+              customerPhone: createdInvoice?.customerPhone || whatsapp || null,
+              invoiceDate: createdInvoice?.invoiceDate || new Date().toISOString(),
+              subTotal: createdInvoice?.subTotal ?? supplementSubtotal,
+              tax: createdInvoice?.tax ?? 0,
+              discount: createdInvoice?.discount ?? supplementDiscountNum,
+              total: resolvedTotal,
+              paidAmount: resolvedPaid,
+              balance:
+                createdInvoice?.balance ??
+                Math.max(0, Number(resolvedTotal) - Number(resolvedPaid)),
+              paymentMode: createdInvoice?.paymentMode || supplementForm.paymentMode || 'CASH',
+              status: createdInvoice?.status || status,
+              billType: 'Protein',
+              items:
+                Array.isArray(createdInvoice?.items) && createdInvoice.items.length > 0
+                  ? createdInvoice.items
+                  : invoiceStep.body.items,
+            },
+            member: null,
+            invoiceId: createdInvoice?.id || null,
+            termsPoints: proteinTerms,
+            phone: whatsapp || createdInvoice?.customerPhone || '',
+            templateType: 'Protein',
+            memberName: createdInvoice?.customerName || custName,
+            amount: resolvedTotal,
+          });
         }
       } else {
         showToast(
@@ -1423,29 +1618,18 @@ export default function BillingScreen({ navigation, route }) {
                 />
               </View>
 
-              <View style={styles.twoCol}>
-                <DateField
-                  testID="admission-join-date"
-                  label="Join Date"
-                  value={admissionForm.DateOfJoining}
-                  onChange={(d) => {
-                    setAdmissionForm((p) => ({ ...p, DateOfJoining: d }));
-                    clearAdmissionError('DateOfJoining');
-                  }}
-                  error={admissionErrors.DateOfJoining}
-                  errorTestID="error-admission-join-date"
-                  required
-                  containerStyle={{ flex: 1, marginRight: 8 }}
-                />
-                <Input
-                  testID="admission-extra-days-input"
-                  label="Extra Days"
-                  keyboardType="numeric"
-                  value={admissionForm.extraDays}
-                  onChangeText={(t) => setAdmissionForm((p) => ({ ...p, extraDays: t }))}
-                  containerStyle={{ flex: 1 }}
-                />
-              </View>
+              <DateField
+                testID="admission-join-date"
+                label="Join Date"
+                value={admissionForm.DateOfJoining}
+                onChange={(d) => {
+                  setAdmissionForm((p) => ({ ...p, DateOfJoining: d }));
+                  clearAdmissionError('DateOfJoining');
+                }}
+                error={admissionErrors.DateOfJoining}
+                errorTestID="error-admission-join-date"
+                required
+              />
 
               <View style={styles.twoCol}>
                 <View
@@ -1693,7 +1877,7 @@ export default function BillingScreen({ navigation, route }) {
 
               <Button
                 testID="admission-submit-btn"
-                title="Save Admission"
+                title="Confirm"
                 loading={submitting}
                 onPress={handleSubmitAdmission}
                 style={{ marginTop: 8 }}
@@ -1929,31 +2113,20 @@ export default function BillingScreen({ navigation, route }) {
                     </View>
                   </View>
 
-                  <View style={styles.twoCol}>
-                    <DateField
-                      testID="renewal-date-input"
-                      label="Renewal Date"
-                      value={renewalForm.DateOfRenewal}
-                      onChange={(d) => {
-                        setRenewalForm((p) => ({ ...p, DateOfRenewal: d }));
-                        setRenewalErrors((e) =>
-                          e.DateOfRenewal ? { ...e, DateOfRenewal: undefined } : e
-                        );
-                      }}
-                      error={renewalErrors.DateOfRenewal}
-                      errorTestID="error-renewal-date"
-                      required
-                      containerStyle={{ flex: 1, marginRight: 8 }}
-                    />
-                    <Input
-                      testID="renewal-extra-days-input"
-                      label="Extra Days"
-                      keyboardType="numeric"
-                      value={renewalForm.extraDays}
-                      onChangeText={(t) => setRenewalForm((p) => ({ ...p, extraDays: t }))}
-                      containerStyle={{ flex: 1 }}
-                    />
-                  </View>
+                  <DateField
+                    testID="renewal-date-input"
+                    label="Renewal Date"
+                    value={renewalForm.DateOfRenewal}
+                    onChange={(d) => {
+                      setRenewalForm((p) => ({ ...p, DateOfRenewal: d }));
+                      setRenewalErrors((e) =>
+                        e.DateOfRenewal ? { ...e, DateOfRenewal: undefined } : e
+                      );
+                    }}
+                    error={renewalErrors.DateOfRenewal}
+                    errorTestID="error-renewal-date"
+                    required
+                  />
 
                   <View style={styles.twoCol}>
                     <View
@@ -2168,7 +2341,7 @@ export default function BillingScreen({ navigation, route }) {
 
                   <Button
                     testID="renewal-submit-btn"
-                    title="Save Renewal"
+                    title="Confirm"
                     loading={submitting}
                     onPress={handleSubmitRenewal}
                     style={{ marginTop: 8 }}
@@ -2761,13 +2934,7 @@ export default function BillingScreen({ navigation, route }) {
 
               <Button
                 testID="supplement-submit-btn"
-                title={
-                  supplementForm.paymentStatus === 'PAID'
-                    ? `Complete Sale (₹${supplementTotal.toLocaleString('en-IN')})`
-                    : supplementForm.paymentStatus === 'PARTIAL'
-                    ? `Complete Sale — Paying ₹${supplementPaidNum.toLocaleString('en-IN')} of ₹${supplementTotal.toLocaleString('en-IN')}`
-                    : `Record Sale (₹${supplementTotal.toLocaleString('en-IN')} — Unpaid)`
-                }
+                title="Confirm"
                 loading={submitting}
                 disabled={cartItems.length === 0}
                 onPress={handleSubmitSupplementSale}
@@ -2894,6 +3061,19 @@ export default function BillingScreen({ navigation, route }) {
           </View>
         </View>
       </Modal>
+
+      <BillingSuccessModal
+        visible={!!successModalData}
+        onClose={handleCloseSuccessModal}
+        invoicePayload={successModalData?.invoicePayload}
+        member={successModalData?.member}
+        invoiceId={successModalData?.invoiceId}
+        termsPoints={successModalData?.termsPoints}
+        phone={successModalData?.phone}
+        templateType={successModalData?.templateType}
+        memberName={successModalData?.memberName}
+        amount={successModalData?.amount}
+      />
     </View>
   );
 }

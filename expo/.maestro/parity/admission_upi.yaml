@@ -121,6 +121,12 @@ appId: host.exp.exponent
 - assertNotVisible:
     id: "error-admission-period"
 - extendedWaitUntil:
+    visible:
+      id: "billing-done-btn"
+    timeout: 15000
+- tapOn:
+    id: "billing-done-btn"
+- extendedWaitUntil:
     notVisible:
       text: "Upi Member"
     timeout: 15000

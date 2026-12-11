@@ -190,10 +190,10 @@ appId: host.exp.exponent
     visible: "Customer Name"
     timeout: 8000
 - scrollUntilVisible:
-    element: "Generate Invoice & Sell"
+    element: "Confirm"
     direction: DOWN
     timeout: 8000
-- tapOn: "Generate Invoice & Sell"
+- tapOn: "Confirm"
 - assertVisible:
     id: "error-customer-name"
 - assertVisible: "Customer name is required"

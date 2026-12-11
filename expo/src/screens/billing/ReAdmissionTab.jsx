@@ -23,7 +23,6 @@ import {
   getPlanPrice,
   getPtPlans,
   getPtPrice,
-  computeExtraAmount,
   computeNextDueDate,
   computeExpiryDate,
 } from '../../services/pricing';
@@ -33,6 +32,7 @@ import DateField from '../../components/DateField';
 import SelectField from '../../components/SelectField';
 import Button from '../../components/Button';
 import Badge from '../../components/Badge';
+import BillingSuccessModal from '../../components/BillingSuccessModal';
 import { colors } from '../../theme/colors';
 
 const DEFAULT_PERIODS = ['Monthly', 'Quaterly', 'HalfYearly', 'Yearly', 'Daily'];
@@ -61,7 +61,6 @@ const EMPTY_FORM = () => ({
   Aadhaar: '',
   Remark: '',
   Mobile: '',
-  extraDays: '0',
   agreeTerms: false,
   admissionPrice: '0',
   extraAmount: '0',
@@ -96,6 +95,7 @@ export default function ReAdmissionTab({ navigation }) {
   const [searching, setSearching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [paidError, setPaidError] = useState('');
+  const [successModalData, setSuccessModalData] = useState(null);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [photo, setPhoto] = useState(null);
   const [existingImageUrl, setExistingImageUrl] = useState(null);
@@ -197,12 +197,12 @@ export default function ReAdmissionTab({ navigation }) {
     const nextDue = computeNextDueDate(
       formData.DateOfReJoin,
       formData.PlanPeriod,
-      formData.extraDays
+      0
     );
     const admissionExpiry = computeExpiryDate(
       formData.DateOfReJoin,
       formData.PlanPeriod,
-      formData.extraDays,
+      0,
       gymSettings.admissionExpiryDays
     );
     setFormData((prev) => ({
@@ -210,7 +210,7 @@ export default function ReAdmissionTab({ navigation }) {
       MembershipExpiryDate: admissionExpiry,
       NextDuedate: nextDue,
     }));
-  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.extraDays, gymSettings.admissionExpiryDays]);
+  }, [formData.PlanPeriod, formData.DateOfReJoin, gymSettings.admissionExpiryDays]);
 
   const fetchClientData = async () => {
     const cleanNum = clientNumber.trim();
@@ -275,7 +275,6 @@ export default function ReAdmissionTab({ navigation }) {
         height: data.height != null ? String(data.height) : '',
         weight: data.weight != null ? String(data.weight) : '',
         RenewalReceiptNumber: data.RenewalReceiptNumber != null ? String(data.RenewalReceiptNumber) : '',
-        extraDays: '0',
         DateOfReJoin: format(new Date(), 'yyyy-MM-dd'),
         admissionPrice: String(computedAdmissionPrice),
         paymentMode: prev.paymentMode || 'CASH',
@@ -287,6 +286,17 @@ export default function ReAdmissionTab({ navigation }) {
       setSearching(false);
     }
   };
+
+  const resetForm = useCallback(() => {
+    setClientNumber('');
+    setPhoto(null);
+    setExistingImageUrl(null);
+    setIsAdmissionActive(false);
+    setFormData({
+      ...EMPTY_FORM(),
+      admissionPrice: String(gymSettings.reAdmissionFee || 0),
+    });
+  }, [gymSettings.reAdmissionFee]);
 
   const handlePlanChange = (plan) => {
     const nextPeriods = getPlanPeriods(pricingMatrix, plan);
@@ -366,7 +376,6 @@ export default function ReAdmissionTab({ navigation }) {
         paymentMode: formData.paymentMode || 'CASH',
         admissionPrice: applyAdmissionFee ? parseFloat(formData.admissionPrice) || 0 : 0,
         extraAmount: 0,
-        extraDays: parseInt(formData.extraDays, 10) || 0,
         RenewalReceiptNumber: !isNaN(renewalReceiptNum) ? renewalReceiptNum : null,
         Remark: formData.Remark ? String(formData.Remark).trim() || null : null,
         agreeTerms: !!formData.agreeTerms,
@@ -380,28 +389,100 @@ export default function ReAdmissionTab({ navigation }) {
         entityType: 'member_readmission',
       });
       if (res.ok) {
-        if (photo && !res.queued && res.data?.id) {
-          try {
-            await api.uploadFile(
-              `/api/members/${res.data.id}/image`,
-              photo.uri,
-              photo.fileName,
-              photo.mimeType
-            );
-          } catch (_) {}
+        if (res.queued) {
+          showToast('Saved offline, will sync', 'success');
+          resetForm();
+        } else {
+          if (photo && res.data?.id) {
+            try {
+              await api.uploadFile(
+                `/api/members/${res.data.id}/image`,
+                photo.uri,
+                photo.fileName,
+                photo.mimeType
+              );
+            } catch (_) {}
+          }
+          const admFee = applyAdmissionFee ? parseFloat(formData.admissionPrice) || 0 : 0;
+          const ptAmt = formData.ptPlanType ? parseFloat(formData.ptAmount) || 0 : 0;
+          const effectiveBase = Math.max(0, totalNum - admFee - ptAmt);
+          const items = [];
+          if (effectiveBase > 0) {
+            items.push({
+              description: formData.PlanType || 'Membership',
+              quantity: 1,
+              rate: effectiveBase,
+              amount: effectiveBase,
+            });
+          }
+          if (admFee > 0) {
+            items.push({
+              description: 'Admission Fee',
+              quantity: 1,
+              rate: admFee,
+              amount: admFee,
+            });
+          }
+          if (ptAmt > 0) {
+            items.push({
+              description: `Personal Training - ${formData.ptPlanType}`,
+              quantity: 1,
+              rate: ptAmt,
+              amount: ptAmt,
+            });
+          }
+          if (items.length === 0 && totalNum > 0) {
+            items.push({
+              description: formData.PlanType || 'Re-Admission Fees',
+              quantity: 1,
+              rate: totalNum,
+              amount: totalNum,
+            });
+          }
+          const status = paidNum >= totalNum ? 'PAID' : paidNum > 0 ? 'PARTIAL' : 'PENDING';
+          const mergedMember = { ...formData, ...(res.data || {}) };
+          const resolvedClientNo = mergedMember.MembershipReceiptnumber ?? receiptNum;
+          setSuccessModalData({
+            invoicePayload: {
+              memberId: res.data?.id || null,
+              invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+              customerName: payload.Name,
+              customerWhatsapp: payload.Whatsapp || mergedMember.Whatsapp || null,
+              customerPhone: payload.Mobile || mergedMember.Mobile || null,
+              customerAddress: payload.Address || mergedMember.Address || null,
+              Aadhaar: mergedMember.Aadhaar || null,
+              clientNumber: resolvedClientNo,
+              receiptNumber:
+                payload.RenewalReceiptNumber ?? resolvedClientNo ?? '',
+              invoiceDate: payload.DateOfReJoin,
+              subTotal: totalNum,
+              tax: 0,
+              discount: 0,
+              total: totalNum,
+              paidAmount: paidNum,
+              balance: Math.max(0, totalNum - paidNum),
+              billType: 'Re-Admission',
+              planType: payload.PlanType,
+              planPeriod: payload.PlanPeriod,
+              dateOfJoining: payload.DateOfReJoin,
+              expiryDate: payload.MembershipExpiryDate,
+              nextDueDate: payload.NextDuedate,
+              paymentMode: payload.paymentMode,
+              status,
+              items,
+            },
+            member: mergedMember,
+            invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+            phone:
+              payload.Whatsapp ||
+              payload.Mobile ||
+              mergedMember.Whatsapp ||
+              mergedMember.Mobile ||
+              '',
+            memberName: payload.Name,
+            amount: totalNum,
+          });
         }
-        showToast(
-          res.queued ? 'Saved offline, will sync' : res.data?.message || 'Re-Admission saved successfully!',
-          'success'
-        );
-        setClientNumber('');
-        setPhoto(null);
-        setExistingImageUrl(null);
-        setIsAdmissionActive(false);
-        setFormData({
-          ...EMPTY_FORM(),
-          admissionPrice: String(gymSettings.reAdmissionFee || 0),
-        });
       } else {
         showToast(
           api.extractErrorMessage(res.data, 'Failed to save re-admission'),
@@ -597,24 +678,13 @@ export default function ReAdmissionTab({ navigation }) {
         />
       )}
 
-      <View style={styles.twoCol}>
-        <DateField
-          testID="readmission-rejoin-date"
-          label="Re-Join Date"
-          value={formData.DateOfReJoin}
-          onChange={(d) => setFormData((p) => ({ ...p, DateOfReJoin: d }))}
-          required
-          containerStyle={{ flex: 1, marginRight: 8 }}
-        />
-        <Input
-          testID="readmission-extra-days-input"
-          label="Extra Days"
-          keyboardType="numeric"
-          value={formData.extraDays}
-          onChangeText={(t) => setFormData((p) => ({ ...p, extraDays: t }))}
-          containerStyle={{ flex: 1 }}
-        />
-      </View>
+      <DateField
+        testID="readmission-rejoin-date"
+        label="Re-Join Date"
+        value={formData.DateOfReJoin}
+        onChange={(d) => setFormData((p) => ({ ...p, DateOfReJoin: d }))}
+        required
+      />
 
       <View
         testID="readmission-expiry-date"
@@ -778,7 +848,7 @@ export default function ReAdmissionTab({ navigation }) {
 
       <Button
         testID="readmission-submit-btn"
-        title="Save Re-Admission"
+        title="Confirm"
         loading={submitting}
         onPress={handleSubmit}
         style={{ marginTop: 10 }}
@@ -822,6 +892,22 @@ export default function ReAdmissionTab({ navigation }) {
           })}
         </View>
       )}
+
+      <BillingSuccessModal
+        visible={!!successModalData}
+        onClose={() => {
+          setSuccessModalData(null);
+          resetForm();
+        }}
+        invoicePayload={successModalData?.invoicePayload}
+        member={successModalData?.member}
+        invoiceId={successModalData?.invoiceId}
+        termsPoints={termsPoints}
+        phone={successModalData?.phone}
+        templateType="Re-Admission"
+        memberName={successModalData?.memberName}
+        amount={successModalData?.amount}
+      />
     </View>
   );
 }

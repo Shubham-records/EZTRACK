@@ -60,10 +60,10 @@ appId: host.exp.exponent
       - inputText: "${SALE_QTY}"
       - hideKeyboard
       - scrollUntilVisible:
-          element: "Generate Invoice & Sell"
+          element: "Confirm"
           direction: DOWN
           timeout: 8000
-      - tapOn: "Generate Invoice & Sell"
+      - tapOn: "Confirm"
       # The "Saved offline, will sync" toast is transient and gone before Maestro can assert it,
       # so the durable queued state (badge count) is asserted instead.
       - extendedWaitUntil:

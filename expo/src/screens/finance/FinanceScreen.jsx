@@ -2561,12 +2561,6 @@ export default function FinanceScreen({ navigation, route }) {
                     {renderDetailField('Last Payment Date', invoiceMember.LastPaymentDate)}
                     {renderDetailField('Expiry Date', invoiceMember.MembershipExpiryDate)}
                     {renderDetailField('Next Due Date', invoiceMember.NextDuedate)}
-                    {renderDetailField(
-                      'Extra Days',
-                      invoiceMember.extraDays && invoiceMember.extraDays !== '0'
-                        ? `+${invoiceMember.extraDays} days`
-                        : null
-                    )}
                     {renderDetailField('Renewal Receipt #', invoiceMember.RenewalReceiptNumber)}
                     {renderDetailField('Membership Status', invoiceMember.computed_status)}
                   </View>

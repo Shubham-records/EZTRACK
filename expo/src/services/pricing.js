@@ -145,24 +145,6 @@ export function getPtPrice(ptMatrix, ptPlanType, planPeriod) {
 }
 
 /**
- * Exact port of frontend/src/webapp/utils/formHelpers.js computeExtraAmount.
- * Supports both web's 'Quaterly' key and 'Quarterly' if a gym uses standard spelling.
- */
-export function computeExtraAmount(basePrice, planPeriod, extraDays) {
-  const days = parseInt(extraDays, 10) || 0;
-  if (days <= 0) return 0;
-  const durationMap = {
-    Monthly: 30,
-    Quaterly: 90,
-    Quarterly: 90,
-    HalfYearly: 180,
-    Yearly: 365,
-  };
-  const duration = durationMap[planPeriod] || 30;
-  return Math.round(((parseFloat(basePrice) || 0) / duration) * days);
-}
-
-/**
  * Exact port of web NewAdmission / Renewal NextDuedate calculation.
  */
 export function computeNextDueDate(startDate, planPeriod, extraDays = 0) {
