@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
 import {
   LayoutDashboard, BarChart2, UserCheck, Users, Package,
-  DollarSign, Utensils, Calendar, Settings, History, ShieldCheck,
+  DollarSign, Utensils, Calendar, Settings, History, ShieldCheck, CreditCard,
 } from 'lucide-react';
 
 const BASE_ITEMS = [
@@ -18,6 +18,8 @@ const BASE_ITEMS = [
   { name: 'Settings', icon: Settings, dropdownItems: [] },
   { name: 'AuditLogs', icon: History, dropdownItems: [] },
 ];
+
+const SUBSCRIPTION_ITEM = { name: 'Subscription', icon: CreditCard, dropdownItems: [] };
 
 const STAFF_ITEM = {
   name: 'Staff',
@@ -70,10 +72,14 @@ export default function useSidebarData() {
     fetchGymDetails();
   }, []);
 
+  const withSubscription = userRole === 'OWNER'
+    ? [...BASE_ITEMS.slice(0, 9), SUBSCRIPTION_ITEM, ...BASE_ITEMS.slice(9)]
+    : BASE_ITEMS;
+
   const allItems =
     userRole === 'OWNER' || userRole === 'MANAGER'
-      ? [...BASE_ITEMS.slice(0, 6), STAFF_ITEM, ...BASE_ITEMS.slice(6)]
-      : BASE_ITEMS;
+      ? [...withSubscription.slice(0, 6), STAFF_ITEM, ...withSubscription.slice(6)]
+      : withSubscription;
 
   const sidebarItems = userRole === 'STAFF'
     ? allItems.filter(item => {

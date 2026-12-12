@@ -36,7 +36,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from routers import (
     auth, members, staff, proteins, invoices, dashboard,
     settings, expenses, contacts, automation, audit,
-    terms, branch_details, whatsapp_templates, analytics, superadmin, public,
+    terms, branch_details, whatsapp_templates, analytics, superadmin, public, subscription,
 )
 from core.dependencies import require_owner, get_current_gym
 from core.lifespan import lifespan
@@ -158,6 +158,7 @@ app.include_router(branch_details.router,     prefix="/api/branch-details",     
 app.include_router(whatsapp_templates.router, prefix="/api/whatsapp-templates",  tags=["WhatsApp Templates"])
 app.include_router(dashboard.jobs_router,     prefix="/api/jobs",                tags=["Jobs"])
 app.include_router(analytics.router,          prefix="/api/analytics",           tags=["Analytics"])
+app.include_router(subscription.router,       prefix="/api/subscription",        tags=["Subscription"])
 app.include_router(superadmin.router,         prefix="/api/superadmin",          tags=["Superadmin"])
 app.include_router(public.router,             prefix="/api/public",              tags=["Public"])
 

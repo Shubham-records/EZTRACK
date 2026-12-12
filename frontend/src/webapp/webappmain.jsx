@@ -22,6 +22,7 @@ import Expenses from './Expenses';
 
 import SearchResultsPage from './SearchResults';
 import AccessBanner from './components/AccessBanner';
+import Subscription from './Subscription';
 
 export default function WebappMain() {
   const { isMobile, isLoading: isDeviceLoading } = useIsMobile();
@@ -66,8 +67,11 @@ export default function WebappMain() {
   }, []);
 
   useEffect(() => {
+    if (currentUser && currentUser.role !== 'OWNER' && selectedPage === 'Subscription') {
+      setSelectedPage('Dashboard');
+    }
     if (currentUser?.role === 'STAFF') {
-      const hiddenForStaff = ["AllMember", "Protein", "AllStaff", "Settings", "Pending", "Analytics", "AuditLogs", "Attendance", "Attendance data", "Add face", "Finance", "Invoices", "Expenses"];
+      const hiddenForStaff = ["AllMember", "Protein", "AllStaff", "Settings", "Pending", "Analytics", "AuditLogs", "Attendance", "Attendance data", "Add face", "Finance", "Invoices", "Expenses", "Subscription"];
       if (hiddenForStaff.includes(selectedPage)) {
         setSelectedPage("Dashboard");
       }
@@ -430,7 +434,7 @@ export default function WebappMain() {
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 stitch-scrollbar">
-          <AccessBanner />
+          <AccessBanner onSubscribe={currentUser?.role === 'OWNER' ? () => setSelectedPage('Subscription') : undefined} />
           {isSearching && (
             <div className="flex justify-center items-center h-64">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -469,6 +473,7 @@ export default function WebappMain() {
           {selectedPage === "Pending" && <PendingBalances />}
           {selectedPage === "Analytics" && <Analytics />}
           {selectedPage === "AuditLogs" && <AuditLogs />}
+          {selectedPage === "Subscription" && currentUser?.role === 'OWNER' && <Subscription />}
         </div>
       </main>
     </div>

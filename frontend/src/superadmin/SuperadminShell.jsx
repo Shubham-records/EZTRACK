@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Building2,
   CreditCard,
+  Ticket,
   Settings,
   UserCog,
   LogOut,
@@ -22,6 +23,7 @@ const NAV_ITEMS = [
   { name: "dashboard", label: "Dashboard", href: "/superadmin", icon: LayoutDashboard },
   { name: "gyms", label: "Gyms", href: "/superadmin/gyms", icon: Building2 },
   { name: "plans", label: "Plans", href: "/superadmin/plans", icon: CreditCard },
+  { name: "coupons", label: "Coupons", href: "/superadmin/coupons", icon: Ticket },
   { name: "settings", label: "Settings", href: "/superadmin/settings", icon: Settings },
   { name: "account", label: "Account", href: "/superadmin/account", icon: UserCog },
 ];

@@ -16,7 +16,7 @@ function formatDate(isoString) {
   });
 }
 
-export default function AccessBanner() {
+export default function AccessBanner({ onSubscribe }) {
   const [accessState, setAccessState] = useState(null);
 
   const fetchAccessState = useCallback(async () => {
@@ -125,6 +125,16 @@ export default function AccessBanner() {
         <p className="leading-snug">
           {mainText}
           {purgeText}
+          {onSubscribe && (
+            <button
+              type="button"
+              data-testid="access-banner-subscribe"
+              onClick={onSubscribe}
+              className="ml-2 underline font-semibold cursor-pointer"
+            >
+              Renew now
+            </button>
+          )}
         </p>
       </div>
     );
@@ -143,6 +153,16 @@ export default function AccessBanner() {
           <Clock size={18} className="shrink-0 mt-0.5 text-yellow-600 dark:text-yellow-400" />
           <p className="leading-snug">
             Free trial: {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left
+            {onSubscribe && (
+              <button
+                type="button"
+                data-testid="access-banner-subscribe"
+                onClick={onSubscribe}
+                className="ml-2 underline font-semibold cursor-pointer"
+              >
+                Choose a plan
+              </button>
+            )}
           </p>
         </div>
       );

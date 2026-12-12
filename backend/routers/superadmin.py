@@ -48,10 +48,13 @@ from core.superadmin_auth import (
 from services.gym_purge import purge_gym_data
 from models import (
     Branch,
+    Coupon,
+    CouponRedemption,
     Gym,
     GymSubscription,
     LoginIdentity,
     Member,
+    PlanPayment,
     PlanTier,
     RefreshToken,
     SuperAdmin,
@@ -1285,3 +1288,300 @@ async def lookup_identifier(
         _add_staff(gym_obj, user_obj)
 
     return list(results.values())
+
+
+# --- Coupons & plan payments -------------------------------------------------
+
+class CouponBase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _clean_coupon_code(v: str) -> str:
+    cleaned = v.strip().upper()
+    if not cleaned or len(cleaned) > 64 or not all(ch.isalnum() or ch in "-_" for ch in cleaned):
+        raise ValueError("Coupon code must be 1-64 characters: letters, digits, '-' or '_'")
+    return cleaned
+
+
+def _check_discount(discount_type: str, value: int) -> None:
+    if discount_type == "percent" and not (1 <= value <= 100):
+        raise ValueError("Percent discount must be between 1 and 100")
+    if discount_type == "flat" and value < 1:
+        raise ValueError("Flat discount must be at least 1 paise")
+
+
+class CouponCreateRequest(CouponBase):
+    code: StrictStr
+    description: Optional[StrictStr] = None
+    discountType: Literal["percent", "flat"]
+    discountValue: StrictInt = Field(..., ge=1)
+    planTierIds: Optional[list[uuid.UUID]] = None
+    maxRedemptions: Optional[StrictInt] = Field(default=None, ge=1)
+    perGymLimit: Optional[StrictInt] = Field(default=1, ge=1)
+    validFrom: Optional[datetime] = None
+    validUntil: Optional[datetime] = None
+    durationMonths: StrictInt = Field(default=1, ge=1, le=60)
+    active: StrictBool = True
+
+    @field_validator("code")
+    @classmethod
+    def _code(cls, v: str) -> str:
+        return _clean_coupon_code(v)
+
+    @model_validator(mode="after")
+    def _validate(self):
+        _check_discount(self.discountType, self.discountValue)
+        if self.validFrom and self.validUntil and _ensure_utc(self.validFrom) >= _ensure_utc(self.validUntil):
+            raise ValueError("validUntil must be after validFrom")
+        return self
+
+
+class CouponUpdateRequest(CouponBase):
+    description: Optional[StrictStr] = None
+    discountType: Optional[Literal["percent", "flat"]] = None
+    discountValue: Optional[StrictInt] = Field(default=None, ge=1)
+    planTierIds: Optional[list[uuid.UUID]] = None
+    maxRedemptions: Optional[StrictInt] = Field(default=None, ge=1)
+    perGymLimit: Optional[StrictInt] = Field(default=None, ge=1)
+    validFrom: Optional[datetime] = None
+    validUntil: Optional[datetime] = None
+    durationMonths: Optional[StrictInt] = Field(default=None, ge=1, le=60)
+    active: Optional[StrictBool] = None
+
+
+def _serialize_coupon(c: Coupon) -> dict[str, Any]:
+    return {
+        "id": str(c.id),
+        "code": c.code,
+        "description": c.description,
+        "discountType": c.discountType,
+        "discountValue": int(c.discountValue),
+        "planTierIds": [str(x) for x in c.planTierIds] if c.planTierIds is not None else None,
+        "maxRedemptions": c.maxRedemptions,
+        "perGymLimit": c.perGymLimit,
+        "redeemedCount": c.redeemedCount,
+        "validFrom": _iso(c.validFrom),
+        "validUntil": _iso(c.validUntil),
+        "durationMonths": c.durationMonths,
+        "active": bool(c.active),
+        "createdAt": _iso(c.createdAt),
+    }
+
+
+async def _validate_tier_ids(db: AsyncSession, ids: Optional[list[uuid.UUID]]) -> Optional[list[str]]:
+    if ids is None:
+        return None
+    uniq = list(dict.fromkeys(ids))
+    if uniq:
+        found = (await db.execute(select(PlanTier.id).where(PlanTier.id.in_(uniq)))).scalars().all()
+        if len(found) != len(uniq):
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="One or more planTierIds do not exist",
+            )
+    return [str(x) for x in uniq]
+
+
+@router.get("/coupons")
+@router.get("/coupons/", include_in_schema=False)
+async def list_coupons(
+    _sa: SuperAdmin = Depends(require_superadmin),
+    db: AsyncSession = Depends(get_async_db),
+):
+    rows = (await db.execute(select(Coupon).order_by(Coupon.createdAt.desc()))).scalars().all()
+    return [_serialize_coupon(c) for c in rows]
+
+
+@router.post("/coupons", status_code=http_status.HTTP_201_CREATED)
+@router.post("/coupons/", status_code=http_status.HTTP_201_CREATED, include_in_schema=False)
+async def create_coupon(
+    body: CouponCreateRequest,
+    _sa: SuperAdmin = Depends(require_superadmin),
+    db: AsyncSession = Depends(get_async_db),
+):
+    if (await db.execute(select(Coupon.id).where(Coupon.code == body.code))).scalar() is not None:
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail="Coupon code already exists")
+    tier_ids = await _validate_tier_ids(db, body.planTierIds)
+    coupon = Coupon(
+        code=body.code,
+        description=body.description,
+        discountType=body.discountType,
+        discountValue=body.discountValue,
+        planTierIds=tier_ids,
+        maxRedemptions=body.maxRedemptions,
+        perGymLimit=body.perGymLimit,
+        validFrom=_ensure_utc(body.validFrom) or datetime.now(timezone.utc),
+        validUntil=_ensure_utc(body.validUntil),
+        durationMonths=body.durationMonths,
+        active=body.active,
+    )
+    db.add(coupon)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail="Coupon code already exists")
+    await db.refresh(coupon)
+    return _serialize_coupon(coupon)
+
+
+@router.patch("/coupons/{coupon_id}")
+@router.patch("/coupons/{coupon_id}/", include_in_schema=False)
+async def update_coupon(
+    coupon_id: str,
+    body: CouponUpdateRequest,
+    _sa: SuperAdmin = Depends(require_superadmin),
+    db: AsyncSession = Depends(get_async_db),
+):
+    parsed = _parse_uuid(coupon_id, detail="Coupon not found")
+    coupon = (await db.execute(select(Coupon).where(Coupon.id == parsed).with_for_update())).scalars().first()
+    if coupon is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Coupon not found")
+
+    provided = body.model_fields_set
+    for field in ("discountType", "discountValue", "durationMonths", "active", "validFrom"):
+        if field in provided and getattr(body, field) is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"{field} cannot be null"
+            )
+
+    new_type = body.discountType if "discountType" in provided else coupon.discountType
+    new_value = body.discountValue if "discountValue" in provided else int(coupon.discountValue)
+    try:
+        _check_discount(new_type, new_value)
+    except ValueError as exc:
+        raise HTTPException(status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    new_from = _ensure_utc(body.validFrom) if "validFrom" in provided else _ensure_utc(coupon.validFrom)
+    new_until = _ensure_utc(body.validUntil) if "validUntil" in provided else _ensure_utc(coupon.validUntil)
+    if new_from and new_until and new_from >= new_until:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail="validUntil must be after validFrom"
+        )
+    if "maxRedemptions" in provided and body.maxRedemptions is not None and body.maxRedemptions < coupon.redeemedCount:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="maxRedemptions cannot be below the number already redeemed",
+        )
+
+    coupon.discountType = new_type
+    coupon.discountValue = new_value
+    coupon.validFrom = new_from
+    coupon.validUntil = new_until
+    if "description" in provided:
+        coupon.description = body.description
+    if "planTierIds" in provided:
+        coupon.planTierIds = await _validate_tier_ids(db, body.planTierIds)
+    if "maxRedemptions" in provided:
+        coupon.maxRedemptions = body.maxRedemptions
+    if "perGymLimit" in provided:
+        coupon.perGymLimit = body.perGymLimit
+    if "durationMonths" in provided:
+        coupon.durationMonths = body.durationMonths
+    if "active" in provided:
+        coupon.active = body.active
+
+    await db.commit()
+    await db.refresh(coupon)
+    return _serialize_coupon(coupon)
+
+
+@router.delete("/coupons/{coupon_id}")
+@router.delete("/coupons/{coupon_id}/", include_in_schema=False)
+async def delete_coupon(
+    coupon_id: str,
+    _sa: SuperAdmin = Depends(require_superadmin),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """Delete a coupon only if it has never been redeemed (otherwise deactivate it)."""
+    parsed = _parse_uuid(coupon_id, detail="Coupon not found")
+    coupon = (await db.execute(select(Coupon).where(Coupon.id == parsed).with_for_update())).scalars().first()
+    if coupon is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Coupon not found")
+    used = (
+        await db.execute(select(func.count(CouponRedemption.id)).where(CouponRedemption.couponId == parsed))
+    ).scalar() or 0
+    if used or coupon.redeemedCount:
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Coupon has redemptions and cannot be deleted; deactivate it instead",
+        )
+    await db.delete(coupon)
+    await db.commit()
+    return {"message": "Coupon deleted"}
+
+
+@router.get("/coupons/{coupon_id}/redemptions")
+@router.get("/coupons/{coupon_id}/redemptions/", include_in_schema=False)
+async def list_coupon_redemptions(
+    coupon_id: str,
+    _sa: SuperAdmin = Depends(require_superadmin),
+    db: AsyncSession = Depends(get_async_db),
+):
+    parsed = _parse_uuid(coupon_id, detail="Coupon not found")
+    if (await db.execute(select(Coupon.id).where(Coupon.id == parsed))).scalar() is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Coupon not found")
+    rows = (
+        await db.execute(
+            select(CouponRedemption, Gym.gymname, PlanTier.name)
+            .join(Gym, Gym.id == CouponRedemption.gymId)
+            .outerjoin(PlanTier, PlanTier.id == CouponRedemption.planTierId)
+            .where(CouponRedemption.couponId == parsed)
+            .order_by(CouponRedemption.createdAt.desc())
+        )
+    ).all()
+    return [
+        {
+            "id": str(r.id),
+            "gymId": str(r.gymId),
+            "gymName": gymname,
+            "planTierId": str(r.planTierId) if r.planTierId else None,
+            "planName": plan_name,
+            "amountBefore": int(r.amountBefore),
+            "discount": int(r.discount),
+            "amountAfter": int(r.amountAfter),
+            "createdAt": _iso(r.createdAt),
+        }
+        for r, gymname, plan_name in rows
+    ]
+
+
+@router.get("/payments")
+@router.get("/payments/", include_in_schema=False)
+async def list_plan_payments(
+    gym_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    _sa: SuperAdmin = Depends(require_superadmin),
+    db: AsyncSession = Depends(get_async_db),
+):
+    stmt = (
+        select(PlanPayment, Gym.gymname, PlanTier.name, Coupon.code)
+        .join(Gym, Gym.id == PlanPayment.gymId)
+        .outerjoin(PlanTier, PlanTier.id == PlanPayment.planTierId)
+        .outerjoin(Coupon, Coupon.id == PlanPayment.couponId)
+        .order_by(PlanPayment.createdAt.desc())
+        .limit(limit)
+    )
+    if gym_id is not None:
+        stmt = stmt.where(PlanPayment.gymId == _parse_uuid(gym_id, detail="Gym not found"))
+    rows = (await db.execute(stmt)).all()
+    return [
+        {
+            "id": str(p.id),
+            "gymId": str(p.gymId),
+            "gymName": gymname,
+            "planTierId": str(p.planTierId) if p.planTierId else None,
+            "planName": plan_name,
+            "months": p.months,
+            "amount": int(p.amount),
+            "discount": int(p.discount),
+            "finalAmount": int(p.finalAmount),
+            "couponId": str(p.couponId) if p.couponId else None,
+            "couponCode": code,
+            "provider": p.provider,
+            "status": p.status,
+            "providerRef": p.providerRef,
+            "createdAt": _iso(p.createdAt),
+            "paidAt": _iso(p.paidAt),
+        }
+        for p, gymname, plan_name, code in rows
+    ]

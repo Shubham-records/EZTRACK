@@ -174,7 +174,7 @@ class RequestTimeoutMiddleware(BaseHTTPMiddleware):
 # ─── Gym Read-Only Access Middleware ─────────────────────────────────────────
 
 _READ_ONLY_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-_READ_ONLY_EXEMPT_PREFIXES = ("/api/auth", "/api/superadmin", "/api/public")
+_READ_ONLY_EXEMPT_PREFIXES = ("/api/auth", "/api/superadmin", "/api/public", "/api/subscription")
 
 
 class GymReadOnlyMiddleware(BaseHTTPMiddleware):
