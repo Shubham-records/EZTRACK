@@ -1,0 +1,49 @@
+appId: host.exp.exponent
+---
+# Owner opens Subscription from Settings, applies an invalid coupon (error shown), then a valid one.
+# Set COUPON to a live 100% coupon created in the superadmin panel to also exercise activation.
+- runFlow: login_owner.yaml
+- assertVisible: "Quick Actions"
+- runFlow:
+    when:
+      visible:
+        id: "access-banner-subscribe"
+    commands:
+      - tapOn:
+          id: "access-banner-subscribe"
+      - assertVisible:
+          id: "subscription-current-plan"
+- runFlow:
+    when:
+      notVisible:
+        id: "subscription-current-plan"
+    commands:
+      - tapOn: "Settings"
+      - tapOn:
+          id: "settings-nav-subscription"
+      - assertVisible:
+          id: "subscription-current-plan"
+- tapOn:
+    id: "coupon-input"
+- inputText: "NOPE-INVALID"
+- hideKeyboard
+- tapOn:
+    id: "coupon-apply"
+- assertVisible:
+    id: "coupon-error"
+- runFlow:
+    when:
+      true: ${COUPON != undefined}
+    commands:
+      - tapOn:
+          id: "coupon-input"
+      - eraseText: 20
+      - inputText: ${COUPON}
+      - hideKeyboard
+      - tapOn:
+          id: "coupon-apply"
+      - assertVisible:
+          id: "coupon-quote"
+      - tapOn:
+          id: "subscription-activate"
+      - assertVisible: "(?i).*plan activated.*"

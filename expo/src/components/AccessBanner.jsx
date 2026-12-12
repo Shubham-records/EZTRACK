@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, AppState } from 'react-native';
+import React, { useContext, useEffect, useState } from 'react';
+import { View, Text, StyleSheet, AppState, TouchableOpacity } from 'react-native';
+import { NavigationContext } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { api } from '../services/api';
 import { onAccessChanged } from '../services/accessEvents';
+import { useAuth } from '../context/AuthContext';
 
 const REFRESH_MS = 5 * 60 * 1000;
 
@@ -119,7 +121,7 @@ const TONES = {
   yellow: { fg: '#eab308', bg: 'rgba(234, 179, 8, 0.14)', border: 'rgba(234, 179, 8, 0.3)' },
 };
 
-export function BannerList({ banners }) {
+export function BannerList({ banners, onPressBanner }) {
   const { theme } = useTheme();
   if (!banners.length) return null;
   return (
@@ -127,16 +129,24 @@ export function BannerList({ banners }) {
       {banners.map((b) => {
         const t = TONES[b.tone];
         const fg = b.tone === 'yellow' && !theme.isDark ? '#a16207' : t.fg;
+        const tappable = !!onPressBanner && (b.type === 'readonly' || b.type === 'trial');
+        const Wrapper = tappable ? TouchableOpacity : View;
         return (
-          <View
+          <Wrapper
             key={b.type}
             testID={`access-banner-${b.type}`}
-            accessibilityRole="alert"
+            accessibilityRole={tappable ? 'button' : 'alert'}
+            {...(tappable ? { onPress: onPressBanner, activeOpacity: 0.7 } : {})}
             style={[styles.banner, { backgroundColor: t.bg, borderBottomColor: t.border }]}
           >
             <Ionicons name={b.icon} size={14} color={fg} style={styles.icon} />
             <Text style={[styles.text, { color: fg }]}>{b.text}</Text>
-          </View>
+            {tappable ? (
+              <Text testID="access-banner-subscribe" style={[styles.cta, { color: fg }]}>
+                {b.type === 'readonly' ? 'Renew' : 'Plans'}
+              </Text>
+            ) : null}
+          </Wrapper>
         );
       })}
     </View>
@@ -145,8 +155,12 @@ export function BannerList({ banners }) {
 
 export default function AccessBanner() {
   const [state, setState] = useState(current);
+  const { userRole } = useAuth();
+  const navigation = useContext(NavigationContext);
   useEffect(() => subscribe(setState), []);
-  return <BannerList banners={buildBanners(state)} />;
+  const onPress =
+    userRole === 'OWNER' && navigation ? () => navigation.navigate('Subscription') : undefined;
+  return <BannerList banners={buildBanners(state)} onPressBanner={onPress} />;
 }
 
 const styles = StyleSheet.create({
@@ -159,4 +173,5 @@ const styles = StyleSheet.create({
   },
   icon: { marginRight: 6 },
   text: { flex: 1, fontSize: 11, fontWeight: '600' },
+  cta: { fontSize: 11, fontWeight: '800', textDecorationLine: 'underline', marginLeft: 8 },
 });

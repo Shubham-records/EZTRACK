@@ -88,12 +88,21 @@ const ADMIN_SECTIONS = [
   },
 ];
 
+const SUBSCRIPTION_SECTION = {
+  route: 'Subscription',
+  testID: 'settings-nav-subscription',
+  title: 'Subscription',
+  subtitle: 'Plan, renewal & coupons',
+  icon: 'card-outline',
+};
+
 export default function SettingsScreen({ navigation }) {
   const { theme, isDark, toggleTheme } = useTheme();
   const { currentUser, userRole, gymInfo, logout } = useAuth();
   const { showToast } = useToast();
   const { probeReachability } = useSync();
 
+  const sections = userRole === 'OWNER' ? [...ADMIN_SECTIONS, SUBSCRIPTION_SECTION] : ADMIN_SECTIONS;
   const [apiUrl, setApiUrlState] = useState(getBaseUrl());
   const [testingConnection, setTestingConnection] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -223,7 +232,7 @@ export default function SettingsScreen({ navigation }) {
               Configure branches, pricing matrices, taxes, terms, and WhatsApp templates
             </Text>
 
-            {ADMIN_SECTIONS.map((sec, idx) => (
+            {sections.map((sec, idx) => (
               <TouchableOpacity
                 key={sec.route}
                 testID={sec.testID}
@@ -231,7 +240,7 @@ export default function SettingsScreen({ navigation }) {
                 onPress={() => navigation.navigate(sec.route)}
                 style={[
                   styles.menuRow,
-                  idx < ADMIN_SECTIONS.length - 1 && {
+                  idx < sections.length - 1 && {
                     borderBottomWidth: 1,
                     borderBottomColor: theme.colors.border,
                   },
