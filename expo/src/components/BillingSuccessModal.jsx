@@ -83,7 +83,8 @@ export default function BillingSuccessModal({
         }
       } catch (_) {}
     }
-    return base;
+    // Keep the invoice id so the PDF receipt number matches the Invoices page.
+    return { ...base, invoiceId: base.invoiceId || invoiceId || undefined };
   };
 
   const buildPdfAndContext = async () => {
@@ -175,7 +176,12 @@ export default function BillingSuccessModal({
         date: formatTemplateDate(resolvedInvoice.invoiceDate),
       };
       const renderedMsg = template ? renderTemplate(template, templatePayload) : '';
-      await shareViaWhatsApp(targetPhone, pdfUri, templatePayload, renderedMsg);
+      // Android cannot attach a file through a WhatsApp chat link, so open the share
+      // sheet with the PDF. The user picks WhatsApp and the contact.
+      await shareViaWhatsApp(targetPhone, pdfUri, templatePayload, renderedMsg, {
+        mode: 'pdf',
+        dialogTitle: 'Send invoice on WhatsApp',
+      });
     } catch (err) {
       showToast(err?.message || 'Failed to share via WhatsApp', 'error');
     } finally {

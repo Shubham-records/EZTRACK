@@ -443,7 +443,7 @@ export default function ReAdmissionTab({ navigation }) {
           setSuccessModalData({
             invoicePayload: {
               memberId: res.data?.id || mergedMember.id || null,
-              invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+              invoiceId: res.data?.invoiceId || res.data?.latestInvoiceId || res.data?.invoice?.id || null,
               customerName: payload.Name,
               customerWhatsapp: payload.Whatsapp || mergedMember.Whatsapp || null,
               customerPhone: payload.Mobile || mergedMember.Mobile || null,
@@ -478,7 +478,7 @@ export default function ReAdmissionTab({ navigation }) {
               items,
             },
             member: mergedMember,
-            invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+            invoiceId: res.data?.invoiceId || res.data?.latestInvoiceId || res.data?.invoice?.id || null,
             phone:
               payload.Whatsapp ||
               payload.Mobile ||

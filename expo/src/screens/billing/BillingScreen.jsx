@@ -733,7 +733,7 @@ export default function BillingScreen({ navigation, route }) {
             type: 'admission',
             invoicePayload: {
               memberId: res.data?.id || null,
-              invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+              invoiceId: res.data?.invoiceId || res.data?.latestInvoiceId || res.data?.invoice?.id || null,
               customerName: nameTrimmed,
               customerWhatsapp: whatsappTrimmed || res.data?.Whatsapp || null,
               customerPhone: mobileTrimmed || res.data?.Mobile || null,
@@ -766,7 +766,7 @@ export default function BillingScreen({ navigation, route }) {
               items,
             },
             member: res.data || null,
-            invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+            invoiceId: res.data?.invoiceId || res.data?.latestInvoiceId || res.data?.invoice?.id || null,
             termsPoints: admissionTerms,
             phone:
               whatsappTrimmed || mobileTrimmed || res.data?.Whatsapp || res.data?.Mobile || '',
@@ -1015,7 +1015,7 @@ export default function BillingScreen({ navigation, route }) {
             type: 'renewal',
             invoicePayload: {
               memberId: mergedMember.id || null,
-              invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+              invoiceId: res.data?.invoiceId || res.data?.latestInvoiceId || res.data?.invoice?.id || null,
               customerName: renewalName,
               customerWhatsapp: mergedMember.Whatsapp || null,
               customerPhone: mergedMember.Mobile || null,
@@ -1051,7 +1051,7 @@ export default function BillingScreen({ navigation, route }) {
               items,
             },
             member: mergedMember,
-            invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
+            invoiceId: res.data?.invoiceId || res.data?.latestInvoiceId || res.data?.invoice?.id || null,
             termsPoints: renewalTerms,
             phone: mergedMember.Whatsapp || mergedMember.Mobile || '',
             templateType: 'Renewal',

@@ -360,8 +360,10 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
 
   const invoiceDate = formatDisplayDate(invoiceData.invoiceDate) || new Date().toLocaleDateString('en-IN');
 
-  const receiptNo = invoiceData.id
-    ? `${gymSettings?.invoicePrefix || 'EZT-'}${String(invoiceData.id).slice(0, 8).toUpperCase()}`
+  // Receipt number from the invoice id, the same number the Invoices page shows.
+  const invoiceIdForReceipt = invoiceData.id || invoiceData.invoiceId;
+  const receiptNo = invoiceIdForReceipt
+    ? `${gymSettings?.invoicePrefix || 'EZT-'}${String(invoiceIdForReceipt).slice(0, 8).toUpperCase()}`
     : invoiceData.receiptNumber || '';
 
   const customerName = invoiceData.customerName || invoiceData.memberName || invoiceData.Name || '';
