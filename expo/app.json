@@ -33,16 +33,7 @@
       "expo-sqlite",
       "expo-background-task",
       "expo-sharing",
-      "@react-native-community/datetimepicker",
-      [
-        "react-native-share",
-        {
-          "android": [
-            "com.whatsapp",
-            "com.whatsapp.w4b"
-          ]
-        }
-      ]
+      "@react-native-community/datetimepicker"
     ]
   }
 }
