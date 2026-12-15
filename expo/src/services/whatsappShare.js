@@ -121,3 +121,22 @@ export async function shareViaWhatsApp(
     throw new Error('No phone number or PDF provided for WhatsApp sharing');
   }
 }
+
+/**
+ * Send an invoice on WhatsApp with one tap and no question dialog.
+ * - PDF and message: open WhatsApp with the PDF and the message together.
+ * - Message only (no PDF): open the WhatsApp chat with the message.
+ * The direct PDF + message send needs a native share module. Until it is in the
+ * build, the PDF goes through the Android share sheet.
+ */
+export async function sendInvoiceOnWhatsApp({ phone, pdfUri, message, invoiceData = {} } = {}) {
+  const text = message || buildFallbackMessage(invoiceData);
+  if (pdfUri) {
+    await shareInvoicePdf(pdfUri, { dialogTitle: 'Send invoice on WhatsApp' });
+    return;
+  }
+  if (!phone) {
+    throw new Error('No phone number or PDF to send on WhatsApp');
+  }
+  await openWhatsAppChat(phone, text);
+}

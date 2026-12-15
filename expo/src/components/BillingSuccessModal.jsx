@@ -22,6 +22,7 @@ import {
   fetchWhatsAppTemplate,
   renderTemplate,
   shareViaWhatsApp,
+  sendInvoiceOnWhatsApp,
 } from '../services/whatsappShare';
 import Button from './Button';
 import { colors } from '../theme/colors';
@@ -178,9 +179,11 @@ export default function BillingSuccessModal({
       const renderedMsg = template ? renderTemplate(template, templatePayload) : '';
       // Android cannot attach a file through a WhatsApp chat link, so open the share
       // sheet with the PDF. The user picks WhatsApp and the contact.
-      await shareViaWhatsApp(targetPhone, pdfUri, templatePayload, renderedMsg, {
-        mode: 'pdf',
-        dialogTitle: 'Send invoice on WhatsApp',
+      await sendInvoiceOnWhatsApp({
+        phone: targetPhone,
+        pdfUri,
+        message: renderedMsg,
+        invoiceData: templatePayload,
       });
     } catch (err) {
       showToast(err?.message || 'Failed to share via WhatsApp', 'error');

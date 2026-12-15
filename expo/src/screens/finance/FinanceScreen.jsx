@@ -43,6 +43,7 @@ import {
   fetchWhatsAppTemplate,
   renderTemplate,
   shareViaWhatsApp,
+  sendInvoiceOnWhatsApp,
 } from '../../services/whatsappShare';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
@@ -1082,48 +1083,9 @@ export default function FinanceScreen({ navigation, route }) {
         gymName: gymInfo?.gymName,
       });
 
-      if (!phone) {
-        Alert.alert(
-          'No Phone Number',
-          'This customer has no phone number saved. You can still share the invoice PDF via an app.',
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Share PDF',
-              onPress: () => {
-                shareViaWhatsApp(null, pdfUri, invoicePayload, renderedMsg, {
-                  mode: 'pdf',
-                }).catch((e) => showToast(e?.message || 'Failed to share PDF', 'error'));
-              },
-            },
-          ]
-        );
-        return;
-      }
-
-      Alert.alert(
-        'Share via WhatsApp',
-        `Send to ${invoicePayload.customerName || 'Customer'} (${phone})`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Send WhatsApp Message',
-            onPress: () => {
-              shareViaWhatsApp(phone, pdfUri, invoicePayload, renderedMsg, {
-                mode: 'chat',
-              }).catch((e) => showToast(e?.message || 'Could not open WhatsApp', 'error'));
-            },
-          },
-          {
-            text: 'Share PDF Attachment',
-            onPress: () => {
-              shareViaWhatsApp(phone, pdfUri, invoicePayload, renderedMsg, {
-                mode: 'pdf',
-              }).catch((e) => showToast(e?.message || 'Failed to share PDF', 'error'));
-            },
-          },
-        ]
-      );
+      // No question dialog: send the PDF and the message together on WhatsApp.
+      // With no PDF, send the message only.
+      await sendInvoiceOnWhatsApp({ phone, pdfUri, message: renderedMsg, invoiceData: invoicePayload });
     } catch (err) {
       showToast(err?.message || 'Failed to share via WhatsApp', 'error');
     } finally {
@@ -2906,52 +2868,61 @@ export default function FinanceScreen({ navigation, route }) {
                 {pdfError}
               </Text>
             ) : null}
-            <View style={styles.shareActionsRow}>
-              <Button
+            {/* Round icon buttons: download/share PDF, WhatsApp, delete, close */}
+            <View style={styles.iconActionsRow}>
+              <TouchableOpacity
                 testID="invoice-detail-pdf-btn"
-                title={generatingPdf ? 'Generating...' : 'Print / Share PDF'}
-                variant="outline"
-                loading={generatingPdf}
+                accessibilityRole="button"
+                accessibilityLabel="Download or share PDF"
+                disabled={generatingPdf}
                 onPress={handlePrintOrSharePdf}
-                icon={
-                  <Ionicons
-                    name="document-text-outline"
-                    size={16}
-                    color={theme.colors.text}
-                  />
-                }
-                style={{ flex: 1 }}
-              />
-              <Button
+                style={[styles.iconCircleBtn, { borderColor: theme.colors.cardBorder, backgroundColor: theme.colors.card }]}
+              >
+                {generatingPdf ? (
+                  <ActivityIndicator size="small" color={theme.colors.text} />
+                ) : (
+                  <Ionicons name="download-outline" size={22} color={theme.colors.text} />
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
                 testID="invoice-detail-whatsapp-btn"
-                title="WhatsApp"
-                loading={sharingWhatsApp}
+                accessibilityRole="button"
+                accessibilityLabel="Send on WhatsApp"
+                disabled={sharingWhatsApp}
                 onPress={handleWhatsAppShare}
-                icon={<Ionicons name="logo-whatsapp" size={16} color={colors.white} />}
-                style={{ flex: 1, backgroundColor: '#059669', borderColor: '#059669' }}
-              />
-            </View>
-
-            {/* Delete + Close */}
-            <View style={styles.modalActionsRow}>
+                style={[styles.iconCircleBtn, { backgroundColor: '#25D366', borderColor: '#25D366' }]}
+              >
+                {sharingWhatsApp ? (
+                  <ActivityIndicator size="small" color={colors.white} />
+                ) : (
+                  <Ionicons name="logo-whatsapp" size={22} color={colors.white} />
+                )}
+              </TouchableOpacity>
               {canDeleteRecords && (
-                <Button
+                <TouchableOpacity
                   testID="invoice-detail-delete-btn"
-                  title="Delete"
-                  variant="danger"
-                  loading={deletingInvoiceId === selectedInvoice.id}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete invoice"
+                  disabled={deletingInvoiceId === selectedInvoice.id}
                   onPress={() => confirmDeleteInvoice(selectedInvoice)}
-                  icon={<Ionicons name="trash-outline" size={16} color={colors.white} />}
-                  style={{ flex: 1, marginRight: 8 }}
-                />
+                  style={[styles.iconCircleBtn, { backgroundColor: colors.danger, borderColor: colors.danger }]}
+                >
+                  {deletingInvoiceId === selectedInvoice.id ? (
+                    <ActivityIndicator size="small" color={colors.white} />
+                  ) : (
+                    <Ionicons name="trash-outline" size={22} color={colors.white} />
+                  )}
+                </TouchableOpacity>
               )}
-              <Button
+              <TouchableOpacity
                 testID="invoice-detail-close-btn"
-                title="Close"
-                variant="outline"
+                accessibilityRole="button"
+                accessibilityLabel="Close"
                 onPress={() => confirmCloseModal(isPayDirty, closeInvoiceModal)}
-                style={{ flex: 1 }}
-              />
+                style={[styles.iconCircleBtn, { borderColor: theme.colors.cardBorder, backgroundColor: theme.colors.card }]}
+              >
+                <Ionicons name="close" size={22} color={theme.colors.text} />
+              </TouchableOpacity>
             </View>
           </View>
         )}
@@ -3904,6 +3875,20 @@ const styles = StyleSheet.create({
   fullyPaidText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  iconActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 18,
+    marginTop: 12,
+  },
+  iconCircleBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   shareActionsRow: {
     flexDirection: 'row',
