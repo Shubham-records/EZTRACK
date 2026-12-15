@@ -1,0 +1,122 @@
+appId: host.exp.exponent
+---
+# Add Supplement (all fields): assumes already logged in as OWNER or MANAGER.
+- tapOn: "Stock"
+- extendedWaitUntil:
+    visible:
+      id: "supplements-add-btn"
+    timeout: 10000
+- tapOn:
+    id: "supplements-add-btn"
+- extendedWaitUntil:
+    visible:
+      id: "supplement-brand-input"
+    timeout: 5000
+- tapOn:
+    id: "supplement-year-input"
+- eraseText: 10
+- inputText: "2026"
+- hideKeyboard
+- tapOn:
+    id: "supplement-month-select"
+- tapOn:
+    id: "supplement-month-select-option-January"
+- scrollUntilVisible:
+    element:
+      id: "supplement-brand-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-brand-input"
+- inputText: "Optimum Nutrition"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-product-name-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-product-name-input"
+- inputText: "${SUPPLEMENT_NAME}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-flavour-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-flavour-input"
+- inputText: "Chocolate"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-weight-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-weight-input"
+- inputText: "2"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-quantity-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-quantity-input"
+- inputText: "10"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-mrp-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-mrp-input"
+- inputText: "4000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-landing-price-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-landing-price-input"
+- inputText: "2500"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-selling-price-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-selling-price-input"
+- inputText: "3200"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-expiry-date"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-expiry-date"
+- tapOn: "OK"
+- scrollUntilVisible:
+    element:
+      id: "supplement-remark-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-remark-input"
+- inputText: "Maestro all-fields stock"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-create-submit-btn"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-create-submit-btn"
+- extendedWaitUntil:
+    visible: "${SUPPLEMENT_NAME}"
+    timeout: 10000

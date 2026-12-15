@@ -1,0 +1,43 @@
+appId: host.exp.exponent
+---
+# MANAGER full flow: verify role visibility, Add Member, Add Supplement, and Billing.
+- runFlow: common/open_app.yaml
+- runFlow: common/ensure_logged_out.yaml
+- tapOn:
+    id: "login-identifier-input"
+- eraseText: 120
+- inputText: "${MANAGER_IDENTIFIER}"
+- tapOn:
+    id: "login-password-input"
+- eraseText: 120
+- inputText: "${MANAGER_PASSWORD}"
+- tapOn:
+    id: "login-submit-btn"
+- extendedWaitUntil:
+    visible: "Overview & Metrics"
+    timeout: 15000
+- assertVisible: "Members"
+- assertVisible: "Stock"
+- assertVisible: "Finance"
+- tapOn: "Open Navigation Menu"
+- extendedWaitUntil:
+    visible: "Log Out"
+    timeout: 5000
+- assertVisible: "Staff Management"
+- assertNotVisible: "Audit Logs"
+- tapOn: "Dashboard"
+- runFlow:
+    file: member_add.yaml
+    env:
+      MEMBER_NAME: "Maestro Manager Member"
+      MEMBER_MOBILE: "9876511111"
+- runFlow:
+    file: supplement_add.yaml
+    env:
+      SUPPLEMENT_NAME: "Maestro Manager Whey"
+- runFlow:
+    file: billing_all_fields.yaml
+    env:
+      BILLING_MEMBER_NAME: "Maestro Manager Billing"
+      BILLING_MOBILE: "9123411111"
+      BILLING_AADHAAR: "112233445566"

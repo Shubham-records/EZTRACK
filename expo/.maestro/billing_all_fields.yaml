@@ -1,0 +1,246 @@
+appId: host.exp.exponent
+---
+# Billing (Admission all fields + Supplement POS all fields): works for OWNER, MANAGER, and STAFF.
+- tapOn: "Billing"
+- extendedWaitUntil:
+    visible:
+      id: "billing-tab-admission"
+    timeout: 10000
+- tapOn:
+    id: "billing-tab-admission"
+- extendedWaitUntil:
+    visible:
+      id: "admission-name-input"
+    timeout: 5000
+- tapOn:
+    id: "admission-name-input"
+- inputText: "${BILLING_MEMBER_NAME}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-gender-select"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-gender-select"
+- tapOn:
+    id: "admission-gender-select-option-M"
+- scrollUntilVisible:
+    element:
+      id: "admission-age-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-age-input"
+- inputText: "29"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-height-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-height-input"
+- inputText: "5.9"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-weight-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-weight-input"
+- inputText: "72"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-address-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-address-input"
+- inputText: "45 Fit Ave"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-aadhaar-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-aadhaar-input"
+- inputText: "${BILLING_AADHAAR}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-mobile-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-mobile-input"
+- inputText: "${BILLING_MOBILE}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-whatsapp-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-whatsapp-input"
+- inputText: "${BILLING_MOBILE}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-plan-select"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-plan-select"
+- tapOn:
+    id: "admission-plan-select-option-Strength"
+- scrollUntilVisible:
+    element:
+      id: "admission-period-select"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-period-select"
+- tapOn:
+    id: "admission-period-select-option-Monthly"
+- scrollUntilVisible:
+    element:
+      id: "admission-pt-select"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-pt-select"
+- tapOn:
+    id: "admission-pt-select-option-Personal Training"
+- scrollUntilVisible:
+    element:
+      id: "admission-fee-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-fee-input"
+- eraseText: 10
+- inputText: "200"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-paid-amount-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-paid-amount-input"
+- eraseText: 10
+- inputText: "1000"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-payment-mode-UPI"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-payment-mode-UPI"
+- scrollUntilVisible:
+    element:
+      id: "admission-remarks-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-remarks-input"
+- inputText: "Maestro admission all fields"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-submit-btn"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "admission-submit-btn"
+- tapOn:
+    id: "admission-dup-continue-btn"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "billing-done-btn"
+    timeout: 15000
+- tapOn:
+    id: "billing-done-btn"
+- scrollUntilVisible:
+    element:
+      id: "billing-tab-renewal"
+    direction: "UP"
+    timeout: 10000
+- swipe:
+    from:
+      id: "billing-tab-renewal"
+    direction: LEFT
+- tapOn:
+    id: "billing-tab-supplement"
+- extendedWaitUntil:
+    visible:
+      id: "supplement-customer-name-input"
+    timeout: 10000
+- tapOn:
+    id: "supplement-customer-name-input"
+- inputText: "${BILLING_MEMBER_NAME}"
+- hideKeyboard
+- tapOn:
+    id: "supplement-whatsapp-input"
+- inputText: "${BILLING_MOBILE}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-product-[0-9a-f-]{36}"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-product-[0-9a-f-]{36}"
+- extendedWaitUntil:
+    visible:
+      id: "supplement-cart-item-.*"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "supplement-discount-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-discount-input"
+- eraseText: 10
+- inputText: "50"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-payment-mode-CARD"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-payment-mode-CARD"
+- scrollUntilVisible:
+    element:
+      id: "supplement-remarks-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-remarks-input"
+- inputText: "Maestro POS all fields"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-submit-btn"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "supplement-submit-btn"
+- extendedWaitUntil:
+    visible:
+      id: "billing-done-btn"
+    timeout: 15000
+- tapOn:
+    id: "billing-done-btn"
+- extendedWaitUntil:
+    notVisible:
+      id: "supplement-cart-item-.*"
+    timeout: 15000

@@ -1,31 +1,136 @@
 appId: host.exp.exponent
 ---
-- runFlow: login_owner.yaml
+# Add Member (all fields): assumes already logged in as OWNER or MANAGER.
 - tapOn: "Members"
 - extendedWaitUntil:
-    visible: "Add New Member"
+    visible:
+      id: "members-add-btn"
     timeout: 10000
-- tapOn: "Add New Member"
+- tapOn:
+    id: "members-add-btn"
 - extendedWaitUntil:
-    visible: "Full Name"
+    visible:
+      id: "member-name-input"
     timeout: 5000
-- tapOn: "Full Name"
+- tapOn:
+    id: "member-name-input"
 - inputText: "${MEMBER_NAME}"
-- tapOn: "Mobile Number"
-- inputText: "${MEMBER_MOBILE}"
-- tapOn: "Age"
-- inputText: "26"
-- tapOn: "Plan (Months)"
-- eraseText: 5
-- inputText: "1"
-- tapOn: "Fee Paid (₹)"
-- inputText: "1500"
 - hideKeyboard
 - scrollUntilVisible:
-    element: "Create Admission"
+    element:
+      id: "member-receipt-input"
     direction: "DOWN"
     timeout: 5000
-- tapOn: "Create Admission"
+- tapOn:
+    id: "member-receipt-input"
+- inputText: "99101"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-gender-select"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-gender-select"
+- tapOn:
+    id: "member-gender-select-option-Female"
+- scrollUntilVisible:
+    element:
+      id: "member-age-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-age-input"
+- inputText: "26"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-height-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-height-input"
+- inputText: "5.7"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-weight-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-weight-input"
+- inputText: "65"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-mobile-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-mobile-input"
+- inputText: "${MEMBER_MOBILE}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-whatsapp-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-whatsapp-input"
+- inputText: "${MEMBER_MOBILE}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-aadhaar-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-aadhaar-input"
+- inputText: "445566778899"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-address-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-address-input"
+- inputText: "123 Gym Street"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-plantype-select"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-plantype-select"
+- tapOn:
+    id: "member-plantype-select-option-Strength"
+- scrollUntilVisible:
+    element:
+      id: "member-planperiod-select"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-planperiod-select"
+- tapOn:
+    id: "member-planperiod-select-option-Monthly"
+- scrollUntilVisible:
+    element:
+      id: "member-remark-input"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-remark-input"
+- inputText: "Maestro all-fields member"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "member-create-submit-btn"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "member-create-submit-btn"
 - extendedWaitUntil:
     visible: "${MEMBER_NAME}"
     timeout: 10000
