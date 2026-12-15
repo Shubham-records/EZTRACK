@@ -161,10 +161,11 @@ export const AuthProvider = ({ children }) => {
 
   // Unified login (username or email)
   const login = async (identifier, password) => {
+    // Stop after 60 s (the server can take about 50 s to wake up after idle time).
     const res = await api.post('/api/auth/login', {
       identifier: identifier.trim(),
       password,
-    });
+    }, { timeoutMs: 60000 });
     if (res.ok && res.data) {
       await storeTokens({
         access_token: res.data.access_token,
@@ -184,6 +185,13 @@ export const AuthProvider = ({ children }) => {
       await loadUserData();
       registerBackgroundSync().catch(() => {});
       return { success: true, message: res.data.message || 'Login successful' };
+    }
+    // Status 0 means no response (no internet, server not reachable, or time limit).
+    if (!res.status) {
+      return {
+        success: false,
+        error: 'Cannot reach the server. Check your internet connection and try again.',
+      };
     }
     return {
       success: false,
