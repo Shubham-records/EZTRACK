@@ -7,7 +7,7 @@ const page = await ctx.newPage();
 const logs = [];
 page.on('console', m => { if (['error','warning'].includes(m.type())) logs.push(`console.${m.type()}: ${m.text()}`); });
 page.on('pageerror', e => logs.push(`pageerror: ${e.message}`));
-page.on('response', r => { if (r.url().includes('/api/') && r.status() >= 400) logs.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`); });
+page.on('response', async r => { if (r.url().includes('/api/') && r.status() >= 400) { let b=''; try { b = (await r.text()).slice(0,300); } catch {} logs.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()} req=${(r.request().postData()||'').slice(0,200)} hdr=${JSON.stringify(r.request().headers()['content-type']||'')} res=${b}`); } });
 const step = async (name, fn) => { try { await fn(); console.log('PASS', name); } catch (e) { console.log('FAIL', name, '-', e.message.split('\n')[0]); await page.screenshot({ path: `${outDir}/fail-${name.replace(/\W+/g,'_')}.png` }); throw e; } };
 try {
   await page.goto('https://eztrack.pages.dev/webapp', { waitUntil: 'networkidle' });
@@ -50,6 +50,7 @@ try {
   });
   await page.getByTestId('billing-done-btn').click().catch(() => {});
   await step('invoices page download', async () => {
+    await page.getByRole('button', { name: /Finance/i }).first().click();
     await page.getByRole('button', { name: /Invoices/i }).first().click();
     await page.getByText(name).first().waitFor({ timeout: 20000 });
   });

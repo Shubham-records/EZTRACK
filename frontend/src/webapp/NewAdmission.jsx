@@ -11,6 +11,9 @@ import {
   inputStyle, labelStyle, selectStyle,
 } from './utils/formHelpers';
 
+// The duplicate search API needs text; form fields can hold numbers.
+const toStrOrNull = (v) => (v === null || v === undefined || v === '' ? null : String(v));
+
 function DuplicateModal({ isOpen, onClose, onContinue, duplicates }) {
   if (!isOpen) return null;
 
@@ -363,7 +366,7 @@ export default function NewAdmission() {
     e.preventDefault();
     try {
       setLoading(true);
-      const dupRes = await api.post('/api/members/search-duplicates', { Name: formData.Name, Mobile: formData.Mobile, Whatsapp: formData.Whatsapp, Aadhaar: formData.Aadhaar });
+      const dupRes = await api.post('/api/members/search-duplicates', { Name: formData.Name, Mobile: toStrOrNull(formData.Mobile), Whatsapp: toStrOrNull(formData.Whatsapp), Aadhaar: toStrOrNull(formData.Aadhaar) });
       if (dupRes.ok) {
         const potentialDuplicates = dupRes.data;
         if (potentialDuplicates.length > 0) {
