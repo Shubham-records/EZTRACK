@@ -37,6 +37,9 @@ try {
     await page.locator('select[name="paymentMode"]').selectOption({ label: 'Cash' });
   });
   console.log('member', name);
+  // TOTALCHK: record the bill summary that the user sees before Confirm.
+  console.log('summary', (await page.locator('text=BILL SUMMARY').locator('xpath=..').innerText().catch(()=>'?')).replace(/\s+/g,' '));
+  page.on('request', r => { if (r.method()==='POST' && /\/api\/members\/?$/.test(r.url())) console.log('POST body', (r.postData()||'').slice(0,600)); });
   await step('confirm saves bill', async () => {
     await page.getByTestId('billing-confirm-btn').click();
     await page.getByRole('heading', { name: 'Bill saved' }).waitFor({ timeout: 20000 });
