@@ -19,9 +19,14 @@ import Button from '../../components/Button';
 import { colors } from '../../theme/colors';
 import { getBaseUrl } from '../../services/api';
 import { BannerList } from '../../components/AccessBanner';
+import { useNetInfo } from '@react-native-community/netinfo';
 
 export default function LoginScreen({ navigation }) {
   const insets = useSafeAreaInsets();
+  // No internet: the device has no network, or the network has no internet access.
+  // isInternetReachable is null until the check is done; only false means offline.
+  const netInfo = useNetInfo();
+  const noInternet = netInfo.isConnected === false || netInfo.isInternetReachable === false;
   const { theme } = useTheme();
   const { login } = useAuth();
   const { showToast } = useToast();
@@ -95,6 +100,10 @@ export default function LoginScreen({ navigation }) {
       showToast('Please fix the errors before logging in', 'error');
       return;
     }
+    if (noInternet) {
+      showToast('No internet connection. Check your connection and try again.', 'error');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -128,6 +137,16 @@ export default function LoginScreen({ navigation }) {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          {noInternet ? (
+            <View
+              testID="login-no-internet-banner"
+              accessibilityRole="alert"
+              style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.error || '#DC2626', borderRadius: 8, paddingVertical: 10, paddingHorizontal: 12, marginBottom: 12 }}
+            >
+              <Ionicons name="cloud-offline-outline" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
+              <Text style={{ color: '#FFFFFF', fontWeight: '600', flex: 1 }}>No internet connection</Text>
+            </View>
+          ) : null}
           {maintenance && (maintenance.noticeVisible || maintenance.restrictInEffect) ? (
             <View style={{ marginHorizontal: -20, marginBottom: 12 }}>
               <BannerList

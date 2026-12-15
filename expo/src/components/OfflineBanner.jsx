@@ -23,8 +23,8 @@ export default function OfflineBanner({ onPress }) {
       <Ionicons name="cloud-offline-outline" size={14} color={colors.warning} style={styles.icon} />
       <Text style={styles.text} numberOfLines={1}>
         {waitingCount > 0
-          ? `Offline — ${waitingCount} waiting to sync`
-          : 'Offline — changes will sync automatically'}
+          ? `No internet connection — ${waitingCount} waiting to sync`
+          : 'No internet connection — changes will sync automatically'}
       </Text>
     </Container>
   );

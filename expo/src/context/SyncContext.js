@@ -211,8 +211,11 @@ export const SyncProvider = ({ children }) => {
 
     const handleNetState = (state) => {
       if (!active) return;
-      // isInternetReachable may be false/null even when the backend is reachable (LAN/adb reverse)
-      const online = state.isConnected !== false;
+      // isInternetReachable may be false/null even when the backend is reachable (LAN/adb reverse),
+      // so dev builds use isConnected only. Release builds also treat "network but no internet" as offline.
+      const online = __DEV__
+        ? state.isConnected !== false
+        : state.isConnected !== false && state.isInternetReachable !== false;
       const prevOnline = wasOnlineRef.current;
       isOnlineRef.current = online;
       wasOnlineRef.current = online;
