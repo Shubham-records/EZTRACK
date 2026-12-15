@@ -361,7 +361,7 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
             printRightLine('Duration', periodVal);
             printRightLine('Renewal Date', formatDisplayDate(invoiceData.dateOfRenewal || invoiceData.DateOfRenewal || invoiceData.invoiceDate));
             printRightLine(
-                'New Expiry Date',
+                'Admission Valid Till',
                 formatDisplayDate(
                     invoiceData.expiryDate ||
                     invoiceData.MembershipExpiryDate ||
@@ -378,7 +378,7 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
             printRightLine('Duration', periodVal);
             printRightLine('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
             printRightLine('Re-join Date', formatDisplayDate(invoiceData.dateOfReJoin || invoiceData.DateOfReJoin));
-            printRightLine('Expiry Date', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
+            printRightLine('Admission Valid Till', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
             printRightLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
             printRightLine('PT Plan', ptPlanLabel);
         } else {
@@ -386,7 +386,7 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
             printRightLine('Plan', planVal);
             printRightLine('Duration', periodVal);
             printRightLine('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
-            printRightLine('Expiry Date', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
+            printRightLine('Admission Valid Till', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
             printRightLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
             printRightLine('PT Plan', ptPlanLabel);
         }
