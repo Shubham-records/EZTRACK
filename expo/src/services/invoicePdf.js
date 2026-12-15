@@ -236,15 +236,10 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
   const rawAddr = invoiceData.customerAddress || invoiceData.Address;
   const rawAadhaar = invoiceData.Aadhaar;
 
-  const maskedPhone = rawPhone
-    ? (String(rawPhone).length >= 4 ? `******${String(rawPhone).slice(-4)}` : String(rawPhone))
-    : '';
-  const maskedWa = rawWa
-    ? (String(rawWa).length >= 4 ? `******${String(rawWa).slice(-4)}` : String(rawWa))
-    : '';
-  const maskedAddr = rawAddr
-    ? (String(rawAddr).length > 8 ? `${String(rawAddr).slice(0, 8)}...` : String(rawAddr))
-    : '';
+  // The invoice goes to the member, so show their full phone and address.
+  const maskedPhone = rawPhone ? String(rawPhone) : '';
+  const maskedWa = rawWa ? String(rawWa) : '';
+  const maskedAddr = rawAddr ? String(rawAddr) : '';
   const maskedAadhaar = rawAadhaar ? maskTail(rawAadhaar, 4, '*') : '';
 
   const hasMembershipDetails = Boolean(
@@ -317,7 +312,7 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
       color: #111827;
       margin: 0;
       padding: 24px;
-      font-size: 12px;
+      font-size: 18px;
       line-height: 1.45;
     }
     .header {
@@ -334,26 +329,36 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
       gap: 12px;
       max-width: 62%;
     }
+    .logo-demo {
+      border: 1px dashed #bbb;
+      color: #999;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      line-height: 1.3;
+    }
     .logo {
-      width: 56px;
-      height: 56px;
+      width: 72px;
+      height: 72px;
       object-fit: contain;
       border-radius: 6px;
     }
     .gym-name {
-      font-size: 20px;
+      font-size: 30px;
       font-weight: 800;
       color: #000;
       margin: 0;
     }
     .slogan {
-      font-size: 10px;
+      font-size: 15px;
       font-style: italic;
       color: #6b7280;
       margin: 2px 0 4px 0;
     }
     .brand-meta {
-      font-size: 10px;
+      font-size: 15px;
       color: #4b5563;
       margin: 2px 0;
     }
@@ -361,18 +366,18 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
       text-align: right;
     }
     .invoice-title {
-      font-size: 18px;
+      font-size: 27px;
       font-weight: 800;
       letter-spacing: 0.5px;
       margin: 0 0 6px 0;
     }
     .meta-line {
-      font-size: 11px;
+      font-size: 16.5px;
       color: #374151;
       margin: 2px 0;
     }
     .status-line {
-      font-size: 11px;
+      font-size: 16.5px;
       font-weight: 700;
       color: #000;
       margin-top: 4px;
@@ -387,7 +392,7 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
       flex: 1;
     }
     .section-title {
-      font-size: 11px;
+      font-size: 16.5px;
       font-weight: 800;
       letter-spacing: 0.4px;
       color: #111827;
@@ -395,7 +400,7 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
       text-transform: uppercase;
     }
     .detail-line {
-      font-size: 11px;
+      font-size: 16.5px;
       color: #374151;
       margin: 3px 0;
     }
@@ -407,16 +412,17 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
     th {
       background-color: #282828;
       color: #ffffff;
-      font-size: 11px;
+      font-size: 16.5px;
       font-weight: 700;
       padding: 8px 10px;
       text-align: left;
+      white-space: nowrap;
       border: 1px solid #282828;
     }
     td {
       padding: 8px 10px;
       border: 1px solid #e5e7eb;
-      font-size: 11px;
+      font-size: 16.5px;
       color: #111827;
     }
     .text-center { text-align: center; }
@@ -427,28 +433,28 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
       margin-bottom: 18px;
     }
     .summary-box {
-      width: 260px;
+      width: 360px;
       background-color: #f8f8f8;
       border: 1px solid #e5e7eb;
       border-radius: 6px;
       padding: 12px 14px;
     }
     .summary-heading {
-      font-size: 12px;
+      font-size: 18px;
       font-weight: 800;
       margin: 0 0 8px 0;
     }
     .summary-row {
       display: flex;
       justify-content: space-between;
-      font-size: 11px;
+      font-size: 16.5px;
       margin: 4px 0;
       color: #1f2937;
     }
     .summary-total {
       display: flex;
       justify-content: space-between;
-      font-size: 13px;
+      font-size: 19.5px;
       font-weight: 800;
       border-top: 1px solid #d1d5db;
       padding-top: 6px;
@@ -466,12 +472,12 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
       margin-top: 16px;
     }
     .terms-title {
-      font-size: 11px;
+      font-size: 16.5px;
       font-weight: 700;
       margin: 0 0 6px 0;
     }
     .term-item {
-      font-size: 9.5px;
+      font-size: 14.25px;
       color: #4b5563;
       margin: 0 0 6px 0;
     }
@@ -481,7 +487,7 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
       margin-top: 28px;
       padding-top: 10px;
       border-top: 1px solid #e5e7eb;
-      font-size: 10px;
+      font-size: 15px;
       color: #6b7280;
     }
   </style>
@@ -489,12 +495,12 @@ function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, ter
 <body>
   <div class="header">
     <div class="brand">
-      ${showLogo ? `<img class="logo" src="${escapeHtml(logoSrc)}" />` : ''}
+      ${showLogo ? `<img class="logo" src="${escapeHtml(logoSrc)}" />` : (gymSettings?.showLogoOnInvoice !== false ? '<div class="logo logo-demo">YOUR<br/>LOGO</div>' : '')}
       <div>
         <h1 class="gym-name">${escapeHtml(gymName)}</h1>
         ${branchDetails.slogan ? `<p class="slogan">${escapeHtml(branchDetails.slogan)}</p>` : ''}
-        ${addressParts.length > 0 ? `<p class="brand-meta">${escapeHtml(addressParts.join(', '))}</p>` : ''}
-        ${contactParts.length > 0 ? `<p class="brand-meta">${escapeHtml(contactParts.join('  |  '))}</p>` : ''}
+        <p class="brand-meta">${escapeHtml(addressParts.length > 0 ? addressParts.join(', ') : 'Gym address (set in Settings > Branch details)')}</p>
+        <p class="brand-meta">${escapeHtml(contactParts.length > 0 ? contactParts.join('  |  ') : 'Ph: gym phone (set in Settings > Branch details)')}</p>
         ${gymSettings?.gstin ? `<p class="brand-meta">GSTIN: ${escapeHtml(gymSettings.gstin)}</p>` : ''}
       </div>
     </div>
