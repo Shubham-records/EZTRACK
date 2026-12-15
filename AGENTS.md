@@ -20,6 +20,19 @@
 - Fixes and regressions: run scripts, no AI per run: Playwright Test (frontend/tests/e2e/) for web, Maestro (expo/.maestro/) for mobile. Add a script reproducing every bug you fix.
 - Use AI only to write or repair scripts and to investigate failures. Prefer text snapshots (agent-browser snapshot, uiautomator dump) over screenshots.
 
+## Writing rule: ASD-STE100 (Simplified Technical English)
+
+All agents write in ASD-STE100. This applies to replies, briefs to other agents, commit messages, PR text, code comments, docs and UI help text.
+
+- Use short sentences: 20 words or fewer for procedures, 25 words or fewer for descriptions.
+- Write one instruction in each sentence. Use the imperative ("Run the tests.").
+- Use the active voice. Use simple verb tenses (present, simple past, future).
+- Use one word for one meaning. Use the same term for the same thing each time.
+- Put a warning or caution before the step it applies to.
+- Do not use idioms, slang, or "-ing" forms as nouns or adjectives when a simple form is possible.
+- Keep paragraphs short: 6 sentences or fewer.
+- Technical names (code, file paths, commands, product names) stay as they are.
+
 
 
 

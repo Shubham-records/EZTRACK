@@ -60,3 +60,16 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
+
+## Writing rule: ASD-STE100 (Simplified Technical English)
+
+All agents write in ASD-STE100. This applies to replies, briefs to other agents, commit messages, PR text, code comments, docs and UI help text.
+
+- Use short sentences: 20 words or fewer for procedures, 25 words or fewer for descriptions.
+- Write one instruction in each sentence. Use the imperative ("Run the tests.").
+- Use the active voice. Use simple verb tenses (present, simple past, future).
+- Use one word for one meaning. Use the same term for the same thing each time.
+- Put a warning or caution before the step it applies to.
+- Do not use idioms, slang, or "-ing" forms as nouns or adjectives when a simple form is possible.
+- Keep paragraphs short: 6 sentences or fewer.
+- Technical names (code, file paths, commands, product names) stay as they are.
