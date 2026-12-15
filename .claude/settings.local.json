@@ -10,7 +10,10 @@
       "Bash(grep -v '__pycache__' echo \"---\" grep -rn \"ensure_audit_partitions\\\\|audit_worker\" backend/ --include='*.py')",
       "Bash(grep -n \"CSRF_EXEMPT_PATHS\\\\|exempt_paths\\\\|f\\\\\"{path}/\\\\\"\" backend/core/csrf.py echo \"---\" grep -rn \"_login_counter\\\\|_periodic_token_cleanup\" backend/ --include='*.py')",
       "Bash(xargs cat *)",
-      "Bash(awk -F: '{print $1}')"
+      "Bash(agy -p:*)",
+      "Edit(C:\\Users\\KushagneeMohanta\\.gemini\\antigravity-cli\\settings.json)",
+      "Bash(awk -F: '{print $1}')",
+      "PowerShell(& \"$env:LOCALAPPDATA\\agy\\bin\\agy.exe\":*)"
     ]
   },
   "enableAllProjectMcpServers": true
