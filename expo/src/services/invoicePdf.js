@@ -471,7 +471,7 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
       addMemField('Duration', periodVal);
       addMemField('Renewal Date', formatDisplayDate(invoiceData.dateOfRenewal || invoiceData.DateOfRenewal || invoiceData.invoiceDate));
       addMemField(
-        'New Expiry Date',
+        'Admission Valid Till',
         formatDisplayDate(
           invoiceData.expiryDate ||
             invoiceData.MembershipExpiryDate ||
@@ -488,7 +488,7 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
       addMemField('Duration', periodVal);
       addMemField('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
       addMemField('Re-join Date', formatDisplayDate(invoiceData.dateOfReJoin || invoiceData.DateOfReJoin));
-      addMemField('Expiry Date', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
+      addMemField('Admission Valid Till', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
       addMemField('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
       addMemField('PT Plan', ptPlanLabel);
     } else {
@@ -496,7 +496,7 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
       addMemField('Plan', planVal);
       addMemField('Duration', periodVal);
       addMemField('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
-      addMemField('Expiry Date', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
+      addMemField('Admission Valid Till', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
       addMemField('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
       addMemField('PT Plan', ptPlanLabel);
     }
