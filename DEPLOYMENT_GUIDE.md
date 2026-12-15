@@ -160,7 +160,7 @@ Staff log in at the main domain by entering their gym's slug + credentials. The 
 ### Future State (Phase 2 — Subdomain Routing)
 
 > [!IMPORTANT]
-> **Requires a custom domain.** The `pages.dev` free subdomain does NOT support wildcard subdomains — Cloudflare controls that namespace. You need `eztrack.com` (or any custom domain like `eztrack.in`, `eztrack.app`) before this phase can be implemented.
+> **Requires a custom domain.** The `pages.dev` free subdomain does NOT support wildcard subdomains — Cloudflare controls that namespace. You need `eztrack.com` (or any custom domain like `eztrack.pages.dev`, `eztrack.app`) before this phase can be implemented.
 
 #### Architecture
 
