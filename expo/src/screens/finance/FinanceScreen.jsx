@@ -1037,16 +1037,35 @@ export default function FinanceScreen({ navigation, route }) {
       const invoicePayload = {
         ...selectedInvoice,
         customerName: selectedInvoice.customerName || invoiceMember?.Name,
+        customerPhone: invoiceMember?.Mobile || selectedInvoice.customerPhone,
         customerWhatsapp: phone,
+        customerAddress: invoiceMember?.Address || selectedInvoice.customerAddress,
+        gender: invoiceMember?.Gender,
+        age: invoiceMember?.Age,
+        Aadhaar: invoiceMember?.Aadhaar,
+        clientNumber: invoiceMember?.MembershipReceiptnumber,
         gymName: ctx.branchDetails?.gymName || gymInfo?.gymName || 'EZTRACK Gym',
         total,
         paidAmount,
         balance,
         paymentMode: selectedInvoice.paymentMode || 'CASH',
         branchName: ctx.branchDetails?.gymName || '',
+        billType:
+          selectedInvoice.invoiceType ||
+          invoiceMember?.Billtype ||
+          (invType !== 'general' ? TYPE_TO_TEMPLATE_MAP[invType] : undefined),
         planType: invoiceMember?.PlanType || '',
         planPeriod: invoiceMember?.PlanPeriod || '',
-        expiryDate: invoiceMember?.MembershipExpiryDate || '',
+        dateOfJoining: invoiceMember?.DateOfJoining,
+        dateOfReJoin: invoiceMember?.DateOfReJoin,
+        dateOfRenewal:
+          invType === 'renewal'
+            ? selectedInvoice.invoiceDate || invoiceMember?.LastPaymentDate
+            : undefined,
+        expiryDate:
+          invoiceMember?.MembershipExpiryDate || invoiceMember?.admission_expiry_date || '',
+        nextDueDate: invoiceMember?.NextDuedate,
+        renewalReceiptNumber: invoiceMember?.RenewalReceiptNumber,
         receiptNumber:
           selectedInvoice.receiptNumber || invoiceMember?.MembershipReceiptnumber || '',
         date: selectedInvoice.invoiceDate

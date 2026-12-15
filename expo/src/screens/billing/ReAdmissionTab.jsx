@@ -25,6 +25,7 @@ import {
   getPtPrice,
   computeNextDueDate,
   computeExpiryDate,
+  buildMembershipInvoiceItems,
 } from '../../services/pricing';
 import Input from '../../components/Input';
 import PhotoPicker from '../../components/PhotoPicker';
@@ -353,6 +354,14 @@ export default function ReAdmissionTab({ navigation }) {
 
     setSubmitting(true);
     try {
+      const hasMatrixPrice = Boolean(
+        formData.PlanType &&
+          formData.PlanPeriod &&
+          pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
+      );
+      const listPriceNum = hasMatrixPrice
+        ? computeBasePrice(formData.PlanType, formData.PlanPeriod)
+        : 0;
       const payload = {
         Name: String(formData.Name).trim(),
         MembershipReceiptnumber: receiptNum,
@@ -382,6 +391,7 @@ export default function ReAdmissionTab({ navigation }) {
         ptPlanType: formData.ptPlanType || null,
         ptPlanPeriod: formData.ptPlanType ? String(formData.PlanPeriod) : null,
         ptAmount: formData.ptPlanType ? parseFloat(formData.ptAmount) || 0 : 0,
+        ...(hasMatrixPrice ? { planListPrice: listPriceNum } : {}),
       };
 
       const res = await api.post('/api/members/re-admission', payload, {
@@ -405,35 +415,23 @@ export default function ReAdmissionTab({ navigation }) {
           }
           const admFee = applyAdmissionFee ? parseFloat(formData.admissionPrice) || 0 : 0;
           const ptAmt = formData.ptPlanType ? parseFloat(formData.ptAmount) || 0 : 0;
-          const effectiveBase = Math.max(0, totalNum - admFee - ptAmt);
-          const items = [];
-          if (effectiveBase > 0) {
-            items.push({
-              description: formData.PlanType || 'Membership',
-              quantity: 1,
-              rate: effectiveBase,
-              amount: effectiveBase,
-            });
-          }
-          if (admFee > 0) {
-            items.push({
-              description: 'Admission Fee',
-              quantity: 1,
-              rate: admFee,
-              amount: admFee,
-            });
-          }
-          if (ptAmt > 0) {
-            items.push({
-              description: `Personal Training - ${formData.ptPlanType}`,
-              quantity: 1,
-              rate: ptAmt,
-              amount: ptAmt,
-            });
-          }
+          const { items, subTotal, discount: invoiceDiscount } = buildMembershipInvoiceItems({
+            planType: formData.PlanType,
+            planPeriod: formData.PlanPeriod,
+            planListPrice: listPriceNum,
+            admissionFee: admFee,
+            isReAdmission: true,
+            extraAmount: 0,
+            ptPlanType: formData.ptPlanType,
+            ptPlanPeriod: formData.ptPlanType ? String(formData.PlanPeriod) : '',
+            ptAmount: ptAmt,
+            total: totalNum,
+          });
           if (items.length === 0 && totalNum > 0) {
             items.push({
-              description: formData.PlanType || 'Re-Admission Fees',
+              description: formData.PlanPeriod
+                ? `${formData.PlanType || 'Re-Admission'} - ${formData.PlanPeriod}`
+                : formData.PlanType || 'Re-Admission Fees',
               quantity: 1,
               rate: totalNum,
               amount: totalNum,
@@ -444,29 +442,37 @@ export default function ReAdmissionTab({ navigation }) {
           const resolvedClientNo = mergedMember.MembershipReceiptnumber ?? receiptNum;
           setSuccessModalData({
             invoicePayload: {
-              memberId: res.data?.id || null,
+              memberId: res.data?.id || mergedMember.id || null,
               invoiceId: res.data?.invoiceId || res.data?.invoice?.id || null,
               customerName: payload.Name,
               customerWhatsapp: payload.Whatsapp || mergedMember.Whatsapp || null,
               customerPhone: payload.Mobile || mergedMember.Mobile || null,
               customerAddress: payload.Address || mergedMember.Address || null,
+              gender: payload.Gender || mergedMember.Gender || null,
+              age: payload.Age ?? mergedMember.Age ?? null,
               Aadhaar: mergedMember.Aadhaar || null,
               clientNumber: resolvedClientNo,
               receiptNumber:
                 payload.RenewalReceiptNumber ?? resolvedClientNo ?? '',
               invoiceDate: payload.DateOfReJoin,
-              subTotal: totalNum,
+              subTotal,
               tax: 0,
-              discount: 0,
+              discount: invoiceDiscount,
               total: totalNum,
               paidAmount: paidNum,
               balance: Math.max(0, totalNum - paidNum),
               billType: 'Re-Admission',
               planType: payload.PlanType,
               planPeriod: payload.PlanPeriod,
-              dateOfJoining: payload.DateOfReJoin,
-              expiryDate: payload.MembershipExpiryDate,
+              dateOfJoining: payload.DateOfJoining || mergedMember.DateOfJoining || null,
+              dateOfReJoin: payload.DateOfReJoin,
+              expiryDate:
+                payload.MembershipExpiryDate || mergedMember.admission_expiry_date || '',
               nextDueDate: payload.NextDuedate,
+              ptPlanType: formData.ptPlanType || null,
+              ptPlanPeriod: formData.ptPlanType ? String(formData.PlanPeriod) : null,
+              hasImage: Boolean(photo || existingImageUrl || mergedMember.hasImage),
+              localPhotoUri: photo?.uri || null,
               paymentMode: payload.paymentMode,
               status,
               items,

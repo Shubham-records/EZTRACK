@@ -31,6 +31,7 @@ import {
   getPtPrice,
   computeNextDueDate,
   computeExpiryDate,
+  buildMembershipInvoiceItems,
 } from '../../services/pricing';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
@@ -640,6 +641,11 @@ export default function BillingScreen({ navigation, route }) {
       const heightNum = admissionForm.height ? parseFloat(admissionForm.height) : null;
       const weightNum = admissionForm.weight ? parseInt(admissionForm.weight, 10) : null;
 
+      const hasMatrixPrice = Boolean(
+        admissionForm.PlanType &&
+          admissionForm.PlanPeriod &&
+          memberMatrix?.[admissionForm.PlanType]?.[admissionForm.PlanPeriod]
+      );
       const payload = {
         Name: nameTrimmed,
         MembershipReceiptnumber: isOnline ? (clientNumber ?? null) : null,
@@ -670,6 +676,7 @@ export default function BillingScreen({ navigation, route }) {
         ptPlanType: admissionForm.ptPlanType || null,
         ptPlanPeriod: admissionForm.ptPlanType ? admissionForm.PlanPeriod : null,
         ptAmount: admissionForm.ptPlanType ? parseFloat(admissionForm.ptAmount) || 0 : 0,
+        ...(hasMatrixPrice ? { planListPrice: admissionBasePrice } : {}),
       };
 
       const res = await api.post('/api/members', payload, {
@@ -697,35 +704,23 @@ export default function BillingScreen({ navigation, route }) {
           }
           const admFee = applyAdmissionFee ? parseFloat(admissionForm.admissionPrice) || 0 : 0;
           const ptAmt = admissionForm.ptPlanType ? parseFloat(admissionForm.ptAmount) || 0 : 0;
-          const effectiveBase = Math.max(0, totalNum - admFee - ptAmt);
-          const items = [];
-          if (effectiveBase > 0) {
-            items.push({
-              description: admissionForm.PlanType || 'Membership',
-              quantity: 1,
-              rate: effectiveBase,
-              amount: effectiveBase,
-            });
-          }
-          if (admFee > 0) {
-            items.push({
-              description: 'Admission Fee',
-              quantity: 1,
-              rate: admFee,
-              amount: admFee,
-            });
-          }
-          if (ptAmt > 0) {
-            items.push({
-              description: `Personal Training - ${admissionForm.ptPlanType}`,
-              quantity: 1,
-              rate: ptAmt,
-              amount: ptAmt,
-            });
-          }
+          const { items, subTotal, discount: invoiceDiscount } = buildMembershipInvoiceItems({
+            planType: admissionForm.PlanType,
+            planPeriod: admissionForm.PlanPeriod,
+            planListPrice: hasMatrixPrice ? admissionBasePrice : 0,
+            admissionFee: admFee,
+            isReAdmission: false,
+            extraAmount: 0,
+            ptPlanType: admissionForm.ptPlanType,
+            ptPlanPeriod: admissionForm.ptPlanType ? admissionForm.PlanPeriod : '',
+            ptAmount: ptAmt,
+            total: totalNum,
+          });
           if (items.length === 0 && totalNum > 0) {
             items.push({
-              description: admissionForm.PlanType || 'Membership Fees',
+              description: admissionForm.PlanPeriod
+                ? `${admissionForm.PlanType || 'Membership'} - ${admissionForm.PlanPeriod}`
+                : admissionForm.PlanType || 'Membership Fees',
               quantity: 1,
               rate: totalNum,
               amount: totalNum,
@@ -743,13 +738,15 @@ export default function BillingScreen({ navigation, route }) {
               customerWhatsapp: whatsappTrimmed || res.data?.Whatsapp || null,
               customerPhone: mobileTrimmed || res.data?.Mobile || null,
               customerAddress: admissionForm.Address.trim() || null,
+              gender: admissionForm.Gender,
+              age: ageNum,
               Aadhaar: res.data?.Aadhaar || aadhaarTrimmed || null,
               clientNumber: resolvedClientNo,
               receiptNumber: resolvedClientNo ?? '',
               invoiceDate: admissionForm.DateOfJoining,
-              subTotal: totalNum,
+              subTotal,
               tax: 0,
-              discount: 0,
+              discount: invoiceDiscount,
               total: totalNum,
               paidAmount: paidNum,
               balance: Math.max(0, totalNum - paidNum),
@@ -757,8 +754,13 @@ export default function BillingScreen({ navigation, route }) {
               planType: admissionForm.PlanType,
               planPeriod: admissionForm.PlanPeriod,
               dateOfJoining: admissionForm.DateOfJoining,
-              expiryDate: admissionForm.MembershipExpiryDate,
+              expiryDate:
+                admissionForm.MembershipExpiryDate || res.data?.admission_expiry_date || '',
               nextDueDate: admissionForm.NextDuedate,
+              ptPlanType: admissionForm.ptPlanType || null,
+              ptPlanPeriod: admissionForm.ptPlanType ? admissionForm.PlanPeriod : null,
+              hasImage: Boolean(admissionPhoto || res.data?.hasImage),
+              localPhotoUri: admissionPhoto?.uri || null,
               paymentMode: admissionForm.paymentMode || 'CASH',
               status,
               items,
@@ -929,6 +931,11 @@ export default function BillingScreen({ navigation, route }) {
     setSubmitting(true);
     try {
       const renewalName = selectedRenewalMember.Name;
+      const hasMatrixPrice = Boolean(
+        renewalForm.PlanType &&
+          renewalForm.PlanPeriod &&
+          memberMatrix?.[renewalForm.PlanType]?.[renewalForm.PlanPeriod]
+      );
       const payload = {
         Name: renewalName,
         MembershipReceiptnumber: selectedRenewalMember.MembershipReceiptnumber,
@@ -952,6 +959,7 @@ export default function BillingScreen({ navigation, route }) {
         ptPlanType: renewalForm.ptPlanType || null,
         ptPlanPeriod: renewalForm.ptPlanType ? renewalForm.PlanPeriod : null,
         ptAmount: renewalForm.ptPlanType ? parseFloat(renewalForm.ptAmount) || 0 : 0,
+        ...(hasMatrixPrice ? { planListPrice: renewalBasePrice } : {}),
         agreeTerms: !!renewalForm.agreeTerms,
         termsAndConditions: renewalTerms,
         Remark: renewalForm.Remark?.trim() || null,
@@ -978,27 +986,23 @@ export default function BillingScreen({ navigation, route }) {
             } catch (_) {}
           }
           const ptAmt = renewalForm.ptPlanType ? parseFloat(renewalForm.ptAmount) || 0 : 0;
-          const effectiveBase = Math.max(0, totalNum - ptAmt);
-          const items = [];
-          if (effectiveBase > 0) {
-            items.push({
-              description: renewalForm.PlanType || 'Membership',
-              quantity: 1,
-              rate: effectiveBase,
-              amount: effectiveBase,
-            });
-          }
-          if (ptAmt > 0) {
-            items.push({
-              description: `Personal Training - ${renewalForm.ptPlanType}`,
-              quantity: 1,
-              rate: ptAmt,
-              amount: ptAmt,
-            });
-          }
+          const { items, subTotal, discount: invoiceDiscount } = buildMembershipInvoiceItems({
+            planType: renewalForm.PlanType,
+            planPeriod: renewalForm.PlanPeriod,
+            planListPrice: hasMatrixPrice ? renewalBasePrice : 0,
+            admissionFee: 0,
+            isReAdmission: false,
+            extraAmount: 0,
+            ptPlanType: renewalForm.ptPlanType,
+            ptPlanPeriod: renewalForm.ptPlanType ? renewalForm.PlanPeriod : '',
+            ptAmount: ptAmt,
+            total: totalNum,
+          });
           if (items.length === 0 && totalNum > 0) {
             items.push({
-              description: renewalForm.PlanType || 'Renewal Fees',
+              description: renewalForm.PlanPeriod
+                ? `${renewalForm.PlanType || 'Renewal'} - ${renewalForm.PlanPeriod}`
+                : renewalForm.PlanType || 'Renewal Fees',
               quantity: 1,
               rate: totalNum,
               amount: totalNum,
@@ -1016,13 +1020,15 @@ export default function BillingScreen({ navigation, route }) {
               customerWhatsapp: mergedMember.Whatsapp || null,
               customerPhone: mergedMember.Mobile || null,
               customerAddress: mergedMember.Address || null,
+              gender: mergedMember.Gender || null,
+              age: mergedMember.Age ?? null,
               Aadhaar: mergedMember.Aadhaar || null,
               clientNumber: resolvedClientNo,
               receiptNumber: renewalReceiptNum ?? resolvedClientNo ?? '',
               invoiceDate: renewalForm.DateOfRenewal,
-              subTotal: totalNum,
+              subTotal,
               tax: 0,
-              discount: 0,
+              discount: invoiceDiscount,
               total: totalNum,
               paidAmount: paidNum,
               balance: Math.max(0, totalNum - paidNum),
@@ -1030,8 +1036,16 @@ export default function BillingScreen({ navigation, route }) {
               planType: renewalForm.PlanType,
               planPeriod: renewalForm.PlanPeriod,
               dateOfJoining: mergedMember.DateOfJoining || renewalForm.DateOfRenewal,
-              expiryDate: renewalForm.MembershipExpiryDate,
+              dateOfRenewal: renewalForm.DateOfRenewal,
+              expiryDate:
+                renewalForm.MembershipExpiryDate || mergedMember.admission_expiry_date || '',
               nextDueDate: renewalForm.NextDuedate,
+              renewalReceiptNumber:
+                renewalReceiptNum ?? mergedMember.RenewalReceiptNumber ?? null,
+              ptPlanType: renewalForm.ptPlanType || null,
+              ptPlanPeriod: renewalForm.ptPlanType ? renewalForm.PlanPeriod : null,
+              hasImage: Boolean(renewalPhoto || mergedMember.hasImage),
+              localPhotoUri: renewalPhoto?.uri || null,
               paymentMode: renewalForm.paymentMode || 'CASH',
               status,
               items,
