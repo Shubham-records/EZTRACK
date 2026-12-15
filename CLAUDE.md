@@ -1,3 +1,5 @@
+> **Start of a new session:** read `SESSION_HANDOFF.md` (what is done, what is next, build and test notes). Update it at the end of each session.
+
 ## Git workflow & deployment (read before any commit/push)
 
 - **Branches — only these exist:**

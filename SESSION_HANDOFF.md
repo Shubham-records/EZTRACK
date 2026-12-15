@@ -1,0 +1,68 @@
+# EZTRACK session handoff
+
+Last update: 2026-12-16. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
+
+## 1. Current state
+
+- All work is on `main` and deployed. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
+- Database head: `015_allow_negative_discount_line`.
+- Backend tests: 283 passed (last full run, 2026-12-15).
+- Web Playwright suite (`frontend/tests/e2e/`): 16 of 16 passed against a local stack.
+- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). A copy is in the phone folder `Download/eztrack.apk`.
+
+## 2. Done (this period)
+
+### Platform and superadmin
+- Superadmin panel: dashboard, gyms, plan tiers, settings, gym subscription control, maintenance notice and restrict mode.
+- Trial: 7 days, then read-only. Purge after 7 more days.
+- Read-only mode returns HTTP 423 on writes. Web and mobile show banners.
+- Superadmin account is in the DB. It was created from `SUPERADMIN_USERNAME` / `SUPERADMIN_PASSWORD_HASH` in the root `.env` and on Render.
+
+### Plan checkout with coupons (Phase 2, no payment gateway yet)
+- Superadmin creates coupons: percent or flat, plan limits, total and per-gym limits, validity dates, months granted.
+- Gym owner: Subscription page on web and mobile. A 100% coupon activates the plan at once. A price above zero returns "Online payment is coming soon".
+- Mobile: Subscription is in the side menu (owner only), in Settings, and opens from the access banner.
+
+### Billing and invoice PDF (web and mobile)
+- One Confirm button, then a "Bill saved" modal with Download and WhatsApp.
+- Invoice PDF shows: member photo, all member fields (full phone and address, Aadhaar last 4 only), membership details per bill type (Admission, Re-admission, Renewal), price breakup (plan, admission or re-admission fee, PT, extra charges, Discount line), summary, terms.
+- Font size is 1.5x. When the gym has no address, phone or logo, the PDF shows demo text and a "YOUR LOGO" box.
+- The admission validity date is not on the invoice. Renewal shows Next Due.
+- Receipt number uses the invoice id (API returns `latestInvoiceId`). It matches the Invoices page.
+
+### Mobile only
+- WhatsApp: opens WhatsApp directly with the PDF and the message together (`react-native-share`). If WhatsApp and WhatsApp Business are both installed, the user picks one. Message only opens the WhatsApp app.
+- Invoice screen: round icon buttons (Download, WhatsApp, Delete, Close).
+- No internet: red "No internet connection" bar on login; login stops at once when offline; login time limit 30 s; the offline bar says "No internet connection".
+
+### Fixes
+- Web: a write after a new tab or browser restart got CSRF 403. The app now refreshes the session and sends the request again.
+- Web: the duplicate-member check got 422 (numbers sent as numbers). Fixed.
+- Web: Members list and 4 other raw fetches now send the Bearer token (browsers that block cross-site cookies showed empty lists).
+- Web: the READ_ONLY message stays on screen. A generic error toast no longer replaces it.
+
+## 3. Next steps (in order)
+
+1. **User check of the latest APK** (phone): WhatsApp opens with PDF + message, round icons on the invoice screen, Subscription in the side menu, receipt number starts with `EZT-`.
+2. **User setup** (later, by the user): gym logo, address and phone in Settings > Branch details.
+3. **Clean test data in production**: delete members named "Zz Phonetest Mxtr" and "Zz Pdftest ..." (6 members).
+4. **Maestro flows** (`expo/.maestro/`): convert the phone checks into scripts: admission bill with photo and discount, PDF download, WhatsApp, invoice icons, coupon flow, Subscription menu. Run them with Haiku.
+5. **Phone test of other bill types**: Renewal, Re-admission, Supplement bill PDF, and re-download from the Invoices page (web and phone).
+6. **Before real gyms use the app**:
+   - Razorpay after the user's PAN/KYC is done. It goes in the checkout step that now returns "Online payment is coming soon".
+   - Render paid plan (the free plan sleeps; the first login after idle can pass the 30 s limit).
+   - Daily database backups.
+   - Remove the "Testing phase" note from `CLAUDE.md`.
+7. **Phase 3 (on hold)**: WhatsApp credits and automatic sending through a Meta Solution Partner.
+
+## 4. Things to know
+
+- **APK build** (local, no EAS login on this computer):
+  `cd expo/android && NODE_ENV=production ./gradlew.bat assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a`
+  - Do not run `expo prebuild`. The `android/` folder has hand edits that git does not track: release signing (`keystore.properties`, `eztrack-release.keystore`) and the WhatsApp `<queries>` entries in `AndroidManifest.xml`.
+  - The phone blocks `adb install` (MIUI "Install via USB" is off). Push the APK to `/sdcard/Download/` and the user installs it.
+  - In Git Bash, set `MSYS_NO_PATHCONV=1` before `adb` commands with `/sdcard` paths.
+- **Phone tests**: wrap every adb call in `timeout 30`. The phone locks during long runs; ask the user to keep it unlocked. Phone tests on the installed APK use production; the user must log in by hand.
+- **Production web checks**: `frontend/tests/prod/billing-pdf.mjs` runs on production with a saved login session (the user logs in once with `frontend/tests/prod/save-login.mjs`). Keep the session file outside the repo.
+- **Agent roles**: agy codes (read/edit only, no shell), Haiku tests, Sonnet reviews, Opus plans and does the final check. agy does not test (each shell command needs approval).
+- **Untracked local files** (user's own, do not commit): `.claude/settings.local.json`, `VPS_DOCKER_BENCHMARK_REPORT.md`, `backend/scratch/`.
