@@ -89,6 +89,10 @@ export default function MobileDrawer({
     ...(!isStaff
       ? [{ name: 'Settings', label: 'Settings & Config', icon: 'settings-outline', route: 'Settings' }]
       : []),
+    // Owner only: the gym's EZTRACK plan, coupons and renewal.
+    ...(userRole === 'OWNER'
+      ? [{ name: 'Subscription', label: 'Subscription', icon: 'ribbon-outline', route: 'Subscription' }]
+      : []),
     ...(userRole === 'OWNER'
       ? [{ name: 'AuditLogs', label: 'Audit Logs', icon: 'time-outline', route: 'AuditLogs' }]
       : []),
