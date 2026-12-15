@@ -70,6 +70,8 @@ class MemberBase(BaseModel):
 class MemberCreate(MemberBase):
     paymentMode: Optional[str] = "CASH"
     paidAmount: Optional[float] = None
+    # Matrix list price for the selected plan and period (billing only).
+    planListPrice: Optional[float] = Field(None, ge=0)
 
 class MemberUpdate(MemberBase):
     # All fields from Base are optional by default if not '...' required, 

@@ -7,9 +7,10 @@ import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
 import {
   validateContactFields, loadPricingAndSettings,
-  computeBasePrice, computePtAmount, computeTotal,
+  computeBasePrice, computePtAmount, computeTotal, buildMembershipInvoiceItems,
   inputStyle, labelStyle, selectStyle,
 } from './utils/formHelpers';
+import { blobToPdfImageDataUrl } from './utils/whatsappShare';
 
 export default function ReAdmission() {
   const { showToast } = useToast();
@@ -196,33 +197,54 @@ export default function ReAdmission() {
   }, [formData.PlanPeriod, formData.DateOfReJoin, gymSettings]);
 
   const buildReAdmissionInvoiceData = (responseData) => {
-    const basePrice = computeBasePrice(formData, pricingMatrix);
+    const hasMatrixPrice = Boolean(
+      formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
+    );
+    const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : 0;
     const admFee = applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0;
+    const extraAmt = parseFloat(formData.extraAmount) || 0;
     const ptAmt = formData.ptPlanType ? (parseFloat(formData.ptAmount) || 0) : 0;
-
-    const items = [];
-    if (basePrice > 0) items.push({ description: formData.PlanType || 'Membership', quantity: 1, rate: basePrice, amount: basePrice });
-    if (admFee > 0) items.push({ description: 'Re-Admission Fee', quantity: 1, rate: admFee, amount: admFee });
-    if (ptAmt > 0) items.push({ description: `Personal Training - ${formData.ptPlanType}`, quantity: 1, rate: ptAmt, amount: ptAmt });
+    const { items, subTotal, discount } = buildMembershipInvoiceItems({
+      planType: formData.PlanType,
+      planPeriod: formData.PlanPeriod,
+      planListPrice,
+      admissionFee: admFee,
+      isReAdmission: true,
+      extraAmount: extraAmt,
+      ptPlanType: formData.ptPlanType,
+      ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : '',
+      ptAmount: ptAmt,
+      total: formData.LastPaymentAmount,
+    });
 
     return {
       ...formData,
       ...responseData,
+      memberId: responseData?.id || formData.id || null,
       customerName: formData.Name,
-      customerWhatsapp: formData.Whatsapp,
-      customerPhone: formData.Mobile,
-      customerAddress: formData.Address,
-      Aadhaar: formData.Aadhaar,
-      clientNumber: formData.MembershipReceiptnumber,
+      customerWhatsapp: responseData?.Whatsapp || formData.Whatsapp,
+      customerPhone: responseData?.Mobile || formData.Mobile,
+      customerAddress: responseData?.Address || formData.Address,
+      gender: responseData?.Gender || formData.Gender,
+      age: responseData?.Age ?? formData.Age,
+      Aadhaar: responseData?.Aadhaar || formData.Aadhaar,
+      clientNumber: responseData?.MembershipReceiptnumber ?? formData.MembershipReceiptnumber,
       invoiceDate: formData.DateOfReJoin,
+      subTotal,
+      discount,
       total: formData.LastPaymentAmount,
       paidAmount: formData.paidAmount,
       billType: 'Re-Admission',
       planType: formData.PlanType,
       planPeriod: formData.PlanPeriod,
-      dateOfJoining: formData.DateOfReJoin,
-      expiryDate: formData.MembershipExpiryDate,
+      dateOfJoining: formData.DateOfJoining || responseData?.DateOfJoining,
+      dateOfReJoin: formData.DateOfReJoin,
+      expiryDate: formData.MembershipExpiryDate || responseData?.admission_expiry_date,
       nextDueDate: formData.NextDuedate,
+      ptPlanType: formData.ptPlanType || null,
+      ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,
+      hasImage: Boolean(imageFile || imagePreview || responseData?.hasImage),
+      memberPhotoBase64: responseData?._localPhotoBase64 || null,
       paymentMode: formData.paymentMode || 'CASH',
       status: (formData.LastPaymentAmount || 0) - (formData.paidAmount || 0) > 0 ? 'PARTIAL' : 'PAID',
       items,
@@ -253,7 +275,19 @@ export default function ReAdmission() {
     try {
       validateContactFields(formData);
 
-      const response = await api.post('/api/members/re-admission', { ...formData, extraDays: 0, Billtype: 'Re-Admission', LastPaymentDate: formData.DateOfReJoin });
+      const hasMatrixPrice = Boolean(
+        formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
+      );
+      const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : null;
+      const response = await api.post('/api/members/re-admission', {
+        ...formData,
+        admissionPrice: applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0,
+        ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,
+        ...(planListPrice !== null ? { planListPrice } : {}),
+        extraDays: 0,
+        Billtype: 'Re-Admission',
+        LastPaymentDate: formData.DateOfReJoin,
+      });
 
       const responseData = response.data;
       if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save readmission`));
@@ -264,6 +298,7 @@ export default function ReAdmission() {
         } catch (imgErr) {
           console.error('Re-admission photo upload failed', imgErr);
         }
+        responseData._localPhotoBase64 = await blobToPdfImageDataUrl(imageFile);
       }
 
       return responseData;

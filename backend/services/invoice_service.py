@@ -100,44 +100,59 @@ async def create_membership_invoice(
     pt_plan_period: Optional[str] = None,
     invoice_type: str = "New Admission",
     invoice_date: Optional[date] = None,
+    plan_list_price: Optional[Union[Decimal, float]] = None,
 ) -> Invoice:
     """
-    Creates an Invoice and PaymentEvent for a new admission, re-admission, or renewal.
-    NOTE: Caller is responsible for commit and audit logging.
+    Create an Invoice and PaymentEvent for admission, re-admission, or renewal.
+    Caller handles commit and audit logging.
     """
     items = []
-        
-    # Calculate base plan price
+
     total_amount = _quantize_money(_to_decimal(last_payment_amount))
     paid_dec = _quantize_money(_to_decimal(paid_amount))
     admission_dec = _quantize_money(_to_decimal(admission_price))
     extra_dec = _quantize_money(_to_decimal(extra_amount))
     pt_dec = _quantize_money(_to_decimal(pt_amount))
+
+    plan_desc = f"{plan_type} - {plan_period}" if plan_period else f"{plan_type}"
+    is_readmission = (invoice_type or "").strip().lower() in ("re-admission", "readmission")
+    fee_label = "Re-admission Fee" if is_readmission else "Admission Fee"
+
+    discount_dec = Decimal("0.00")
+    sub_total_dec = total_amount
     base_plan_price = total_amount - admission_dec - extra_dec - pt_dec
-        
-    # Add items
+
+    if plan_list_price is not None:
+        list_price_dec = _quantize_money(_to_decimal(plan_list_price))
+        expected_sum = _quantize_money(list_price_dec + admission_dec + extra_dec + pt_dec)
+        if total_amount < expected_sum:
+            # Keep the list price on the plan line and add a negative Discount line.
+            discount_dec = _quantize_money(expected_sum - total_amount)
+            sub_total_dec = expected_sum
+            base_plan_price = list_price_dec
+
     if base_plan_price > 0:
         items.append({
-            "description": f"{plan_type}",
+            "description": plan_desc,
             "quantity": 1,
             "rate": base_plan_price,
-            "amount": base_plan_price
+            "amount": base_plan_price,
         })
 
     if admission_dec > 0:
         items.append({
-            "description": "Admission Fee",
+            "description": fee_label,
             "quantity": 1,
             "rate": admission_dec,
-            "amount": admission_dec
+            "amount": admission_dec,
         })
-        
+
     if extra_dec > 0:
         items.append({
             "description": "Extra Charges",
             "quantity": 1,
             "rate": extra_dec,
-            "amount": extra_dec
+            "amount": extra_dec,
         })
 
     if pt_dec > 0:
@@ -146,12 +161,20 @@ async def create_membership_invoice(
             "description": pt_desc,
             "quantity": 1,
             "rate": pt_dec,
-            "amount": pt_dec
+            "amount": pt_dec,
+        })
+
+    if discount_dec > 0:
+        items.append({
+            "description": "Discount",
+            "quantity": 1,
+            "rate": -discount_dec,
+            "amount": -discount_dec,
         })
 
     # Calculate payment details
     balance = max(Decimal("0.00"), total_amount - paid_dec)
-    
+
     payment_status = 'PAID'
     if balance > 0:
         payment_status = 'PARTIAL' if paid_dec > 0 else 'PENDING'
@@ -172,12 +195,12 @@ async def create_membership_invoice(
         customerName=member_name,
         invoiceDate=invoice_date or datetime.now().date(),
         lineItems=line_models,
-        subTotal=total_amount,
+        subTotal=sub_total_dec,
         total=total_amount,
         status=payment_status,
         paymentMode=payment_mode,
         tax=Decimal("0.00"),
-        discount=Decimal("0.00"),
+        discount=discount_dec,
         paidAmount=paid_dec,
         lastEditedBy=gym_username,
         editReason=f"{invoice_type} | Paid: ₹{paid_dec:.0f} | Balance: ₹{balance:.0f}" if payment_status != 'PAID' else invoice_type

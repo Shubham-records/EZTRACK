@@ -47,6 +47,80 @@ function htmlToPlainText(html) {
     return text.trim();
 }
 
+// Format ISO or DD/MM/YYYY dates for display.
+function formatDisplayDate(rawDate) {
+    if (!rawDate) return '';
+    const str = String(rawDate).trim();
+    if (!str) return '';
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) return str;
+    const ymd = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymd) return `${ymd[3]}/${ymd[2]}/${ymd[1]}`;
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleDateString('en-IN');
+    }
+    return str;
+}
+
+// Format currency with negative sign before Rs.
+function formatMoney(amount) {
+    const num = Number(amount) || 0;
+    if (num < 0) return `-Rs ${Math.abs(num).toLocaleString('en-IN')}`;
+    return `Rs ${num.toLocaleString('en-IN')}`;
+}
+
+function formatGender(raw) {
+    if (!raw) return '';
+    const s = String(raw).trim();
+    if (!s) return '';
+    if (s === 'M' || s.toLowerCase() === 'male') return 'Male';
+    if (s === 'F' || s.toLowerCase() === 'female') return 'Female';
+    if (s === 'O' || s.toLowerCase() === 'other') return 'Other';
+    return s;
+}
+
+function maskAadhaarLast4(raw) {
+    if (!raw) return '';
+    const s = String(raw).trim();
+    if (!s || s === '[DECRYPTION_ERROR]') return '';
+    const digits = s.replace(/\D/g, '');
+    if (digits.length >= 4) return '********' + digits.slice(-4);
+    return s.length >= 4 ? '********' + s.slice(-4) : s;
+}
+
+function detectBillCategory(invoiceData) {
+    const raw = String(
+        invoiceData.billType ||
+        invoiceData.Billtype ||
+        invoiceData.invoiceType ||
+        invoiceData.editReason ||
+        ''
+    ).toLowerCase();
+    if (raw.includes('protein') || raw.includes('supplement')) return 'protein';
+    if (raw.includes('re-admission') || raw.includes('readmission')) return 're-admission';
+    if (raw.includes('renewal')) return 'renewal';
+    if (raw.includes('admission')) return 'admission';
+    if (invoiceData.planType || invoiceData.PlanType || invoiceData.planPeriod || invoiceData.PlanPeriod) {
+        return 'admission';
+    }
+    return 'general';
+}
+
+function resolvePtPlanLabel(invoiceData, rawItems) {
+    if (invoiceData.ptPlanType) {
+        const ptName = String(invoiceData.ptPlanType).trim();
+        const ptPeriod = invoiceData.ptPlanPeriod || invoiceData.PlanPeriod || invoiceData.planPeriod;
+        return ptPeriod && !ptName.includes('(') ? `${ptName} (${ptPeriod})` : ptName;
+    }
+    if (Array.isArray(rawItems)) {
+        const ptItem = rawItems.find((it) => String(it?.description || '').startsWith('Personal Training - '));
+        if (ptItem) {
+            return String(ptItem.description).replace(/^Personal Training -\s*/, '').trim();
+        }
+    }
+    return '';
+}
+
 /**
  * Generate a comprehensive invoice PDF with gym branding, all billing details,
  * and terms & conditions.
@@ -151,13 +225,11 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
     doc.setFont(undefined, 'normal');
     doc.setTextColor(80);
 
-    const invoiceDate = invoiceData.invoiceDate
-        ? new Date(invoiceData.invoiceDate).toLocaleDateString()
-        : new Date().toLocaleDateString();
+    const invoiceDate = formatDisplayDate(invoiceData.invoiceDate) || new Date().toLocaleDateString('en-IN');
     doc.text(`Date: ${invoiceDate}`, pageWidth - 14, headerY + 12 * FS, { align: 'right' });
 
     if (invoiceData.id) {
-        const receiptNo = (gymSettings?.invoicePrefix || 'EZT-') + invoiceData.id.slice(0, 8).toUpperCase();
+        const receiptNo = (gymSettings?.invoicePrefix || 'EZT-') + String(invoiceData.id).slice(0, 8).toUpperCase();
         doc.text(`Receipt: ${receiptNo}`, pageWidth - 14, headerY + 17 * FS, { align: 'right' });
     }
 
@@ -174,7 +246,9 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
     doc.line(14, dividerY, pageWidth - 14, dividerY);
 
     // ──────────────── CUSTOMER DETAILS + MEMBERSHIP DETAILS ────────────────
-    let detailY = dividerY + 8;
+    const sectionTopY = dividerY + 7;
+    const lineStep = 4.3 * FS;
+    let detailY = sectionTopY;
     doc.setTextColor(0);
     doc.setFontSize(10 * FS);
 
@@ -184,129 +258,197 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
     doc.setFont(undefined, 'normal');
     doc.setFontSize(9 * FS);
 
-    detailY += 6 * FS;
-    const customerName = invoiceData.customerName || invoiceData.memberName || 'N/A';
-    doc.text(`Name: ${customerName}`, 14, detailY);
+    detailY += 5.5 * FS;
 
-    if (invoiceData.clientNumber || invoiceData.MembershipReceiptnumber) {
-        detailY += 5 * FS;
-        doc.text(`Client #: ${invoiceData.clientNumber || invoiceData.MembershipReceiptnumber}`, 14, detailY);
+    // Place the member photo to the left of the text block when available.
+    const photoSize = 26;
+    const photoGap = 4;
+    let hasPhoto = false;
+    let photoBottomY = detailY;
+    if (invoiceData.memberPhotoBase64 && typeof invoiceData.memberPhotoBase64 === 'string') {
+        try {
+            const imgFormat = invoiceData.memberPhotoBase64.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+            const photoTopY = detailY - 3.5;
+            doc.addImage(invoiceData.memberPhotoBase64, imgFormat, 14, photoTopY, photoSize, photoSize);
+            hasPhoto = true;
+            photoBottomY = photoTopY + photoSize;
+        } catch (e) {
+            console.warn('Failed to add member photo to PDF', e);
+        }
     }
 
-    if (invoiceData.customerPhone || invoiceData.Mobile) {
-        detailY += 5 * FS;
-        const phone = String(invoiceData.customerPhone || invoiceData.Mobile);
-        doc.text(`Mobile: ${phone}`, 14, detailY);
+    const leftTextX = hasPhoto ? 14 + photoSize + photoGap : 14;
+    const leftMaxWidth = 103 - leftTextX; // keep a gap before the right column (x = 110)
+
+    const printLeftLine = (label, rawVal) => {
+        if (rawVal === null || rawVal === undefined) return;
+        const val = sanitize(rawVal);
+        if (!val) return;
+        fitText(doc, `${label}: ${val}`, leftTextX, detailY, leftMaxWidth, 9 * FS, 7.5);
+        detailY += lineStep;
+    };
+
+    printLeftLine('Name', invoiceData.customerName || invoiceData.memberName || invoiceData.Name);
+    printLeftLine('Client #', invoiceData.clientNumber ?? invoiceData.MembershipReceiptnumber);
+    printLeftLine('Mobile', invoiceData.customerPhone || invoiceData.Mobile);
+    printLeftLine('WhatsApp', invoiceData.customerWhatsapp || invoiceData.Whatsapp);
+
+    const rawAddr = invoiceData.customerAddress || invoiceData.Address;
+    if (rawAddr && sanitize(rawAddr)) {
+        doc.setFontSize(9 * FS);
+        const addrLines = doc.splitTextToSize(`Address: ${sanitize(rawAddr)}`, leftMaxWidth);
+        doc.text(addrLines, leftTextX, detailY);
+        detailY += addrLines.length * lineStep;
     }
 
-    if (invoiceData.customerWhatsapp || invoiceData.Whatsapp) {
-        detailY += 5 * FS;
-        const wa = String(invoiceData.customerWhatsapp || invoiceData.Whatsapp);
-        doc.text(`WhatsApp: ${wa}`, 14, detailY);
+    printLeftLine('Gender', formatGender(invoiceData.gender ?? invoiceData.Gender));
+    const ageVal = invoiceData.age ?? invoiceData.Age;
+    if (ageVal !== null && ageVal !== undefined && String(ageVal).trim() !== '') {
+        printLeftLine('Age', String(ageVal));
+    }
+    printLeftLine('Aadhaar', maskAadhaarLast4(invoiceData.Aadhaar));
+
+    if (hasPhoto) {
+        detailY = Math.max(detailY, photoBottomY + 2);
     }
 
-    if (invoiceData.customerAddress || invoiceData.Address) {
-        detailY += 5 * FS;
-        const fullAddr = String(invoiceData.customerAddress || invoiceData.Address);
-        // Full address, wrapped so it stays in the left column.
-        const addrLines = doc.splitTextToSize(`Address: ${sanitize(fullAddr)}`, 85);
-        doc.text(addrLines, 14, detailY);
-        detailY += (addrLines.length - 1) * 4 * FS;
-    }
-
-    if (invoiceData.Aadhaar) {
-        detailY += 5 * FS;
-        const aadhaar = String(invoiceData.Aadhaar);
-        const maskedAadhaar = aadhaar.length >= 4 ? '********' + aadhaar.slice(-4) : aadhaar;
-        doc.text(`Aadhaar: ${maskedAadhaar}`, 14, detailY);
-    }
+    // Resolve line items early so PT plan can be inferred when re-downloading.
+    const rawItems = Array.isArray(invoiceData.items) && invoiceData.items.length > 0
+        ? invoiceData.items
+        : Array.isArray(invoiceData.lineItems) && invoiceData.lineItems.length > 0
+        ? invoiceData.lineItems
+        : null;
 
     // Right column: Membership Details
-    let rightY = dividerY + 8;
+    let rightY = sectionTopY;
     const rightX = 110;
+    const rightMaxWidth = pageWidth - 14 - rightX;
+    const billCategory = detectBillCategory(invoiceData);
+    const ptPlanLabel = resolvePtPlanLabel(invoiceData, rawItems);
 
-    const hasMembershipDetails = invoiceData.planType || invoiceData.PlanType || invoiceData.planPeriod || invoiceData.PlanPeriod;
+    const hasMembershipFields = Boolean(
+        invoiceData.planType || invoiceData.PlanType ||
+        invoiceData.planPeriod || invoiceData.PlanPeriod ||
+        invoiceData.dateOfJoining || invoiceData.DateOfJoining ||
+        invoiceData.dateOfReJoin || invoiceData.DateOfReJoin ||
+        invoiceData.dateOfRenewal || invoiceData.DateOfRenewal ||
+        invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date
+    );
 
-    if (hasMembershipDetails) {
+    if (billCategory !== 'protein' && hasMembershipFields) {
         doc.setFontSize(10 * FS);
         doc.setFont(undefined, 'bold');
         doc.text('MEMBERSHIP DETAILS:', rightX, rightY);
         doc.setFont(undefined, 'normal');
         doc.setFontSize(9 * FS);
 
-        rightY += 6 * FS;
-        if (invoiceData.billType || invoiceData.Billtype || invoiceData.editReason) {
-            doc.text(`Type: ${invoiceData.billType || invoiceData.Billtype || invoiceData.editReason}`, rightX, rightY);
-            rightY += 5 * FS;
-        }
-        if (invoiceData.planType || invoiceData.PlanType) {
-            doc.text(`Plan: ${invoiceData.planType || invoiceData.PlanType}`, rightX, rightY);
-            rightY += 5 * FS;
-        }
-        if (invoiceData.planPeriod || invoiceData.PlanPeriod) {
-            doc.text(`Duration: ${invoiceData.planPeriod || invoiceData.PlanPeriod}`, rightX, rightY);
-            rightY += 5 * FS;
-        }
-        if (invoiceData.dateOfJoining || invoiceData.DateOfJoining) {
-            doc.text(`Join Date: ${invoiceData.dateOfJoining || invoiceData.DateOfJoining}`, rightX, rightY);
-            rightY += 5 * FS;
-        }
-        if (invoiceData.expiryDate || invoiceData.MembershipExpiryDate) {
-            doc.text(`Expiry: ${invoiceData.expiryDate || invoiceData.MembershipExpiryDate}`, rightX, rightY);
-            rightY += 5 * FS;
-        }
-        if (invoiceData.nextDueDate || invoiceData.NextDuedate) {
-            doc.text(`Next Due: ${invoiceData.nextDueDate || invoiceData.NextDuedate}`, rightX, rightY);
-            rightY += 5 * FS;
+        rightY += 5.5 * FS;
+
+        const printRightLine = (label, rawVal) => {
+            if (rawVal === null || rawVal === undefined) return;
+            const val = sanitize(rawVal);
+            if (!val) return;
+            fitText(doc, `${label}: ${val}`, rightX, rightY, rightMaxWidth, 9 * FS, 7.5);
+            rightY += lineStep;
+        };
+
+        const planVal = invoiceData.planType || invoiceData.PlanType;
+        const periodVal = invoiceData.planPeriod || invoiceData.PlanPeriod;
+
+        if (billCategory === 'renewal') {
+            printRightLine('Type', invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Renewal');
+            printRightLine('Plan', planVal);
+            printRightLine('Duration', periodVal);
+            printRightLine('Renewal Date', formatDisplayDate(invoiceData.dateOfRenewal || invoiceData.DateOfRenewal || invoiceData.invoiceDate));
+            printRightLine(
+                'New Expiry Date',
+                formatDisplayDate(
+                    invoiceData.expiryDate ||
+                    invoiceData.MembershipExpiryDate ||
+                    invoiceData.admission_expiry_date ||
+                    invoiceData.nextDueDate ||
+                    invoiceData.NextDuedate
+                )
+            );
+            printRightLine('Renewal Receipt No', invoiceData.renewalReceiptNumber ?? invoiceData.RenewalReceiptNumber);
+            printRightLine('PT Plan', ptPlanLabel);
+        } else if (billCategory === 're-admission') {
+            printRightLine('Type', invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Re-Admission');
+            printRightLine('Plan', planVal);
+            printRightLine('Duration', periodVal);
+            printRightLine('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
+            printRightLine('Re-join Date', formatDisplayDate(invoiceData.dateOfReJoin || invoiceData.DateOfReJoin));
+            printRightLine('Expiry Date', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
+            printRightLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
+            printRightLine('PT Plan', ptPlanLabel);
+        } else {
+            printRightLine('Type', invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Admission');
+            printRightLine('Plan', planVal);
+            printRightLine('Duration', periodVal);
+            printRightLine('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
+            printRightLine('Expiry Date', formatDisplayDate(invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date));
+            printRightLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
+            printRightLine('PT Plan', ptPlanLabel);
         }
     }
 
     // ──────────────── ITEMS TABLE ────────────────
-    const tableStartY = Math.max(detailY, rightY) + 10;
+    const tableStartY = Math.max(detailY, rightY) + 6;
 
     const tableData = [];
-    let subTotal = 0;
+    let positiveSubTotal = 0;
+    let lineDiscountSum = 0;
 
-    if (invoiceData.items && Array.isArray(invoiceData.items)) {
-        invoiceData.items.forEach(item => {
+    if (rawItems) {
+        rawItems.forEach((item) => {
             const qty = item.quantity || 1;
-            const rate = item.rate || item.amount || 0;
-            const amount = item.amount || (qty * rate);
+            const rate = parseFloat(item.rate ?? item.amount ?? 0);
+            const amount = parseFloat(item.amount ?? (qty * rate));
+            const desc = item.description || 'Item';
+            const isDiscountLine = amount < 0 || String(desc).trim().toLowerCase() === 'discount';
+            if (isDiscountLine) {
+                lineDiscountSum += Math.abs(amount);
+            } else {
+                positiveSubTotal += amount;
+            }
             tableData.push([
-                item.description || 'Item',
+                desc,
                 qty,
-                `Rs ${Number(rate).toLocaleString()}`,
-                `Rs ${Number(amount).toLocaleString()}`
+                formatMoney(rate),
+                formatMoney(amount)
             ]);
-            subTotal += amount;
-        });
-    } else if (invoiceData.lineItems && Array.isArray(invoiceData.lineItems) && invoiceData.lineItems.length > 0) {
-        // Backend returns lineItems (relational model)
-        invoiceData.lineItems.forEach(item => {
-            const qty = item.quantity || 1;
-            const rate = parseFloat(item.rate || item.amount || 0);
-            const amount = parseFloat(item.amount || (qty * rate));
-            tableData.push([
-                item.description || 'Item',
-                qty,
-                `Rs ${Number(rate).toLocaleString()}`,
-                `Rs ${Number(amount).toLocaleString()}`
-            ]);
-            subTotal += amount;
         });
     } else {
-        // Fallback: build items from invoice fields
-        const desc = invoiceData.editReason || invoiceData.billType || 'Membership Fees';
-        const total = invoiceData.total || 0;
-        tableData.push([desc, 1, `Rs ${Number(total).toLocaleString()}`, `Rs ${Number(total).toLocaleString()}`]);
-        subTotal = total;
+        // Fallback: build one row from invoice fields
+        const planVal = invoiceData.planType || invoiceData.PlanType;
+        const periodVal = invoiceData.planPeriod || invoiceData.PlanPeriod;
+        const desc = planVal
+            ? (periodVal ? `${planVal} - ${periodVal}` : planVal)
+            : (invoiceData.editReason || invoiceData.billType || 'Membership Fees');
+        const fallbackTotal = Number(invoiceData.total) || 0;
+        tableData.push([desc, 1, formatMoney(fallbackTotal), formatMoney(fallbackTotal)]);
+        positiveSubTotal = fallbackTotal;
     }
+
+    const discount = Number(invoiceData.discount) > 0 ? Number(invoiceData.discount) : lineDiscountSum;
+    let subTotal = positiveSubTotal;
+    if (invoiceData.subTotal !== undefined && invoiceData.subTotal !== null) {
+        const rawSub = Number(invoiceData.subTotal);
+        if (!(lineDiscountSum > 0 && rawSub < positiveSubTotal)) {
+            subTotal = rawSub;
+        }
+    }
+    const tax = Number(invoiceData.tax) || 0;
+    const finalTotal = invoiceData.total !== undefined && invoiceData.total !== null
+        ? Number(invoiceData.total)
+        : Math.max(0, subTotal - discount + tax);
 
     autoTable(doc, {
         startY: tableStartY,
         head: [['Description', 'Qty', 'Rate (Rs)', 'Amount (Rs)']],
         body: tableData,
         theme: 'grid',
+        styles: { cellPadding: 2 },
         headStyles: {
             fillColor: [40, 40, 40],   // Dark grey/black header
             textColor: [255, 255, 255],
@@ -324,81 +466,84 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
     });
 
     // ──────────────── PAYMENT SUMMARY ────────────────
-    let summaryY = (doc.lastAutoTable?.finalY || doc.previousAutoTable?.finalY || tableStartY + 30) + 10;
+    let summaryY = (doc.lastAutoTable?.finalY || doc.previousAutoTable?.finalY || tableStartY + 30) + 8;
+
+    const summaryRows = [
+        { label: 'Sub Total:', value: formatMoney(subTotal), kind: 'normal' },
+    ];
+    if (discount > 0) {
+        summaryRows.push({ label: 'Discount:', value: `-${formatMoney(discount)}`, kind: 'normal' });
+    }
+    if ((gymSettings?.enableGST && tax > 0) || tax > 0) {
+        summaryRows.push({
+            label: `GST (${gymSettings?.memberGSTPercent || 18}%):`,
+            value: formatMoney(tax),
+            kind: 'normal',
+        });
+    }
+    summaryRows.push({ label: 'TOTAL:', value: formatMoney(finalTotal), kind: 'total' });
+
+    const hasPaidAmount = invoiceData.paidAmount !== undefined && invoiceData.paidAmount !== null && invoiceData.paidAmount !== '';
+    if (hasPaidAmount) {
+        const paidNum = Number(invoiceData.paidAmount) || 0;
+        summaryRows.push({ label: 'Paid:', value: formatMoney(paidNum), kind: 'normal' });
+        const balance = Math.max(0, finalTotal - paidNum);
+        if (balance > 0) {
+            summaryRows.push({ label: 'Balance Due:', value: formatMoney(balance), kind: 'balance' });
+        }
+    }
+    summaryRows.push({ label: `Mode: ${invoiceData.paymentMode || 'CASH'}`, value: '', kind: 'mode' });
+
+    const rowStep = 5.2 * FS;
+    const boxHeight = (9 * FS) + (summaryRows.length * rowStep) + 2;
+    if (summaryY - 5 + boxHeight > 282) {
+        doc.addPage();
+        summaryY = 20;
+    }
 
     // Summary box on the right side
     const summaryX = 105;
     const summaryWidth = pageWidth - 14 - summaryX;
 
     doc.setFillColor(248, 248, 248);
-    doc.roundedRect(summaryX, summaryY - 6, summaryWidth, 46 * FS, 3, 3, 'F');
+    doc.roundedRect(summaryX, summaryY - 5, summaryWidth, boxHeight, 3, 3, 'F');
 
     doc.setFontSize(10 * FS);
     doc.setFont(undefined, 'bold');
     doc.setTextColor(0);
     doc.text('Payment Summary', summaryX + 4, summaryY + 2 * FS);
 
-    doc.setFont(undefined, 'normal');
-    doc.setFontSize(9 * FS);
-    let sy = summaryY + 10 * FS;
-
-    // Sub Total
-    doc.text('Sub Total:', summaryX + 4, sy);
-    doc.text(`Rs ${Number(subTotal).toLocaleString()}`, pageWidth - 18, sy, { align: 'right' });
-    sy += 6 * FS;
-
-    // GST
-    if (gymSettings?.enableGST && invoiceData.tax) {
-        doc.text(`GST (${gymSettings.memberGSTPercent || 18}%):`, summaryX + 4, sy);
-        doc.text(`Rs ${Number(invoiceData.tax).toLocaleString()}`, pageWidth - 18, sy, { align: 'right' });
-        sy += 6 * FS;
-    }
-
-    // Discount
-    if (invoiceData.discount && invoiceData.discount > 0) {
-        doc.setTextColor(0); // black
-        doc.text('Discount:', summaryX + 4, sy);
-        doc.text(`-Rs ${Number(invoiceData.discount).toLocaleString()}`, pageWidth - 18, sy, { align: 'right' });
-        doc.setTextColor(0);
-        sy += 6 * FS;
-    }
-
-    // Total
-    doc.setFont(undefined, 'bold');
-    doc.setFontSize(11 * FS);
-    doc.text('TOTAL:', summaryX + 4, sy);
-    doc.text(`Rs ${Number(invoiceData.total || subTotal).toLocaleString()}`, pageWidth - 18, sy, { align: 'right' });
-    doc.setFont(undefined, 'normal');
-    doc.setFontSize(9 * FS);
-    sy += 6 * FS;
-
-    // Paid / Balance
-    if (invoiceData.paidAmount !== undefined) {
-        doc.text('Paid:', summaryX + 4, sy);
-        doc.text(`Rs ${Number(invoiceData.paidAmount).toLocaleString()}`, pageWidth - 18, sy, { align: 'right' });
-        sy += 6 * FS;
-
-        const balance = (invoiceData.total || subTotal) - invoiceData.paidAmount;
-        if (balance > 0) {
-            doc.setTextColor(220, 38, 38);
+    let sy = summaryY + 9 * FS;
+    summaryRows.forEach((row) => {
+        if (row.kind === 'total') {
             doc.setFont(undefined, 'bold');
-            doc.text('Balance Due:', summaryX + 4, sy);
-            doc.text(`Rs ${Number(balance).toLocaleString()}`, pageWidth - 18, sy, { align: 'right' });
+            doc.setFontSize(11 * FS);
             doc.setTextColor(0);
+        } else if (row.kind === 'balance') {
+            doc.setFont(undefined, 'bold');
+            doc.setFontSize(9 * FS);
+            doc.setTextColor(220, 38, 38);
+        } else {
             doc.setFont(undefined, 'normal');
-            sy += 6 * FS;
+            doc.setFontSize(9 * FS);
+            doc.setTextColor(0);
         }
-    }
-
-    // Payment Mode
-    doc.text(`Mode: ${invoiceData.paymentMode || 'CASH'}`, summaryX + 4, sy);
+        doc.text(row.label, summaryX + 4, sy);
+        if (row.value) {
+            doc.text(row.value, pageWidth - 18, sy, { align: 'right' });
+        }
+        sy += rowStep;
+    });
+    doc.setTextColor(0);
+    doc.setFont(undefined, 'normal');
 
     // ──────────────── TERMS & CONDITIONS ────────────────
-    // Start below the summary box (top summaryY - 6, height 46 * FS) so the line does not touch it.
-    let termsY = Math.max(sy + 15, summaryY - 6 + 46 * FS + 10, (doc.lastAutoTable?.finalY || 0) + 20);
+    const summaryBoxBottom = summaryY - 5 + boxHeight;
+    let termsY = Math.max(summaryBoxBottom + 8, (doc.lastAutoTable?.finalY || 0) + 14);
 
     if (termsPoints && termsPoints.length > 0) {
-        if (termsY > 255) {
+        // Move to a new page only when the heading and one line do not fit above the footer.
+        if (termsY + 12 > 282) {
             doc.addPage();
             termsY = 20;
         }

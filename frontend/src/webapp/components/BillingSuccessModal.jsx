@@ -8,6 +8,7 @@ import {
   renderTemplate,
   fetchWhatsAppTemplate,
   fetchBranchDetailsForInvoice,
+  fetchMemberPhotoDataUrl,
 } from '../utils/whatsappShare';
 
 /**
@@ -48,8 +49,15 @@ export default function BillingSuccessModal({
 
   const buildPdf = async () => {
     const resolvedBranch = await resolveBranchDetails();
+    let payloadForPdf = invoicePayload;
+    if (!payloadForPdf.memberPhotoBase64 && payloadForPdf.memberId && payloadForPdf.hasImage !== false) {
+      const memberPhotoBase64 = await fetchMemberPhotoDataUrl(payloadForPdf.memberId);
+      if (memberPhotoBase64) {
+        payloadForPdf = { ...payloadForPdf, memberPhotoBase64 };
+      }
+    }
     const doc = generateInvoicePDF(
-      invoicePayload,
+      payloadForPdf,
       resolvedBranch,
       gymSettings || {},
       termsPoints || []

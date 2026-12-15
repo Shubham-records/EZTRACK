@@ -107,7 +107,8 @@ class InvoiceLineItem(Base):
         # SCH-03: gymId removed — derive gym context via invoiceId → Invoice.gymId
         Index("ix_invoice_line_invoice", "invoiceId"),
         CheckConstraint("quantity > 0", name="ck_inv_line_qty_positive"),
-        CheckConstraint("amount >= 0", name="ck_inv_line_amt_positive"),
+        # Allow negative amount only on Discount rows so lines still sum to total.
+        CheckConstraint("amount >= 0 OR description = 'Discount'", name="ck_inv_line_amt_positive"),
     )
 
     id        = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)

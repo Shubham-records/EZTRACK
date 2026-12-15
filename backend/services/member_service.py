@@ -156,6 +156,7 @@ async def _apply_member_payment(
     total_amount = float(data.LastPaymentAmount)
     invoice_date = parse_date(getattr(data, 'LastPaymentDate', None)) or datetime.now().date()
     paid = float(data.paidAmount) if getattr(data, 'paidAmount', None) is not None else total_amount
+    raw_list_price = getattr(data, 'planListPrice', None)
     await create_membership_invoice(
         db=db,
         gym_id=gym_id,
@@ -174,6 +175,7 @@ async def _apply_member_payment(
         pt_plan_period=getattr(data, 'ptPlanPeriod', None),
         invoice_type=invoice_type,
         invoice_date=invoice_date,
+        plan_list_price=raw_list_price,
     )
 
 

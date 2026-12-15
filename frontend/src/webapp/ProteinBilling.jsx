@@ -190,12 +190,15 @@ export default function ProteinBilling() {
     ...responseData,
     customerName: formData.customerName,
     customerWhatsapp: formData.customerWhatsapp,
-    invoiceDate: new Date().toISOString(),
-    total: total,
-    paidAmount: formData.paidAmount,
+    customerPhone: formData.customerPhone || formData.customerWhatsapp,
+    invoiceDate: responseData?.invoiceDate || new Date().toISOString(),
+    subTotal: responseData?.subTotal ?? subtotal,
+    discount: responseData?.discount ?? (parseFloat(discount) || 0),
+    total: responseData?.total ?? total,
+    paidAmount: responseData?.paidAmount ?? formData.paidAmount,
     billType: 'Protein',
     paymentMode: formData.paymentMode || 'CASH',
-    status: responseData.status || 'PAID',
+    status: responseData?.status || 'PAID',
   });
 
   const resetForm = () => {

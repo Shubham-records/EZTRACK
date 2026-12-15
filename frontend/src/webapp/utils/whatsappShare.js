@@ -141,6 +141,60 @@ export async function fetchBranchDetailsForInvoice(branchId = null) {
     }
 }
 
+/**
+ * Convert an image Blob or File to a JPEG or PNG data URL for jsPDF.
+ */
+export async function blobToPdfImageDataUrl(blob) {
+    if (!blob) return null;
+    try {
+        const rawDataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+            reader.onerror = () => reject(new Error('FileReader failed'));
+            reader.readAsDataURL(blob);
+        });
+        if (!rawDataUrl) return null;
+        if (rawDataUrl.startsWith('data:image/png') || rawDataUrl.startsWith('data:image/jpeg') || rawDataUrl.startsWith('data:image/jpg')) {
+            return rawDataUrl;
+        }
+        // Re-encode WebP or other browser-supported image formats to JPEG for jsPDF.
+        return await new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = img.naturalWidth || img.width || 200;
+                    canvas.height = img.naturalHeight || img.height || 200;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) return resolve(null);
+                    ctx.drawImage(img, 0, 0);
+                    resolve(canvas.toDataURL('image/jpeg', 0.9));
+                } catch (_) {
+                    resolve(null);
+                }
+            };
+            img.onerror = () => resolve(null);
+            img.src = rawDataUrl;
+        });
+    } catch (_) {
+        return null;
+    }
+}
+
+/**
+ * Fetch the member photo with a 5-second timeout and return a data URL or null.
+ */
+export async function fetchMemberPhotoDataUrl(memberId, timeoutMs = 5000) {
+    if (!memberId) return null;
+    try {
+        const res = await api.getBlob(`/api/members/${encodeURIComponent(memberId)}/image`, { timeoutMs });
+        if (!res.ok || !res.blob || res.blob.size === 0) return null;
+        return await blobToPdfImageDataUrl(res.blob);
+    } catch (_) {
+        return null;
+    }
+}
+
 
 // ────────── Helpers ──────────
 

@@ -7,9 +7,10 @@ import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
 import {
   validateContactFields, loadPricingAndSettings,
-  computeBasePrice, computePtAmount, computeTotal,
+  computeBasePrice, computePtAmount, computeTotal, buildMembershipInvoiceItems,
   inputStyle, labelStyle, selectStyle,
 } from './utils/formHelpers';
+import { blobToPdfImageDataUrl } from './utils/whatsappShare';
 
 // The duplicate search API needs text; form fields can hold numbers.
 const toStrOrNull = (v) => (v === null || v === undefined || v === '' ? null : String(v));
@@ -244,33 +245,53 @@ export default function NewAdmission() {
   };
 
   const buildAdmissionInvoiceData = (responseData) => {
-    const basePrice = computeBasePrice(formData, pricingMatrix);
+    const hasMatrixPrice = Boolean(
+      formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
+    );
+    const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : 0;
     const admFee = applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0;
+    const extraAmt = parseFloat(formData.extraAmount) || 0;
     const ptAmt = formData.ptPlanType ? (parseFloat(formData.ptAmount) || 0) : 0;
-
-    const items = [];
-    if (basePrice > 0) items.push({ description: formData.PlanType || 'Membership', quantity: 1, rate: basePrice, amount: basePrice });
-    if (admFee > 0) items.push({ description: 'Admission Fee', quantity: 1, rate: admFee, amount: admFee });
-    if (ptAmt > 0) items.push({ description: `Personal Training - ${formData.ptPlanType}`, quantity: 1, rate: ptAmt, amount: ptAmt });
+    const { items, subTotal, discount } = buildMembershipInvoiceItems({
+      planType: formData.PlanType,
+      planPeriod: formData.PlanPeriod,
+      planListPrice,
+      admissionFee: admFee,
+      isReAdmission: false,
+      extraAmount: extraAmt,
+      ptPlanType: formData.ptPlanType,
+      ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : '',
+      ptAmount: ptAmt,
+      total: formData.LastPaymentAmount,
+    });
 
     return {
       ...formData,
       ...responseData,
+      memberId: responseData?.id || null,
       customerName: formData.Name,
       customerWhatsapp: formData.Whatsapp,
       customerPhone: formData.Mobile,
       customerAddress: formData.Address,
-      Aadhaar: formData.Aadhaar,
-      clientNumber: formData.MembershipReceiptnumber,
+      gender: formData.Gender,
+      age: formData.Age,
+      Aadhaar: responseData?.Aadhaar || formData.Aadhaar,
+      clientNumber: responseData?.MembershipReceiptnumber ?? formData.MembershipReceiptnumber,
       invoiceDate: formData.DateOfJoining,
+      subTotal,
+      discount,
       total: formData.LastPaymentAmount,
       paidAmount: formData.paidAmount,
       billType: 'Admission',
       planType: formData.PlanType,
       planPeriod: formData.PlanPeriod,
       dateOfJoining: formData.DateOfJoining,
-      expiryDate: formData.MembershipExpiryDate,
+      expiryDate: formData.MembershipExpiryDate || responseData?.admission_expiry_date,
       nextDueDate: formData.NextDuedate,
+      ptPlanType: formData.ptPlanType || null,
+      ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,
+      hasImage: Boolean(imageFile || responseData?.hasImage),
+      memberPhotoBase64: responseData?._localPhotoBase64 || null,
       paymentMode: formData.paymentMode || 'CASH',
       status: (formData.LastPaymentAmount || 0) - (formData.paidAmount || 0) > 0 ? 'PARTIAL' : 'PAID',
       items,
@@ -326,7 +347,18 @@ export default function NewAdmission() {
       }
       validateContactFields(formData);
 
-      const response = await api.post('/api/members', { ...formData, Billtype: 'Admission', LastPaymentDate: formData.DateOfJoining });
+      const hasMatrixPrice = Boolean(
+        formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
+      );
+      const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : null;
+      const response = await api.post('/api/members', {
+        ...formData,
+        admissionPrice: applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0,
+        ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,
+        ...(planListPrice !== null ? { planListPrice } : {}),
+        Billtype: 'Admission',
+        LastPaymentDate: formData.DateOfJoining,
+      });
 
       const responseData = response.data;
       if (!response.ok) throw new Error(api.extractErrorMessage(responseData, `Failed to save admission`));
@@ -337,6 +369,7 @@ export default function NewAdmission() {
         } catch (imgErr) {
           console.error('Admission photo upload failed', imgErr);
         }
+        responseData._localPhotoBase64 = await blobToPdfImageDataUrl(imageFile);
       }
 
       return responseData;

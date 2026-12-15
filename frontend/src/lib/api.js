@@ -348,11 +348,60 @@ export const extractErrorMessage = (responseData, defaultMessage = 'An error occ
     return responseData.message || responseData.error || (typeof responseData.detail === 'object' ? JSON.stringify(responseData.detail) : responseData.detail) || defaultMessage;
 };
 
+export const apiFetchBlob = async (url, { timeoutMs = 5000 } = {}) => {
+    const fullUrl = url.startsWith('/') ? `${baseUrl}${url}` : url;
+    const headers = getAuthHeaders();
+    delete headers['Content-Type'];
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+    try {
+        let response = await fetch(fullUrl, {
+            method: 'GET',
+            headers,
+            credentials: 'include',
+            signal: controller?.signal,
+        });
+
+        if (response.status === 401 && !url.includes('/api/auth/refresh')) {
+            const refreshed = await attemptRefresh();
+            if (refreshed) {
+                const retryHeaders = getAuthHeaders();
+                delete retryHeaders['Content-Type'];
+                response = await fetch(fullUrl, {
+                    method: 'GET',
+                    headers: retryHeaders,
+                    credentials: 'include',
+                    signal: controller?.signal,
+                });
+            }
+        }
+
+        if (response.status === 307) {
+            const redirectUrl = response.headers.get('location') || url + '/';
+            return apiFetchBlob(redirectUrl, { timeoutMs });
+        }
+
+        if (!response.ok) {
+            return { ok: false, blob: null, status: response.status };
+        }
+        const blob = await response.blob();
+        return { ok: true, blob, status: response.status };
+    } catch (_) {
+        return { ok: false, blob: null, status: 0 };
+    } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+    }
+};
+
 /**
  * Convenience methods
  */
 export const api = {
     get: (url) => apiFetch(url, { method: 'GET' }),
+
+    getBlob: (url, options) => apiFetchBlob(url, options),
 
     post: (url, body) => apiFetch(url, {
         method: 'POST',

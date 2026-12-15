@@ -76,6 +76,59 @@ export function computeTotal(formData, pricingMatrix, ptPricingMatrix, options =
   return { base, admission, extra, pt, total };
 }
 
+/**
+ * Build price breakup rows and discount totals matching backend create_membership_invoice.
+ */
+export function buildMembershipInvoiceItems({
+  planType = '',
+  planPeriod = '',
+  planListPrice = 0,
+  admissionFee = 0,
+  isReAdmission = false,
+  extraAmount = 0,
+  ptPlanType = '',
+  ptPlanPeriod = '',
+  ptAmount = 0,
+  total = 0,
+}) {
+  const listPrice = parseFloat(planListPrice) || 0;
+  const admFee = parseFloat(admissionFee) || 0;
+  const extraAmt = parseFloat(extraAmount) || 0;
+  const ptAmt = ptPlanType ? (parseFloat(ptAmount) || 0) : 0;
+  const totalNum = parseFloat(total) || 0;
+
+  const planDesc = planPeriod ? `${planType || 'Membership'} - ${planPeriod}` : (planType || 'Membership');
+  const feeLabel = isReAdmission ? 'Re-admission Fee' : 'Admission Fee';
+  const ptDesc = ptPlanPeriod
+    ? `Personal Training - ${ptPlanType} (${ptPlanPeriod})`
+    : `Personal Training - ${ptPlanType}`;
+
+  const expectedSum = listPrice + admFee + extraAmt + ptAmt;
+  const hasDiscount = listPrice > 0 && totalNum < expectedSum;
+  const discount = hasDiscount ? Number((expectedSum - totalNum).toFixed(2)) : 0;
+  const subTotal = hasDiscount ? expectedSum : totalNum;
+  const planLinePrice = hasDiscount ? listPrice : Math.max(0, totalNum - admFee - extraAmt - ptAmt);
+
+  const items = [];
+  if (planLinePrice > 0) {
+    items.push({ description: planDesc, quantity: 1, rate: planLinePrice, amount: planLinePrice });
+  }
+  if (admFee > 0) {
+    items.push({ description: feeLabel, quantity: 1, rate: admFee, amount: admFee });
+  }
+  if (extraAmt > 0) {
+    items.push({ description: 'Extra Charges', quantity: 1, rate: extraAmt, amount: extraAmt });
+  }
+  if (ptAmt > 0) {
+    items.push({ description: ptDesc, quantity: 1, rate: ptAmt, amount: ptAmt });
+  }
+  if (discount > 0) {
+    items.push({ description: 'Discount', quantity: 1, rate: -discount, amount: -discount });
+  }
+
+  return { items, subTotal, discount };
+}
+
 // ── Shared input styles ────────────────────────────────────────────────────────
 export const inputStyle = "w-full bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-3 text-sm text-zinc-900 dark:text-white focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all placeholder-zinc-400";
 export const labelStyle = "block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1";

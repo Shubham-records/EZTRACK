@@ -7,9 +7,10 @@ import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
 import {
   validateContactFields, loadPricingAndSettings,
-  computeBasePrice, computePtAmount, computeTotal,
+  computeBasePrice, computePtAmount, computeTotal, buildMembershipInvoiceItems,
   inputStyle, labelStyle, selectStyle,
 } from './utils/formHelpers';
+import { blobToPdfImageDataUrl } from './utils/whatsappShare';
 
 export default function Renewal() {
   const { showToast } = useToast();
@@ -177,31 +178,54 @@ export default function Renewal() {
   }, [formData.PlanPeriod, formData.DateOfRenewal, gymSettings]);
 
   const buildRenewalInvoiceData = (responseData) => {
-    const basePrice = computeBasePrice(formData, pricingMatrix);
+    const hasMatrixPrice = Boolean(
+      formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
+    );
+    const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : 0;
+    const extraAmt = parseFloat(formData.extraAmount) || 0;
     const ptAmt = formData.ptPlanType ? (parseFloat(formData.ptAmount) || 0) : 0;
-
-    const items = [];
-    if (basePrice > 0) items.push({ description: formData.PlanType || 'Membership', quantity: 1, rate: basePrice, amount: basePrice });
-    if (ptAmt > 0) items.push({ description: `Personal Training - ${formData.ptPlanType}`, quantity: 1, rate: ptAmt, amount: ptAmt });
+    const { items, subTotal, discount } = buildMembershipInvoiceItems({
+      planType: formData.PlanType,
+      planPeriod: formData.PlanPeriod,
+      planListPrice,
+      admissionFee: 0,
+      isReAdmission: false,
+      extraAmount: extraAmt,
+      ptPlanType: formData.ptPlanType,
+      ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : '',
+      ptAmount: ptAmt,
+      total: formData.LastPaymentAmount,
+    });
 
     return {
       ...formData,
       ...responseData,
-      customerName: formData.Name,
-      customerWhatsapp: formData.Whatsapp,
-      customerPhone: formData.Mobile,
-      customerAddress: formData.Address,
-      Aadhaar: formData.Aadhaar,
-      clientNumber: formData.MembershipReceiptnumber,
+      memberId: responseData?.id || formData.id || null,
+      customerName: formData.Name || responseData?.Name,
+      customerWhatsapp: responseData?.Whatsapp || formData.Whatsapp,
+      customerPhone: responseData?.Mobile || formData.Mobile,
+      customerAddress: responseData?.Address || formData.Address,
+      gender: responseData?.Gender || formData.Gender,
+      age: responseData?.Age ?? formData.Age,
+      Aadhaar: responseData?.Aadhaar || formData.Aadhaar,
+      clientNumber: responseData?.MembershipReceiptnumber ?? formData.MembershipReceiptnumber,
       invoiceDate: formData.DateOfRenewal,
+      subTotal,
+      discount,
       total: formData.LastPaymentAmount,
       paidAmount: formData.paidAmount,
       billType: 'Renewal',
       planType: formData.PlanType,
       planPeriod: formData.PlanPeriod,
-      dateOfJoining: formData.DateOfRenewal,
-      expiryDate: formData.MembershipExpiryDate,
+      dateOfJoining: responseData?.DateOfJoining || formData.DateOfJoining,
+      dateOfRenewal: formData.DateOfRenewal,
+      expiryDate: formData.MembershipExpiryDate || responseData?.admission_expiry_date,
       nextDueDate: formData.NextDuedate,
+      renewalReceiptNumber: formData.RenewalReceiptNumber || responseData?.RenewalReceiptNumber,
+      ptPlanType: formData.ptPlanType || null,
+      ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,
+      hasImage: Boolean(imageFile || imagePreview || responseData?.hasImage),
+      memberPhotoBase64: responseData?._localPhotoBase64 || null,
       paymentMode: formData.paymentMode || 'CASH',
       status: (parseFloat(formData.LastPaymentAmount) || 0) - (parseFloat(formData.paidAmount) || 0) > 0 ? 'PARTIAL' : 'PAID',
       items,
@@ -233,8 +257,14 @@ export default function Renewal() {
       if (!formData.PlanPeriod) throw new Error('Duration is required.');
       validateContactFields(formData);
 
+      const hasMatrixPrice = Boolean(
+        formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
+      );
+      const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : null;
       const payload = {
         ...formData,
+        ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,
+        ...(planListPrice !== null ? { planListPrice } : {}),
         extraDays: 0,
         Billtype: 'Renewal',
         LastPaymentDate: formData.DateOfRenewal,
@@ -254,6 +284,7 @@ export default function Renewal() {
         } catch (imgErr) {
           console.error('Renewal photo upload failed', imgErr);
         }
+        responseData._localPhotoBase64 = await blobToPdfImageDataUrl(imageFile);
       }
 
       return responseData;

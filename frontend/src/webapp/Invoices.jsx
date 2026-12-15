@@ -12,7 +12,13 @@ import {
 import ImportDataModal from './components/ImportDataModal';
 import ConfirmModal from './components/ConfirmModal';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
-import { shareViaWhatsApp, renderTemplate, fetchWhatsAppTemplate, fetchBranchDetailsForInvoice } from './utils/whatsappShare';
+import {
+    shareViaWhatsApp,
+    renderTemplate,
+    fetchWhatsAppTemplate,
+    fetchBranchDetailsForInvoice,
+    fetchMemberPhotoDataUrl,
+} from './utils/whatsappShare';
 
 const cardStyle = "bg-surface-light dark:bg-surface-dark p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm";
 
@@ -393,15 +399,53 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
 
                 {/* Footer */}
                 <div className="px-6 py-4 border-t border-zinc-100 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 flex gap-3 flex-shrink-0 flex-wrap">
+                    {(() => {
+                        const buildReDownloadPayload = async (whatsappOverride = null) => {
+                            const billTypeMap = {
+                                'new-admission': 'Admission',
+                                'renewal': 'Renewal',
+                                're-admission': 'Re-Admission',
+                                'protein': 'Protein',
+                            };
+                            const memberPhotoBase64 = (invoice.memberId && member?.hasImage !== false)
+                                ? await fetchMemberPhotoDataUrl(invoice.memberId)
+                                : null;
+                            return {
+                                ...invoice,
+                                customerName: invoice.customerName || member?.Name,
+                                customerPhone: member?.Mobile || invoice.customerPhone,
+                                customerWhatsapp: whatsappOverride || member?.Whatsapp || invoice.customerPhone,
+                                customerAddress: member?.Address || invoice.customerAddress,
+                                gender: member?.Gender,
+                                age: member?.Age,
+                                Aadhaar: member?.Aadhaar,
+                                clientNumber: member?.MembershipReceiptnumber,
+                                gymName: invBranchDetails?.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || 'EZTRACK Gym',
+                                total: invoice.total,
+                                paidAmount,
+                                balance,
+                                paymentMode: invoice.paymentMode || 'CASH',
+                                branchName: invBranchDetails?.gymName || '',
+                                billType: billTypeMap[invType] || invoice.invoiceType || member?.Billtype,
+                                planType: member?.PlanType || '',
+                                planPeriod: member?.PlanPeriod || '',
+                                dateOfJoining: member?.DateOfJoining,
+                                dateOfReJoin: member?.DateOfReJoin,
+                                dateOfRenewal: invType === 'renewal' ? (invoice.invoiceDate || member?.LastPaymentDate) : undefined,
+                                expiryDate: member?.MembershipExpiryDate || member?.admission_expiry_date,
+                                nextDueDate: member?.NextDuedate,
+                                renewalReceiptNumber: member?.RenewalReceiptNumber,
+                                memberPhotoBase64,
+                                date: invoice.invoiceDate ? new Date(invoice.invoiceDate).toLocaleDateString() : new Date().toLocaleDateString(),
+                            };
+                        };
+                        return (
+                            <>
                     <button
-                        onClick={() => {
+                        onClick={async () => {
                             try {
-                                const doc = generateInvoicePDF({
-                                    ...invoice,
-                                    customerName: invoice.customerName || member?.Name,
-                                    customerWhatsapp: invoice.customerPhone || member?.Whatsapp,
-                                    customerPhone: invoice.customerPhone || member?.Mobile,
-                                }, invBranchDetails, gymSettings, termsPoints);
+                                const invoicePayload = await buildReDownloadPayload();
+                                const doc = generateInvoicePDF(invoicePayload, invBranchDetails, gymSettings, termsPoints);
                                 doc.save(`Invoice_${invoice.customerName || member?.Name || 'Customer'}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`);
                                 showToast('Invoice PDF downloaded!', 'success');
                             } catch (err) {
@@ -418,20 +462,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                             const phone = member?.Whatsapp || member?.Mobile || invoice.customerPhone;
                             if (!phone) { showToast('No phone number found for this customer', 'error'); return; }
                             try {
-                                const invoicePayload = {
-                                    ...invoice,
-                                    customerName: invoice.customerName || member?.Name,
-                                    customerWhatsapp: phone,
-                                    gymName: invBranchDetails?.gymName || localStorage.getItem('eztracker_jwt_gymName_control_token') || 'EZTRACK Gym',
-                                    total: invoice.total,
-                                    paidAmount: paidAmount,
-                                    balance: balance,
-                                    paymentMode: invoice.paymentMode || 'CASH',
-                                    branchName: invBranchDetails?.gymName || '',
-                                    planType: member?.PlanName || '',
-                                    planPeriod: member?.PlanType || '',
-                                    date: invoice.invoiceDate ? new Date(invoice.invoiceDate).toLocaleDateString() : new Date().toLocaleDateString(),
-                                };
+                                const invoicePayload = await buildReDownloadPayload(phone);
                                 const doc = generateInvoicePDF(invoicePayload, invBranchDetails, gymSettings, termsPoints);
                                 const pdfBlob = doc.output('blob');
 
@@ -478,6 +509,9 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                     >
                         Close
                     </button>
+                            </>
+                        );
+                    })()}
                 </div>
             </div>
         </div>
