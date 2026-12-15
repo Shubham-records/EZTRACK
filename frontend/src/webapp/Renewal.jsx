@@ -201,6 +201,8 @@ export default function Renewal() {
       ...formData,
       ...responseData,
       memberId: responseData?.id || formData.id || null,
+      // Receipt number comes from the invoice id (same as the Invoices page), not the member id.
+      id: responseData?.latestInvoiceId || responseData?.id,
       customerName: formData.Name || responseData?.Name,
       customerWhatsapp: responseData?.Whatsapp || formData.Whatsapp,
       customerPhone: responseData?.Mobile || formData.Mobile,
@@ -301,7 +303,8 @@ export default function Renewal() {
     const inv = await submitRenewal(e);
     if (inv) {
       showToast('Renewal saved successfully!', 'success');
-      if (inv.id) sessionStorage.setItem('highlightInvoiceId', inv.id);
+      const newInvoiceId = inv.latestInvoiceId || inv.id;
+      if (newInvoiceId) sessionStorage.setItem('highlightInvoiceId', newInvoiceId);
       setSuccessModalData({
         invoicePayload: buildRenewalInvoiceData(inv),
         phone: formData.Whatsapp || formData.Mobile || '',

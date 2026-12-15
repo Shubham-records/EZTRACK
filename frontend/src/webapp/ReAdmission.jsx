@@ -221,6 +221,8 @@ export default function ReAdmission() {
       ...formData,
       ...responseData,
       memberId: responseData?.id || formData.id || null,
+      // Receipt number comes from the invoice id (same as the Invoices page), not the member id.
+      id: responseData?.latestInvoiceId || responseData?.id,
       customerName: formData.Name,
       customerWhatsapp: responseData?.Whatsapp || formData.Whatsapp,
       customerPhone: responseData?.Mobile || formData.Mobile,
@@ -315,7 +317,8 @@ export default function ReAdmission() {
     const inv = await submitReAdmission(e);
     if (inv) {
       showToast('Re-Admission saved successfully!', 'success');
-      if (inv.id) sessionStorage.setItem('highlightInvoiceId', inv.id);
+      const newInvoiceId = inv.latestInvoiceId || inv.id;
+      if (newInvoiceId) sessionStorage.setItem('highlightInvoiceId', newInvoiceId);
       setSuccessModalData({
         invoicePayload: buildReAdmissionInvoiceData(inv),
         phone: formData.Whatsapp || formData.Mobile || '',

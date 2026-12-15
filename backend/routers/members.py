@@ -51,6 +51,7 @@ async def _attach_latest_invoice(db: AsyncSession, gym_id, member: Member) -> Me
     """Attach latest non-deleted Invoice total/date so map_member_response populates payment fields."""
     inv_stmt = (
         select(
+            Invoice.id.label("latest_invoice_id"),
             Invoice.total.label("latest_invoice_total"),
             Invoice.invoiceDate.label("latest_invoice_date"),
         )
@@ -67,9 +68,11 @@ async def _attach_latest_invoice(db: AsyncSession, gym_id, member: Member) -> Me
     if row is not None:
         member.latest_invoice_total = float(row.latest_invoice_total) if row.latest_invoice_total is not None else None
         member.latest_invoice_date = row.latest_invoice_date
+        member.latest_invoice_id = str(row.latest_invoice_id) if row.latest_invoice_id else None
     else:
         member.latest_invoice_total = None
         member.latest_invoice_date = None
+        member.latest_invoice_id = None
     return member
 
 

@@ -98,6 +98,7 @@ class MemberResponse(MemberBase):
     
     # Computed fields
     computed_status: Optional[str] = None
+    latestInvoiceId: Optional[str] = None
     is_expired: Optional[bool] = None
     days_until_expiry: Optional[int] = None
     admission_expiry_date: Optional[str] = None

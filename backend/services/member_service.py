@@ -400,6 +400,9 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     if hasattr(member, 'latest_invoice_total'):
         m_dict['LastPaymentAmount'] = getattr(member, 'latest_invoice_total', None)
         m_dict['LastPaymentDate'] = format_date(getattr(member, 'latest_invoice_date', None))
+    # The invoice PDF uses this id for its receipt number (same number as the Invoices page).
+    if getattr(member, 'latest_invoice_id', None):
+        m_dict['latestInvoiceId'] = member.latest_invoice_id
     # If not joined (e.g. detail view), we'll keep the current column values for now
     # or fetch them if null. For Phase 1, we prioritize the joined values.
 

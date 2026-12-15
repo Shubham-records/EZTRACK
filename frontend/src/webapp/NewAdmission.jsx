@@ -269,6 +269,8 @@ export default function NewAdmission() {
       ...formData,
       ...responseData,
       memberId: responseData?.id || null,
+      // Receipt number comes from the invoice id (same as the Invoices page), not the member id.
+      id: responseData?.latestInvoiceId || responseData?.id,
       customerName: formData.Name,
       customerWhatsapp: formData.Whatsapp,
       customerPhone: formData.Mobile,
@@ -385,7 +387,8 @@ export default function NewAdmission() {
     const inv = await submitAdmission();
     if (inv) {
       showToast('Admission saved successfully!', 'success');
-      if (inv.id) sessionStorage.setItem('highlightInvoiceId', inv.id);
+      const newInvoiceId = inv.latestInvoiceId || inv.id;
+      if (newInvoiceId) sessionStorage.setItem('highlightInvoiceId', newInvoiceId);
       setSuccessModalData({
         invoicePayload: buildAdmissionInvoiceData(inv),
         phone: formData.Whatsapp || formData.Mobile || '',
