@@ -1,4 +1,5 @@
-import { Linking } from 'react-native';
+import { Linking, Alert, Platform } from 'react-native';
+import RNShare from 'react-native-share';
 import { api } from './api';
 import { saveWhatsAppTemplateCache, loadWhatsAppTemplateCache } from './financeCache';
 import { fetchBranchDetailsForInvoice, shareInvoicePdf } from './invoicePdf';
@@ -72,9 +73,17 @@ export async function openWhatsAppChat(phoneNumber, message) {
   if (!formattedPhone) {
     throw new Error('No valid phone number provided for WhatsApp');
   }
-  const url = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(message || '')}`;
-  await Linking.openURL(url);
-  return url;
+  const encoded = encodeURIComponent(message || '');
+  // Open the WhatsApp app directly. Use the wa.me web link only when that fails.
+  const appUrl = `whatsapp://send?phone=${formattedPhone}&text=${encoded}`;
+  try {
+    await Linking.openURL(appUrl);
+    return appUrl;
+  } catch (_) {
+    const url = `https://wa.me/${formattedPhone}?text=${encoded}`;
+    await Linking.openURL(url);
+    return url;
+  }
 }
 
 /**
@@ -122,21 +131,79 @@ export async function shareViaWhatsApp(
   }
 }
 
+const WHATSAPP_PKG = 'com.whatsapp';
+const WHATSAPP_BUSINESS_PKG = 'com.whatsapp.w4b';
+
+async function isAppInstalled(pkg) {
+  try {
+    const res = await RNShare.isPackageInstalled(pkg);
+    return Boolean(res?.isInstalled);
+  } catch (_) {
+    return false;
+  }
+}
+
+// When both WhatsApp and WhatsApp Business are installed, let the user pick one.
+function chooseWhatsAppApp() {
+  return new Promise((resolve) => {
+    Alert.alert('Send with', undefined, [
+      { text: 'WhatsApp', onPress: () => resolve(RNShare.Social.WHATSAPP) },
+      { text: 'WhatsApp Business', onPress: () => resolve(RNShare.Social.WHATSAPPBUSINESS) },
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+    ], { cancelable: true, onDismiss: () => resolve(null) });
+  });
+}
+
+const isUserCancel = (err) => /did not share|cancel/i.test(String(err?.message || err || ''));
+
 /**
  * Send an invoice on WhatsApp with one tap and no question dialog.
- * - PDF and message: open WhatsApp with the PDF and the message together.
+ * - PDF and message: open WhatsApp with the PDF and the message together, in the
+ *   member's chat when the phone number is known.
  * - Message only (no PDF): open the WhatsApp chat with the message.
- * The direct PDF + message send needs a native share module. Until it is in the
- * build, the PDF goes through the Android share sheet.
+ * If WhatsApp is not installed or the direct send fails, use the Android share sheet.
  */
 export async function sendInvoiceOnWhatsApp({ phone, pdfUri, message, invoiceData = {} } = {}) {
   const text = message || buildFallbackMessage(invoiceData);
-  if (pdfUri) {
-    await shareInvoicePdf(pdfUri, { dialogTitle: 'Send invoice on WhatsApp' });
+  if (!pdfUri) {
+    if (!phone) throw new Error('No phone number or PDF to send on WhatsApp');
+    await openWhatsAppChat(phone, text);
     return;
   }
-  if (!phone) {
-    throw new Error('No phone number or PDF to send on WhatsApp');
+
+  if (Platform.OS === 'android') {
+    const [hasWa, hasWaBiz] = await Promise.all([
+      isAppInstalled(WHATSAPP_PKG),
+      isAppInstalled(WHATSAPP_BUSINESS_PKG),
+    ]);
+    let social = null;
+    if (hasWa && hasWaBiz) {
+      social = await chooseWhatsAppApp();
+      if (!social) return; // the user cancelled
+    } else if (hasWa) {
+      social = RNShare.Social.WHATSAPP;
+    } else if (hasWaBiz) {
+      social = RNShare.Social.WHATSAPPBUSINESS;
+    }
+    if (social) {
+      const options = {
+        social,
+        url: pdfUri,
+        type: 'application/pdf',
+        filename: 'Invoice',
+        message: text,
+      };
+      const number = formatPhoneForWhatsApp(phone);
+      if (number) options.whatsAppNumber = number;
+      try {
+        await RNShare.shareSingle(options);
+        return;
+      } catch (err) {
+        if (isUserCancel(err)) return;
+        // Fall through to the share sheet.
+      }
+    }
   }
-  await openWhatsAppChat(phone, text);
+
+  await shareInvoicePdf(pdfUri, { dialogTitle: 'Send invoice on WhatsApp' });
 }
