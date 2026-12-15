@@ -178,6 +178,8 @@ const throwIfReadOnly = (response, data) => {
             if (typeof window.__eztShowToast === 'function') {
                 window.__eztShowToast(detailMsg, 'error');
             }
+            // Keep this message on screen: ToastContext drops other error toasts for 3 s.
+            window.__eztReadOnlyToast = { message: detailMsg, until: Date.now() + 3000 };
             window.dispatchEvent(new CustomEvent('ezt-read-only', {
                 detail: {
                     detail: detailMsg,

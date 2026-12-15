@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { getAuthHeaders } from '@/lib/api';
 
 export default function ExpriesOverdue() {
     const [display, setdisplay] = useState("EX");
@@ -11,8 +12,7 @@ export default function ExpriesOverdue() {
                 const token = localStorage.getItem('eztracker_jwt_access_control_token');
 
                 const res = await fetch('/api/dashboard/alerts', {
-                    headers: {
-                    }
+                    headers: getAuthHeaders(),
                 });
 
                 if (res.ok) {

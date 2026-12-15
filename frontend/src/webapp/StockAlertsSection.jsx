@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Package, AlertTriangle, Calendar } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
+import { getAuthHeaders } from '@/lib/api';
 
 export default function StockAlertsSection() {
     const [data, setData] = useState({ lowStock: [], expiring: [] });
@@ -11,9 +12,7 @@ export default function StockAlertsSection() {
         const fetchStockAlerts = async () => {
             try {
                 const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                const headers = {
-                                        'Content-Type': 'application/json',
-                };
+                const headers = getAuthHeaders();
 
                 const res = await fetch('/api/dashboard/stock-alerts', { headers });
                 if (res.ok) {

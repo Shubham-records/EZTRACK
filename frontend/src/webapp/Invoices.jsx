@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect, useCallback } from 'react';
-import { api } from '@/lib/api';
+import { api, getAuthHeaders } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import {
     FileText, Search, Trash2, FileSpreadsheet, X,
@@ -848,7 +848,7 @@ export default function Invoices({ initialFilter = '', highlightInvoiceId = '', 
                     onNavigateToMember={handleNavigateToMember}
                     onRefresh={async () => {
                         const token = localStorage.getItem('eztracker_jwt_access_control_token');
-                        const res = await fetch(`/api/invoices/${selectedInvoice.id}`, { headers: {} });
+                        const res = await fetch(`/api/invoices/${selectedInvoice.id}`, { headers: getAuthHeaders() });
                         if (res.ok) setSelectedInvoice(await res.json());
                         fetchInvoices();
                     }}

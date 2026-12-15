@@ -9,6 +9,12 @@ export function ToastProvider({ children }) {
     const timeoutRef = useRef(null);
 
     const showToast = useCallback((message, type = 'info') => {
+        // A READ_ONLY (423) message from lib/api.js stays for 3 s. During that time a
+        // generic error toast from the calling screen ("Failed to add expense") must not replace it.
+        if (typeof window !== 'undefined' && type === 'error') {
+            const ro = window.__eztReadOnlyToast;
+            if (ro && Date.now() < ro.until && message !== ro.message) return;
+        }
         if (timeoutRef.current) {
             clearTimeout(timeoutRef.current);
         }

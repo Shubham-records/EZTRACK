@@ -3,7 +3,7 @@ import { useReactTable, getCoreRowModel, getFilteredRowModel, getSortedRowModel,
 import { rankItem } from '@tanstack/match-sorter-utils'
 import { Edit2, Save, X, Trash2, Search, Plus, Filter, RefreshCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Camera } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
-import { api } from '@/lib/api';
+import { api, getAuthHeaders } from '@/lib/api';
 
 import ImportDataModal from './components/ImportDataModal';
 import AddMemberModal from './components/AddMemberModal';
@@ -298,10 +298,10 @@ export default function TableComponent({ gymmemberdata, allColumns, onUpdateData
         params.set('expiring_soon', 'true');
       }
 
+      // Send the Bearer token too: browsers that block cross-site cookies
+      // (Safari, tracking protection) otherwise get an empty list.
       const response = await fetch(`${baseUrl}?${params}`, {
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: getAuthHeaders(),
       });
 
       // INIT-FIX-01: 5xx on members/proteins almost always means the gym is new and

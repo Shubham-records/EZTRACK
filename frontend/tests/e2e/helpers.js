@@ -191,7 +191,7 @@ async function findGymId(request, token, gymName) {
   expect(res.status()).toBe(200);
   const body = await res.json();
   const items = body.items || body.data || body.gyms || [];
-  const hit = items.find((g) => g.name === gymName || g.gymName === gymName);
+  const hit = items.find((g) => g.gymname === gymName || g.name === gymName || g.gymName === gymName);
   expect(hit, `gym ${gymName} listed by superadmin API`).toBeTruthy();
   return hit.id;
 }
