@@ -15,8 +15,7 @@
 
 - **Normal case:**
   - **agy (Antigravity, Gemini "hydrogen high")**: implementation only. Run headless: `agy -p "<brief>" --model gemini-4-hydrogen-high --mode accept-edits`, with the brief inline (it cannot read files outside the repo). Its allow list (`~/.gemini/antigravity-cli/settings.json`) is ignored for shell commands in headless mode (only `command(*)` works, which is too broad), so agy runs with read/edit permission only and every brief must say: "Do not run any shell commands; use only file read/search/edit tools." Launch from PowerShell: `& "$env:LOCALAPPDATA\agy\bin\agy.exe" --mode accept-edits --model gemini-4-hydrogen-high --settings '{"permissions":{"allow":["read_file(*)"]}}' -p '<brief>'` (avoid apostrophes in the brief — they break PowerShell quoting). Sonnet's review then runs the checks agy cannot (syntax parse, pytest, graphify update). agy is preferred for coding to save Claude credits; Sonnet codes only when agy fails or its quota is low.
-  - **agy**: also testing first (phone over adb, agent-browser, running Maestro / Playwright / pytest and reporting). Testing needs shell commands, so a test brief must give agy shell permission and list the exact commands it may run, the ports (9xxx only), and the rule "never test against production unless the user says so". Every adb call must have a 30-second timeout.
-  - **Haiku**: testing when agy is not available (quota 20% or less, exhausted, an error, or no result).
+  - **Haiku**: all testing (phone over adb, agent-browser, running Maestro / Playwright / pytest and reporting).
   - **Sonnet**: code review.
 - **When agy has 20% or less of its weekly quota left** (or is exhausted):
   - **Haiku**: all testing.
