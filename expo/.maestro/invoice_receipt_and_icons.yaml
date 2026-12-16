@@ -1,0 +1,40 @@
+appId: host.exp.exponent
+---
+# Finance invoice list and invoice details (regression for 2026-12-16 fixes).
+# The owner must be logged in, and the gym must have one or more invoices.
+# 1. The list label uses the gym invoice prefix (default EZT-), the same number as the PDF. It must not use INV-.
+# 2. A search with the shown label finds the invoice.
+# 3. The invoice details modal shows the round icon buttons at the bottom.
+- tapOn: "Finance"
+- extendedWaitUntil:
+    visible: "#EZT-.*"
+    timeout: 15000
+- assertNotVisible: "#INV-.*"
+- copyTextFrom:
+    text: "#EZT-.*"
+    index: 0
+- tapOn:
+    id: "invoices-search-input"
+- inputText: ${maestro.copiedText}
+- hideKeyboard
+- assertVisible: ${maestro.copiedText}
+- tapOn:
+    id: "invoices-search-input"
+- eraseText: 20
+- hideKeyboard
+- tapOn:
+    text: "View Details"
+    index: 0
+- extendedWaitUntil:
+    visible: "Invoice Details"
+    timeout: 10000
+- scrollUntilVisible:
+    element: "Download or share PDF"
+    direction: "DOWN"
+    timeout: 10000
+- assertVisible: "Send on WhatsApp"
+- assertVisible: "Delete invoice"
+- tapOn: "Close"
+- extendedWaitUntil:
+    notVisible: "Invoice Details"
+    timeout: 5000

@@ -6,7 +6,7 @@ Last update: 2026-12-16. Read this file first in a new session. Read `CLAUDE.md`
 
 - All work is on `main` and deployed. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
 - Database head: `015_allow_negative_discount_line`.
-- Backend tests: 283 passed (last full run, 2026-12-15).
+- Backend tests: 295 passed (last full run, 2026-12-16). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 16 of 16 passed against a local stack.
 - Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). A copy is in the phone folder `Download/eztrack.apk`.
 
@@ -40,6 +40,19 @@ Last update: 2026-12-16. Read this file first in a new session. Read `CLAUDE.md`
 - Web: the duplicate-member check got 422 (numbers sent as numbers). Fixed.
 - Web: Members list and 4 other raw fetches now send the Bearer token (browsers that block cross-site cookies showed empty lists).
 - Web: the READ_ONLY message stays on screen. A generic error toast no longer replaces it.
+
+## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
+
+Phone A001T (serial 00258665D009228), demo account on production. The user allows tests on it. `adb install -r` works on this phone.
+
+- Phone check of the APK: Subscription menu PASS. Invoice round icons PASS (they are at the bottom of the modal; scroll). Download opens the share sheet with the PDF: PASS. PDF receipt `EZT-...`: PASS.
+- Bug 1 (backend, fixed, not deployed): admission PDF showed "Type: Other". Cause: `editReason` is "New Admission ..." but `map_invoice_response` needed the exact text "Admission". Fix: `_detect_invoice_type` in `backend/routers/invoices.py` (start-of-text match on the reason, then the item description). Test: `backend/tests/test_invoice_type_detect.py` (12 cases pass; checked by extracting the function).
+- Bug 2 (mobile, fixed, new APK installed on the phone and checked): the Finance list showed `#INV-xxxx`, the PDF `EZT-xxxx`. The list now uses the gym invoice prefix. Search with the label works.
+- Sonnet review: no blocking issues. Its finding 1 is fixed. Finding 2 (an edited Protein invoice becomes "Other") is older and still open.
+- New Maestro flow `expo/.maestro/invoice_receipt_and_icons.yaml`: PASS on the phone (18 of 18 steps). To run it on the installed app, use a copy with `appId: com.eztrack.mobile` (the file uses Expo Go). It does not clear app data.
+- To do: ask the user before a push to `main` (deploys). Then check on the phone that a new admission PDF shows "Type: Admission".
+- WhatsApp: the test number 9000000001 has no WhatsApp account. WhatsApp then shows the last open chat without the PDF (nothing is sent). Ask the user for a real number to test. Do not message real contacts.
+- Test data to delete: member "Zz Apktest Phone" (Client #10, invoice EZT-4BB6EAA9).
 
 ## 3. Next steps (in order)
 

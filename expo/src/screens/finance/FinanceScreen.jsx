@@ -734,6 +734,11 @@ export default function FinanceScreen({ navigation, route }) {
 
       if (invoiceSearch.trim()) {
         const query = invoiceSearch.trim().toLowerCase();
+        const prefix = (pdfContext?.gymSettings?.invoicePrefix || 'EZT-').toLowerCase();
+        const withoutHash = query.startsWith('#') ? query.slice(1) : query;
+        const idQuery = withoutHash.startsWith(prefix)
+          ? withoutHash.slice(prefix.length)
+          : withoutHash;
         const custName = (inv.customerName || '').toLowerCase();
         const custPhone = (inv.customerPhone || '').toLowerCase();
         const invId = (inv.id || '').toLowerCase();
@@ -745,7 +750,8 @@ export default function FinanceScreen({ navigation, route }) {
           custPhone.includes(query) ||
           invId.includes(query) ||
           billNumber.includes(query) ||
-          reason.includes(query);
+          reason.includes(query) ||
+          (Boolean(idQuery) && invId.startsWith(idQuery));
 
         if (!matches) return false;
       }
@@ -760,6 +766,7 @@ export default function FinanceScreen({ navigation, route }) {
     invoiceDateFrom,
     invoiceDateTo,
     invoiceSearch,
+    pdfContext?.gymSettings?.invoicePrefix,
   ]);
 
   const invoiceCounts = useMemo(() => {
@@ -1590,11 +1597,12 @@ export default function FinanceScreen({ navigation, route }) {
     const paid = Number(item.paidAmount) || 0;
     const itemId = String(item.id || item._id);
     const shortId = itemId.slice(0, 8).toUpperCase();
+    const invoicePrefix = pdfContext?.gymSettings?.invoicePrefix || 'EZT-';
     const displayNum = item._isPendingSync
       ? 'Pending sync'
       : item.receiptNumber
       ? `#${item.receiptNumber}`
-      : `#INV-${shortId}`;
+      : `#${invoicePrefix}${shortId}`;
 
     const invType = detectInvoiceType(item);
     const typeMeta = INVOICE_TYPE_META[invType] || INVOICE_TYPE_META.general;

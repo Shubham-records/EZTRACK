@@ -66,6 +66,35 @@ _INVOICE_ALLOWED_FIELDS = {
     'editReason', 'paidAmount',
 }
 
+
+def _detect_invoice_type(
+    edit_reason: Optional[str],
+    first_item_description: Optional[str],
+) -> str:
+    """Return the invoice type from editReason or the first item description."""
+    # Billing writes reasons that start with the type, such as "New Admission | Paid: 100".
+    # Match only the start, so a free-text reason ("Corrected admission fee") does not set the type.
+    reason = (edit_reason or "").strip().lower()
+    if reason.startswith(("re-admission", "readmission")):
+        return "Re-Admission"
+    if reason.startswith(("new admission", "admission")):
+        return "Admission"
+    if reason.startswith("renewal"):
+        return "Renewal"
+    if reason.startswith(("protein", "supplement")):
+        return "Protein"
+
+    desc = (first_item_description or "").lower()
+    if "re-admission" in desc or "readmission" in desc:
+        return "Re-Admission"
+    if "admission" in desc:
+        return "Admission"
+    if "renewal" in desc:
+        return "Renewal"
+
+    return "Other"
+
+
 def map_invoice_response(invoice: Invoice):
     # SEC-06: Explicit allowlist — never expose branchId or future ORM columns
     # We include gymId, id, and memberId explicitly cast to strings to satisfy InvoiceResponse validation.
@@ -76,20 +105,9 @@ def map_invoice_response(invoice: Invoice):
 
     # P2-1: Dynamically reconstruct standard JSON array for frontend consumption
     line_arr = invoice.lineItems if hasattr(invoice, "lineItems") and invoice.lineItems else []
-    
-    invoice_type = "Other"
-    if invoice.editReason in ("Admission", "Renewal", "Re-Admission", "Protein"):
-        invoice_type = invoice.editReason
-    elif line_arr:
-        desc = line_arr[0].description.lower()
-        if "re-admission" in desc:
-            invoice_type = "Re-Admission"
-        elif "admission" in desc:
-            invoice_type = "Admission"
-        elif "renewal" in desc:
-            invoice_type = "Renewal"
-            
-    i_dict["invoiceType"] = invoice_type
+
+    first_desc = line_arr[0].description if line_arr else None
+    i_dict["invoiceType"] = _detect_invoice_type(invoice.editReason, first_desc)
     
     i_dict["items"] = [
         {
