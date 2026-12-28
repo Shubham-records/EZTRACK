@@ -51,7 +51,7 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 - Sonnet review: no blocking issues. Its finding 1 is fixed. Finding 2 (an edited Protein invoice becomes "Other") is older and still open.
 - New Maestro flow `expo/.maestro/invoice_receipt_and_icons.yaml`: PASS on the phone (18 of 18 steps). To run it on the installed app, use a copy with `appId: com.eztrack.mobile` (the file uses Expo Go). It does not clear app data.
 - **Expo Go**: use it for screen changes. Build an APK only for changes in `expo/modules/eztrack-whatsapp` and for the release.
-- WhatsApp and PDF actions on the invoice screen now wait for the member data (without it there is no number). Not checked on the phone yet.
+- WhatsApp and PDF actions on the invoice screen now wait for the member data (without it there is no number). Checked on the phone.
 - To do: ask the user before a push to `main` (deploys). Then check on the phone that a new admission PDF shows "Type: Admission".
 - WhatsApp: the test number 9000000001 has no WhatsApp account. WhatsApp then shows the last open chat without the PDF (nothing is sent). Ask the user for a real number to test. Do not message real contacts.
 - Test data to delete: member "Zz Apktest Phone" (Client #10, invoice EZT-4BB6EAA9).
@@ -62,14 +62,16 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 - **Signature**: `Branch` fields `authorizedSignatory` and `signatureImage` (migration `016_branch_signature`). Set them only in Settings > Branch Details (web and mobile). The PDF reads them from the branch details. Bills do not store a branch, so all bills use the default branch. One bill PDF was checked after this move. The changed backend, Playwright and Maestro signature tests were not run (user decision).
 - **WhatsApp (mobile)**: every bill and reminder goes as a PNG image with the message as its caption, in one intent (user decision). The local module `expo/modules/eztrack-whatsapp` changes the PDF to a PNG (1600 px wide). The message has no links. The PDF stays for Download and Print only. Reason: WhatsApp ignores the text that comes with a PDF.
 - **Payment reminder (mobile)**: Billing > Pending > Remind sends a due card image and a message (`expo/src/services/paymentReminder.js`). The web reminder stays text only, because a browser cannot attach a file to WhatsApp.
+- To fix (older web faults, not from this work): `AdminSettings.jsx` uses `handleInputChange` (GST on), `proteinDefaults` and `handleProteinDefaultChange`, which do not exist. `webappSidebar.jsx` and `MobileSidebar.jsx` use `Activity` without an import.
 - **Terms on bills (web and mobile)**: each bill prints the terms for its own type (`termsForBill` in both PDF generators). The mobile bill screen loads the latest terms before it makes the bill. A type with no terms prints none, so set terms for all four types in Settings > Terms.
 - **Later (Phase 3)**: when a gym has the WhatsApp API and credits, send the image and message through the API. With no credits, use the phone share.
 - Checks: 308 backend tests pass, `next build` passes, migration 016 works up and down. Sonnet review: findings fixed.
 - Phone test (local backend): one member reminder, one supplement reminder and one bill (invoice screen) were sent with image and message. All three were delivered. Before the image change, the invoice and renewal PDFs were delivered too.
+- **Deployed 2026-12-28** (commit `23a7c8b` on `main`, `webapp`, `mobile`). The live server and website have the new code. The production APK is on the phone and opens at the sign-in screen. The admission and protein bills were sent with their own terms before the deploy, on the local test gym. Not checked yet: a bill in the live gym.
 - Web tests: Playwright 17 passed before the signature moved to the branch (new: `11-invoice-signature.spec.js`). For the suite, the backend needs `SUPERADMIN_USERNAME` and `SUPERADMIN_PASSWORD_HASH`.
 - New Maestro flows: `invoice_whatsapp_image.yaml` (stops before Send; not run after the change to image) and `settings_branch_signature.yaml` (not passed yet). They need an installed local-API build, not Expo Go. Maestro can remove `adb reverse`; add tcp:9000 again.
 - **Expo Go**: use it for screen changes. Build an APK only for changes in `expo/modules/eztrack-whatsapp` and for the release.
-- WhatsApp and PDF actions on the invoice screen now wait for the member data (without it there is no number). Not checked on the phone yet.
+- WhatsApp and PDF actions on the invoice screen now wait for the member data (without it there is no number). Checked on the phone.
 - To do: ask the user before a push to `main`.
 - Known limit: the web PDF does not print Odia or Hindi letters.
 - **Warning:** Metro keeps `EXPO_PUBLIC_API_URL` in its cache. After a local-API APK build, use an empty `TEMP` folder for the production build. Then check that `assets/index.android.bundle` contains `eztrack.onrender.com` and not `localhost:9000`.
