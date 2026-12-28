@@ -5,10 +5,10 @@ Last update: 2026-12-28. Read this file first in a new session. Read `CLAUDE.md`
 ## 1. Current state
 
 - All work is on `main` and deployed. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
-- Database head: `015_allow_negative_discount_line`.
-- Backend tests: 295 passed (last full run, 2026-12-16). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
+- Database head: `016_branch_signature`.
+- Backend tests: 310 passed (last full run, 2026-12-28, new throwaway databases). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 16 of 16 passed against a local stack.
-- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). A copy is in the phone folder `Download/eztrack.apk`.
+- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-28 16:21 with the new bill layout. **It is not installed on the phone yet.** The phone has the build before it (old bill layout).
 
 ## 2. Done (this period)
 
@@ -56,7 +56,7 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 - WhatsApp: the test number 9000000001 has no WhatsApp account. WhatsApp then shows the last open chat without the PDF (nothing is sent). Ask the user for a real number to test. Do not message real contacts.
 - Test data to delete: member "Zz Apktest Phone" (Client #10, invoice EZT-4BB6EAA9).
 
-## 2b. Open work (2026-12-28, on `webapp`, not committed)
+## 2b. Bills, WhatsApp images, signature, logo (2026-12-28, pushed to `main`)
 
 - **Bill created by**: the PDF (web and mobile) shows the creator. It uses the existing `Invoice.lastEditedBy` field (user decision: no new column). The backend now saves the logged-in person at creation. A payment or an edit does not change it. The API returns `createdBy` and `latestInvoiceCreatedBy`.
 - **Signature**: `Branch` fields `authorizedSignatory` and `signatureImage` (migration `016_branch_signature`). Set them only in Settings > Branch Details (web and mobile). The PDF reads them from the branch details. Bills do not store a branch, so all bills use the default branch. One bill PDF was checked after this move. The changed backend, Playwright and Maestro signature tests were not run (user decision).
@@ -67,9 +67,9 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 - **Bill layout (web and mobile, user design 2026-12-28)**: joined member lines (Name and Client #, Mobile / WhatsApp when equal, Gender and Age, Type and Plan), one summary bar (two rows for more than 5 values), terms in 3 columns.
 - **Logo upload**: the web app converts the logo to a PNG (max 800 px) before the upload and shows the reason from the server. The server deletes the old logo only after the new one is saved. The cause of the user fault on the live site is not confirmed: if it occurs again, read the new message ("Image storage is not available" means that the storage settings on Render are wrong).
 - **Later (Phase 3)**: when a gym has the WhatsApp API and credits, send the image and message through the API. With no credits, use the phone share.
-- Checks: 308 backend tests pass, `next build` passes, migration 016 works up and down. Sonnet review: findings fixed.
+- Checks: 310 backend tests pass, `next build` passes, migration 016 works up and down. Sonnet review: findings fixed.
 - Phone test (local backend): one member reminder, one supplement reminder and one bill (invoice screen) were sent with image and message. All three were delivered. Before the image change, the invoice and renewal PDFs were delivered too.
-- **Deployed 2026-12-28** (commit `23a7c8b` on `main`, `webapp`, `mobile`). The live server and website have the new code. The production APK is on the phone and opens at the sign-in screen. The admission and protein bills were sent with their own terms before the deploy, on the local test gym. Not checked yet: a bill in the live gym.
+- **Deployed 2026-12-28** (commit `23a7c8b` on `main`, `webapp`, `mobile`). The live server and website have the new code. The production APK is on the phone and opens at the sign-in screen. The admission and protein bills were sent with their own terms before the deploy, on the local test gym. The new bill layout and the logo fix were pushed later on the same day. Not checked yet: a bill in the live gym, and the new layout on the phone.
 - Web tests: Playwright 17 passed before the signature moved to the branch (new: `11-invoice-signature.spec.js`). For the suite, the backend needs `SUPERADMIN_USERNAME` and `SUPERADMIN_PASSWORD_HASH`.
 - New Maestro flows: `invoice_whatsapp_image.yaml` (stops before Send; not run after the change to image) and `settings_branch_signature.yaml` (not passed yet). They need an installed local-API build, not Expo Go. Maestro can remove `adb reverse`; add tcp:9000 again.
 - **Expo Go**: use it for screen changes. Build an APK only for changes in `expo/modules/eztrack-whatsapp` and for the release.
@@ -81,8 +81,17 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 
 ## 3. Next steps (in order)
 
+**Start here in the next session:**
+- a. Install the new APK on the phone: `adb install -r expo/android/app/build/outputs/apk/release/eztrack.apk`. Check that the bundle has `eztrack.onrender.com` first.
+- b. Ask the user to upload the branch logo again on the live website. If it fails, read the new message.
+- c. Send one admission bill and one protein bill from the live gym. Check the new layout, the terms and the signature. Use only the two numbers that the user permits.
+- d. Fix the older web faults in `AdminSettings.jsx` and the two sidebars (see 2b). The user has not approved this yet.
+- e. Run the two new Maestro flows and `11-invoice-signature.spec.js`.
+
+Then:
+
 1. **User check of the latest APK** (phone): WhatsApp opens with image + message, round icons on the invoice screen, Subscription in the side menu, receipt number starts with `EZT-`.
-2. **User setup** (later, by the user): gym logo, address and phone in Settings > Branch details.
+2. **User setup** (by the user, in the live gym): logo, address, phone, signatory name and signature in Settings > Branch Details. Terms for all four bill types in Settings > Terms (the user says that the terms are saved).
 3. **Clean test data in production**: delete members named "Zz Phonetest Mxtr" and "Zz Pdftest ..." (6 members).
 4. **Maestro flows** (`expo/.maestro/`): convert the phone checks into scripts: admission bill with photo and discount, PDF download, WhatsApp, invoice icons, coupon flow, Subscription menu. Run them with Haiku.
 5. **Phone test of other bill types**: Renewal, Re-admission, Supplement bill PDF, and re-download from the Invoices page (web and phone).
