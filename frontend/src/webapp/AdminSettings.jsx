@@ -5,6 +5,7 @@ import { Save, Settings, DollarSign, Bell, Package, FileText, Plus, Trash2, Dumb
 import AddPlanModal from './components/AddPlanModal';
 import ConfirmModal from './components/ConfirmModal';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
+import { prepareLogoFile } from './utils/logoImage';
 
 const inputStyle = "w-full bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-3 text-sm text-zinc-900 dark:text-white focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all";
 const labelStyle = "block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1";
@@ -267,8 +268,8 @@ export default function AdminSettings() {
 
             // Upload logo if selected
             if (gymLogoFile) {
-                const logoRes = await api.uploadFile('/api/branch-details/logo', gymLogoFile);
-                if (!logoRes.ok) throw new Error('Failed to upload logo');
+                const logoRes = await api.uploadFile('/api/branch-details/logo', await prepareLogoFile(gymLogoFile));
+                if (!logoRes.ok) throw new Error(api.extractErrorMessage(logoRes.data, logoRes.error || 'Failed to upload logo'));
                 setGymLogoFile(null);
             }
 
@@ -462,8 +463,8 @@ export default function AdminSettings() {
                 const uploadUrl = (selectedBranch?.isDefault || (!selectedBranch && branches.length === 0))
                     ? '/api/branch-details/logo'
                     : `/api/branch-details/branch/${branchId}/logo`;
-                const logoRes = await api.uploadFile(uploadUrl, branchLogoFile);
-                if (!logoRes.ok) throw new Error('Failed to upload branch logo');
+                const logoRes = await api.uploadFile(uploadUrl, await prepareLogoFile(branchLogoFile));
+                if (!logoRes.ok) throw new Error(api.extractErrorMessage(logoRes.data, logoRes.error || 'Failed to upload branch logo'));
             }
 
             showToast(selectedBranch ? 'Branch details updated successfully' : 'Branch created successfully', 'success');

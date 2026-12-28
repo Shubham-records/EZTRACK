@@ -294,6 +294,7 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
     const leftTextX = hasPhoto ? 14 + photoSize + photoGap : 14;
     const leftMaxWidth = 103 - leftTextX; // keep a gap before the right column (x = 110)
 
+    const PDF_SEP = '  \u2022  ';
     const printLeftLine = (label, rawVal) => {
         if (rawVal === null || rawVal === undefined) return;
         const val = sanitize(rawVal);
@@ -302,24 +303,55 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
         detailY += lineStep;
     };
 
-    printLeftLine('Name', invoiceData.customerName || invoiceData.memberName || invoiceData.Name);
-    printLeftLine('Client #', invoiceData.clientNumber ?? invoiceData.MembershipReceiptnumber);
-    printLeftLine('Mobile', invoiceData.customerPhone || invoiceData.Mobile);
-    printLeftLine('WhatsApp', invoiceData.customerWhatsapp || invoiceData.Whatsapp);
+    // Wrap long text so that it stays readable and inside the column.
+    const printWrapped = (text) => {
+        doc.setFontSize(9 * FS);
+        const wrappedLines = doc.splitTextToSize(text, leftMaxWidth);
+        doc.text(wrappedLines, leftTextX, detailY);
+        detailY += lineStep + (wrappedLines.length - 1) * 9 * FS * doc.getLineHeightFactor() / doc.internal.scaleFactor;
+    };
+
+    const nameVal = sanitize(invoiceData.customerName || invoiceData.memberName || invoiceData.Name);
+    const rawClientNum = invoiceData.clientNumber ?? invoiceData.MembershipReceiptnumber;
+    const clientVal = rawClientNum !== null && rawClientNum !== undefined ? sanitize(rawClientNum) : '';
+    if (nameVal && clientVal) {
+        printWrapped(`Name: ${nameVal} (Client #: ${clientVal})`);
+    } else if (nameVal) {
+        printWrapped(`Name: ${nameVal}`);
+    } else if (clientVal) {
+        fitText(doc, `Client #: ${clientVal}`, leftTextX, detailY, leftMaxWidth, 9 * FS, 7.5);
+        detailY += lineStep;
+    }
+
+    const phoneVal = sanitize(invoiceData.customerPhone || invoiceData.Mobile);
+    const waVal = sanitize(invoiceData.customerWhatsapp || invoiceData.Whatsapp);
+    const phoneDigits = phoneVal.replace(/\D/g, '');
+    const waDigits = waVal.replace(/\D/g, '');
+    if (phoneDigits.length >= 10 && waDigits.length >= 10 && phoneDigits.slice(-10) === waDigits.slice(-10)) {
+        fitText(doc, `Mobile / WhatsApp: ${phoneVal}`, leftTextX, detailY, leftMaxWidth, 9 * FS, 7.5);
+        detailY += lineStep;
+    } else {
+        if (phoneVal) printLeftLine('Mobile', phoneVal);
+        if (waVal) printLeftLine('WhatsApp', waVal);
+    }
+
+    const genderVal = sanitize(formatGender(invoiceData.gender ?? invoiceData.Gender));
+    const ageRaw = invoiceData.age ?? invoiceData.Age;
+    const ageVal = ageRaw !== null && ageRaw !== undefined && String(ageRaw).trim() !== '' ? sanitize(String(ageRaw)) : '';
+    if (genderVal && ageVal) {
+        fitText(doc, `Gender: ${genderVal}${PDF_SEP}Age: ${ageVal}`, leftTextX, detailY, leftMaxWidth, 9 * FS, 7.5);
+        detailY += lineStep;
+    } else if (genderVal) {
+        printLeftLine('Gender', genderVal);
+    } else if (ageVal) {
+        printLeftLine('Age', ageVal);
+    }
 
     const rawAddr = invoiceData.customerAddress || invoiceData.Address;
     if (rawAddr && sanitize(rawAddr)) {
-        doc.setFontSize(9 * FS);
-        const addrLines = doc.splitTextToSize(`Address: ${sanitize(rawAddr)}`, leftMaxWidth);
-        doc.text(addrLines, leftTextX, detailY);
-        detailY += addrLines.length * lineStep;
+        printWrapped(`Address: ${sanitize(rawAddr)}`);
     }
 
-    printLeftLine('Gender', formatGender(invoiceData.gender ?? invoiceData.Gender));
-    const ageVal = invoiceData.age ?? invoiceData.Age;
-    if (ageVal !== null && ageVal !== undefined && String(ageVal).trim() !== '') {
-        printLeftLine('Age', String(ageVal));
-    }
     printLeftLine('Aadhaar', maskAadhaarLast4(invoiceData.Aadhaar));
 
     if (hasPhoto) {
@@ -366,28 +398,38 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
             rightY += lineStep;
         };
 
+        const printTypeAndPlan = (typeRaw, planRaw) => {
+            const typeVal = typeRaw !== null && typeRaw !== undefined ? sanitize(typeRaw) : '';
+            const planSan = planRaw !== null && planRaw !== undefined ? sanitize(planRaw) : '';
+            if (typeVal && planSan) {
+                fitText(doc, `Type: ${typeVal}${PDF_SEP}Plan: ${planSan}`, rightX, rightY, rightMaxWidth, 9 * FS, 7.5);
+                rightY += lineStep;
+            } else if (typeVal) {
+                printRightLine('Type', typeVal);
+            } else if (planSan) {
+                printRightLine('Plan', planSan);
+            }
+        };
+
         const planVal = invoiceData.planType || invoiceData.PlanType;
         const periodVal = invoiceData.planPeriod || invoiceData.PlanPeriod;
 
         if (billCategory === 'renewal') {
-            printRightLine('Type', invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Renewal');
-            printRightLine('Plan', planVal);
+            printTypeAndPlan(invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Renewal', planVal);
             printRightLine('Duration', periodVal);
             printRightLine('Renewal Date', formatDisplayDate(invoiceData.dateOfRenewal || invoiceData.DateOfRenewal || invoiceData.invoiceDate));
             printRightLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
             printRightLine('Renewal Receipt No', invoiceData.renewalReceiptNumber ?? invoiceData.RenewalReceiptNumber);
             printRightLine('PT Plan', ptPlanLabel);
         } else if (billCategory === 're-admission') {
-            printRightLine('Type', invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Re-Admission');
-            printRightLine('Plan', planVal);
+            printTypeAndPlan(invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Re-Admission', planVal);
             printRightLine('Duration', periodVal);
             printRightLine('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
             printRightLine('Re-join Date', formatDisplayDate(invoiceData.dateOfReJoin || invoiceData.DateOfReJoin));
             printRightLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
             printRightLine('PT Plan', ptPlanLabel);
         } else {
-            printRightLine('Type', invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Admission');
-            printRightLine('Plan', planVal);
+            printTypeAndPlan(invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Admission', planVal);
             printRightLine('Duration', periodVal);
             printRightLine('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
             printRightLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
@@ -468,145 +510,295 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
         margin: { left: 14, right: 14 },
     });
 
-    // ──────────────── PAYMENT SUMMARY ────────────────
-    let summaryY = (doc.lastAutoTable?.finalY || doc.previousAutoTable?.finalY || tableStartY + 30) + 8;
+    // ──────────────── PAYMENT SUMMARY BAR ────────────────
+    const pageHeight = doc.internal.pageSize.getHeight();
+    let barY = (doc.lastAutoTable?.finalY || doc.previousAutoTable?.finalY || tableStartY + 30) + 4;
 
-    const summaryRows = [
-        { label: 'Sub Total:', value: formatMoney(subTotal), kind: 'normal' },
+    const segments = [
+        { text: `Sub Total: ${formatMoney(subTotal)}`, bold: false, color: [0, 0, 0] },
     ];
     if (discount > 0) {
-        summaryRows.push({ label: 'Discount:', value: `-${formatMoney(discount)}`, kind: 'normal' });
+        segments.push({ text: `Discount: -${formatMoney(discount)}`, bold: false, color: [0, 0, 0] });
     }
     if ((gymSettings?.enableGST && tax > 0) || tax > 0) {
-        summaryRows.push({
-            label: `GST (${gymSettings?.memberGSTPercent || 18}%):`,
-            value: formatMoney(tax),
-            kind: 'normal',
+        segments.push({
+            text: `GST (${sanitize(gymSettings?.memberGSTPercent || 18)}%): ${formatMoney(tax)}`,
+            bold: false,
+            color: [0, 0, 0],
         });
     }
-    summaryRows.push({ label: 'TOTAL:', value: formatMoney(finalTotal), kind: 'total' });
+    segments.push({ text: `TOTAL: ${formatMoney(finalTotal)}`, bold: true, color: [0, 0, 0] });
 
     const hasPaidAmount = invoiceData.paidAmount !== undefined && invoiceData.paidAmount !== null && invoiceData.paidAmount !== '';
     if (hasPaidAmount) {
         const paidNum = Number(invoiceData.paidAmount) || 0;
-        summaryRows.push({ label: 'Paid:', value: formatMoney(paidNum), kind: 'normal' });
+        segments.push({ text: `Paid: ${formatMoney(paidNum)}`, bold: false, color: [0, 0, 0] });
         const balance = Math.max(0, finalTotal - paidNum);
         if (balance > 0) {
-            summaryRows.push({ label: 'Balance Due:', value: formatMoney(balance), kind: 'balance' });
+            segments.push({ text: `Balance Due: ${formatMoney(balance)}`, bold: true, color: [220, 38, 38] });
         }
     }
-    summaryRows.push({ label: `Mode: ${invoiceData.paymentMode || 'CASH'}`, value: '', kind: 'mode' });
+    segments.push({ text: `Mode: ${sanitize(invoiceData.paymentMode || 'CASH')}`, bold: false, color: [0, 0, 0] });
 
-    const rowStep = 5.2 * FS;
-    const boxHeight = (9 * FS) + (summaryRows.length * rowStep) + 2;
-    if (summaryY - 5 + boxHeight > 282) {
+    const barX = 14;
+    const barW = pageWidth - 28;
+    const padX = 4;
+    const innerW = barW - 2 * padX;
+    const minGap = 4;
+
+    const measureSegments = (size) => {
+        doc.setFontSize(size);
+        return segments.map((seg) => {
+            doc.setFont(undefined, seg.bold ? 'bold' : 'normal');
+            return { ...seg, width: doc.getTextWidth(seg.text) };
+        });
+    };
+
+    let chosenSize = 9 * FS;
+    let measured = measureSegments(chosenSize);
+    let fitsOneRow = false;
+    for (let s = 9 * FS; s >= 10; s -= 0.5) {
+        const m = measureSegments(s);
+        const totalW = m.reduce((acc, seg) => acc + seg.width, 0);
+        const needed = totalW + Math.max(0, m.length - 1) * minGap;
+        chosenSize = s;
+        measured = m;
+        if (needed <= innerW) {
+            fitsOneRow = true;
+            break;
+        }
+    }
+
+    const rowFits = (row) => {
+        if (row.length <= 1) return true;
+        const w = row.reduce((acc, seg) => acc + seg.width, 0);
+        return w + (row.length - 1) * minGap <= innerW;
+    };
+
+    let barRows = [measured];
+    if (!fitsOneRow) {
+        let splitIdx = Math.ceil(measured.length / 2);
+        // Use the largest font that fits both rows.
+        for (let s = 9 * FS; s >= 8; s -= 0.5) {
+            chosenSize = s;
+            measured = measureSegments(s);
+            if (rowFits(measured.slice(0, splitIdx)) && rowFits(measured.slice(splitIdx))) break;
+        }
+        while (splitIdx > 1 && !rowFits(measured.slice(0, splitIdx))) {
+            splitIdx -= 1;
+        }
+        while (splitIdx < measured.length - 1 && !rowFits(measured.slice(splitIdx))) {
+            splitIdx += 1;
+        }
+        barRows = [measured.slice(0, splitIdx), measured.slice(splitIdx)];
+    }
+
+    const barH = barRows.length === 1 ? 10 : 16;
+    if (barY + barH > pageHeight - 15) {
         doc.addPage();
-        summaryY = 20;
+        barY = 20;
     }
 
-    // Summary box on the right side
-    const summaryX = 105;
-    const summaryWidth = pageWidth - 14 - summaryX;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(229, 231, 235);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(barX, barY, barW, barH, 1.5, 1.5, 'FD');
 
-    doc.setFillColor(248, 248, 248);
-    doc.roundedRect(summaryX, summaryY - 5, summaryWidth, boxHeight, 3, 3, 'F');
-
-    doc.setFontSize(10 * FS);
-    doc.setFont(undefined, 'bold');
-    doc.setTextColor(0);
-    doc.text('Payment Summary', summaryX + 4, summaryY + 2 * FS);
-
-    let sy = summaryY + 9 * FS;
-    summaryRows.forEach((row) => {
-        if (row.kind === 'total') {
-            doc.setFont(undefined, 'bold');
-            doc.setFontSize(11 * FS);
-            doc.setTextColor(0);
-        } else if (row.kind === 'balance') {
-            doc.setFont(undefined, 'bold');
-            doc.setFontSize(9 * FS);
-            doc.setTextColor(220, 38, 38);
-        } else {
-            doc.setFont(undefined, 'normal');
-            doc.setFontSize(9 * FS);
-            doc.setTextColor(0);
+    const drawBarRow = (rowSegs, rowCenterY) => {
+        if (rowSegs.length === 0) return;
+        doc.setFontSize(chosenSize);
+        const baselineY = rowCenterY + chosenSize * 0.12;
+        if (rowSegs.length === 1) {
+            const seg = rowSegs[0];
+            doc.setFont(undefined, seg.bold ? 'bold' : 'normal');
+            doc.setTextColor(...seg.color);
+            doc.text(seg.text, barX + padX, baselineY);
+            return;
         }
-        doc.text(row.label, summaryX + 4, sy);
-        if (row.value) {
-            doc.text(row.value, pageWidth - 18, sy, { align: 'right' });
-        }
-        sy += rowStep;
-    });
+        const rowTextW = rowSegs.reduce((acc, seg) => acc + seg.width, 0);
+        const gap = (innerW - rowTextW) / (rowSegs.length - 1);
+        let curX = barX + padX;
+        rowSegs.forEach((seg, idx) => {
+            doc.setFont(undefined, seg.bold ? 'bold' : 'normal');
+            doc.setTextColor(...seg.color);
+            doc.text(seg.text, curX, baselineY);
+            if (idx < rowSegs.length - 1) {
+                const sepX = curX + seg.width + gap / 2;
+                doc.setDrawColor(209, 213, 219);
+                doc.setLineWidth(0.25);
+                doc.line(sepX, rowCenterY - 2.3, sepX, rowCenterY + 2.3);
+                curX += seg.width + gap;
+            }
+        });
+    };
+
+    if (barRows.length === 1) {
+        drawBarRow(barRows[0], barY + 5);
+    } else {
+        drawBarRow(barRows[0], barY + 5);
+        drawBarRow(barRows[1], barY + 11);
+    }
     doc.setTextColor(0);
     doc.setFont(undefined, 'normal');
 
-    // ──────────────── TERMS & CONDITIONS ────────────────
-    const summaryBoxBottom = summaryY - 5 + boxHeight;
-    let termsY = Math.max(summaryBoxBottom + 8, (doc.lastAutoTable?.finalY || 0) + 14);
+    const summaryBarBottom = barY + barH;
 
-    if (termsPoints && termsPoints.length > 0) {
-        // Move to a new page only when the heading and one line do not fit above the footer.
-        if (termsY + 12 > 282) {
+    // Footer geometry computed early so terms avoid overlapping the footer area.
+    const footerRightX = pageWidth - 14;
+    const sigLineWidth = 52;
+    const maxSigW = 46;
+    const maxSigH = 14.5;
+    const signatoryName = sanitize(branchDetails?.authorizedSignatory || '');
+    const createdBy = sanitize(invoiceData?.createdBy || '');
+    const signatureImage = typeof branchDetails?.signatureImage === 'string' ? branchDetails.signatureImage.trim() : '';
+    const sigAreaHeight = signatureImage ? 16 : 11;
+    const hasTwoFooterLines = Boolean(signatoryName || createdBy);
+    const footerHeight = sigAreaHeight + (hasTwoFooterLines ? 9 : 4.5);
+    const pageBottomY = pageHeight - 10;
+    const bottomAlignedTopY = pageBottomY - footerHeight;
+
+    // ──────────────── TERMS & CONDITIONS ────────────────
+    let termsY = summaryBarBottom + 8;
+    const termItems = (termsPoints || [])
+        .flatMap((term) => htmlToPlainText(term?.text || '').split(/\r?\n/))
+        .map((line) => sanitize(line))
+        .filter(Boolean);
+
+    if (termItems.length > 0) {
+        const colCount = Math.min(3, termItems.length);
+        const colGap = 6;
+        const colWidth = (pageWidth - 28 - colGap * (colCount - 1)) / colCount;
+        const termFontSize = 6.5 * FS;
+        const termLineStep = 3.1 * FS;
+        const termItemGap = 1.5;
+
+        doc.setFont(undefined, 'normal');
+        doc.setFontSize(termFontSize);
+        const prepared = termItems.map((text) => {
+            const lines = doc.splitTextToSize(text, colWidth);
+            return { lines, height: lines.length * termLineStep };
+        });
+
+        const canPack = (items, limit, maxCols) => {
+            let cols = 1;
+            let curH = 0;
+            for (let i = 0; i < items.length; i += 1) {
+                const h = items[i].height;
+                if (h > limit + 1e-6) return false;
+                const addH = curH === 0 ? h : termItemGap + h;
+                if (curH + addH <= limit + 1e-6) {
+                    curH += addH;
+                } else {
+                    cols += 1;
+                    if (cols > maxCols) return false;
+                    curH = h;
+                }
+            }
+            return true;
+        };
+
+        const packColumns = (items, maxCols) => {
+            let lo = Math.max(...items.map((it) => it.height));
+            let hi = items.reduce((sum, it, idx) => sum + it.height + (idx > 0 ? termItemGap : 0), 0);
+            for (let iter = 0; iter < 40; iter += 1) {
+                const mid = (lo + hi) / 2;
+                if (canPack(items, mid, maxCols)) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            const columns = Array.from({ length: maxCols }, () => []);
+            const colHeights = Array(maxCols).fill(0);
+            let colIdx = 0;
+            for (let i = 0; i < items.length; i += 1) {
+                const h = items[i].height;
+                const addH = colHeights[colIdx] === 0 ? h : termItemGap + h;
+                if (colHeights[colIdx] + addH <= hi + 1e-6 || colIdx === maxCols - 1) {
+                    columns[colIdx].push(items[i]);
+                    colHeights[colIdx] += addH;
+                } else {
+                    colIdx += 1;
+                    columns[colIdx].push(items[i]);
+                    colHeights[colIdx] = h;
+                }
+            }
+            return { columns, maxColHeight: Math.max(...colHeights) };
+        };
+
+        const titleStep = 5 * FS;
+        const fullPack = packColumns(prepared, colCount);
+        if (termsY + titleStep + fullPack.maxColHeight > bottomAlignedTopY - 8) {
             doc.addPage();
             termsY = 20;
         }
-
-        doc.setDrawColor(200);
-        doc.line(14, termsY - 4, pageWidth - 14, termsY - 4);
 
         doc.setFont(undefined, 'bold');
         doc.setFontSize(9 * FS);
         doc.setTextColor(0);
         doc.text('Terms & Conditions:', 14, termsY);
-        doc.setFont(undefined, 'normal');
-        doc.setFontSize(7 * FS);
-        doc.setTextColor(100);
 
-        termsY += 5 * FS;
-        termsPoints.forEach((term) => {
-            // Convert HTML to plain text with line breaks preserved
-            const plainText = sanitize(htmlToPlainText(term.text));
-            if (!plainText) return;
+        let colTopY = termsY + titleStep;
+        const maxPageBottom = pageHeight - 15;
+        let remaining = prepared;
 
-            // Split into lines by single or double newlines
-            const lines = plainText.split(/\n/);
-            lines.forEach((line) => {
-                const trimmed = line.trim();
-                // blank line = paragraph gap
-                if (!trimmed) {
-                    termsY += 2 * FS;
-                    return;
+        while (remaining.length > 0) {
+            const availH = maxPageBottom - colTopY;
+            let chunkCount = remaining.length;
+            let chunkPack = packColumns(remaining, colCount);
+
+            if (chunkPack.maxColHeight > availH + 1e-6) {
+                if (remaining[0].height > availH + 1e-6) {
+                    const maxLines = Math.max(1, Math.floor(availH / termLineStep));
+                    const first = remaining[0];
+                    remaining = [
+                        { lines: first.lines.slice(0, maxLines), height: maxLines * termLineStep },
+                        { lines: first.lines.slice(maxLines), height: (first.lines.length - maxLines) * termLineStep },
+                        ...remaining.slice(1),
+                    ].filter((it) => it.lines.length > 0);
                 }
-                const wrapped = doc.splitTextToSize(trimmed, pageWidth - 28);
-                if (termsY + (wrapped.length * 3.5 * FS) > 280) {
-                    doc.addPage();
-                    termsY = 20;
+                let loK = 1;
+                let hiK = remaining.length;
+                while (loK < hiK) {
+                    const midK = Math.ceil((loK + hiK) / 2);
+                    if (canPack(remaining.slice(0, midK), availH, colCount)) {
+                        loK = midK;
+                    } else {
+                        hiK = midK - 1;
+                    }
                 }
-                doc.text(wrapped, 14, termsY);
-                termsY += (wrapped.length * 3.5 * FS);
+                chunkCount = loK;
+                chunkPack = packColumns(remaining.slice(0, chunkCount), colCount);
+            }
+
+            doc.setFont(undefined, 'normal');
+            doc.setFontSize(termFontSize);
+            doc.setTextColor(0);
+
+            let pageEndY = colTopY;
+            chunkPack.columns.forEach((colItems, cIdx) => {
+                const colX = 14 + cIdx * (colWidth + colGap);
+                let cy = colTopY;
+                colItems.forEach((item, idx) => {
+                    item.lines.forEach((ln, li) => {
+                        doc.text(ln, colX, cy + li * termLineStep);
+                    });
+                    cy += item.height + (idx < colItems.length - 1 ? termItemGap : 0);
+                });
+                if (cy > pageEndY) pageEndY = cy;
             });
-            termsY += 3 * FS; // Extra space between term entries
-        });
+
+            termsY = pageEndY;
+            remaining = remaining.slice(chunkCount);
+            if (remaining.length > 0) {
+                doc.addPage();
+                colTopY = 20;
+            }
+        }
     }
 
     // ──────────────── FOOTER ────────────────
-    const pageHeight = doc.internal.pageSize.getHeight();
-    const footerRightX = pageWidth - 14;
-    const sigLineWidth = 52;
-    const maxSigW = 46;
-    const maxSigH = 14.5;
-
-    const signatoryName = sanitize(branchDetails?.authorizedSignatory || '');
-    const createdBy = sanitize(invoiceData?.createdBy || '');
-    const signatureImage = typeof branchDetails?.signatureImage === 'string' ? branchDetails.signatureImage.trim() : '';
-    // Without an image, keep a smaller blank space for a hand signature.
-    const sigAreaHeight = signatureImage ? 16 : 11;
-
-    // Reserve the full footer height so the block does not split or overlap terms.
-    const footerHeight = sigAreaHeight + (signatoryName ? 9 : 4.5);
-    const pageBottomY = pageHeight - 10;
-    const bottomAlignedTopY = pageBottomY - footerHeight;
-    const contentEndY = (termsPoints && termsPoints.length > 0) ? termsY : summaryBoxBottom;
+    const contentEndY = termItems.length > 0 ? termsY : summaryBarBottom;
 
     if (contentEndY + 8 > bottomAlignedTopY) {
         doc.addPage();
@@ -640,29 +832,30 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
     doc.setLineWidth(0.3);
     doc.line(footerRightX - sigLineWidth, lineY, footerRightX, lineY);
 
-    let rightTextY = lineY + 4.5;
+    const firstBaselineY = lineY + 4.5;
+    const secondBaselineY = hasTwoFooterLines ? firstBaselineY + 4.5 : firstBaselineY;
+
     if (signatoryName) {
         doc.setFont(undefined, 'bold');
         doc.setTextColor(40);
-        fitText(doc, signatoryName, footerRightX, rightTextY, 80, 8 * FS, 6.5, { align: 'right' });
-        rightTextY += 4.5;
+        fitText(doc, signatoryName, footerRightX, firstBaselineY, 80, 8 * FS, 6.5, { align: 'right' });
     }
 
     doc.setFont(undefined, 'normal');
     doc.setFontSize(7 * FS);
     doc.setTextColor(120);
-    doc.text('Authorized Signatory', footerRightX, rightTextY, { align: 'right' });
-
-    if (createdBy) {
-        doc.setFont(undefined, 'normal');
-        doc.setTextColor(100);
-        fitText(doc, `Bill created by: ${createdBy}`, 14, rightTextY - 4.5, 95, 7 * FS, 6.5);
-    }
+    doc.text('Authorized Signatory', footerRightX, secondBaselineY, { align: 'right' });
 
     doc.setFont(undefined, 'normal');
     doc.setFontSize(7 * FS);
     doc.setTextColor(150);
-    doc.text('Generated by EZTRACK', 14, rightTextY);
+    doc.text('Generated by EZTRACK', 14, createdBy ? firstBaselineY : secondBaselineY);
+
+    if (createdBy) {
+        doc.setFont(undefined, 'normal');
+        doc.setTextColor(100);
+        fitText(doc, `Bill created by: ${createdBy}`, 14, secondBaselineY, 95, 7 * FS, 6.5);
+    }
 
     return doc;
 }

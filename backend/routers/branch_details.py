@@ -318,15 +318,17 @@ async def upload_gym_logo(
     branch = await _get_default_branch(current_gym.id, db)
     data = await file.read()
 
-    # Delete old logo if one exists
-    if branch.logoUrl:
-        delete_image(branch.logoUrl)
-
     # Upload new logo — returns storage key (not a URL)
     storage_key = await upload_image(data, folder=StorageFolder.LOGOS, mime_type=file.content_type)
 
+    old_key = branch.logoUrl
     branch.logoUrl      = storage_key
     await db.commit()
+
+    # Delete the old logo only after the new one is saved.
+    if old_key:
+        _base64_logo_cache.pop(old_key, None)
+        delete_image(old_key)
 
     return {
         "message": "Logo uploaded successfully",
@@ -356,12 +358,15 @@ async def upload_branch_logo(
 
     data = await file.read()
 
-    if branch.logoUrl:
-        delete_image(branch.logoUrl)
-
     storage_key = await upload_image(data, folder=StorageFolder.LOGOS, mime_type=file.content_type)
+    old_key = branch.logoUrl
     branch.logoUrl      = storage_key
     await db.commit()
+
+    # Delete the old logo only after the new one is saved.
+    if old_key:
+        _base64_logo_cache.pop(old_key, None)
+        delete_image(old_key)
 
     return {
         "message": "Branch logo uploaded successfully",

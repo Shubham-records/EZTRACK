@@ -57,7 +57,7 @@ from typing import Optional
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from dotenv import load_dotenv
 from fastapi import HTTPException
 
@@ -256,9 +256,9 @@ async def upload_image(
         await asyncio.to_thread(_put)
         logger.info("Uploaded %s bytes to %s/%s", len(data), STORAGE_BUCKET, key)
         return key
-    except ClientError as e:
+    except (BotoCoreError, ClientError, RuntimeError) as e:
         logger.error("Storage upload failed: %s", e)
-        raise HTTPException(status_code=500, detail="Image upload failed. Please try again.")
+        raise HTTPException(status_code=500, detail="Image storage is not available. Please try again.")
 
 
 def get_signed_url(storage_key: str, expiry_seconds: int = STORAGE_SIGNED_URL_EXPIRY) -> str:

@@ -481,58 +481,97 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
     invoiceData.expiryDate || invoiceData.MembershipExpiryDate || invoiceData.admission_expiry_date
   );
 
-  const membershipFields = [];
-  const addMemField = (label, value) => {
+  const HTML_SEP = '&nbsp;&nbsp;&nbsp;&bull;&nbsp;&nbsp;&nbsp;';
+  const membershipLines = [];
+  const addMemLine = (label, value) => {
     if (value === null || value === undefined) return;
     const str = String(value).trim();
     if (!str) return;
-    membershipFields.push({ label, value: str });
+    membershipLines.push(`<p class="detail-line">${escapeHtml(label)}: ${escapeHtml(str)}</p>`);
+  };
+  const addTypeAndPlanLine = (typeRaw, planRaw) => {
+    const typeStr = typeRaw !== null && typeRaw !== undefined ? String(typeRaw).trim() : '';
+    const planStr = planRaw !== null && planRaw !== undefined ? String(planRaw).trim() : '';
+    if (typeStr && planStr) {
+      membershipLines.push(
+        `<p class="detail-line">Type: ${escapeHtml(typeStr)}${HTML_SEP}Plan: ${escapeHtml(planStr)}</p>`
+      );
+    } else if (typeStr) {
+      membershipLines.push(`<p class="detail-line">Type: ${escapeHtml(typeStr)}</p>`);
+    } else if (planStr) {
+      membershipLines.push(`<p class="detail-line">Plan: ${escapeHtml(planStr)}</p>`);
+    }
   };
 
   if (billCategory !== 'protein' && hasMembershipFields) {
     const planVal = invoiceData.planType || invoiceData.PlanType;
     const periodVal = invoiceData.planPeriod || invoiceData.PlanPeriod;
     if (billCategory === 'renewal') {
-      addMemField('Type', invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Renewal');
-      addMemField('Plan', planVal);
-      addMemField('Duration', periodVal);
-      addMemField('Renewal Date', formatDisplayDate(invoiceData.dateOfRenewal || invoiceData.DateOfRenewal || invoiceData.invoiceDate));
-      addMemField('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
-      addMemField('Renewal Receipt No', invoiceData.renewalReceiptNumber ?? invoiceData.RenewalReceiptNumber);
-      addMemField('PT Plan', ptPlanLabel);
+      addTypeAndPlanLine(invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Renewal', planVal);
+      addMemLine('Duration', periodVal);
+      addMemLine('Renewal Date', formatDisplayDate(invoiceData.dateOfRenewal || invoiceData.DateOfRenewal || invoiceData.invoiceDate));
+      addMemLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
+      addMemLine('Renewal Receipt No', invoiceData.renewalReceiptNumber ?? invoiceData.RenewalReceiptNumber);
+      addMemLine('PT Plan', ptPlanLabel);
     } else if (billCategory === 're-admission') {
-      addMemField('Type', invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Re-Admission');
-      addMemField('Plan', planVal);
-      addMemField('Duration', periodVal);
-      addMemField('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
-      addMemField('Re-join Date', formatDisplayDate(invoiceData.dateOfReJoin || invoiceData.DateOfReJoin));
-      addMemField('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
-      addMemField('PT Plan', ptPlanLabel);
+      addTypeAndPlanLine(invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Re-Admission', planVal);
+      addMemLine('Duration', periodVal);
+      addMemLine('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
+      addMemLine('Re-join Date', formatDisplayDate(invoiceData.dateOfReJoin || invoiceData.DateOfReJoin));
+      addMemLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
+      addMemLine('PT Plan', ptPlanLabel);
     } else {
-      addMemField('Type', invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Admission');
-      addMemField('Plan', planVal);
-      addMemField('Duration', periodVal);
-      addMemField('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
-      addMemField('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
-      addMemField('PT Plan', ptPlanLabel);
+      addTypeAndPlanLine(invoiceData.billType || invoiceData.Billtype || invoiceData.invoiceType || 'Admission', planVal);
+      addMemLine('Duration', periodVal);
+      addMemLine('Join Date', formatDisplayDate(invoiceData.dateOfJoining || invoiceData.DateOfJoining));
+      addMemLine('Next Due', formatDisplayDate(invoiceData.nextDueDate || invoiceData.NextDuedate));
+      addMemLine('PT Plan', ptPlanLabel);
     }
   }
 
   const billedToLines = [];
-  const addBilledLine = (label, value, extraClass = '') => {
-    if (value === null || value === undefined) return;
-    const str = String(value).trim();
-    if (!str) return;
-    billedToLines.push(`<p class="detail-line ${extraClass}">${escapeHtml(label)}: ${escapeHtml(str)}</p>`);
+  const addBilledHtmlLine = (html, extraClass = '') => {
+    const cls = extraClass ? `detail-line ${extraClass}` : 'detail-line';
+    billedToLines.push(`<p class="${cls}">${html}</p>`);
   };
-  addBilledLine('Name', customerName);
-  addBilledLine('Client #', clientNum);
-  addBilledLine('Mobile', fullPhone);
-  addBilledLine('WhatsApp', fullWa);
-  addBilledLine('Address', fullAddr, 'detail-wrap');
-  addBilledLine('Gender', rawGender);
-  addBilledLine('Age', rawAge);
-  addBilledLine('Aadhaar', maskedAadhaar);
+
+  const nameStr = customerName ? String(customerName).trim() : '';
+  const clientStr = clientNum !== null && clientNum !== undefined ? String(clientNum).trim() : '';
+  if (nameStr && clientStr) {
+    addBilledHtmlLine(`Name: ${escapeHtml(nameStr)} (Client #: ${escapeHtml(clientStr)})`);
+  } else if (nameStr) {
+    addBilledHtmlLine(`Name: ${escapeHtml(nameStr)}`);
+  } else if (clientStr) {
+    addBilledHtmlLine(`Client #: ${escapeHtml(clientStr)}`);
+  }
+
+  const phoneStr = fullPhone.trim();
+  const waStr = fullWa.trim();
+  const phoneDigits = phoneStr.replace(/\D/g, '');
+  const waDigits = waStr.replace(/\D/g, '');
+  if (phoneDigits.length >= 10 && waDigits.length >= 10 && phoneDigits.slice(-10) === waDigits.slice(-10)) {
+    addBilledHtmlLine(`Mobile / WhatsApp: ${escapeHtml(phoneStr)}`);
+  } else {
+    if (phoneStr) addBilledHtmlLine(`Mobile: ${escapeHtml(phoneStr)}`);
+    if (waStr) addBilledHtmlLine(`WhatsApp: ${escapeHtml(waStr)}`);
+  }
+
+  const genderStr = rawGender ? String(rawGender).trim() : '';
+  const ageStr = rawAge !== null && rawAge !== undefined ? String(rawAge).trim() : '';
+  if (genderStr && ageStr) {
+    addBilledHtmlLine(`Gender: ${escapeHtml(genderStr)}${HTML_SEP}Age: ${escapeHtml(ageStr)}`);
+  } else if (genderStr) {
+    addBilledHtmlLine(`Gender: ${escapeHtml(genderStr)}`);
+  } else if (ageStr) {
+    addBilledHtmlLine(`Age: ${escapeHtml(ageStr)}`);
+  }
+
+  if (fullAddr.trim()) {
+    addBilledHtmlLine(`Address: ${escapeHtml(fullAddr.trim())}`, 'detail-wrap');
+  }
+  if (maskedAadhaar.trim()) {
+    addBilledHtmlLine(`Aadhaar: ${escapeHtml(maskedAadhaar.trim())}`);
+  }
 
   const logoSrc = normalizeLogoSrc(branchDetails.logoBase64);
   const showLogo = gymSettings?.showLogoOnInvoice !== false && Boolean(logoSrc);
@@ -546,10 +585,43 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
       : '';
   const signatureSrc = normalizeSignatureSrc(branchDetails.signatureImage);
 
-  const termsHtml = termsForBill(termsPoints, invoiceData)
-    .map((term) => htmlToPlainText(term?.text || ''))
-    .filter(Boolean)
-    .map((plain) => `<p class="term-item">${escapeHtml(plain).replace(/\n/g, '<br />')}</p>`)
+  const summarySegments = [
+    { text: `Sub Total: ${formatMoney(subTotal)}`, className: '' },
+  ];
+  if (discount > 0) {
+    summarySegments.push({ text: `Discount: -${formatMoney(discount)}`, className: '' });
+  }
+  if ((gymSettings?.enableGST && tax > 0) || tax > 0) {
+    summarySegments.push({
+      text: `GST (${gymSettings?.memberGSTPercent || 18}%): ${formatMoney(tax)}`,
+      className: '',
+    });
+  }
+  summarySegments.push({ text: `TOTAL: ${formatMoney(total)}`, className: 'summary-seg-total' });
+  if (hasPaidAmount) {
+    summarySegments.push({ text: `Paid: ${formatMoney(paidAmount)}`, className: '' });
+  }
+  if (balance > 0) {
+    summarySegments.push({ text: `Balance Due: ${formatMoney(balance)}`, className: 'summary-seg-balance' });
+  }
+  summarySegments.push({ text: `Mode: ${invoiceData.paymentMode || 'CASH'}`, className: '' });
+
+  // More than 5 values do not fit in one row. Use two rows.
+  const summarySplit = summarySegments.length > 5 ? Math.ceil(summarySegments.length / 2) : summarySegments.length;
+  const summaryBarHtml = [summarySegments.slice(0, summarySplit), summarySegments.slice(summarySplit)]
+    .filter((row) => row.length > 0)
+    .map((row) => `<div class="summary-row">${row
+      .map((seg) => `<span class="summary-seg${seg.className ? ` ${seg.className}` : ''}">${escapeHtml(seg.text)}</span>`)
+      .join('<span class="summary-sep"></span>')}</div>`)
+    .join('');
+
+  const termItems = termsForBill(termsPoints, invoiceData)
+    .flatMap((term) => htmlToPlainText(term?.text || '').split(/\r?\n/))
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const termsColCount = Math.min(3, termItems.length);
+  const termsHtml = termItems
+    .map((item) => `<p class="term-item">${escapeHtml(item)}</p>`)
     .join('');
 
   return `<!DOCTYPE html>
@@ -701,60 +773,63 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
       color: #111827;
     }
     .text-center { text-align: center; }
-    .text-right { text-align: right; }
-    .summary-wrap {
-      display: flex;
-      justify-content: flex-end;
-      margin-bottom: 14px;
-    }
-    .summary-box {
-      width: 340px;
-      background-color: #f8f8f8;
-      border: 1px solid #e5e7eb;
-      border-radius: 6px;
-      padding: 10px 14px;
-    }
-    .summary-heading {
-      font-size: 17px;
-      font-weight: 800;
-      margin: 0 0 6px 0;
-    }
+    .text-right { text-align: right; white-space: nowrap; }
     .summary-row {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
-      font-size: 15.5px;
-      margin: 3px 0;
-      color: #1f2937;
+      align-items: center;
+      gap: 6px 8px;
     }
-    .summary-total {
-      display: flex;
-      justify-content: space-between;
-      font-size: 18px;
+    .summary-row + .summary-row {
+      margin-top: 6px;
+    }
+    .summary-bar {
+      background-color: #f8fafc;
+      border: 1px solid #e5e7eb;
+      border-radius: 4px;
+      padding: 7px 10px;
+      margin-bottom: 14px;
+      font-size: 15px;
+      color: #111827;
+    }
+    .summary-seg {
+      white-space: nowrap;
+    }
+    .summary-seg-total {
       font-weight: 800;
-      border-top: 1px solid #d1d5db;
-      padding-top: 5px;
-      margin-top: 5px;
-      margin-bottom: 3px;
       color: #000;
     }
-    .balance-due {
-      color: #dc2626;
+    .summary-seg-balance {
       font-weight: 700;
+      color: #dc2626;
+    }
+    .summary-sep {
+      width: 1px;
+      height: 14px;
+      background-color: #d1d5db;
+      flex-shrink: 0;
     }
     .terms {
-      border-top: 1px solid #d1d5db;
-      padding-top: 8px;
       margin-top: 12px;
     }
     .terms-title {
       font-size: 15.5px;
       font-weight: 700;
-      margin: 0 0 4px 0;
+      margin: 0 0 6px 0;
+    }
+    .terms-columns {
+      column-count: 3;
+      column-gap: 22px;
     }
     .term-item {
-      font-size: 13.5px;
-      color: #4b5563;
-      margin: 0 0 4px 0;
+      break-inside: avoid;
+      -webkit-column-break-inside: avoid;
+      page-break-inside: avoid;
+      font-size: 12.5px;
+      line-height: 1.35;
+      color: #111827;
+      margin: 0 0 6px 0;
     }
     .footer {
       display: flex;
@@ -762,8 +837,6 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
       align-items: flex-end;
       gap: 16px;
       margin-top: 24px;
-      padding-top: 12px;
-      border-top: 1px solid #e5e7eb;
       font-size: 14px;
       color: #6b7280;
       page-break-inside: avoid;
@@ -835,12 +908,10 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
         </div>
       </div>
     </div>
-    ${membershipFields.length > 0 ? `
+    ${membershipLines.length > 0 ? `
     <div class="details-col">
       <p class="section-title">MEMBERSHIP DETAILS:</p>
-      ${membershipFields
-        .map((f) => `<p class="detail-line">${escapeHtml(f.label)}: ${escapeHtml(f.value)}</p>`)
-        .join('')}
+      ${membershipLines.join('')}
     </div>` : ''}
   </div>
 
@@ -864,48 +935,16 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
     </tbody>
   </table>
 
-  <div class="summary-wrap">
-    <div class="summary-box">
-      <p class="summary-heading">Payment Summary</p>
-      <div class="summary-row">
-        <span>Sub Total:</span>
-        <span>${escapeHtml(formatMoney(subTotal))}</span>
-      </div>
-      ${discount > 0 ? `
-      <div class="summary-row">
-        <span>Discount:</span>
-        <span>-${escapeHtml(formatMoney(discount))}</span>
-      </div>` : ''}
-      ${(gymSettings?.enableGST && tax > 0) || tax > 0 ? `
-      <div class="summary-row">
-        <span>GST (${escapeHtml(gymSettings?.memberGSTPercent || 18)}%):</span>
-        <span>${escapeHtml(formatMoney(tax))}</span>
-      </div>` : ''}
-      <div class="summary-total">
-        <span>TOTAL:</span>
-        <span>${escapeHtml(formatMoney(total))}</span>
-      </div>
-      ${hasPaidAmount ? `
-      <div class="summary-row">
-        <span>Paid:</span>
-        <span>${escapeHtml(formatMoney(paidAmount))}</span>
-      </div>` : ''}
-      ${balance > 0 ? `
-      <div class="summary-row balance-due">
-        <span>Balance Due:</span>
-        <span>${escapeHtml(formatMoney(balance))}</span>
-      </div>` : ''}
-      <div class="summary-row" style="margin-top: 4px;">
-        <span>Mode: ${escapeHtml(invoiceData.paymentMode || 'CASH')}</span>
-        <span></span>
-      </div>
-    </div>
+  <div class="summary-bar">
+    ${summaryBarHtml}
   </div>
 
   ${termsHtml ? `
   <div class="terms">
     <p class="terms-title">Terms &amp; Conditions:</p>
-    ${termsHtml}
+    <div class="terms-columns"${termsColCount < 3 ? ` style="column-count: ${termsColCount};"` : ''}>
+      ${termsHtml}
+    </div>
   </div>` : ''}
 
   <div class="footer">

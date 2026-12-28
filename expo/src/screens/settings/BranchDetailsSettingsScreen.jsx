@@ -323,7 +323,7 @@ export default function BranchDetailsSettingsScreen({ navigation }) {
           { skipOfflineQueue: true }
         );
         if (!logoRes.ok) {
-          throw new Error(api.extractErrorMessage(logoRes.data, 'Failed to upload branch logo'));
+          throw new Error(api.extractErrorMessage(logoRes.data, logoRes.error || 'Failed to upload branch logo'));
         }
       }
 
