@@ -66,7 +66,7 @@ class Invoice(Base):
     paymentMode = Column(String, nullable=True)        # CASH | UPI | CARD | BANK
 
     # editReason is a CATEGORY TAG only: Admission | Renewal | Re-Admission | Protein
-    lastEditedBy        = Column(String, nullable=True)
+    lastEditedBy        = Column(String, nullable=True)   # Holds the name of the person who created the bill.
     lastEditedByUserId  = Column(UUID(as_uuid=True), ForeignKey("User.id", ondelete="SET NULL"), nullable=True)
     editReason          = Column(String, nullable=True)   # category tag — NOT financial data
     termsAndConditions = Column(JSON, nullable=True)    # snapshot of T&C at invoice time

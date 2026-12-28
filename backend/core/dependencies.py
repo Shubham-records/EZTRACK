@@ -301,6 +301,30 @@ async def get_caller_role(
     return ("OWNER", gym.username, None)
 
 
+async def get_bill_creator(
+    caller: tuple[str, str, str | None] = Depends(get_caller_role),
+    payload: dict = Depends(get_jwt_payload),
+    db: AsyncSession = Depends(get_async_db),
+) -> str:
+    """Return the display name of the active staff user or gym owner."""
+    _role, username, user_id = caller
+    if not user_id:
+        return username
+
+    gym_id: str | None = payload.get("sub") or payload.get("gymId")
+    stmt = select(User.fullName, User.username).where(
+        User.id == user_id,
+        User.gymId == gym_id,
+        User.isActive == True,
+    )
+    res = await db.execute(stmt)
+    row = res.first()
+    if not row:
+        return username
+    full_name = (row.fullName or "").strip()
+    return full_name or row.username
+
+
 # ─── RBAC gate dependencies ───────────────────────────────────────────────────
 
 def require_owner(

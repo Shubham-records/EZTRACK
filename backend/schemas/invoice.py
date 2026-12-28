@@ -40,6 +40,7 @@ class InvoiceResponse(InvoiceBase):
     createdAt: datetime
     updatedAt: datetime
     lastEditedBy: Optional[str] = None
+    createdBy: Optional[str] = None
     invoiceType: Optional[str] = None
     paidAmount: Optional[float] = None
     balance: Optional[float] = None

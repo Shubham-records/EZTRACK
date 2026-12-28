@@ -271,6 +271,7 @@ export default function NewAdmission() {
       memberId: responseData?.id || null,
       // Receipt number comes from the invoice id (same as the Invoices page), not the member id.
       id: responseData?.latestInvoiceId || responseData?.id,
+      createdBy: responseData?.latestInvoiceCreatedBy || responseData?.createdBy || null,
       customerName: formData.Name,
       customerWhatsapp: formData.Whatsapp,
       customerPhone: formData.Mobile,

@@ -32,7 +32,8 @@ async def process_member_creation(
     db: AsyncSession,
     gym_id: str,
     gym_username: str,
-    data: Any  # MemberCreate schema
+    data: Any,  # MemberCreate schema
+    created_by: Optional[str] = None,
 ) -> Member:
     """
     Core business logic for creating a new member (admission).
@@ -137,6 +138,7 @@ async def process_member_creation(
         db, gym_id, gym_username, new_member, data,
         invoice_type="New Admission",
         admission_price=float(getattr(data, 'admissionPrice', 0) or 0),
+        created_by=created_by,
     )
     return new_member
 
@@ -149,6 +151,7 @@ async def _apply_member_payment(
     data: Any,
     invoice_type: str,
     admission_price: float = 0.0,
+    created_by: Optional[str] = None,
 ) -> None:
     """Create a membership invoice if payment data is present on data."""
     if not (data.LastPaymentAmount and getattr(data, 'LastPaymentAmount', 0) > 0):
@@ -176,6 +179,7 @@ async def _apply_member_payment(
         invoice_type=invoice_type,
         invoice_date=invoice_date,
         plan_list_price=raw_list_price,
+        created_by=created_by,
     )
 
 
@@ -183,7 +187,8 @@ async def process_re_admission(
     db: AsyncSession,
     gym_id: str,
     gym_username: str,
-    data: Any # MemberCreate schema
+    data: Any,  # MemberCreate schema
+    created_by: Optional[str] = None,
 ) -> Member:
     """Core logic for re-admitting a member."""
     if not getattr(data, 'MembershipReceiptnumber', None):
@@ -239,6 +244,7 @@ async def process_re_admission(
         db, gym_id, gym_username, member, data,
         invoice_type="Re-Admission",
         admission_price=float(getattr(data, 'admissionPrice', 0) or 0),
+        created_by=created_by,
     )
     return member
 
@@ -246,7 +252,8 @@ async def process_renew_member(
     db: AsyncSession,
     gym_id: str,
     gym_username: str,
-    data: Any # MemberCreate schema
+    data: Any,  # MemberCreate schema
+    created_by: Optional[str] = None,
 ) -> Member:
     """Core logic for renewing a member."""
     if not getattr(data, 'MembershipReceiptnumber', None):
@@ -279,6 +286,7 @@ async def process_renew_member(
         db, gym_id, gym_username, member, data,
         invoice_type="Renewal",
         admission_price=0.0,
+        created_by=created_by,
     )
     return member
 
@@ -403,6 +411,8 @@ def map_member_response(member: Member, admission_expiry_days: int = 365, decryp
     # The invoice PDF uses this id for its receipt number (same number as the Invoices page).
     if getattr(member, 'latest_invoice_id', None):
         m_dict['latestInvoiceId'] = member.latest_invoice_id
+    if hasattr(member, 'latest_invoice_created_by'):
+        m_dict['latestInvoiceCreatedBy'] = getattr(member, 'latest_invoice_created_by', None)
     # If not joined (e.g. detail view), we'll keep the current column values for now
     # or fetch them if null. For Phase 1, we prioritize the joined values.
 

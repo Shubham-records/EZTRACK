@@ -199,6 +199,7 @@ export default function ProteinBilling() {
     billType: 'Protein',
     paymentMode: formData.paymentMode || 'CASH',
     status: responseData?.status || 'PAID',
+    createdBy: responseData?.createdBy || null,
   });
 
   const resetForm = () => {

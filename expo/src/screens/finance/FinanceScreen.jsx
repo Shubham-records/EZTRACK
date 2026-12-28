@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -258,6 +258,8 @@ export default function FinanceScreen({ navigation, route }) {
   // Invoice detail state
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [invoiceMember, setInvoiceMember] = useState(null);
+  // Member load of the open invoice. The PDF and WhatsApp actions wait for it.
+  const invoiceMemberRequest = useRef(null);
   const [loadingInvoiceMember, setLoadingInvoiceMember] = useState(false);
   const [paymentHistory, setPaymentHistory] = useState([]);
   const [loadingPaymentHistory, setLoadingPaymentHistory] = useState(false);
@@ -788,6 +790,7 @@ export default function FinanceScreen({ navigation, route }) {
     !!(payAmount !== initialPayAmount || payNotes);
 
   const closeInvoiceModal = () => {
+    invoiceMemberRequest.current = null;
     setSelectedInvoice(null);
     setInvoiceMember(null);
     setLoadingInvoiceMember(false);
@@ -807,26 +810,26 @@ export default function FinanceScreen({ navigation, route }) {
       // 1. Member details (if member invoice)
       if (invoice.memberId) {
         setLoadingInvoiceMember(true);
-        let loadedMember = null;
-        try {
-          const res = await api.get(`/api/members/${invoice.memberId}`);
-          if (res.ok && res.data) {
-            loadedMember = res.data;
-          }
-        } catch (_) {}
-
-        if (!loadedMember) {
+        const request = (async () => {
+          try {
+            const res = await api.get(`/api/members/${invoice.memberId}`);
+            if (res.ok && res.data) return res.data;
+          } catch (_) {}
           const cachedMembers = await loadMembersCache({ gymId, userId });
-          if (cachedMembers?.list) {
-            loadedMember =
-              cachedMembers.list.find(
-                (m) => String(m.id || m._id) === String(invoice.memberId)
-              ) || null;
-          }
-        }
+          return (
+            cachedMembers?.list?.find(
+              (m) => String(m.id || m._id) === String(invoice.memberId)
+            ) || null
+          );
+        })().catch(() => null);
+        invoiceMemberRequest.current = request;
+        const loadedMember = await request;
+        // The user opened another invoice during the load. Ignore this result.
+        if (invoiceMemberRequest.current !== request) return;
         setInvoiceMember(loadedMember);
         setLoadingInvoiceMember(false);
       } else {
+        invoiceMemberRequest.current = null;
         setInvoiceMember(null);
       }
 
@@ -1006,17 +1009,25 @@ export default function FinanceScreen({ navigation, route }) {
     setGeneratingPdf(true);
     setPdfError(null);
     try {
+      const member = invoiceMember || (await invoiceMemberRequest.current);
       const ctx = await ensurePdfContext(selectedInvoice.branchId || null);
-      const uri = await generateInvoicePdf(selectedInvoice, {
-        member: invoiceMember,
-        branchDetails: ctx.branchDetails,
-        gymSettings: ctx.gymSettings,
-        termsPoints: ctx.termsPoints,
-        gymId,
-        gymName: gymInfo?.gymName,
-      });
+      const uri = await generateInvoicePdf(
+        {
+          ...selectedInvoice,
+          createdBy:
+            selectedInvoice.createdBy || selectedInvoice.latestInvoiceCreatedBy || null,
+        },
+        {
+          member,
+          branchDetails: ctx.branchDetails,
+          gymSettings: ctx.gymSettings,
+          termsPoints: ctx.termsPoints,
+          gymId,
+          gymName: gymInfo?.gymName,
+        }
+      );
       await shareInvoicePdf(uri, {
-        dialogTitle: `Invoice - ${selectedInvoice.customerName || invoiceMember?.Name || 'Customer'}`,
+        dialogTitle: `Invoice - ${selectedInvoice.customerName || member?.Name || 'Customer'}`,
       });
     } catch (err) {
       const msg = err?.message || 'Failed to generate PDF';
@@ -1029,8 +1040,6 @@ export default function FinanceScreen({ navigation, route }) {
 
   const handleWhatsAppShare = async () => {
     if (!selectedInvoice) return;
-    const phone =
-      invoiceMember?.Whatsapp || invoiceMember?.Mobile || selectedInvoice.customerPhone;
     const invType = detectInvoiceType(selectedInvoice);
     const total = Number(selectedInvoice.total) || 0;
     const paidAmount =
@@ -1039,19 +1048,23 @@ export default function FinanceScreen({ navigation, route }) {
 
     setSharingWhatsApp(true);
     try {
+      // Without the member there is no number, and WhatsApp shows its contact list.
+      const member = invoiceMember || (await invoiceMemberRequest.current);
+      const phone = member?.Whatsapp || member?.Mobile || selectedInvoice.customerPhone;
       const ctx = await ensurePdfContext(selectedInvoice.branchId || null);
       const templateType = TYPE_TO_TEMPLATE_MAP[invType] || 'Admission';
       const template = await fetchWhatsAppTemplate(templateType, { gymId });
       const invoicePayload = {
         ...selectedInvoice,
-        customerName: selectedInvoice.customerName || invoiceMember?.Name,
-        customerPhone: invoiceMember?.Mobile || selectedInvoice.customerPhone,
+        createdBy: selectedInvoice.createdBy || selectedInvoice.latestInvoiceCreatedBy || null,
+        customerName: selectedInvoice.customerName || member?.Name,
+        customerPhone: member?.Mobile || selectedInvoice.customerPhone,
         customerWhatsapp: phone,
-        customerAddress: invoiceMember?.Address || selectedInvoice.customerAddress,
-        gender: invoiceMember?.Gender,
-        age: invoiceMember?.Age,
-        Aadhaar: invoiceMember?.Aadhaar,
-        clientNumber: invoiceMember?.MembershipReceiptnumber,
+        customerAddress: member?.Address || selectedInvoice.customerAddress,
+        gender: member?.Gender,
+        age: member?.Age,
+        Aadhaar: member?.Aadhaar,
+        clientNumber: member?.MembershipReceiptnumber,
         gymName: ctx.branchDetails?.gymName || gymInfo?.gymName || 'EZTRACK Gym',
         total,
         paidAmount,
@@ -1060,29 +1073,29 @@ export default function FinanceScreen({ navigation, route }) {
         branchName: ctx.branchDetails?.gymName || '',
         billType:
           selectedInvoice.invoiceType ||
-          invoiceMember?.Billtype ||
+          member?.Billtype ||
           (invType !== 'general' ? TYPE_TO_TEMPLATE_MAP[invType] : undefined),
-        planType: invoiceMember?.PlanType || '',
-        planPeriod: invoiceMember?.PlanPeriod || '',
-        dateOfJoining: invoiceMember?.DateOfJoining,
-        dateOfReJoin: invoiceMember?.DateOfReJoin,
+        planType: member?.PlanType || '',
+        planPeriod: member?.PlanPeriod || '',
+        dateOfJoining: member?.DateOfJoining,
+        dateOfReJoin: member?.DateOfReJoin,
         dateOfRenewal:
           invType === 'renewal'
-            ? selectedInvoice.invoiceDate || invoiceMember?.LastPaymentDate
+            ? selectedInvoice.invoiceDate || member?.LastPaymentDate
             : undefined,
         expiryDate:
-          invoiceMember?.MembershipExpiryDate || invoiceMember?.admission_expiry_date || '',
-        nextDueDate: invoiceMember?.NextDuedate,
-        renewalReceiptNumber: invoiceMember?.RenewalReceiptNumber,
+          member?.MembershipExpiryDate || member?.admission_expiry_date || '',
+        nextDueDate: member?.NextDuedate,
+        renewalReceiptNumber: member?.RenewalReceiptNumber,
         receiptNumber:
-          selectedInvoice.receiptNumber || invoiceMember?.MembershipReceiptnumber || '',
+          selectedInvoice.receiptNumber || member?.MembershipReceiptnumber || '',
         date: selectedInvoice.invoiceDate
           ? new Date(selectedInvoice.invoiceDate).toLocaleDateString('en-IN')
           : new Date().toLocaleDateString('en-IN'),
       };
       const renderedMsg = template ? renderTemplate(template, invoicePayload) : '';
       const pdfUri = await generateInvoicePdf(invoicePayload, {
-        member: invoiceMember,
+        member,
         branchDetails: ctx.branchDetails,
         gymSettings: ctx.gymSettings,
         termsPoints: ctx.termsPoints,
@@ -1090,8 +1103,7 @@ export default function FinanceScreen({ navigation, route }) {
         gymName: gymInfo?.gymName,
       });
 
-      // No question dialog: send the PDF and the message together on WhatsApp.
-      // With no PDF, send the message only.
+      // Send the bill image and the message on WhatsApp.
       await sendInvoiceOnWhatsApp({ phone, pdfUri, message: renderedMsg, invoiceData: invoicePayload });
     } catch (err) {
       showToast(err?.message || 'Failed to share via WhatsApp', 'error');

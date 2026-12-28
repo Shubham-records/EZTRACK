@@ -1,0 +1,43 @@
+appId: com.eztrack.mobile
+---
+# Invoice image and message to WhatsApp (decision of 2026-12-28: image and text, no PDF).
+# Use an installed build of the app. Expo Go does not contain the eztrack-whatsapp module.
+# The owner must be logged in. The gym must have an invoice for MEMBER_NAME.
+# The WhatsApp number of the member must be a number that you may contact.
+# This flow stops at the image preview. It does not send a message.
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "Quick Actions"
+    timeout: 20000
+- tapOn: "Finance"
+- extendedWaitUntil:
+    visible:
+      id: "invoices-search-input"
+    timeout: 15000
+- tapOn:
+    id: "invoices-search-input"
+- inputText: "${MEMBER_NAME}"
+- hideKeyboard
+- tapOn:
+    id: "invoice-card-.*"
+    index: 0
+- extendedWaitUntil:
+    visible: "Invoice Details"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "invoice-detail-whatsapp-btn"
+    direction: "DOWN"
+    timeout: 10000
+- tapOn:
+    id: "invoice-detail-whatsapp-btn"
+- extendedWaitUntil:
+    visible:
+      id: "com.whatsapp:id/caption"
+    timeout: 20000
+- assertVisible:
+    id: "com.whatsapp:id/caption"
+    text: ".*[A-Za-z].*"
+- assertVisible: "1 selected recipient"
+- back

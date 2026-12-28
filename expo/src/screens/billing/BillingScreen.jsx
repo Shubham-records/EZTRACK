@@ -160,7 +160,9 @@ const validatePaidAmount = (rawPaid, total) => {
 
 export default function BillingScreen({ navigation, route }) {
   const { theme } = useTheme();
-  const { userRole, gymId, userId } = useAuth();
+  const { currentUser, userRole, gymId, userId } = useAuth();
+  const currentUserDisplayName =
+    currentUser?.fullName || currentUser?.name || currentUser?.username || null;
   const { showToast } = useToast();
   const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
 
@@ -734,6 +736,11 @@ export default function BillingScreen({ navigation, route }) {
             invoicePayload: {
               memberId: res.data?.id || null,
               invoiceId: res.data?.invoiceId || res.data?.latestInvoiceId || res.data?.invoice?.id || null,
+              createdBy:
+                res.data?.latestInvoiceCreatedBy ||
+                res.data?.createdBy ||
+                res.data?.invoice?.createdBy ||
+                currentUserDisplayName,
               customerName: nameTrimmed,
               customerWhatsapp: whatsappTrimmed || res.data?.Whatsapp || null,
               customerPhone: mobileTrimmed || res.data?.Mobile || null,
@@ -1016,6 +1023,11 @@ export default function BillingScreen({ navigation, route }) {
             invoicePayload: {
               memberId: mergedMember.id || null,
               invoiceId: res.data?.invoiceId || res.data?.latestInvoiceId || res.data?.invoice?.id || null,
+              createdBy:
+                res.data?.latestInvoiceCreatedBy ||
+                res.data?.createdBy ||
+                res.data?.invoice?.createdBy ||
+                currentUserDisplayName,
               customerName: renewalName,
               customerWhatsapp: mergedMember.Whatsapp || null,
               customerPhone: mergedMember.Mobile || null,
@@ -1229,6 +1241,11 @@ export default function BillingScreen({ navigation, route }) {
             type: 'supplement',
             invoicePayload: {
               ...(createdInvoice || {}),
+              createdBy:
+                createdInvoice?.latestInvoiceCreatedBy ||
+                createdInvoice?.createdBy ||
+                createdInvoice?.invoice?.createdBy ||
+                currentUserDisplayName,
               customerName: createdInvoice?.customerName || custName,
               customerWhatsapp: whatsapp || createdInvoice?.customerPhone || null,
               customerPhone: createdInvoice?.customerPhone || whatsapp || null,

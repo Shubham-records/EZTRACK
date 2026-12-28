@@ -74,7 +74,9 @@ const EMPTY_FORM = () => ({
 export default function ReAdmissionTab({ navigation }) {
   const { theme } = useTheme();
   const { showToast } = useToast();
-  const { gymId, userId } = useAuth();
+  const { currentUser, gymId, userId } = useAuth();
+  const currentUserDisplayName =
+    currentUser?.fullName || currentUser?.name || currentUser?.username || null;
   const { items: outboxItems } = useSync();
 
   const queuedReadmissions = useMemo(
@@ -444,6 +446,11 @@ export default function ReAdmissionTab({ navigation }) {
             invoicePayload: {
               memberId: res.data?.id || mergedMember.id || null,
               invoiceId: res.data?.invoiceId || res.data?.latestInvoiceId || res.data?.invoice?.id || null,
+              createdBy:
+                res.data?.latestInvoiceCreatedBy ||
+                res.data?.createdBy ||
+                res.data?.invoice?.createdBy ||
+                currentUserDisplayName,
               customerName: payload.Name,
               customerWhatsapp: payload.Whatsapp || mergedMember.Whatsapp || null,
               customerPhone: payload.Mobile || mergedMember.Mobile || null,

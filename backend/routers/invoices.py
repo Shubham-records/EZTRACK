@@ -11,9 +11,9 @@ from decimal import Decimal
 from pydantic import BaseModel, Field, field_validator
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner_or_manager, get_branch_filter
+from core.dependencies import get_current_gym, require_owner_or_manager, get_branch_filter, get_bill_creator
 from core.format_utils import safe_orm_to_dict
-from models import Gym, Invoice, Member, PaymentEvent
+from models import Branch, Gym, Invoice, Member, PaymentEvent
 from schemas.invoice import InvoiceCreate, InvoiceResponse, PendingCreate, InvoiceItem
 from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
@@ -129,6 +129,7 @@ def map_invoice_response(invoice: Invoice):
 
     i_dict["paidAmount"] = float(paid_amount)
     i_dict["balance"]    = float(_quantize_money(balance))
+    i_dict["createdBy"]  = invoice.lastEditedBy
 
     return InvoiceResponse.model_validate(i_dict).model_dump(by_alias=True)
 
@@ -219,6 +220,7 @@ async def create_invoice(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    bill_creator: str = Depends(get_bill_creator),
     background_tasks: BackgroundTasks = None,
     ):
     # SW-04: Delegate core business logic to the service layer
@@ -239,6 +241,7 @@ async def create_invoice(
             due_date=data.dueDate,
             paid_amount_input=Decimal(str(data.paidAmount)) if data.paidAmount is not None else None,
             invoice_type=getattr(data, 'invoiceType', None),
+            created_by=bill_creator,
         )
     except ValueError as e:
         # Map service layer ValueError to explicit HTTP responses
@@ -264,6 +267,7 @@ async def create_invoice(
 @router.post("/bulk-create", status_code=202)
 @rate_limit("5/minute")
 async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, current_gym: Gym = Depends(get_current_gym), db: AsyncSession = Depends(get_async_db),
+    bill_creator: str = Depends(get_bill_creator),
     background_tasks: BackgroundTasks = None
 ):
     """SW-06: Bulk create invoices — returns 202 with jobId for large imports."""
@@ -273,7 +277,6 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
     invoices_list = [inv.model_dump(by_alias=True) for inv in data.invoices]
 
     gym_id = current_gym.id
-    gym_username = current_gym.username
 
     async def _invoice_batch_fn(bg_db, batch):
         from models import InvoiceLineItem, PaymentEvent
@@ -306,7 +309,7 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                 invoiceDate=date_str or date.today(),
                 dueDate=invoice_data.get("DueDate") or invoice_data.get("dueDate"),
                 paidAmount=total_amount if status_val == "PAID" else Decimal("0.00"),
-                lastEditedBy=gym_username, editReason='Bulk Import',
+                lastEditedBy=bill_creator, editReason='Bulk Import',
             )
             bg_db.add(new_invoice)
             await bg_db.flush()
@@ -315,7 +318,7 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                     invoiceId=new_invoice.id,
                     amount=_quantize_money(_to_decimal(new_invoice.paidAmount)),
                     paymentMode=new_invoice.paymentMode or "CASH",
-                    notes="Bulk import", recordedBy=gym_username,
+                    notes="Bulk import", recordedBy=bill_creator,
                 ))
         await bg_db.flush()
 
@@ -473,6 +476,7 @@ async def create_pending_balance(
     data: PendingCreate,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    bill_creator: str = Depends(get_bill_creator),
     background_tasks: BackgroundTasks = None,
 ):
     """Create a new pending balance (simplified invoice)."""
@@ -492,12 +496,14 @@ async def create_pending_balance(
             }],
             member_id=None,
             customer_name=data.entityName,
+            customer_phone=data.phone,
             status="PENDING",
             payment_mode="CASH",
             invoice_date=datetime.now(),
             due_date=data.dueDate,
             paid_amount_input=Decimal("0.00"),
-            edit_reason=data.notes or f"Manual pending entry for {data.entityType}"
+            edit_reason=data.notes or f"Manual pending entry for {data.entityType}",
+            created_by=bill_creator,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -602,6 +608,7 @@ async def record_payment(
     data: PaymentRequest,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    bill_creator: str = Depends(get_bill_creator),
     background_tasks: BackgroundTasks = None,
 ):
     """Record a payment against pending balance (invoice).
@@ -612,6 +619,7 @@ async def record_payment(
         data=data,
         current_gym=current_gym,
         db=db,
+        bill_creator=bill_creator,
         background_tasks=background_tasks,
     )
 
@@ -622,43 +630,53 @@ async def get_whatsapp_reminder_link(
     db: AsyncSession = Depends(get_async_db),
     background_tasks: BackgroundTasks = None
 ):
-    """Generate WhatsApp reminder link."""
-    stmt = select(Invoice).options(joinedload(Invoice.member)).where(
+    """Payment reminder: message, phone and the values for the reminder image."""
+    stmt = select(Invoice).options(joinedload(Invoice.member), selectinload(Invoice.lineItems)).where(
         Invoice.id == pending_id,
         Invoice.gymId == current_gym.id
     )
     res = await db.execute(stmt)
     invoice = res.scalars().first()
-    
+
     if not invoice:
         raise HTTPException(status_code=404, detail="Pending balance not found")
-    
-    phone = None
-    if invoice.member and hasattr(invoice.member, 'Mobile') and invoice.member.Mobile:
-        phone = str(invoice.member.Mobile).replace("+", "").replace(" ", "")
-    elif hasattr(invoice, 'customerPhone') and invoice.customerPhone:
-        phone = str(invoice.customerPhone).replace("+", "").replace(" ", "")
-        
+
+    member = invoice.member
+    raw_phone = (member and (member.Whatsapp or member.Mobile)) or invoice.customerPhone or ""
+    phone = "".join(ch for ch in str(raw_phone) if ch.isdigit())
     if not phone:
         raise HTTPException(status_code=400, detail="No phone number available")
-    
-    if not phone.startswith("91"):
+    # A 10-digit number can also start with 91, so check the length.
+    if len(phone) == 10:
         phone = "91" + phone
-    
+
+    branch_res = await db.execute(
+        select(Branch).where(Branch.gymId == current_gym.id).order_by(Branch.isDefault.desc()).limit(1)
+    )
+    branch = branch_res.scalars().first()
+    gym_name = (branch and (branch.displayName or branch.name)) or current_gym.gymname
+
     remaining = max(_to_decimal(invoice.total) - _to_decimal(getattr(invoice, "paidAmount", None)), Decimal("0.00"))
+    amount_text = f"{remaining:,.2f}".removesuffix(".00")
     customer_name = invoice.customerName or "Customer"
-    
-    message = f"Hi {customer_name}, this is a friendly reminder about your pending balance of ₹{remaining:.2f} at our gym."
-    if invoice.dueDate:
-        message += f" Due date: {invoice.dueDate.strftime('%Y-%m-%d')}."
-    message += " Please clear at your earliest convenience. Thank you!"
-    
-    encoded_message = urllib.parse.quote(message)
-    
+    due_date = invoice.dueDate.strftime("%d/%m/%Y") if invoice.dueDate else None
+    items = [item.description for item in invoice.lineItems if item.description and item.amount >= 0]
+    purpose = items[0] + (f" + {len(items) - 1} more" if len(items) > 1 else "") if items else None
+
+    message = f"Hi {customer_name}, your payment of ₹{amount_text} to {gym_name} is pending."
+    if due_date:
+        message += f" Due date: {due_date}."
+    message += " Please pay at your earliest convenience. Thank you!"
+
     return {
-        "link": f"https://web.whatsapp.com/send?phone={phone}&text={encoded_message}",
+        "link": f"https://web.whatsapp.com/send?phone={phone}&text={urllib.parse.quote(message)}",
         "message": message,
-        "phone": phone
+        "phone": phone,
+        "gymName": gym_name,
+        "customerName": customer_name,
+        "amount": float(remaining),
+        "dueDate": due_date,
+        "purpose": purpose,
     }
 
 router.include_router(pending_router)
@@ -724,7 +742,6 @@ async def update_invoice(
                 amount=_quantize_money(_to_decimal(item.amount)),
             ))
 
-    invoice.lastEditedBy = current_gym.username
     invoice.editReason = data.editReason or 'Invoice Updated'
     
     await db.commit()
@@ -804,6 +821,7 @@ async def pay_invoice(
     data: PaymentRequest,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    bill_creator: str = Depends(get_bill_creator),
     background_tasks: BackgroundTasks = None,
     ):
     amount = Decimal(str(data.amount))
@@ -816,7 +834,7 @@ async def pay_invoice(
             db=db,
             invoice_id=invoice_id,
             gym_id=current_gym.id,
-            gym_username=current_gym.username,
+            gym_username=bill_creator,
             amount=amount,
             payment_mode=mode,
             notes=notes

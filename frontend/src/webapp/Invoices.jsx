@@ -412,6 +412,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                                 : null;
                             return {
                                 ...invoice,
+                                createdBy: invoice.createdBy || null,
                                 customerName: invoice.customerName || member?.Name,
                                 customerPhone: member?.Mobile || invoice.customerPhone,
                                 customerWhatsapp: whatsappOverride || member?.Whatsapp || invoice.customerPhone,

@@ -101,6 +101,7 @@ async def create_membership_invoice(
     invoice_type: str = "New Admission",
     invoice_date: Optional[date] = None,
     plan_list_price: Optional[Union[Decimal, float]] = None,
+    created_by: Optional[str] = None,
 ) -> Invoice:
     """
     Create an Invoice and PaymentEvent for admission, re-admission, or renewal.
@@ -189,6 +190,8 @@ async def create_membership_invoice(
         ) for item in items
     ]
 
+    creator_name = created_by or gym_username
+
     new_invoice = Invoice(
         gymId=gym_id,
         memberId=member_id,
@@ -202,7 +205,7 @@ async def create_membership_invoice(
         tax=Decimal("0.00"),
         discount=discount_dec,
         paidAmount=paid_dec,
-        lastEditedBy=gym_username,
+        lastEditedBy=creator_name,
         editReason=f"{invoice_type} | Paid: ₹{paid_dec:.0f} | Balance: ₹{balance:.0f}" if payment_status != 'PAID' else invoice_type
     )
     db.add(new_invoice)
@@ -215,7 +218,7 @@ async def create_membership_invoice(
             amount=paid_dec,
             paymentMode=payment_mode or "CASH",
             notes=invoice_type,
-            recordedBy=gym_username,
+            recordedBy=creator_name,
         ))
         
     return new_invoice
@@ -237,6 +240,7 @@ async def process_invoice_creation(
     paid_amount_input: Optional[Union[Decimal, float]] = None,
     invoice_type: Optional[str] = None,
     edit_reason: Optional[str] = None,
+    created_by: Optional[str] = None,
 ) -> Invoice:
     """
     Core business logic for creating a generic invoice.
@@ -312,6 +316,8 @@ async def process_invoice_creation(
         ) for item in validated_items
     ]
 
+    creator_name = created_by or gym_username
+
     new_invoice = Invoice(
         gymId=gym_id,
         memberId=member_id,
@@ -327,7 +333,7 @@ async def process_invoice_creation(
         invoiceDate=actual_invoice_date,
         dueDate=due_date,
         paidAmount=paid,
-        lastEditedBy=gym_username,
+        lastEditedBy=creator_name,
         editReason=actual_edit_reason
     )
     
@@ -341,7 +347,7 @@ async def process_invoice_creation(
             amount=paid,
             paymentMode=payment_mode or "CASH",
             notes=actual_edit_reason if actual_edit_reason != 'New Invoice' else "Initial payment at invoice creation",
-            recordedBy=gym_username,
+            recordedBy=creator_name,
         )
         db.add(payment_event)
 
@@ -417,6 +423,5 @@ async def process_invoice_payment(
         invoice.status     = "PARTIAL"
         invoice.paidAmount = new_paid
 
-    invoice.lastEditedBy = gym_username
     return invoice
 

@@ -18,6 +18,7 @@ export default function Input({
   rightIcon,
   multiline = false,
   numberOfLines = 1,
+  maxLength,
   editable = true,
   onBlur,
   onFocus,
@@ -81,6 +82,7 @@ export default function Input({
           autoCapitalize={autoCapitalize}
           multiline={multiline}
           numberOfLines={numberOfLines}
+          maxLength={maxLength}
           editable={editable}
           onFocus={handleFocus}
           onBlur={handleBlur}

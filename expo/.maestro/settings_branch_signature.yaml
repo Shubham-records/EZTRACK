@@ -1,0 +1,57 @@
+appId: com.eztrack.mobile
+---
+# Invoice signature settings are in Settings > Branch Details (regression for 2026-12-28).
+# The owner must be logged in. Use a local backend: this flow changes the signatory name.
+# The old name must have 25 characters or fewer (a long erase is slow).
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "Quick Actions"
+    timeout: 20000
+- tapOn:
+    id: "header-menu-btn"
+- tapOn:
+    id: "drawer-nav-settings"
+- tapOn:
+    id: "settings-nav-branch-details"
+- extendedWaitUntil:
+    visible:
+      id: "settings-branch-edit-.*"
+    timeout: 10000
+- tapOn:
+    id: "settings-branch-edit-.*"
+    index: 0
+- scrollUntilVisible:
+    element:
+      id: "settings-branch-signatory"
+    direction: "DOWN"
+    timeout: 15000
+- tapOn:
+    id: "settings-branch-signatory"
+- eraseText: 25
+- inputText: "${SIGNATORY_NAME}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "settings-branch-save-btn"
+    direction: "DOWN"
+    timeout: 10000
+- assertVisible:
+    id: "settings-branch-signature-pick"
+- tapOn:
+    id: "settings-branch-save-btn"
+- waitForAnimationToEnd
+# Open the branch again. The saved name must show.
+- extendedWaitUntil:
+    visible:
+      id: "settings-branch-edit-.*"
+    timeout: 10000
+- tapOn:
+    id: "settings-branch-edit-.*"
+    index: 0
+- scrollUntilVisible:
+    element:
+      id: "settings-branch-signatory"
+    direction: "DOWN"
+    timeout: 15000
+- assertVisible: "${SIGNATORY_NAME}"

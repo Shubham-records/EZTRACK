@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   ScrollView,
-  Linking,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
@@ -17,6 +16,7 @@ import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
 import { saveBillingCache, loadBillingCache } from '../../services/billingCache';
 import { OUTBOX_STATUS, computePendingPayments } from '../../services/outbox';
+import { sendPaymentReminder } from '../../services/paymentReminder';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
 import Badge from '../../components/Badge';
@@ -42,6 +42,7 @@ export default function PendingBalancesTab() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [payTarget, setPayTarget] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [remindingId, setRemindingId] = useState(null);
 
   const [newBalance, setNewBalance] = useState({
     entityType: 'member',
@@ -238,17 +239,14 @@ export default function PendingBalancesTab() {
   };
 
   const handleWhatsAppReminder = async (balance) => {
+    if (remindingId) return;
+    setRemindingId(balance.id);
     try {
-      const res = await api.get(`/api/invoices/pending/${balance.id}/whatsapp-link`);
-      if (res.ok && res.data?.link) {
-        Linking.openURL(res.data.link).catch(() => {
-          showToast('Could not open WhatsApp', 'error');
-        });
-      } else {
-        showToast(api.extractErrorMessage(res.data, 'No phone number available'), 'error');
-      }
-    } catch (_) {
-      showToast('Failed to generate WhatsApp link', 'error');
+      await sendPaymentReminder(balance.id, { gymId });
+    } catch (err) {
+      showToast(err?.message || 'Failed to send the reminder', 'error');
+    } finally {
+      setRemindingId(null);
     }
   };
 
@@ -474,11 +472,15 @@ export default function PendingBalancesTab() {
 
                 <View style={styles.actionRow}>
                   <TouchableOpacity
+                    testID={`pending-remind-${item.id}`}
+                    disabled={Boolean(remindingId)}
                     onPress={() => handleWhatsAppReminder(item)}
                     style={[styles.iconActionBtn, { backgroundColor: `${colors.success}18` }]}
                   >
                     <Ionicons name="logo-whatsapp" size={16} color={colors.success} />
-                    <Text style={[styles.iconActionText, { color: colors.success }]}>Remind</Text>
+                    <Text style={[styles.iconActionText, { color: colors.success }]}>
+                      {remindingId === item.id ? 'Preparing...' : 'Remind'}
+                    </Text>
                   </TouchableOpacity>
                   {payable > 0 ? (
                   <TouchableOpacity

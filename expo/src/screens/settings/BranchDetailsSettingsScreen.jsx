@@ -10,6 +10,9 @@ import {
   Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import * as FileSystem from 'expo-file-system/legacy';
+import { resizeSignatureImage } from '../../../modules/eztrack-whatsapp';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -30,6 +33,10 @@ import {
   syncBranchDetailsCache,
 } from './settingsShared';
 
+const MAX_SIGNATORY_LENGTH = 80;
+const MAX_SIGNATURE_WIDTH = 480;
+const MAX_SIGNATURE_DATA_URL_LENGTH = 200000;
+
 const STATUS_OPTIONS = [
   { label: 'Active', value: true },
   { label: 'Inactive / Deactivated', value: false },
@@ -48,6 +55,8 @@ const EMPTY_BRANCH_FORM = {
   city: '',
   state: '',
   pincode: '',
+  authorizedSignatory: '',
+  signatureImage: '',
 };
 
 const toBranchForm = (branch = {}) => ({
@@ -63,6 +72,8 @@ const toBranchForm = (branch = {}) => ({
   city: branch.city || '',
   state: branch.state || '',
   pincode: branch.pincode || '',
+  authorizedSignatory: branch.authorizedSignatory || '',
+  signatureImage: branch.signatureImage || '',
 });
 
 export default function BranchDetailsSettingsScreen({ navigation }) {
@@ -188,6 +199,66 @@ export default function BranchDetailsSettingsScreen({ navigation }) {
     ]);
   };
 
+  const handlePickSignature = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showToast('Allow photo library access to pick a signature image', 'error');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [3, 1],
+        quality: 0.7,
+        base64: true,
+      });
+      if (!result || result.canceled || !Array.isArray(result.assets) || !result.assets[0]?.uri) {
+        return;
+      }
+      const asset = result.assets[0];
+
+      // Resize to 480 px max width on Android native builds. Fall back to picker bytes in Expo Go.
+      let dataUrl = await resizeSignatureImage(
+        asset.uri,
+        MAX_SIGNATURE_WIDTH,
+        MAX_SIGNATURE_DATA_URL_LENGTH
+      ).catch(() => null);
+
+      if (!dataUrl) {
+        const rawMime = String(asset.mimeType || '').toLowerCase();
+        const ext = asset.uri.split('?')[0].split('.').pop()?.toLowerCase();
+        const isPng = rawMime === 'image/png' || (!rawMime && ext === 'png');
+        const encoding = FileSystem.EncodingType?.Base64 || 'base64';
+        const base64 = isPng
+          ? await FileSystem.readAsStringAsync(asset.uri, { encoding })
+          : asset.base64 || (await FileSystem.readAsStringAsync(asset.uri, { encoding }));
+        if (!base64) {
+          showToast('Could not read the selected image', 'error');
+          return;
+        }
+        const mime = isPng ? 'image/png' : 'image/jpeg';
+        dataUrl = `data:${mime};base64,${base64}`;
+      }
+
+      if (
+        !dataUrl.startsWith('data:image/png;base64,') &&
+        !dataUrl.startsWith('data:image/jpeg;base64,')
+      ) {
+        showToast('Select a PNG or JPEG image', 'error');
+        return;
+      }
+      if (dataUrl.length > MAX_SIGNATURE_DATA_URL_LENGTH) {
+        showToast('Signature image exceeds 200,000 characters. Choose a smaller image.', 'error');
+        return;
+      }
+
+      setBranchForm((p) => ({ ...p, signatureImage: dataUrl }));
+    } catch (_) {
+      showToast('Failed to process signature image', 'error');
+    }
+  };
+
   const handleSaveBranch = async () => {
     if (!branchForm.gymName.trim()) {
       setGymNameError('Branch name is required');
@@ -211,8 +282,14 @@ export default function BranchDetailsSettingsScreen({ navigation }) {
         city: branchForm.city.trim() || null,
         state: branchForm.state.trim() || null,
         pincode: branchForm.pincode.trim() || null,
+        authorizedSignatory: branchForm.authorizedSignatory.trim() || null,
+        signatureImage: branchForm.signatureImage || null,
         ...(selectedBranch ? { isActive: branchForm.isActive } : {}),
       };
+      // An old cached branch has no signature fields. Do not clear the saved values.
+      ['authorizedSignatory', 'signatureImage'].forEach((key) => {
+        if (selectedBranch && !(key in selectedBranch) && !payload[key]) delete payload[key];
+      });
 
       if (selectedBranch) {
         const url = selectedBranch.isDefault
@@ -534,6 +611,54 @@ export default function BranchDetailsSettingsScreen({ navigation }) {
           onChangeText={(t) => setBranchForm((p) => ({ ...p, pincode: t }))}
         />
 
+        <Input
+          testID="settings-branch-signatory"
+          label="Authorized Signatory Name"
+          placeholder="e.g. Rajesh Kumar"
+          maxLength={MAX_SIGNATORY_LENGTH}
+          value={branchForm.authorizedSignatory}
+          onChangeText={(t) => {
+            setBranchForm((p) => ({ ...p, authorizedSignatory: t.slice(0, MAX_SIGNATORY_LENGTH) }));
+          }}
+        />
+
+        <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Signature Image</Text>
+        <Text style={[styles.helperText, { color: theme.colors.textDim }]}>
+          PNG or JPEG image, resized to 480 px width.
+        </Text>
+
+        {branchForm.signatureImage ? (
+          <View style={[styles.signaturePreviewBox, { borderColor: theme.colors.border }]}>
+            <Image
+              testID="settings-branch-signature-preview"
+              source={{ uri: branchForm.signatureImage }}
+              style={styles.signaturePreviewImg}
+              resizeMode="contain"
+            />
+          </View>
+        ) : null}
+
+        <View style={styles.signatureActionsRow}>
+          <Button
+            testID="settings-branch-signature-pick"
+            title={branchForm.signatureImage ? 'Change Signature' : 'Pick Signature'}
+            variant="outline"
+            size="sm"
+            onPress={handlePickSignature}
+            style={{ flex: 1 }}
+          />
+          {branchForm.signatureImage ? (
+            <Button
+              testID="settings-branch-signature-remove"
+              title="Remove"
+              variant="danger"
+              size="sm"
+              onPress={() => setBranchForm((p) => ({ ...p, signatureImage: '' }))}
+              style={{ flex: 1 }}
+            />
+          ) : null}
+        </View>
+
         <Button
           testID="settings-branch-save-btn"
           title={saving ? 'Saving...' : 'Save Branch Details'}
@@ -588,4 +713,31 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   metaLine: { fontSize: 12 },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  helperText: {
+    fontSize: 12,
+    marginBottom: 10,
+  },
+  signaturePreviewBox: {
+    height: 96,
+    borderRadius: 12,
+    borderWidth: 1,
+    backgroundColor: '#ffffff',
+    padding: 8,
+    marginBottom: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  signaturePreviewImg: {
+    width: '100%',
+    height: '100%',
+  },
+  signatureActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
 });

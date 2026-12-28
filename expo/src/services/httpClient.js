@@ -232,7 +232,7 @@ export const probeBackendReachability = async (timeoutMs = 2500) => {
       const token = await getAccessToken();
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
       timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-      const res = await fetch(buildFullUrl('/api/settings'), {
+      const res = await fetch(buildFullUrl('/'), {
         method: 'GET',
         credentials: 'omit',
         headers,

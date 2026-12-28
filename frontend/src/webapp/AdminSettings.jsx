@@ -100,7 +100,8 @@ export default function AdminSettings() {
     const [branchForm, setBranchForm] = useState({
         gymName: '', phone: '', whatsapp: '', email: '',
         slogan: '', website: '', address: '', city: '', state: '', pincode: '',
-        phoneCountryCode: '+91', isActive: true
+        phoneCountryCode: '+91', isActive: true,
+        authorizedSignatory: '', signatureImage: ''
     });
     const [branchLogoPreview, setBranchLogoPreview] = useState(null);
     const [branchLogoFile, setBranchLogoFile] = useState(null);
@@ -306,7 +307,9 @@ export default function AdminSettings() {
             state: branch.state || '',
             pincode: branch.pincode || '',
             phoneCountryCode: branch.phoneCountryCode || '+91',
-            isActive: branch.isActive !== false
+            isActive: branch.isActive !== false,
+            authorizedSignatory: branch.authorizedSignatory || '',
+            signatureImage: branch.signatureImage || ''
         });
         setBranchLogoPreview(branch.logoUrl || null);
         setBranchLogoFile(null);
@@ -327,7 +330,9 @@ export default function AdminSettings() {
             state: '',
             pincode: '',
             phoneCountryCode: '+91',
-            isActive: true
+            isActive: true,
+            authorizedSignatory: '',
+            signatureImage: ''
         });
         setBranchLogoPreview(null);
         setBranchLogoFile(null);
@@ -378,6 +383,59 @@ export default function AdminSettings() {
         } catch (e) {
             showToast('Failed to delete logo', 'error');
         }
+    };
+
+    const handleSignatureSelect = (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+            showToast('Only PNG, JPEG, or WebP images are allowed', 'error');
+            return;
+        }
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(objectUrl);
+            const maxW = 480;
+            const maxH = 180;
+            const srcW = img.naturalWidth || img.width || maxW;
+            const srcH = img.naturalHeight || img.height || maxH;
+            const scale = Math.min(maxW / srcW, maxH / srcH, 1);
+            const targetW = Math.max(1, Math.round(srcW * scale));
+            const targetH = Math.max(1, Math.round(srcH * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = targetW;
+            canvas.height = targetH;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                showToast('Failed to process signature image', 'error');
+                return;
+            }
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+            let dataUrl = canvas.toDataURL('image/png');
+            if (dataUrl.length > 200000) {
+                // A photo is too large as PNG. Put it on white and save it as JPEG.
+                ctx.globalCompositeOperation = 'destination-over';
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, targetW, targetH);
+                dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            }
+            if (dataUrl.length > 200000) {
+                showToast('Signature image exceeds 200000 characters. Use a smaller image.', 'error');
+                return;
+            }
+            setBranchForm(prev => ({ ...prev, signatureImage: dataUrl }));
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            showToast('Failed to load signature image', 'error');
+        };
+        img.src = objectUrl;
+    };
+
+    const handleRemoveSignature = () => {
+        setBranchForm(prev => ({ ...prev, signatureImage: '' }));
     };
 
     const handleSaveBranch = async () => {
@@ -1475,6 +1533,48 @@ export default function AdminSettings() {
                                     <div>
                                         <label className={labelStyle}>Pincode</label>
                                         <input name="pincode" value={branchForm.pincode} onChange={handleBranchFormChange} className={inputStyle} placeholder="Pincode" />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>Authorized Signatory Name</label>
+                                        <input
+                                            type="text"
+                                            name="authorizedSignatory"
+                                            value={branchForm.authorizedSignatory || ''}
+                                            onChange={handleBranchFormChange}
+                                            maxLength={80}
+                                            placeholder="e.g. Rahul Sharma"
+                                            aria-label="Authorized Signatory Name"
+                                            className={inputStyle}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className={labelStyle}>Signature Image</label>
+                                        <input
+                                            type="file"
+                                            accept="image/png,image/jpeg,image/webp"
+                                            onChange={handleSignatureSelect}
+                                            aria-label="Signature Image Upload"
+                                            className="block w-full text-xs text-zinc-500 file:mr-3 file:py-2.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20 cursor-pointer"
+                                        />
+                                        {branchForm.signatureImage && (
+                                            <div className="mt-3 flex items-center gap-3">
+                                                <img
+                                                    src={branchForm.signatureImage}
+                                                    alt="Authorized signature preview"
+                                                    aria-label="Signature Image Preview"
+                                                    className="max-h-16 max-w-[200px] object-contain rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white p-1"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={handleRemoveSignature}
+                                                    aria-label="Remove Signature Image"
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-rose-600 bg-rose-50 dark:bg-rose-900/20 hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors"
+                                                >
+                                                    <Trash2 size={14} />
+                                                    Remove
+                                                </button>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             </div>

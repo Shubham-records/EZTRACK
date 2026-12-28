@@ -94,7 +94,13 @@ export default function BillingSuccessModal({
       branchId: resolvedInvoice.branchId || null,
       gymId,
     });
-    const resolvedTerms = Array.isArray(termsPoints) ? termsPoints : ctx.termsPoints;
+    // Terms can change after the bill screen loads.
+    const resolvedTerms =
+      Array.isArray(ctx.termsPoints) && ctx.termsPoints.length > 0
+        ? ctx.termsPoints
+        : Array.isArray(termsPoints)
+          ? termsPoints
+          : [];
     const pdfUri = await generateInvoicePdf(resolvedInvoice, {
       member,
       branchDetails: ctx.branchDetails,
@@ -177,8 +183,6 @@ export default function BillingSuccessModal({
         date: formatTemplateDate(resolvedInvoice.invoiceDate),
       };
       const renderedMsg = template ? renderTemplate(template, templatePayload) : '';
-      // Android cannot attach a file through a WhatsApp chat link, so open the share
-      // sheet with the PDF. The user picks WhatsApp and the contact.
       await sendInvoiceOnWhatsApp({
         phone: targetPhone,
         pdfUri,

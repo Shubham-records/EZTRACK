@@ -8,7 +8,7 @@ from typing import List, Optional
 from datetime import datetime, date, timedelta
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, get_caller_role, invalidate_member_branch_cache
+from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, get_caller_role, get_bill_creator, invalidate_member_branch_cache
 from core.format_utils import parse_date, format_date, safe_orm_to_dict, normalize_phone
 from core.cache import get_async_gym_settings, LRUTTLCache, broadcast_member_mutation
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar, AadhaarDecryptionError
@@ -54,6 +54,7 @@ async def _attach_latest_invoice(db: AsyncSession, gym_id, member: Member) -> Me
             Invoice.id.label("latest_invoice_id"),
             Invoice.total.label("latest_invoice_total"),
             Invoice.invoiceDate.label("latest_invoice_date"),
+            Invoice.lastEditedBy.label("latest_invoice_created_by"),
         )
         .where(
             Invoice.gymId == gym_id,
@@ -69,10 +70,12 @@ async def _attach_latest_invoice(db: AsyncSession, gym_id, member: Member) -> Me
         member.latest_invoice_total = float(row.latest_invoice_total) if row.latest_invoice_total is not None else None
         member.latest_invoice_date = row.latest_invoice_date
         member.latest_invoice_id = str(row.latest_invoice_id) if row.latest_invoice_id else None
+        member.latest_invoice_created_by = row.latest_invoice_created_by
     else:
         member.latest_invoice_total = None
         member.latest_invoice_date = None
         member.latest_invoice_id = None
+        member.latest_invoice_created_by = None
     return member
 
 
@@ -708,6 +711,7 @@ async def re_admission(
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
     caller_info: tuple = Depends(get_caller_role),
+    bill_creator: str = Depends(get_bill_creator),
     background_tasks: BackgroundTasks = None,
 ):
     """Re-activate a member and create invoice. STAFF allowed to process readmissions."""
@@ -716,7 +720,8 @@ async def re_admission(
             db=db,
             gym_id=current_gym.id,
             gym_username=current_gym.username,
-            data=data
+            data=data,
+            created_by=bill_creator,
         )
     except ValueError as e:
         error_msg = str(e)
@@ -754,6 +759,7 @@ async def renew_member(
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
     caller_info: tuple = Depends(get_caller_role),
+    bill_creator: str = Depends(get_bill_creator),
     background_tasks: BackgroundTasks = None,
 ):
     """Renew a member's plan and create invoice. STAFF allowed to process renewals."""
@@ -762,7 +768,8 @@ async def renew_member(
             db=db,
             gym_id=current_gym.id,
             gym_username=current_gym.username,
-            data=data
+            data=data,
+            created_by=bill_creator,
         )
     except ValueError as e:
         error_msg = str(e)
@@ -802,6 +809,7 @@ async def create_member(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     caller_info: tuple = Depends(get_caller_role),
+    bill_creator: str = Depends(get_bill_creator),
     background_tasks: BackgroundTasks = None,
 ):
     """Create a new member (admission). STAFF allowed to process new admissions."""
@@ -810,7 +818,8 @@ async def create_member(
             db=db,
             gym_id=current_gym.id,
             gym_username=current_gym.username,
-            data=data
+            data=data,
+            created_by=bill_creator,
         )
     except ValueError as e:
         error_msg = str(e)

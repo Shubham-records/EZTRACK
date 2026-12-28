@@ -62,6 +62,8 @@ def _to_response(b: Branch, resolved_logo_url: str | None = None) -> dict:
         "phoneCountryCode": b.phoneCountryCode or "+91",
         "hasLogo": bool(b.logoUrl),
         "logoUrl": resolved_logo_url,
+        "authorizedSignatory": b.authorizedSignatory,
+        "signatureImage": b.signatureImage,
     }
 
 
@@ -216,6 +218,8 @@ async def create_branch(
         state=data.state,
         pincode=data.pincode,
         phoneCountryCode=data.phoneCountryCode or "+91",
+        authorizedSignatory=data.authorizedSignatory,
+        signatureImage=data.signatureImage,
         isActive=True,
         isDefault=False,
     )

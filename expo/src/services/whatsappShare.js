@@ -1,5 +1,7 @@
 import { Linking, Alert, Platform } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
 import RNShare from 'react-native-share';
+import EztrackWhatsApp from '../../modules/eztrack-whatsapp';
 import { api } from './api';
 import { saveWhatsAppTemplateCache, loadWhatsAppTemplateCache } from './financeCache';
 import { fetchBranchDetailsForInvoice, shareInvoicePdf } from './invoicePdf';
@@ -143,67 +145,63 @@ async function isAppInstalled(pkg) {
   }
 }
 
-// When both WhatsApp and WhatsApp Business are installed, let the user pick one.
+// Ask the user to pick an app when both WhatsApp and WhatsApp Business exist.
 function chooseWhatsAppApp() {
   return new Promise((resolve) => {
     Alert.alert('Send with', undefined, [
-      { text: 'WhatsApp', onPress: () => resolve(RNShare.Social.WHATSAPP) },
-      { text: 'WhatsApp Business', onPress: () => resolve(RNShare.Social.WHATSAPPBUSINESS) },
+      { text: 'WhatsApp', onPress: () => resolve(WHATSAPP_PKG) },
+      { text: 'WhatsApp Business', onPress: () => resolve(WHATSAPP_BUSINESS_PKG) },
       { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
     ], { cancelable: true, onDismiss: () => resolve(null) });
   });
 }
 
-const isUserCancel = (err) => /did not share|cancel/i.test(String(err?.message || err || ''));
+// WhatsApp reduces a photo to about 1600 px, so a larger image gives no gain.
+const IMAGE_WIDTH = 1600;
 
 /**
- * Send an invoice on WhatsApp with one tap and no question dialog.
- * - PDF and message: open WhatsApp with the PDF and the message together, in the
- *   member's chat when the phone number is known.
- * - Message only (no PDF): open the WhatsApp chat with the message.
- * If WhatsApp is not installed or the direct send fails, use the Android share sheet.
+ * Send a bill or a reminder on WhatsApp as a PNG image with the message as its caption.
+ * The image is made from the PDF. Open the customer's chat when the phone number is known.
+ * If the native module is missing or fails, use the system share sheet with the PDF.
  */
 export async function sendInvoiceOnWhatsApp({ phone, pdfUri, message, invoiceData = {} } = {}) {
   const text = message || buildFallbackMessage(invoiceData);
   if (!pdfUri) {
-    if (!phone) throw new Error('No phone number or PDF to send on WhatsApp');
+    if (!phone) throw new Error('No phone number or bill to send on WhatsApp');
     await openWhatsAppChat(phone, text);
     return;
   }
 
-  if (Platform.OS === 'android') {
+  if (Platform.OS === 'android' && EztrackWhatsApp?.sendImage) {
     const [hasWa, hasWaBiz] = await Promise.all([
       isAppInstalled(WHATSAPP_PKG),
       isAppInstalled(WHATSAPP_BUSINESS_PKG),
     ]);
-    let social = null;
+    let packageName = null;
     if (hasWa && hasWaBiz) {
-      social = await chooseWhatsAppApp();
-      if (!social) return; // the user cancelled
+      packageName = await chooseWhatsAppApp();
+      if (!packageName) return;
     } else if (hasWa) {
-      social = RNShare.Social.WHATSAPP;
+      packageName = WHATSAPP_PKG;
     } else if (hasWaBiz) {
-      social = RNShare.Social.WHATSAPPBUSINESS;
+      packageName = WHATSAPP_BUSINESS_PKG;
     }
-    if (social) {
-      const options = {
-        social,
-        url: pdfUri,
-        type: 'application/pdf',
-        filename: 'Invoice',
-        message: text,
-      };
-      const number = formatPhoneForWhatsApp(phone);
-      if (number) options.whatsAppNumber = number;
+    if (packageName) {
       try {
-        await RNShare.shareSingle(options);
+        const pngUri = await EztrackWhatsApp.pdfToPng(pdfUri, IMAGE_WIDTH);
+        const contentUri = await FileSystem.getContentUriAsync(pngUri);
+        await EztrackWhatsApp.sendImage(
+          contentUri,
+          text,
+          formatPhoneForWhatsApp(phone) || null,
+          packageName
+        );
         return;
-      } catch (err) {
-        if (isUserCancel(err)) return;
+      } catch (_) {
         // Fall through to the share sheet.
       }
     }
   }
 
-  await shareInvoicePdf(pdfUri, { dialogTitle: 'Send invoice on WhatsApp' });
+  await shareInvoicePdf(pdfUri, { dialogTitle: 'Send on WhatsApp' });
 }

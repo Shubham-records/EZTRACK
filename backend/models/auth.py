@@ -363,6 +363,10 @@ class Branch(Base):
     # Object storage — logo URL (Supabase / R2 / S3)
     logoUrl      = Column(String, nullable=True)   # signed URL generated on demand
 
+    # Invoice PDF signature. The image is a small PNG or JPEG data URL.
+    authorizedSignatory = Column(String(80), nullable=True)
+    signatureImage      = Column(Text, nullable=True)
+
     createdAt = Column(DateTime(timezone=True), default=func.now())
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())
 
