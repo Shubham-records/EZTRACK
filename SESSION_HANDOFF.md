@@ -102,7 +102,7 @@ Then:
 
 1. **User check of the latest APK** (phone): WhatsApp opens with image + message, round icons on the invoice screen, Subscription in the side menu, receipt number starts with `EZT-`.
 2. **User setup** (by the user, in the live gym): address, phone and signatory name in Settings > Branch Details (logo and signature are done). Terms for all four bill types in Settings > Terms (the user says that the terms are saved).
-3. **Clean test data in production**: nothing to do. A read-only check of the live database on 2026-12-29 found no test members and no test bills. It has one gym, 2 members and 2 bills (real data: do not delete).
+3. **Clean test data in production**: done on 2026-12-29 (user approved). All members, bills, payment records and audit log entries were deleted, with no backup. The gym, logins, settings, prices, terms, templates, subscription and staff account stay. The next member gets Client # 1.
 4. **Maestro flows** (`expo/.maestro/`): convert the phone checks into scripts: admission bill with photo and discount, PDF download, WhatsApp, invoice icons, coupon flow, Subscription menu. Run them with Haiku.
 5. **Phone test of other bill types**: Renewal, Re-admission, Supplement bill PDF, and re-download from the Invoices page (web and phone).
 6. **Before real gyms use the app**:
