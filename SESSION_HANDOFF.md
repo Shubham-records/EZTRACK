@@ -109,7 +109,6 @@ Then:
    - Razorpay after the user's PAN/KYC is done. It goes in the checkout step that now returns "Online payment is coming soon".
    - Render paid plan (the free plan sleeps; the first login after idle can pass the 30 s limit).
    - Daily database backups.
-   - Remove the "Testing phase" note from `CLAUDE.md`.
 7. **Phase 3 (on hold)**: WhatsApp credits and automatic sending through a Meta Solution Partner.
 
 ## 4. Things to know
