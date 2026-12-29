@@ -1,13 +1,13 @@
 # EZTRACK session handoff
 
-Last update: 2026-12-29. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
+Last update: 2026-12-30. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
 
 ## 1. Current state
 
 - All work up to 2026-12-29 is on `main`. The website has the section 2c changes (checked live). The mobile changes are in the 2026-12-29 APK. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
-- Database head: `017_khata_migration`.
-- Backend tests: 310 passed (last full run, 2026-12-28, new throwaway databases). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
-- Web Playwright suite (`frontend/tests/e2e/`): 16 of 16 passed against a local stack.
+- Database head: `018_khata_bills` (see section 2d).
+- Backend tests: 395 passed (last full run, 2026-12-30, three new local databases `eztrack_rel_a/b/c` in parallel). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
+- Web Playwright suite (`frontend/tests/e2e/`): 26 of 26 passed against a local stack (2026-12-30).
 - Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-29 22:01 from `e81cc39` with the Khata page. A copy to share is on the phone: `Download/EZTRACK-2026-12-29-khata.apk`. The user installs it. The older `Download/EZTRACK-2026-12-29.apk` (13:13) has no Khata page. The older `Download/eztrack.apk` (2026-12-16) is out of date.
 
 ## 2. Done (this period)
@@ -40,6 +40,19 @@ Last update: 2026-12-29. Read this file first in a new session. Read `CLAUDE.md`
 - Web: the duplicate-member check got 422 (numbers sent as numbers). Fixed.
 - Web: Members list and 4 other raw fetches now send the Bearer token (browsers that block cross-site cookies showed empty lists).
 - Web: the READ_ONLY message stays on screen. A generic error toast no longer replaces it.
+
+## 2d. Bills in Khata, discounts, Renewal fix (2026-12-30)
+
+Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata balance = GAVE - GOT entries + due of the linked bills.
+
+- **Khata**: filter All / Supplement / Member. Old entries are Supplement. Unpaid admission, renewal and re-admission bills are Member. Unpaid protein bills are Supplement. A payment in Khata changes the bill, and a payment in Finance changes Khata.
+- **Discount**: in the billing forms and when an old due is paid (Finance, Pending Balances, Khata "You got"). A discount is never a due. A protein bill can have an additional amount.
+- **Migration 018**: adds `Invoice.khataCustomerId` and `KhataEntry.category`, and links the unpaid bills that exist. A customer with the same name and no phone gets a new Khata customer. A downgrade and a second upgrade make double customers: do not downgrade.
+- **Web Renewal and Re-admission fix** (`99136e0`, live 01:49): API dates are dd/MM/yyyy (use `parseApiDate`), stored phones have +91. The readmission discount percent is now taken off the admission fee. Before, the code charged that percent.
+- **Mobile**: same features and fixes, and an empty Paid field blocks the save. **Not in an APK yet.** The old APK saves an empty Paid field as fully paid.
+- Phone test (Expo Go, local backend): `khata.yaml` 95 steps passed, filters passed, "You got" on a member due passed. **Not tested on the phone:** admission, renewal, re-admission and protein forms with a discount, discount payments in Finance and Pending Balances, an offline bill, the Khata bill row link.
+- For the next phone test: log in on the phone as `owner_khphone` first (local database `eztrack_khata_phone`; the plan prices are in this gym). The seed script and the password file are in the session scratchpad and can be gone; then make a new gym. `expo/.maestro/billing-discount.yaml` is not complete and is not in git.
+- Next: finish the phone test, then build the APK, then merge `main` into `mobile`.
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
 
