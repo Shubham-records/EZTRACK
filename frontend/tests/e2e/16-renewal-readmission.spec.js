@@ -124,8 +124,8 @@ test('renewal reads dd/MM/yyyy due dates, looks up one time and saves a member w
   await loginOwnerUi(page, readState().shared);
   await openBilling(page, /^renewal$/i);
   const lastExpiry = page.locator('label:text-is("Last Expiry Date") + input');
-  // Wait for the prices. Two fast lookups before the prices load give a total of 0 on this screen.
-  await expect(page.locator('select[name="PlanType"] option', { hasText: PLAN })).toHaveCount(1);
+  // The ID field stays disabled until the prices load.
+  await expect(idField(page)).toBeEnabled();
 
   // Day 12 or less: the day and the month must not change places.
   await lookUp(page, early);

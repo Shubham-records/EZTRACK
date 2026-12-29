@@ -9,6 +9,21 @@ function toTitleCase(str) {
     return String(str).replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+// Lines for the discount and the additional amount. Templates have no placeholder for them.
+// A line is not added when the message already gives that amount.
+function buildAmountLines(data, message) {
+    const has = (label, amount) =>
+        new RegExp(`${label}\\D{0,6}(${amount}|${amount.toLocaleString('en-IN')})(?![\\d,])`, 'i').test(message);
+    const additional = (data.items || [])
+        .filter((item) => item.description === 'Additional amount')
+        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+    const discount = Number(data.discount) || 0;
+    let lines = '';
+    if (additional > 0 && !has('additional amount', additional)) lines += `\nAdditional amount: ₹${additional.toLocaleString('en-IN')}`;
+    if (discount > 0 && !has('discount', discount)) lines += `\nDiscount: ₹${discount.toLocaleString('en-IN')}`;
+    return lines ? `\n${lines}` : '';
+}
+
 /**
  * Share invoice via WhatsApp with customizable template messages.
  * Mobile: Uses navigator.share() to attach PDF directly.
@@ -31,7 +46,8 @@ export async function shareViaWhatsApp(phoneNumber, pdfBlob, invoiceData, templa
     const fileName = `Invoice_${customerName.replace(/\s+/g, '_')}_${dateStr}.pdf`;
 
     // Use the template message if provided, otherwise fall back to simple greeting
-    const message = templateMessage || buildFallbackMessage(invoiceData);
+    const baseMessage = templateMessage || buildFallbackMessage(invoiceData);
+    const message = baseMessage + buildAmountLines(invoiceData, baseMessage);
 
     // Try mobile sharing with file attachment first
     if (isMobileDevice() && pdfBlob && navigator.canShare) {

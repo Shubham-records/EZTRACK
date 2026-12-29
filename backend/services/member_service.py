@@ -154,12 +154,14 @@ async def _apply_member_payment(
     created_by: Optional[str] = None,
 ) -> None:
     """Create a membership invoice if payment data is present on data."""
-    if not (data.LastPaymentAmount and getattr(data, 'LastPaymentAmount', 0) > 0):
+    raw_list_price = getattr(data, 'planListPrice', None)
+    # A total of 0 with a list price is a 100% discount. It also makes a bill.
+    full_discount = data.LastPaymentAmount == 0 and (raw_list_price or 0) > 0
+    if not full_discount and not (data.LastPaymentAmount and data.LastPaymentAmount > 0):
         return
     total_amount = float(data.LastPaymentAmount)
     invoice_date = parse_date(getattr(data, 'LastPaymentDate', None)) or datetime.now().date()
     paid = float(data.paidAmount) if getattr(data, 'paidAmount', None) is not None else total_amount
-    raw_list_price = getattr(data, 'planListPrice', None)
     await create_membership_invoice(
         db=db,
         gym_id=gym_id,

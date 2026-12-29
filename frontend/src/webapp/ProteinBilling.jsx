@@ -14,6 +14,7 @@ export default function ProteinBilling() {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [highlightedProduct, setHighlightedProduct] = useState(null);
   const [discount, setDiscount] = useState(0);
+  const [additionalAmount, setAdditionalAmount] = useState('');
   const [formData, setFormData] = useState({
     customerName: '',
     customerPhone: '',
@@ -116,7 +117,8 @@ export default function ProteinBilling() {
 
   const subtotal = selectedItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
   const totalItems = selectedItems.reduce((sum, item) => sum + item.quantity, 0);
-  const total = Math.max(0, subtotal - (parseFloat(discount) || 0));
+  const additional = Math.max(0, Math.round((parseFloat(additionalAmount) || 0) * 100) / 100);
+  const total = Math.max(0, subtotal + additional - (parseFloat(discount) || 0));
 
   useEffect(() => {
     if (formData.paymentStatus === 'PAID') {
@@ -146,13 +148,15 @@ export default function ProteinBilling() {
         customerWhatsapp: formData.customerWhatsapp,
         customerPhone: formData.customerWhatsapp,
         invoiceType: 'Protein',
-        items: selectedItems.map(i => ({
+        items: [...selectedItems.map(i => ({
           description: `${i.brand} - ${i.productName}${i.flavour ? ' (' + i.flavour + ')' : ''}${i.weight ? ' - ' + (/^\d+(\.\d+)?$/.test(i.weight) ? `${i.weight} kg` : i.weight) : ''}`,
           proteinStockId: i.id,
           quantity: i.quantity,
           rate: i.price,
           amount: i.price * i.quantity
         })),
+        // No proteinStockId: this line does not change the stock.
+        ...(additional > 0 ? [{ description: 'Additional amount', quantity: 1, rate: additional, amount: additional }] : [])],
         tax: 0,
         discount: parseFloat(discount) || 0,
         status: status,
@@ -192,7 +196,7 @@ export default function ProteinBilling() {
     customerWhatsapp: formData.customerWhatsapp,
     customerPhone: formData.customerPhone || formData.customerWhatsapp,
     invoiceDate: responseData?.invoiceDate || new Date().toISOString(),
-    subTotal: responseData?.subTotal ?? subtotal,
+    subTotal: responseData?.subTotal ?? subtotal + additional,
     discount: responseData?.discount ?? (parseFloat(discount) || 0),
     total: responseData?.total ?? total,
     paidAmount: responseData?.paidAmount ?? formData.paidAmount,
@@ -206,6 +210,7 @@ export default function ProteinBilling() {
     setSelectedItems([]);
     setHighlightedProduct(null);
     setDiscount(0);
+    setAdditionalAmount('');
     setSearchQuery('');
     setIsDropdownOpen(false);
     setFormData({
@@ -433,6 +438,21 @@ export default function ProteinBilling() {
                 </div>
 
                 <div className="flex justify-between items-center text-sm">
+                  <span className="text-zinc-600 dark:text-zinc-400">Additional amount</span>
+                  <input
+                    type="number"
+                    value={additionalAmount}
+                    onChange={(e) => setAdditionalAmount(e.target.value)}
+                    data-testid="protein-additional-amount"
+                    aria-label="Additional amount"
+                    className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
+                    min="0"
+                    step="0.01"
+                    max="99999999"
+                    placeholder="0" onWheel={(e) => e.target.blur()} />
+                </div>
+
+                <div className="flex justify-between items-center text-sm">
                   <span className="text-zinc-600 dark:text-zinc-400 flex items-center gap-2">
                     Discount
                     <span className="text-zinc-400 text-[10px]">Editable</span>
@@ -441,6 +461,7 @@ export default function ProteinBilling() {
                     type="number"
                     value={discount}
                     onChange={(e) => setDiscount(e.target.value)}
+                    data-testid="protein-discount"
                     className="w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none"
                     min="0"
                     max="99999999"

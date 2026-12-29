@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 from typing import List, Literal, Optional
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from core.format_utils import normalize_phone, parse_date
 from schemas.base import AppBaseModel as BaseModel, UUIDStr
@@ -52,7 +52,7 @@ def normalize_khata_phone(value: Optional[str]) -> Optional[str]:
     raise ValueError("Invalid phone number")
 
 
-def _parse_money(value) -> Decimal:
+def _parse_money(value, allow_zero: bool = False) -> Decimal:
     """Convert numeric or string input to a 2-decimal Decimal."""
     if value is None or isinstance(value, bool):
         raise ValueError("Amount must be a number")
@@ -62,7 +62,7 @@ def _parse_money(value) -> Decimal:
         raise ValueError("Invalid money amount")
     if not dec.is_finite():
         raise ValueError("Amount must be finite")
-    if dec <= Decimal("0"):
+    if dec < Decimal("0") or (dec == Decimal("0") and not allow_zero):
         raise ValueError("Amount must be greater than zero")
     if dec > _MAX_MONEY:
         raise ValueError("Amount is too large")
@@ -130,6 +130,8 @@ class KhataCustomerResponse(BaseModel):
     notes: Optional[str] = None
     memberId: Optional[UUIDStr] = None
     balance: Decimal = Decimal("0.00")
+    supplementBalance: Decimal = Decimal("0.00")
+    memberBalance: Decimal = Decimal("0.00")
     lastEntryDate: Optional[date] = None
     createdAt: datetime
     updatedAt: datetime
@@ -154,6 +156,31 @@ class KhataEntryCreate(BaseModel):
     entryDate: date = Field(default_factory=lambda: today_ist())
     note: Optional[str] = Field(None, max_length=300)
     paymentMode: Optional[str] = Field(None, max_length=30)
+    # None means that the app did not send it (old app versions).
+    category: Optional[Literal["SUPPLEMENT", "MEMBER"]] = None
+    discount: Decimal = Decimal("0.00")
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def normalize_category(cls, v):
+        if v is None:
+            return None
+        return str(v).strip().upper()
+
+    @field_validator("discount", mode="before")
+    @classmethod
+    def validate_discount(cls, v):
+        if v is None:
+            return Decimal("0.00")
+        return _parse_money(v, allow_zero=True)
+
+    @model_validator(mode="after")
+    def check_amount_and_discount(self):
+        if self.discount > 0 and self.entryType != "GOT":
+            raise ValueError("Discount is only for a payment")
+        if self.amount == 0 and self.discount == 0:
+            raise ValueError("Amount must be greater than zero")
+        return self
 
     @field_validator("entryType", mode="before")
     @classmethod
@@ -165,7 +192,7 @@ class KhataEntryCreate(BaseModel):
     @field_validator("amount", mode="before")
     @classmethod
     def validate_amount(cls, v):
-        return _parse_money(v)
+        return _parse_money(v, allow_zero=True)
 
     @field_validator("entryDate", mode="before")
     @classmethod
@@ -197,6 +224,14 @@ class KhataEntryUpdate(BaseModel):
     entryDate: Optional[date] = None
     note: Optional[str] = Field(None, max_length=300)
     paymentMode: Optional[str] = Field(None, max_length=30)
+    category: Optional[Literal["SUPPLEMENT", "MEMBER"]] = None
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def normalize_category(cls, v):
+        if v is None:
+            return None
+        return str(v).strip().upper()
 
     @field_validator("entryType", mode="before")
     @classmethod
@@ -236,6 +271,13 @@ class KhataEntryUpdate(BaseModel):
         return cleaned or None
 
 
+class AppliedBillInfo(BaseModel):
+    invoiceId: UUIDStr
+    billLabel: str
+    amount: Decimal
+    discount: Decimal = Decimal("0.00")
+
+
 class KhataEntryResponse(BaseModel):
     id: UUIDStr
     customerId: UUIDStr
@@ -245,6 +287,11 @@ class KhataEntryResponse(BaseModel):
     note: Optional[str] = None
     paymentMode: Optional[str] = None
     source: str
+    category: str = "SUPPLEMENT"
+    invoiceId: Optional[UUIDStr] = None
+    billLabel: Optional[str] = None
+    billType: Optional[str] = None
+    appliedToBills: Optional[List[AppliedBillInfo]] = None
     createdBy: Optional[str] = None
     runningBalance: Optional[Decimal] = None
     createdAt: datetime

@@ -194,13 +194,14 @@ test('Migration full flow for OWNER and hidden for MANAGER', async ({ page, requ
       page.getByTestId('migration-skip-row-b-3').click(),
     ]);
     expect(skipRes.status()).toBe(200);
-    // MG-102 stays in the list, because its items do not add up. It does not block the import.
+    // The skipped row leaves the problem list.
     await expect(page.getByTestId('migration-skip-row-b-3')).toHaveCount(0);
 
     await page.getByTestId('migration-stepper-review').click();
     await expect(page.getByTestId('migration-review-step')).toBeVisible();
     await expect(page.getByTestId('migration-review-skipped-sales')).toContainText('Skipped: 1');
-    await expect(page.getByTestId('migration-flagged-bills')).toContainText('Items of this bill do not add up to the bill total');
+    // MG-102 has a bill total above the sum of items. This is additional money, not a problem.
+    await expect(page.getByTestId('migration-flagged-bills')).toHaveCount(0);
     await expect(page.getByTestId('migration-import-btn')).toBeEnabled();
 
     // Confirm and run import.
@@ -224,7 +225,7 @@ test('Migration full flow for OWNER and hidden for MANAGER', async ({ page, requ
     await expect(page.getByTestId('migration-created-sales')).toHaveText('2');
     await expect(page.getByTestId('migration-created-entries')).toHaveText('2');
 
-    // Open Khata and verify imported customers, Old record badge, and Items not confirmed note.
+    // Open Khata and verify imported customers and the Old record badge.
     await page.getByTestId('migration-open-khata-btn').click();
     await expect(page.getByRole('heading', { name: 'Khata', exact: true })).toBeVisible();
     await expect(page.getByText('Asha Mig')).toBeVisible();
@@ -234,7 +235,8 @@ test('Migration full flow for OWNER and hidden for MANAGER', async ({ page, requ
     await expect(page.getByTestId('khata-detail-view')).toBeVisible();
     await expect(page.getByTestId('khata-old-record-badge').first()).toBeVisible();
     await page.getByTestId('khata-tab-sales').click();
-    await expect(page.getByTestId('khata-items-not-confirmed')).toBeVisible();
+    await expect(page.getByTestId(/^khata-sale-row-/).first()).toBeVisible();
+    await expect(page.getByTestId('khata-items-not-confirmed')).toHaveCount(0);
 
     // Go back to Migration and undo the import.
     await migrationMenuBtn.click();

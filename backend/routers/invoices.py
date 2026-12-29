@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 from typing import List, Optional
 from datetime import datetime, date
 from decimal import Decimal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, get_branch_filter, get_bill_creator
@@ -54,9 +54,16 @@ class BulkInvoiceCreate(BaseModel):
         return v
 
 class PaymentRequest(BaseModel):
-    amount: float = Field(..., gt=0, le=10_000_000)
+    amount: float = Field(..., ge=0, le=10_000_000)
+    discount: float = Field(default=0, ge=0, le=10_000_000)
     paymentMode: str = Field(default="CASH", pattern="^(CASH|UPI|CARD|BANK|cash|upi|card|bank)$")
     notes: Optional[str] = Field(None, max_length=500)
+
+    @model_validator(mode="after")
+    def check_amount_and_discount(self):
+        if self.amount <= 0 and self.discount <= 0:
+            raise ValueError("Amount must be greater than zero")
+        return self
 
 
 _INVOICE_ALLOWED_FIELDS = {
@@ -302,14 +309,24 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
             ) for it in items]
             date_str = invoice_data.get("InvoiceDate") or invoice_data.get("invoiceDate")
             status_val = (invoice_data.get("Status") or invoice_data.get("status") or "PAID").upper()
+            raw_paid = invoice_data.get("paidAmount")
+            if status_val == "PAID":
+                paid_val = total_amount
+            elif status_val == "PARTIAL" and raw_paid is not None:
+                paid_val = min(max(_quantize_money(_to_decimal(raw_paid)), Decimal("0.00")), total_amount)
+            else:
+                paid_val = Decimal("0.00")
             new_invoice = Invoice(
-                gymId=gym_id, customerName=customer_name, lineItems=line_models,
+                gymId=gym_id,
+                customerName=customer_name,
+                customerPhone=invoice_data.get("CustomerPhone") or invoice_data.get("customerPhone"),
+                lineItems=line_models,
                 subTotal=total_amount, tax=Decimal("0.00"), discount=Decimal("0.00"), total=total_amount, status=status_val,
                 paymentMode=(invoice_data.get("PaymentMode") or invoice_data.get("paymentMode") or "CASH").upper(),
                 invoiceDate=date_str or date.today(),
                 dueDate=invoice_data.get("DueDate") or invoice_data.get("dueDate"),
-                paidAmount=total_amount if status_val == "PAID" else Decimal("0.00"),
-                lastEditedBy=bill_creator, editReason='Bulk Import',
+                paidAmount=paid_val,
+                lastEditedBy=bill_creator, editReason=invoice_data.get("invoiceType") or 'Bulk Import',
             )
             bg_db.add(new_invoice)
             await bg_db.flush()
@@ -320,6 +337,8 @@ async def bulk_create_invoices(request: Request, data: BulkInvoiceCreate, curren
                     paymentMode=new_invoice.paymentMode or "CASH",
                     notes="Bulk import", recordedBy=bill_creator,
                 ))
+            from services.khata_link import link_invoice_to_khata
+            await link_invoice_to_khata(bg_db, new_invoice)
         await bg_db.flush()
 
     from core.bulk import bulk_runner
@@ -728,13 +747,37 @@ async def update_invoice(
         invoice.dueDate = data.dueDate
     if data.customerName is not None:
         invoice.customerName = data.customerName
+    # Read the old lines first. They give the bill type and the product links.
+    from models import InvoiceLineItem
+    from services.khata_link import detect_invoice_type
+    old_lines_res = await db.execute(
+        select(InvoiceLineItem).where(InvoiceLineItem.invoiceId == invoice.id)
+    )
+    old_lines = sorted(
+        old_lines_res.scalars().all(),
+        key=lambda li: (li.createdAt is None, li.createdAt or datetime.min, str(li.id)),
+    )
+    old_type = detect_invoice_type(
+        invoice.editReason,
+        old_lines[0].description if old_lines else None,
+        has_protein_stock=any(li.proteinStockId is not None for li in old_lines),
+    )
+
     if data.items is not None:
-        from models import InvoiceLineItem
         await db.execute(
             delete(InvoiceLineItem).where(InvoiceLineItem.invoiceId == invoice.id)
         )
+        # Keep a product link when its line stays. An edit cannot add a new link.
+        linked = [li for li in old_lines if li.proteinStockId is not None]
         for item in data.items:
+            sent_id = str(item.proteinStockId) if item.proteinStockId else None
+            kept = next((li for li in linked if str(li.proteinStockId) == sent_id), None) or next(
+                (li for li in linked if li.description == item.description), None
+            )
+            if kept is not None:
+                linked.remove(kept)
             db.add(InvoiceLineItem(
+                proteinStockId=kept.proteinStockId if kept is not None else None,
                 invoiceId=invoice.id,
                 description=item.description,
                 quantity=item.quantity,
@@ -742,8 +785,20 @@ async def update_invoice(
                 amount=_quantize_money(_to_decimal(item.amount)),
             ))
 
-    invoice.editReason = data.editReason or 'Invoice Updated'
-    
+    # Keep the bill type: put it at the start of the new reason when necessary.
+    reason = data.editReason or 'Invoice Updated'
+    first_desc = data.items[0].description if data.items else (
+        old_lines[0].description if old_lines else None
+    )
+    if detect_invoice_type(reason, first_desc) != old_type:
+        label = {"Admission": "New Admission", "Other": "Updated"}.get(old_type, old_type)
+        reason = f"{label} | {reason}"
+    invoice.editReason = reason
+    await db.flush()
+
+    from services.khata_link import link_invoice_to_khata
+    await link_invoice_to_khata(db, invoice)
+
     await db.commit()
     stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == invoice.id, Invoice.gymId == current_gym.id)
     res = await db.execute(stmt)
@@ -825,6 +880,7 @@ async def pay_invoice(
     background_tasks: BackgroundTasks = None,
     ):
     amount = Decimal(str(data.amount))
+    discount = Decimal(str(data.discount))
     mode   = str(data.paymentMode).upper()
     notes  = data.notes or ""
 
@@ -837,7 +893,8 @@ async def pay_invoice(
             gym_username=bill_creator,
             amount=amount,
             payment_mode=mode,
-            notes=notes
+            notes=notes,
+            discount=discount,
         )
     except PaymentConflictError as e:
         raise HTTPException(status_code=409, detail=str(e))
@@ -850,9 +907,11 @@ async def pay_invoice(
         else:
             raise HTTPException(status_code=400, detail=error_msg)
 
+    changes = {"action": "Payment", "amount": float(amount), "paymentMode": mode, "newStatus": invoice.status}
+    if discount > 0:
+        changes["discount"] = float(discount)
     log_audit(db, current_gym.id, "Invoice", invoice.id, "UPDATE",
-              {"action": "Payment", "amount": float(amount), "paymentMode": mode, "newStatus": invoice.status},
-              current_gym.username, background_tasks=background_tasks)
+              changes, bill_creator, background_tasks=background_tasks)
 
     await db.commit()
     from routers.dashboard import invalidate_dashboard_stats

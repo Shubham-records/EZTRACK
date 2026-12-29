@@ -21,6 +21,7 @@ class Invoice(Base):
         Index("ix_invoice_gym_date",   "gymId", "invoiceDate"),
         Index("ix_invoice_gym_status", "gymId", "status"),
         Index("ix_invoice_gym_member", "gymId", "memberId"),
+        Index("ix_invoice_gym_khata_customer", "gymId", "khataCustomerId"),
         # SCH-NEW-05: Enforce valid status values at DB level
         CheckConstraint("status IN ('PENDING', 'PARTIAL', 'PAID')", name="ck_invoice_status"),
         # SCH-NEW-05: Enforce valid paymentMode values
@@ -42,6 +43,7 @@ class Invoice(Base):
     gymId  = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
 
     memberId     = Column(UUID(as_uuid=True), ForeignKey("Member.id"), nullable=True)
+    khataCustomerId = Column(UUID(as_uuid=True), ForeignKey("KhataCustomer.id", ondelete="SET NULL"), nullable=True)
     customerName = Column(String, nullable=True)
     customerPhone = Column(String, nullable=True)
 
@@ -82,6 +84,7 @@ class Invoice(Base):
 
     gym     = relationship("Gym")
     member  = relationship("Member")
+    khataCustomer = relationship("KhataCustomer")
     branch  = relationship("Branch")
 
     # paymentLogs JSON column removed.

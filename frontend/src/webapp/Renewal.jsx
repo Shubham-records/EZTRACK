@@ -5,6 +5,7 @@ import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
+import { BillDiscountSummary, toMoney, usePaidFollow, PaidError } from './components/DiscountFields';
 import {
   loadPricingAndSettings,
   computeBasePrice, computePtAmount, computeTotal, buildMembershipInvoiceItems,
@@ -35,8 +36,11 @@ export default function Renewal() {
   const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
   const [dateFormat, setDateFormat] = useState('dd/MM/yyyy');
   const [gymSettings, setGymSettings] = useState(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [termsPoints, setTermsPoints] = useState([]);
   const [successModalData, setSuccessModalData] = useState(null);
+  const paidFollow = usePaidFollow();
+  const paidError = paidFollow.error(formData.LastPaymentAmount, formData.paidAmount);
 
   useEffect(() => {
     const init = async () => {
@@ -50,6 +54,8 @@ export default function Renewal() {
         if (settings.enablePersonalTraining) setEnablePersonalTraining(true);
         if (settings.dateFormat) setDateFormat(settings.dateFormat);
       }
+      // A lookup before this point can give a total of 0. The load also ends when it fails.
+      setSettingsLoaded(true);
 
       try {
         const resTerms = await api.get('/api/terms?appliesTo=Renewal');
@@ -63,7 +69,7 @@ export default function Renewal() {
 
   useEffect(() => {
     const { total } = computeTotal({ ...formData, extraAmount: 0 }, pricingMatrix, ptPricingMatrix, { applyAdmissionFee: false });
-    setFormData(prev => ({ ...prev, LastPaymentAmount: total, paidAmount: total }));
+    setFormData(prev => paidFollow.withTotal(prev, total));
   }, [formData.PlanType, formData.PlanPeriod, formData.ptPlanType, formData.ptAmount, pricingMatrix, ptPricingMatrix]);
 
   useEffect(() => {
@@ -73,6 +79,7 @@ export default function Renewal() {
 
   const handleInputChange = (e) => {
     const { name, value, type, checked } = e.target;
+    if (name === 'paidAmount') paidFollow.typed(value);
     setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
   };
 
@@ -84,6 +91,8 @@ export default function Renewal() {
     try {
 
       const response = await api.get(`/api/members/client/${clientNumber}`);
+      // A new lookup starts a new bill.
+      paidFollow.reset();
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -139,6 +148,7 @@ export default function Renewal() {
   useEffect(() => {
     if (!clientNumber) {
       lookup.reset();
+      paidFollow.reset();
       setImageFile(null);
       setImagePreview(null);
       setFormData({
@@ -225,7 +235,7 @@ export default function Renewal() {
       subTotal,
       discount,
       total: formData.LastPaymentAmount,
-      paidAmount: formData.paidAmount,
+      paidAmount: toMoney(formData.paidAmount),
       billType: 'Renewal',
       planType: formData.PlanType,
       planPeriod: formData.PlanPeriod,
@@ -245,6 +255,7 @@ export default function Renewal() {
   };
 
   const resetForm = () => {
+    paidFollow.reset();
     setClientNumber('');
     setImageFile(null);
     setImagePreview(null);
@@ -267,6 +278,7 @@ export default function Renewal() {
       if (!formData.DateOfRenewal) throw new Error('Renewal Date is required.');
       if (!formData.PlanType) throw new Error('Plan is required.');
       if (!formData.PlanPeriod) throw new Error('Duration is required.');
+      if (paidError) throw new Error(paidError);
 
       const hasMatrixPrice = Boolean(
         formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
@@ -274,6 +286,7 @@ export default function Renewal() {
       const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : null;
       const payload = {
         ...formData,
+        paidAmount: toMoney(formData.paidAmount),
         ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,
         ...(planListPrice !== null ? { planListPrice } : {}),
         extraDays: 0,
@@ -351,12 +364,14 @@ export default function Renewal() {
                 onBlur={() => fetchClientData({ fromBlur: true })}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); fetchClientData(); } }}
                 placeholder="Enter Client ID and press Tab or Enter"
+                disabled={!settingsLoaded}
                 className={inputStyle}
                 maxLength="10"
               />
               <button
                 type="button"
                 onClick={() => fetchClientData()}
+                disabled={!settingsLoaded}
                 className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:bg-teal-700 transition-colors whitespace-nowrap"
               >
                 Search
@@ -484,7 +499,7 @@ export default function Renewal() {
                       value={formData.LastPaymentAmount ?? ''}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setFormData(prev => ({ ...prev, LastPaymentAmount: val, paidAmount: val }));
+                        setFormData(prev => paidFollow.withTotal(prev, val));
                       }}
                       className="w-28 text-right font-bold text-lg text-primary bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 focus:ring-1 focus:ring-primary outline-none"
                       min="0"
@@ -506,6 +521,7 @@ export default function Renewal() {
                       min="0"
                       max="99999999"
                       onWheel={(e) => e.target.blur()} />
+                    <PaidError text={paidError} />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>
@@ -517,11 +533,17 @@ export default function Renewal() {
                     </select>
                   </div>
                 </div>
-                {(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)) > 0 && (
-                  <div className="text-right text-rose-500 font-bold text-sm">
-                    Pending Balance: ₹{(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)).toLocaleString()}
-                  </div>
-                )}
+                <BillDiscountSummary
+                  planPrice={computeBasePrice(formData, pricingMatrix)}
+                  subtotal={
+                    computeBasePrice(formData, pricingMatrix)
+                    + (parseFloat(formData.extraAmount) || 0)
+                    + (formData.ptPlanType ? (parseFloat(formData.ptAmount) || 0) : 0)
+                  }
+                  total={formData.LastPaymentAmount}
+                  paid={formData.paidAmount}
+                  onTotalChange={(val) => setFormData(prev => paidFollow.withTotal(prev, val))}
+                />
               </div>
             </div>
           </div>

@@ -639,11 +639,9 @@ export default function UploadStep({
                                         const issueText =
                                             row.problem ||
                                             row.reason ||
-                                            (row.matchStatus === 'no_fit'
-                                                ? 'Items do not add up to bill total.'
-                                                : row.matchStatus === 'ambiguous'
-                                                    ? 'More than one match is possible.'
-                                                    : '');
+                                            (row.matchStatus === 'ambiguous'
+                                                ? 'More than one match is possible.'
+                                                : '');
                                         return (
                                             <tr key={rowKey} className={isSkipped ? 'opacity-65' : ''}>
                                                 {renderRowCells(step, row)}

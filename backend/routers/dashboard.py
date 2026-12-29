@@ -238,8 +238,9 @@ _alerts_cache = LRUTTLCache(maxsize=500, ttl=60)     # keyed on gym_id, 1-minute
 
 def _invalidate_dashboard_cache(gym_id: str) -> None:
     """Drop cached stats for a gym after a member/invoice/expense mutation."""
-    _dashboard_cache.pop(str(gym_id), None)
-    _alerts_cache.pop(str(gym_id), None)
+    # The keys are "<gym>:<branches>", so remove all keys of this gym.
+    _dashboard_cache.pop_by_prefix(f"{gym_id}:")
+    _alerts_cache.pop_by_prefix(f"{gym_id}:")
     _alerts_cache.pop(f"stock:{gym_id}", None)
 
 # SW-02: register local invalidator so cache.py's pg_notify listener can call it

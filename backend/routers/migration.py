@@ -3,7 +3,6 @@
 import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
-import hashlib
 import logging
 from typing import Any, Literal, Optional
 from uuid import UUID
@@ -11,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, text
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -32,6 +31,7 @@ from services.khata_import.importer import (
 from services.khata_import.matching import build_preview, normalize_name
 from services.khata_import.parsers import MAX_FILE_BYTES, ParseError, parse_step_file
 from services.khata_import.templates import VALID_STEPS, build_template_xlsx
+from services.khata_link import acquire_gym_khata_lock
 
 logger = logging.getLogger(__name__)
 router = APIRouter(route_class=IdempotentRoute)
@@ -74,12 +74,7 @@ async def _get_job(
 
 async def _lock_gym(db: AsyncSession, gym_id: UUID) -> None:
     """Acquire a gym advisory lock and FOR NO KEY UPDATE row lock for import or undo."""
-    lock_key = int.from_bytes(
-        hashlib.sha256(f"migration:{gym_id}".encode("utf-8")).digest()[:8],
-        "big",
-        signed=True,
-    )
-    await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": lock_key})
+    await acquire_gym_khata_lock(db, gym_id)
     await db.execute(
         select(Gym.id).where(Gym.id == gym_id).with_for_update(key_share=True)
     )
@@ -98,7 +93,7 @@ def _summarize_steps(steps: Optional[dict[str, Any]]) -> dict[str, Any]:
             1
             for r in rows
             if not r.get("skipped")
-            and (r.get("problem") or r.get("matchStatus") in ("no_fit", "ambiguous"))
+            and (r.get("problem") or r.get("matchStatus") == "ambiguous")
         )
         skipped = sum(1 for r in rows if r.get("skipped"))
         out[step] = {
@@ -472,14 +467,12 @@ async def get_step_rows(
                 continue
             rk = _row_key_for_step(step, r)
             issue_reason = step_issues.get(rk)
-            is_match_issue = r.get("matchStatus") in ("no_fit", "ambiguous")
+            is_match_issue = r.get("matchStatus") == "ambiguous"
             if r.get("problem") or is_match_issue or issue_reason:
                 item = dict(r)
                 if not item.get("problem"):
                     if issue_reason:
                         item["problem"] = issue_reason
-                    elif item.get("matchStatus") == "no_fit":
-                        item["problem"] = "Items total is less than bill total."
                     elif item.get("matchStatus") == "ambiguous":
                         item["problem"] = "More than one item split matches this bill."
                 item["rowNumber"] = item.get("rowIndex")

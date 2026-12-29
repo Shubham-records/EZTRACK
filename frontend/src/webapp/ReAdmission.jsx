@@ -5,6 +5,7 @@ import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
+import { BillDiscountSummary, toMoney, usePaidFollow, PaidError } from './components/DiscountFields';
 import {
   validateContactFields, loadPricingAndSettings,
   computeBasePrice, computePtAmount, computeTotal, buildMembershipInvoiceItems,
@@ -47,6 +48,8 @@ export default function ReAdmission() {
   const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
   const [termsPoints, setTermsPoints] = useState([]);
   const [successModalData, setSuccessModalData] = useState(null);
+  const paidFollow = usePaidFollow();
+  const paidError = paidFollow.error(formData.LastPaymentAmount, formData.paidAmount);
 
   useEffect(() => {
     const init = async () => {
@@ -80,7 +83,7 @@ export default function ReAdmission() {
 
   useEffect(() => {
     const { total } = computeTotal({ ...formData, extraAmount: 0 }, pricingMatrix, ptPricingMatrix, { applyAdmissionFee });
-    setFormData(prev => ({ ...prev, LastPaymentAmount: total, paidAmount: total }));
+    setFormData(prev => paidFollow.withTotal(prev, total));
   }, [formData.PlanType, formData.PlanPeriod, formData.admissionPrice, applyAdmissionFee, formData.ptPlanType, formData.ptAmount, pricingMatrix]);
 
   useEffect(() => {
@@ -90,6 +93,7 @@ export default function ReAdmission() {
 
   const handleInputChange = (e) => {
     const { name, value, type, checked } = e.target;
+    if (name === 'paidAmount') paidFollow.typed(value);
     setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
   };
 
@@ -101,6 +105,8 @@ export default function ReAdmission() {
     try {
 
       const response = await api.get(`/api/members/client/${clientNumber}`);
+      // A new lookup starts a new bill.
+      paidFollow.reset();
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -139,7 +145,7 @@ export default function ReAdmission() {
       }
 
       setIsAdmissionActive(admissionActive);
-      // Calculate the total again. An old payment amount must not stay on the new bill.
+      // Calculate the total again. An old payment amount must not show as a discount.
       const total = computeBasePrice(data, pricingMatrix)
         + (applyAdmissionFee ? (parseFloat(computedAdmissionPrice) || 0) : 0);
       setFormData(prev => ({
@@ -147,7 +153,7 @@ export default function ReAdmission() {
         ...data,
         DateOfReJoin: format(new Date(), 'yyyy-MM-dd'),
         admissionPrice: computedAdmissionPrice,
-        // An old extra amount from the member record must not change the new bill.
+        // An old extra amount from the member record must not show as a discount.
         extraAmount: 0,
         ptPlanType: '',
         ptAmount: 0,
@@ -195,6 +201,7 @@ export default function ReAdmission() {
   useEffect(() => {
     if (!clientNumber) {
       lookup.reset();
+      paidFollow.reset();
       setFormData({
         Name: '', MembershipReceiptnumber: '', Gender: '', Age: '', height: '', weight: '',
         DateOfJoining: '', DateOfReJoin: format(new Date(), 'yyyy-MM-dd'), Billtype: '', Address: '', Whatsapp: '',
@@ -256,7 +263,7 @@ export default function ReAdmission() {
       subTotal,
       discount,
       total: formData.LastPaymentAmount,
-      paidAmount: formData.paidAmount,
+      paidAmount: toMoney(formData.paidAmount),
       billType: 'Re-Admission',
       planType: formData.PlanType,
       planPeriod: formData.PlanPeriod,
@@ -275,6 +282,7 @@ export default function ReAdmission() {
   };
 
   const resetForm = () => {
+    paidFollow.reset();
     setClientNumber('');
     setImageFile(null);
     setImagePreview(null);
@@ -297,6 +305,7 @@ export default function ReAdmission() {
     setLoading(true);
     try {
       validateContactFields(formData);
+      if (paidError) throw new Error(paidError);
 
       const hasMatrixPrice = Boolean(
         formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
@@ -304,6 +313,7 @@ export default function ReAdmission() {
       const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : null;
       const response = await api.post('/api/members/re-admission', {
         ...formData,
+        paidAmount: toMoney(formData.paidAmount),
         admissionPrice: applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0,
         ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,
         ...(planListPrice !== null ? { planListPrice } : {}),
@@ -488,10 +498,10 @@ export default function ReAdmission() {
             <div className="space-y-3 text-sm">
               <div className="flex justify-between items-center">
                 <span className="text-zinc-600 dark:text-zinc-400">Base Plan Price ({formData.PlanType} - {formData.PlanPeriod})</span>
-                <span className="font-medium">₹{(formData.LastPaymentAmount - (parseFloat(formData.admissionPrice) || 0) - (parseFloat(formData.extraAmount) || 0)).toLocaleString()}</span>
+                <span className="font-medium">₹{computeBasePrice(formData, pricingMatrix).toLocaleString()}</span>
               </div>
 
-              <div className="flex justify-between items-center group">
+              <div className="flex flex-wrap justify-between items-center gap-y-2 group">
                 <span className="text-zinc-600 dark:text-zinc-400 flex items-center gap-2">
                   Admission Fee
                   {isAdmissionActive && (
@@ -510,7 +520,7 @@ export default function ReAdmission() {
                     />
                     <span className="text-xs text-zinc-500">Apply</span>
                   </div>
-                  <span className="text-zinc-400 text-xs mr-2">Editable</span>
+                  <span className="hidden sm:inline text-zinc-400 text-xs mr-2">Editable</span>
                   <input
                     type="number"
                     name="admissionPrice"
@@ -541,7 +551,7 @@ export default function ReAdmission() {
                       value={formData.LastPaymentAmount ?? ''}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setFormData(prev => ({ ...prev, LastPaymentAmount: val, paidAmount: val }));
+                        setFormData(prev => paidFollow.withTotal(prev, val));
                       }}
                       className="w-28 text-right font-bold text-lg text-primary bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 focus:ring-1 focus:ring-primary outline-none"
                       min="0"
@@ -563,6 +573,7 @@ export default function ReAdmission() {
                       min="0"
                       max="99999999"
                       onWheel={(e) => e.target.blur()} />
+                    <PaidError text={paidError} />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>
@@ -574,11 +585,18 @@ export default function ReAdmission() {
                     </select>
                   </div>
                 </div>
-                {(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)) > 0 && (
-                  <div className="text-right text-rose-500 font-bold text-sm">
-                    Pending Balance: ₹{(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)).toLocaleString()}
-                  </div>
-                )}
+                <BillDiscountSummary
+                  planPrice={computeBasePrice(formData, pricingMatrix)}
+                  subtotal={
+                    computeBasePrice(formData, pricingMatrix)
+                    + (applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0)
+                    + (parseFloat(formData.extraAmount) || 0)
+                    + (formData.ptPlanType ? (parseFloat(formData.ptAmount) || 0) : 0)
+                  }
+                  total={formData.LastPaymentAmount}
+                  paid={formData.paidAmount}
+                  onTotalChange={(val) => setFormData(prev => paidFollow.withTotal(prev, val))}
+                />
               </div>
             </div>
           </div>

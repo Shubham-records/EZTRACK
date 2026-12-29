@@ -499,7 +499,13 @@ export default function WebappMain() {
             }}
           />}
           {selectedPage === "Expenses" && currentUser?.role !== 'STAFF' && <Expenses initialFilter={pageSearchFilter} />}
-          {selectedPage === "Khata" && currentUser?.role !== 'STAFF' && <Khata />}
+          {selectedPage === "Khata" && currentUser?.role !== 'STAFF' && <Khata
+            onOpenBill={(invoiceId) => {
+              setPageSearchFilter('');
+              setHighlightInvoiceId(invoiceId);
+              setSelectedPage('Invoices');
+            }}
+          />}
           {selectedPage === "Migration" && currentUser?.role === 'OWNER' && (
             <Migration
               onNavigate={handlenavbarClick}

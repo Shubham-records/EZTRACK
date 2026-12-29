@@ -5,6 +5,7 @@ import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
+import { BillDiscountSummary, toMoney, usePaidFollow, PaidError } from './components/DiscountFields';
 import {
   validateContactFields, loadPricingAndSettings,
   computeBasePrice, computePtAmount, computeTotal, buildMembershipInvoiceItems,
@@ -121,6 +122,8 @@ export default function NewAdmission() {
   const [termsPoints, setTermsPoints] = useState([]);
   const [countryCode, setCountryCode] = useState('+91');
   const [successModalData, setSuccessModalData] = useState(null);
+  const paidFollow = usePaidFollow();
+  const paidError = paidFollow.error(formData.LastPaymentAmount, formData.paidAmount);
 
   useEffect(() => {
     const init = async () => {
@@ -153,7 +156,7 @@ export default function NewAdmission() {
 
   useEffect(() => {
     const { total } = computeTotal({ ...formData, extraAmount: 0 }, pricingMatrix, ptPricingMatrix, { applyAdmissionFee });
-    setFormData(prev => ({ ...prev, LastPaymentAmount: total, paidAmount: total }));
+    setFormData(prev => paidFollow.withTotal(prev, total));
   }, [formData.PlanType, formData.PlanPeriod, formData.admissionPrice, applyAdmissionFee, formData.ptPlanType, formData.ptAmount, pricingMatrix, ptPricingMatrix]);
 
   useEffect(() => {
@@ -193,6 +196,7 @@ export default function NewAdmission() {
 
   const handleInputChange = (e) => {
     const { name, value, type } = e.target;
+    if (name === 'paidAmount') paidFollow.typed(value);
     let newValue = type === 'checkbox' ? e.target.checked : value;
     const intFields = ['MembershipReceiptnumber', 'Age', 'weight', 'Mobile', 'Whatsapp', 'Aadhaar', 'LastPaymentAmount', 'RenewalReceiptNumber'];
     const floatFields = ['height', 'admissionPrice', 'extraAmount', 'paidAmount'];
@@ -284,7 +288,7 @@ export default function NewAdmission() {
       subTotal,
       discount,
       total: formData.LastPaymentAmount,
-      paidAmount: formData.paidAmount,
+      paidAmount: toMoney(formData.paidAmount),
       billType: 'Admission',
       planType: formData.PlanType,
       planPeriod: formData.PlanPeriod,
@@ -302,6 +306,7 @@ export default function NewAdmission() {
   };
 
   const resetForm = () => {
+    paidFollow.reset();
     setImageFile(null);
     setImagePreview(null);
     setApplyAdmissionFee(true);
@@ -349,6 +354,7 @@ export default function NewAdmission() {
         if (!formData[field]) throw new Error(`${field} is required.`);
       }
       validateContactFields(formData);
+      if (paidError) throw new Error(paidError);
 
       const hasMatrixPrice = Boolean(
         formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
@@ -356,6 +362,7 @@ export default function NewAdmission() {
       const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : null;
       const response = await api.post('/api/members', {
         ...formData,
+        paidAmount: toMoney(formData.paidAmount),
         admissionPrice: applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0,
         ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,
         ...(planListPrice !== null ? { planListPrice } : {}),
@@ -566,7 +573,7 @@ export default function NewAdmission() {
                     <input type="checkbox" checked={applyAdmissionFee} onChange={(e) => setApplyAdmissionFee(e.target.checked)} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                     <span className="text-xs text-zinc-500">Apply</span>
                   </div>
-                  <span className="text-zinc-400 text-xs mr-2">Editable</span>
+                  <span className="hidden sm:inline text-zinc-400 text-xs mr-2">Editable</span>
                   <input type="number" name="admissionPrice" value={formData.admissionPrice} onChange={handleInputChange} className={`w-24 text-right bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-primary outline-none ${!applyAdmissionFee && 'opacity-50'}`} min="0" max="99999999" disabled={!applyAdmissionFee} onWheel={(e) => e.target.blur()} />
                 </div>
               </div>
@@ -587,7 +594,7 @@ export default function NewAdmission() {
                       value={formData.LastPaymentAmount ?? ''}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setFormData(prev => ({ ...prev, LastPaymentAmount: val, paidAmount: val }));
+                        setFormData(prev => paidFollow.withTotal(prev, val));
                       }}
                       className="w-28 text-right font-bold text-lg text-primary bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1 focus:ring-1 focus:ring-primary outline-none"
                       min="0"
@@ -600,6 +607,7 @@ export default function NewAdmission() {
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Paid Amount</label>
                     <input type="number" name="paidAmount" value={formData.paidAmount === null ? '' : formData.paidAmount} onChange={handleInputChange} className={inputStyle} min="0" max="99999999" onWheel={(e) => e.target.blur()} />
+                    <PaidError text={paidError} />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-500 uppercase mb-1">Payment Mode</label>
@@ -611,11 +619,18 @@ export default function NewAdmission() {
                     </select>
                   </div>
                 </div>
-                {(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)) > 0 && (
-                  <div className="text-right text-rose-500 font-bold text-sm">
-                    Pending Balance: ₹{(parseFloat(formData.LastPaymentAmount) - (parseFloat(formData.paidAmount) || 0)).toLocaleString()}
-                  </div>
-                )}
+                <BillDiscountSummary
+                  planPrice={computeBasePrice(formData, pricingMatrix)}
+                  subtotal={
+                    computeBasePrice(formData, pricingMatrix)
+                    + (applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0)
+                    + (parseFloat(formData.extraAmount) || 0)
+                    + (formData.ptPlanType ? (parseFloat(formData.ptAmount) || 0) : 0)
+                  }
+                  total={formData.LastPaymentAmount}
+                  paid={formData.paidAmount}
+                  onTotalChange={(val) => setFormData(prev => paidFollow.withTotal(prev, val))}
+                />
               </div>
             </div>
           </div>

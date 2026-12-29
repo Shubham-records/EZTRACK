@@ -20,6 +20,7 @@ import {
     RefreshCw,
 } from 'lucide-react';
 import ConfirmModal from './components/ConfirmModal';
+import { DueDiscount, checkDueDiscount, toMoney } from './components/DiscountFields';
 
 const cardStyle =
     'bg-surface-light dark:bg-surface-dark p-4 sm:p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm';
@@ -88,7 +89,54 @@ const FILTER_OPTIONS = [
     { key: 'settled', label: 'Settled' },
 ];
 
-export default function Khata() {
+const CATEGORY_OPTIONS = [
+    { key: 'all', label: 'All' },
+    { key: 'supplement', label: 'Supplement' },
+    { key: 'member', label: 'Member' },
+];
+
+const categoryLabel = (value) => (value === 'MEMBER' ? 'Member' : 'Supplement');
+
+const isBillEntry = (entry) => entry.source === 'BILL' || entry.source === 'BILL_PAYMENT';
+
+function billMessage(bills) {
+    return bills
+        .map((bill) => {
+            const parts = [];
+            if (Number(bill.amount) > 0) parts.push(`₹${formatRupees(bill.amount)} paid`);
+            if (Number(bill.discount) > 0) parts.push(`₹${formatRupees(bill.discount)} discount`);
+            return `${parts.join(', ')} on bill ${bill.billLabel}`;
+        })
+        .join('. ');
+}
+
+function CategoryFilter({ value, onChange }) {
+    return (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Category">
+            {CATEGORY_OPTIONS.map((opt) => {
+                const active = value === opt.key;
+                return (
+                    <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => onChange(opt.key)}
+                        data-testid={`khata-category-${opt.key}`}
+                        aria-pressed={active}
+                        className={`px-4 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                            active
+                                ? 'border-primary bg-primary/10 text-primary'
+                                : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
+                        }`}
+                    >
+                        {opt.label}
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
+export default function Khata({ onOpenBill }) {
     const { showToast } = useToast();
 
     // List state
@@ -99,6 +147,7 @@ export default function Khata() {
     const [searchInput, setSearchInput] = useState('');
     const [searchTerm, setSearchTerm] = useState('');
     const [filter, setFilter] = useState('all');
+    const [category, setCategory] = useState('all');
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [totalCount, setTotalCount] = useState(0);
@@ -134,6 +183,8 @@ export default function Khata() {
         entryDate: todayIso(),
         paymentMode: 'CASH',
         note: '',
+        category: 'SUPPLEMENT',
+        discount: '',
     });
     const [entryFormError, setEntryFormError] = useState('');
     const [savingEntry, setSavingEntry] = useState(false);
@@ -184,12 +235,19 @@ export default function Khata() {
         return () => clearTimeout(timer);
     }, [searchInput]);
 
+    const listParamsRef = useRef({});
+    listParamsRef.current = { filter, page, searchTerm, category };
+    const categoryRef = useRef(category);
+    categoryRef.current = category;
+
     const fetchCustomers = useCallback(async () => {
+        const { filter, page, searchTerm, category } = listParamsRef.current;
         const reqId = ++listReqIdRef.current;
         setListError('');
         try {
             const params = new URLSearchParams({
                 filter,
+                category,
                 page: String(page),
                 page_size: '30',
             });
@@ -223,11 +281,11 @@ export default function Khata() {
                 setLoading(false);
             }
         }
-    }, [filter, page, searchTerm]);
+    }, []);
 
     useEffect(() => {
         fetchCustomers();
-    }, [fetchCustomers]);
+    }, [fetchCustomers, filter, page, searchTerm, category]);
 
     const fetchCustomerDetail = useCallback(async (customerId) => {
         const reqId = ++detailReqIdRef.current;
@@ -248,7 +306,7 @@ export default function Khata() {
         setEntriesError('');
         try {
             const res = await api.get(
-                `/api/khata/customers/${customerId}/entries?page=${targetPage}&page_size=30`
+                `/api/khata/customers/${customerId}/entries?page=${targetPage}&page_size=30&category=${categoryRef.current}`
             );
             if (openCustomerIdRef.current !== customerId || entriesReqIdRef.current !== reqId) return;
             if (!res.ok) {
@@ -324,6 +382,17 @@ export default function Khata() {
         setEntryFormOpen(false);
         setEditingEntry(null);
         setEntryFormError('');
+    };
+
+    const changeCategory = (next) => {
+        if (next === category) return;
+        categoryRef.current = next;
+        setCategory(next);
+        setPage(1);
+        if (openCustomerIdRef.current) {
+            setEntries([]);
+            fetchEntries(openCustomerIdRef.current, 1);
+        }
     };
 
     const openAddCustomerModal = () => {
@@ -431,12 +500,21 @@ export default function Khata() {
     const openNewEntryForm = (entryType) => {
         entryIdemKeyRef.current = makeIdempotencyKey();
         setEditingEntry(null);
+        let entryCategory = category === 'member' ? 'MEMBER' : 'SUPPLEMENT';
+        if (entryType === 'GOT' && category === 'all') {
+            // Use the category that has a due. If both have a due, the user must choose.
+            const supplementDue = toMoney(selectedCustomer?.supplementBalance) > 0;
+            const memberDue = toMoney(selectedCustomer?.memberBalance) > 0;
+            if (memberDue) entryCategory = supplementDue ? '' : 'MEMBER';
+        }
         setEntryForm({
             entryType,
             amount: '',
             entryDate: todayIso(),
             paymentMode: 'CASH',
             note: '',
+            category: entryCategory,
+            discount: '',
         });
         setEntryFormError('');
         setEntryFormOpen(true);
@@ -451,6 +529,8 @@ export default function Khata() {
             entryDate: String(entry.entryDate).slice(0, 10),
             paymentMode: entry.paymentMode || '',
             note: entry.note || '',
+            category: entry.category || 'SUPPLEMENT',
+            discount: '',
         });
         setEntryFormError('');
         setEntryFormOpen(true);
@@ -470,10 +550,25 @@ export default function Khata() {
         const customerId = selectedCustomer.id;
 
         const numAmt = Number(entryForm.amount);
-        if (!entryForm.amount || !Number.isFinite(numAmt) || numAmt <= 0) {
+        const discount = !editingEntry && entryForm.entryType === 'GOT' ? toMoney(entryForm.discount) : 0;
+        const zeroWithDiscount = discount > 0 && numAmt === 0;
+        if (!zeroWithDiscount && (!entryForm.amount || !Number.isFinite(numAmt) || numAmt <= 0)) {
             setEntryFormError('Enter an amount above 0');
             showToast('Enter an amount above 0', 'error');
             return;
+        }
+        if (!entryForm.category) {
+            setEntryFormError('Choose Supplement or Member');
+            showToast('Choose Supplement or Member', 'error');
+            return;
+        }
+        if (!editingEntry && entryForm.entryType === 'GOT') {
+            const discountError = checkDueDiscount(entryDue, numAmt, entryForm.discount);
+            if (discountError) {
+                setEntryFormError(discountError);
+                showToast(discountError, 'error');
+                return;
+            }
         }
         if (entryForm.entryDate && entryForm.entryDate > todayIso()) {
             setEntryFormError('Date cannot be in the future');
@@ -486,10 +581,12 @@ export default function Khata() {
         try {
             const payload = {
                 entryType: entryForm.entryType,
-                amount: String(entryForm.amount).trim(),
+                amount: String(entryForm.amount || 0).trim(),
                 entryDate: entryForm.entryDate || todayIso(),
                 paymentMode: entryForm.paymentMode || null,
                 note: entryForm.note.trim() || null,
+                category: entryForm.category,
+                ...(discount > 0 ? { discount: String(discount) } : {}),
             };
             if (!editingEntry && !entryIdemKeyRef.current) {
                 entryIdemKeyRef.current = makeIdempotencyKey();
@@ -511,7 +608,11 @@ export default function Khata() {
             if (!editingEntry) {
                 entryIdemKeyRef.current = makeIdempotencyKey();
             }
-            showToast(editingEntry ? 'Entry updated' : 'Entry saved', 'success');
+            const bills = editingEntry ? [] : res.data?.appliedToBills || [];
+            showToast(
+                bills.length ? billMessage(bills) : editingEntry ? 'Entry updated' : 'Entry saved',
+                'success'
+            );
             setEntryFormOpen(false);
             setEditingEntry(null);
             await Promise.all([
@@ -557,6 +658,23 @@ export default function Khata() {
             },
         });
     };
+
+    // Due of the category that the entry form uses.
+    const entryDue = Math.max(
+        0,
+        toMoney(
+            entryForm.category === 'MEMBER'
+                ? selectedCustomer?.memberBalance
+                : selectedCustomer?.supplementBalance
+        )
+    );
+
+    const shownBalance = (customer) =>
+        category === 'all' ? customer.balance : customer[`${category}Balance`] ?? customer.balance;
+
+    const hasBothTypes = (customer) =>
+        (balanceSign(customer.supplementBalance) !== 0 && balanceSign(customer.memberBalance) !== 0) ||
+        new Set(entries.map((entry) => entry.category)).size > 1;
 
     const renderBalanceBadge = (balance) => {
         const sign = balanceSign(balance);
@@ -657,6 +775,7 @@ export default function Khata() {
                                 className="w-full pl-10 pr-4 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary text-sm"
                             />
                         </div>
+                        <CategoryFilter value={category} onChange={changeCategory} />
                         <div className="flex flex-wrap items-center gap-2">
                             {FILTER_OPTIONS.map((opt) => {
                                 const active = filter === opt.key;
@@ -850,7 +969,7 @@ export default function Khata() {
 
                         {/* Customer Balance + Action Buttons */}
                         {(() => {
-                            const badge = renderBalanceBadge(selectedCustomer.balance);
+                            const badge = renderBalanceBadge(shownBalance(selectedCustomer));
                             return (
                                 <div className="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-4">
                                     <div>
@@ -863,6 +982,18 @@ export default function Khata() {
                                         >
                                             {badge.text}
                                         </p>
+                                        {hasBothTypes(selectedCustomer) && (
+                                            <div className="flex flex-wrap gap-x-3 text-xs text-zinc-500 mt-1">
+                                                {['supplement', 'member'].map((key) => {
+                                                    const part = renderBalanceBadge(selectedCustomer[`${key}Balance`]);
+                                                    return (
+                                                        <span key={key} data-testid={`khata-detail-balance-${key}`}>
+                                                            {key === 'member' ? 'Member' : 'Supplement'}: {part.text} ({part.label})
+                                                        </span>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
                                     </div>
                                     <div className="flex flex-wrap gap-2 w-full sm:w-auto">
                                         <button
@@ -929,6 +1060,25 @@ export default function Khata() {
                                 </div>
                             )}
 
+                            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Entry category">
+                                {['SUPPLEMENT', 'MEMBER'].map((key) => (
+                                    <button
+                                        key={key}
+                                        type="button"
+                                        onClick={() => updateEntryForm({ category: key })}
+                                        data-testid={`khata-entry-category-${key.toLowerCase()}`}
+                                        aria-pressed={entryForm.category === key}
+                                        className={`px-4 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                            entryForm.category === key
+                                                ? 'border-primary bg-primary/10 text-primary'
+                                                : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300'
+                                        }`}
+                                    >
+                                        {categoryLabel(key)}
+                                    </button>
+                                ))}
+                            </div>
+
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 <div>
                                     <label className="text-xs font-medium text-zinc-500 block mb-1">
@@ -937,8 +1087,8 @@ export default function Khata() {
                                     <input
                                         type="number"
                                         step="0.01"
-                                        min="0.01"
-                                        required
+                                        min={toMoney(entryForm.discount) > 0 ? '0' : '0.01'}
+                                        required={!toMoney(entryForm.discount)}
                                         value={entryForm.amount}
                                         onChange={(e) =>
                                             updateEntryForm({ amount: e.target.value })
@@ -1014,6 +1164,24 @@ export default function Khata() {
                                 />
                             </div>
 
+                            {!editingEntry && entryForm.entryType === 'GOT' && !entryForm.category && (
+                                <p className="text-xs text-zinc-500" data-testid="khata-entry-choose">
+                                    This customer has two dues. Choose Supplement or Member.
+                                </p>
+                            )}
+
+                            {!editingEntry && entryForm.entryType === 'GOT' && entryForm.category && (
+                                <div className="max-w-sm">
+                                    <DueDiscount
+                                        due={entryDue}
+                                        paid={entryForm.amount}
+                                        discount={entryForm.discount}
+                                        onChange={(value) => updateEntryForm({ discount: value })}
+                                        testId="khata-entry-discount"
+                                    />
+                                </div>
+                            )}
+
                             <div className="flex justify-end gap-2">
                                 <button
                                     type="button"
@@ -1036,6 +1204,10 @@ export default function Khata() {
                                 </button>
                             </div>
                         </form>
+                    )}
+
+                    {activeTab === 'entries' && (
+                        <CategoryFilter value={category} onChange={changeCategory} />
                     )}
 
                     {/* Tabs */}
@@ -1093,6 +1265,7 @@ export default function Khata() {
                                     {entries.map((entry) => {
                                         const isGave = entry.entryType === 'GAVE';
                                         const isOld = entry.source === 'OLD_RECORD';
+                                        const isBill = isBillEntry(entry);
                                         return (
                                             <div
                                                 key={entry.id}
@@ -1118,6 +1291,22 @@ export default function Khata() {
                                                                 • {entry.paymentMode}
                                                             </span>
                                                         )}
+                                                        {entry.category && (
+                                                            <span
+                                                                data-testid="khata-entry-category"
+                                                                className="text-xs text-zinc-400"
+                                                            >
+                                                                • {categoryLabel(entry.category)}
+                                                            </span>
+                                                        )}
+                                                        {isBill && (
+                                                            <span
+                                                                data-testid="khata-bill-badge"
+                                                                className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary/10 text-primary"
+                                                            >
+                                                                Bill
+                                                            </span>
+                                                        )}
                                                         {isOld && (
                                                             <span
                                                                 data-testid="khata-old-record-badge"
@@ -1127,6 +1316,22 @@ export default function Khata() {
                                                             </span>
                                                         )}
                                                     </div>
+                                                    {isBill && (
+                                                        <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-1 break-words">
+                                                            {[entry.billLabel, entry.billType].filter(Boolean).join(' • ')}
+                                                            {onOpenBill && entry.invoiceId ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => onOpenBill(entry.invoiceId)}
+                                                                    className="ml-2 text-primary underline"
+                                                                >
+                                                                    Change this bill in Finance
+                                                                </button>
+                                                            ) : (
+                                                                <span className="ml-2 text-zinc-400">Change this bill in Finance</span>
+                                                            )}
+                                                        </p>
+                                                    )}
                                                     {entry.note && (
                                                         <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 break-words">
                                                             {entry.note}
@@ -1153,7 +1358,7 @@ export default function Khata() {
                                                         </p>
                                                     </div>
 
-                                                    {!isOld && (
+                                                    {!isOld && !isBill && (
                                                         <div className="flex items-center gap-1">
                                                             <button
                                                                 type="button"
@@ -1252,7 +1457,7 @@ export default function Khata() {
                                                     >
                                                         Old record
                                                     </span>
-                                                    {(sale.itemMatchStatus === 'no_fit' || sale.itemMatchStatus === 'ambiguous') && (
+                                                    {sale.itemMatchStatus === 'ambiguous' && (
                                                         <span
                                                             data-testid="khata-items-not-confirmed"
                                                             className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"

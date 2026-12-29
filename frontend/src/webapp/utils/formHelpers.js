@@ -33,7 +33,6 @@ export function parseApiDate(value) {
   return isValid(date) ? date : null;
 }
 
-
 // ── Shared fetch helper ────────────────────────────────────────────────────────
 export async function fetchJson(url) {
   const res = await fetch(url);

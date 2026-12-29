@@ -3,6 +3,7 @@ import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import { Search, Filter, DollarSign, Phone, MessageCircle, Plus, X } from 'lucide-react';
 import { format } from 'date-fns';
+import { DueDiscount, checkDueDiscount, toMoney } from './components/DiscountFields';
 
 const inputStyle = "w-full bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-3 text-sm text-zinc-900 dark:text-white focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all";
 const labelStyle = "block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1";
@@ -25,6 +26,7 @@ export default function PendingBalances() {
         dueDate: format(new Date(), 'yyyy-MM-dd'),
         notes: ''
     });
+    const [payDiscount, setPayDiscount] = useState('');
     const [paymentData, setPaymentData] = useState({
         amount: '',
         paymentMode: 'cash',
@@ -97,10 +99,17 @@ export default function PendingBalances() {
 
     const handlePayment = async (e) => {
         e.preventDefault();
+        const amount = toMoney(paymentData.amount);
+        const discount = toMoney(payDiscount);
+        const due = showPayModal.amount - (showPayModal.paidAmount || 0);
+        if (amount < 0 || (amount === 0 && discount <= 0)) return showToast('Enter valid amount', 'error');
+        const discountError = checkDueDiscount(due, amount, discount);
+        if (discountError) return showToast(discountError, 'error');
         try {
             const res = await api.post(`/api/invoices/pending/${showPayModal.id}/pay`, {
                 ...paymentData,
-                amount: parseFloat(paymentData.amount),
+                amount,
+                ...(discount > 0 ? { discount } : {}),
                 date: format(new Date(), 'yyyy-MM-dd')
             });
             if (res.ok) {
@@ -253,6 +262,7 @@ export default function PendingBalances() {
                                             <button
                                                 onClick={() => {
                                                     setPaymentData({ amount: String(remaining), paymentMode: 'cash', notes: '' });
+                                                    setPayDiscount('');
                                                     setShowPayModal(balance);
                                                 }}
                                                 className="p-2 bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors"
@@ -370,8 +380,15 @@ export default function PendingBalances() {
                                     value={paymentData.amount}
                                     onChange={(e) => setPaymentData(p => ({ ...p, amount: e.target.value }))}
                                     className={inputStyle}
-                                    required onWheel={(e) => e.target.blur()} />
+                                    required={!toMoney(payDiscount)} onWheel={(e) => e.target.blur()} />
                             </div>
+                            <DueDiscount
+                                due={showPayModal.amount - (showPayModal.paidAmount || 0)}
+                                paid={paymentData.amount}
+                                discount={payDiscount}
+                                onChange={setPayDiscount}
+                                testId="pay-discount"
+                            />
                             <div>
                                 <label className={labelStyle}>Payment Mode</label>
                                 <select

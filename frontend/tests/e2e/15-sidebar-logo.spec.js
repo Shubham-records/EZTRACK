@@ -17,12 +17,9 @@ test('Sidebar logo expires old cache, retries once on error, and falls back to g
   await loginOwnerUi(page, shared);
   await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
 
-  const cacheKey = await page.evaluate((fallbackApiUrl) => {
-    const existing = Object.keys(sessionStorage).find(
-      (k) => k.startsWith('ezt_cache_') && k.endsWith('/api/branch-details?include_logo=true')
-    );
-    return existing || `ezt_cache_${fallbackApiUrl}/api/branch-details?include_logo=true`;
-  }, API_URL);
+  // Wait for the first real load to write the cache. If it ends later, it writes over the test entry.
+  const cacheKey = `ezt_cache_${API_URL}/api/branch-details?include_logo=true`;
+  await page.waitForFunction((key) => sessionStorage.getItem(key) !== null, cacheKey);
 
   let branchDetailsRequests = 0;
   let nextUrls = [];

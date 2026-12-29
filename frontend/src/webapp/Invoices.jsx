@@ -19,6 +19,7 @@ import {
     fetchBranchDetailsForInvoice,
     fetchMemberPhotoDataUrl,
 } from './utils/whatsappShare';
+import { DueDiscount, checkDueDiscount, toMoney } from './components/DiscountFields';
 
 const cardStyle = "bg-surface-light dark:bg-surface-dark p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm";
 
@@ -59,6 +60,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
     const [loadingMember, setLoadingMember] = useState(false);
     const [payAmount, setPayAmount] = useState('');
     const [payMode, setPayMode] = useState('CASH');
+    const [payDiscount, setPayDiscount] = useState('');
     const [isPaying, setIsPaying] = useState(false);
     const [invBranchDetails, setInvBranchDetails] = useState(branchDetails || {});
 
@@ -131,14 +133,19 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
     const typeInfo = typeLabels[invType] || typeLabels.general;
 
     const handlePay = async () => {
-        if (!payAmount || isNaN(payAmount) || Number(payAmount) <= 0) return showToast('Enter valid amount', 'error');
-        if (Number(payAmount) > balance) return showToast('Amount exceeds balance', 'error');
+        const amount = toMoney(payAmount);
+        const discount = toMoney(payDiscount);
+        if (amount < 0 || (amount === 0 && discount <= 0)) return showToast('Enter valid amount', 'error');
+        if (amount > balance) return showToast('Amount exceeds balance', 'error');
+        const discountError = checkDueDiscount(balance, amount, discount);
+        if (discountError) return showToast(discountError, 'error');
 
         setIsPaying(true);
         try {
-            const res = await api.post(`/api/invoices/${invoice.id}/pay`, { amount: Number(payAmount), paymentMode: payMode });
+            const res = await api.post(`/api/invoices/${invoice.id}/pay`, { amount, paymentMode: payMode, ...(discount > 0 ? { discount } : {}) });
             if (res.ok) {
                 showToast('Payment logged successfully', 'success');
+                setPayDiscount('');
                 onRefresh && onRefresh();
             } else {
                 showToast(api.extractErrorMessage(res.data, 'Failed to log payment'), 'error');
@@ -385,11 +392,20 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                                     </select>
                                     <button
                                         onClick={handlePay}
-                                        disabled={isPaying || !payAmount}
+                                        disabled={isPaying || (!payAmount && !toMoney(payDiscount))}
                                         className="px-4 py-2 bg-primary hover:bg-teal-700 text-white font-bold rounded-lg transition-colors text-sm disabled:opacity-50"
                                     >
                                         {isPaying ? 'Saving...' : 'Add'}
                                     </button>
+                                </div>
+                                <div className="mt-3">
+                                    <DueDiscount
+                                        due={Math.max(0, balance)}
+                                        paid={payAmount}
+                                        discount={payDiscount}
+                                        onChange={setPayDiscount}
+                                        testId="pay-discount"
+                                    />
                                 </div>
                             </div>
                         )}

@@ -181,6 +181,7 @@ async def execute_import(
                 seq=int(e_spec["seq"]),
                 note=e_spec.get("note"),
                 source="OLD_RECORD",
+                category="SUPPLEMENT",
                 migrationJobId=job.id,
                 sourceKey=e_spec["sourceKey"],
                 createdBy=username,
@@ -344,6 +345,22 @@ async def execute_undo(
         if later_entry is not None or later_sale is not None:
             raise UndoBlockedError(
                 "Cannot undo: a later import uses a customer from this import."
+            )
+
+        linked_bill = (
+            await db.execute(
+                select(Invoice.id)
+                .where(
+                    Invoice.gymId == gym_id,
+                    Invoice.khataCustomerId.in_(created_customer_ids),
+                    Invoice.isDeleted == False,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if linked_bill is not None:
+            raise UndoBlockedError(
+                "Cannot undo: a bill is linked to a customer from this import."
             )
 
     if created_protein_ids:

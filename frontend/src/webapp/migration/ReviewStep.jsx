@@ -463,7 +463,8 @@ export default function ReviewStep({
     const balanceChecks = preview?.balanceChecks || [];
     const agreedCount = balanceChecks.filter((b) => b.ok).length;
     const mismatchedBalances = balanceChecks.filter((b) => !b.ok);
-    const flaggedBills = preview?.flaggedBills || [];
+    // A bill total above the sum of items is additional money, not a problem.
+    const flaggedBills = (preview?.flaggedBills || []).filter((bill) => bill.matchStatus !== 'no_fit');
     const reasons = preview?.reasons || [];
     const warnings = preview?.warnings || [];
 
@@ -724,10 +725,7 @@ export default function ReviewStep({
                     {flaggedBills.map((bill) => {
                         const isEditing = editingBillKey === bill.billKey;
                         const isKept = Boolean(keptBills[bill.billKey]);
-                        const noteText =
-                            bill.matchStatus === 'no_fit'
-                                ? 'Items of this bill do not add up to the bill total'
-                                : 'More than one match is possible';
+                        const noteText = 'More than one match is possible';
                         return (
                             <div
                                 key={bill.billKey}

@@ -34,6 +34,18 @@ const STAFF_ITEM = {
 // logic between WebappSidebar and MobileSidebar.
 import { api, clearSettingsCache, handleUnauthorized } from '@/lib/api';
 
+// Share one branch-details request in flight. React runs effects two times in
+// development, and each request can give a new signed logo link.
+let branchRequest = null;
+const loadBranchDetails = (options) => {
+  if (!branchRequest) {
+    branchRequest = api
+      .get('/api/branch-details?include_logo=true', options)
+      .finally(() => { branchRequest = null; });
+  }
+  return branchRequest;
+};
+
 // WA-05: Shared hook — eliminates duplicated fetchUser / fetchGymDetails / handleLogout
 // logic between WebappSidebar and MobileSidebar.
 export default function useSidebarData() {
@@ -68,7 +80,7 @@ export default function useSidebarData() {
       try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         if (!token) return;
-        const res = await api.get('/api/branch-details?include_logo=true');
+        const res = await loadBranchDetails();
         if (res.ok) {
           const data = res.data;
           setGymInfo({ gymName: data.gymName || 'EZTRACK', slogan: data.slogan || '' });
@@ -106,7 +118,7 @@ export default function useSidebarData() {
         updateLogoUrl(null);
         return;
       }
-      const res = await api.get('/api/branch-details?include_logo=true', { skipCache: true });
+      const res = await loadBranchDetails({ skipCache: true });
       if (res.ok && res.data) {
         const data = res.data;
         setGymInfo({ gymName: data.gymName || 'EZTRACK', slogan: data.slogan || '' });

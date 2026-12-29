@@ -1,9 +1,12 @@
-from datetime import datetime, date
+from datetime import datetime, date, time
+from uuid import uuid4
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, List, Dict, Any, Union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from models import Invoice, PaymentEvent, Member
+from models import Invoice, InvoiceLineItem, PaymentEvent, Member
+from schemas.khata import IST, today_ist
+from services.bill_money import bill_due, bill_paid
 
 _TWO_PLACES = Decimal("0.01")
 
@@ -173,6 +176,10 @@ async def create_membership_invoice(
             "amount": -discount_dec,
         })
 
+    # A full discount leaves nothing to pay.
+    if total_amount <= 0:
+        paid_dec = Decimal("0.00")
+
     # Calculate payment details
     balance = max(Decimal("0.00"), total_amount - paid_dec)
 
@@ -180,7 +187,6 @@ async def create_membership_invoice(
     if balance > 0:
         payment_status = 'PARTIAL' if paid_dec > 0 else 'PENDING'
 
-    from models import InvoiceLineItem
     line_models = [
         InvoiceLineItem(
             description=item["description"],
@@ -220,7 +226,10 @@ async def create_membership_invoice(
             notes=invoice_type,
             recordedBy=creator_name,
         ))
-        
+
+    from services.khata_link import link_invoice_to_khata
+    await link_invoice_to_khata(db, new_invoice)
+
     return new_invoice
 
 async def process_invoice_creation(
@@ -304,7 +313,6 @@ async def process_invoice_creation(
     actual_invoice_date = _raw_date.date() if isinstance(_raw_date, datetime) else _raw_date
     actual_edit_reason = edit_reason or (invoice_type if invoice_type else 'New Invoice')
 
-    from models import InvoiceLineItem
     await validate_protein_stock_ids(db, gym_id, [i["proteinStockId"] for i in validated_items])
     line_models = [
         InvoiceLineItem(
@@ -351,6 +359,9 @@ async def process_invoice_creation(
         )
         db.add(payment_event)
 
+    from services.khata_link import link_invoice_to_khata
+    await link_invoice_to_khata(db, new_invoice)
+
     return new_invoice
 
 
@@ -365,7 +376,9 @@ async def process_invoice_payment(
     gym_username: str,
     amount: Union[Decimal, float, int],
     payment_mode: str = "CASH",
-    notes: str = ""
+    notes: str = "",
+    payment_date: Optional[date] = None,
+    discount: Union[Decimal, float, int] = 0,
 ) -> Invoice:
     """
     Core business logic for recording a payment against an invoice.
@@ -385,43 +398,69 @@ async def process_invoice_payment(
         raise ValueError("Invoice not found")
 
     amount_dec = _quantize_money(_to_decimal(amount))
-    if amount_dec <= Decimal("0"):
+    discount_dec = _quantize_money(_to_decimal(discount))
+    if amount_dec < 0 or discount_dec < 0 or (amount_dec == 0 and discount_dec == 0):
         raise ValueError("Invalid amount")
 
     # SCH-NORM-02: Explicit cross-tenant guard
     if invoice.gymId != gym_id:
         raise ValueError("Invoice does not belong to this gym")
 
+    if invoice.isDeleted:
+        raise ValueError("Invoice not found. A deleted bill cannot be paid.")
+
     # Reject payments on already fully paid invoices (stops double payment when
     # offline payments sync). Overpayments on unpaid/partial invoices are allowed.
-    remaining = _quantize_money(
-        _to_decimal(invoice.total) - _to_decimal(invoice.paidAmount)
-    )
+    remaining = bill_due(invoice)
     if remaining <= Decimal("0"):
         raise PaymentConflictError("Invoice is already fully paid")
 
-    # Insert the PaymentEvent row (append-only)
-    payment_event = PaymentEvent(
-        invoiceId   = invoice.id,
-        amount      = amount_dec,
-        paymentMode = payment_mode,
-        notes       = notes,
-        recordedBy  = gym_username,
-    )
-    db.add(payment_event)
+    # The row lock is held, so the due cannot change before this check.
+    if discount_dec > 0 and discount_dec > remaining - amount_dec:
+        raise ValueError("Discount is more than the due.")
+
+    paid_before = bill_paid(invoice)
+
+    # Insert the PaymentEvent row (append-only). A discount is not a payment.
+    if amount_dec > 0:
+        payment_event = PaymentEvent(
+            id          = uuid4(),
+            invoiceId   = invoice.id,
+            amount      = amount_dec,
+            paymentMode = payment_mode,
+            notes       = notes,
+            recordedBy  = gym_username,
+        )
+        # A back-dated payment goes on its own day, at noon in India.
+        if payment_date is not None and payment_date < today_ist():
+            payment_event.createdAt = datetime.combine(payment_date, time(12, 0), tzinfo=IST)
+        db.add(payment_event)
+        # Not a column. The caller reads it to name the new payment.
+        invoice.new_payment_id = payment_event.id
+
+    total = _quantize_money(_to_decimal(invoice.total))
+    if discount_dec > 0:
+        total = _quantize_money(total - discount_dec)
+        invoice.total = total
+        invoice.discount = _quantize_money(_to_decimal(invoice.discount) + discount_dec)
+        db.add(InvoiceLineItem(
+            invoiceId=invoice.id,
+            description="Discount",
+            quantity=1,
+            rate=-discount_dec,
+            amount=-discount_dec,
+        ))
 
     # HIGH-B-09: Increment paidAmount in-memory under the FOR UPDATE lock instead of
     # re-running SUM(PaymentEvent.amount). Avoids O(n) aggregate over payment history.
     # dashboard.reconcile_payments does a full SUM periodically as a correctness sweep.
-    total     = _quantize_money(_to_decimal(invoice.total))
-    new_paid  = _quantize_money(_to_decimal(invoice.paidAmount) + amount_dec)
+    new_paid = _quantize_money(paid_before + amount_dec)
 
     if new_paid >= total:
         invoice.status     = "PAID"
         invoice.paidAmount = total          # cap at total; no overpayment drift
     else:
-        invoice.status     = "PARTIAL"
+        invoice.status     = "PARTIAL" if new_paid > 0 else "PENDING"
         invoice.paidAmount = new_paid
 
     return invoice
-

@@ -121,6 +121,7 @@ class KhataEntry(Base):
         CheckConstraint("amount > 0", name="ck_khata_entry_amount_positive"),
         CheckConstraint("\"entryType\" IN ('GAVE', 'GOT')", name="ck_khata_entry_type"),
         CheckConstraint("source IN ('MANUAL', 'OLD_RECORD')", name="ck_khata_entry_source"),
+        CheckConstraint("category IN ('SUPPLEMENT', 'MEMBER')", name="ck_khata_entry_category"),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -134,6 +135,7 @@ class KhataEntry(Base):
     note = Column(Text, nullable=True)
     paymentMode = Column(String, nullable=True)
     source = Column(String, nullable=False, default="MANUAL")  # MANUAL | OLD_RECORD
+    category = Column(String, nullable=False, default="SUPPLEMENT", server_default=text("'SUPPLEMENT'"))  # SUPPLEMENT | MEMBER
     migrationJobId = Column(UUID(as_uuid=True), ForeignKey("MigrationJob.id", ondelete="SET NULL"), nullable=True)
     sourceKey = Column(String, nullable=True)
     createdBy = Column(String, nullable=True)

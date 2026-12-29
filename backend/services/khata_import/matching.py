@@ -1003,7 +1003,7 @@ async def build_preview(
             if res["status"] == "created" and cust_entry is not None:
                 new_customers.append(cust_entry)
 
-            if bill.get("matchStatus") in ("no_fit", "ambiguous"):
+            if bill.get("matchStatus") == "ambiguous":
                 flagged_bills.append({
                     "billKey": bill["billKey"],
                     "billNumber": bill.get("billNumber"),
