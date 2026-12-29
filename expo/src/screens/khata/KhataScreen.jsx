@@ -22,6 +22,7 @@ import {
 } from './khataHelpers';
 
 const OFFLINE_WRITE_MSG = 'You need internet for this.';
+const UNCONFIRMED_WRITE_MSG = 'Not confirmed. Check the list before you try again.';
 const EMPTY_CUSTOMER_FORM = () => ({ name: '', phone: '', notes: '' });
 const EMPTY_ENTRY_FORM = (entryType = 'GAVE') => ({
   entryType,
@@ -50,6 +51,7 @@ export default function KhataScreen({ navigation }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState('');
   const [showingCache, setShowingCache] = useState(false);
+  const [hasLoadedList, setHasLoadedList] = useState(false);
   const [customers, setCustomers] = useState([]);
   const [totals, setTotals] = useState({ youWillGet: '0.00', youWillGive: '0.00' });
   const [totalCount, setTotalCount] = useState(0);
@@ -173,6 +175,7 @@ export default function KhataScreen({ navigation }) {
             const loaded = await applyCachedList(filter, searchTerm);
             if (listReqIdRef.current !== reqId) return;
             if (!loaded) {
+              setHasMore(false);
               setListError(OFFLINE_WRITE_MSG);
             }
           }
@@ -182,6 +185,7 @@ export default function KhataScreen({ navigation }) {
         if (!res.ok) {
           const msg = extractServerError(res, 'Could not load Khata customers.');
           if (targetPage === 1 && !shouldAppend) {
+            setHasMore(false);
             setListError(msg);
           } else {
             showToast(msg, 'error');
@@ -191,6 +195,7 @@ export default function KhataScreen({ navigation }) {
 
         setForbidden(false);
         setShowingCache(false);
+        setHasLoadedList(true);
         setListError('');
 
         const body = res.data || {};
@@ -214,7 +219,10 @@ export default function KhataScreen({ navigation }) {
         if (listReqIdRef.current !== reqId) return;
         if (targetPage === 1 && !shouldAppend) {
           const loaded = await applyCachedList(filter, searchTerm);
-          if (!loaded) setListError('Could not load Khata customers.');
+          if (!loaded) {
+            setHasMore(false);
+            setListError('Could not load Khata customers.');
+          }
         }
       } finally {
         if (listReqIdRef.current === reqId) {
@@ -233,6 +241,8 @@ export default function KhataScreen({ navigation }) {
   }, [fetchCustomers]);
 
   const fetchCustomerDetail = useCallback(async (customerId) => {
+    // Stop when another customer is open so we do not bump detailReqIdRef.
+    if (openCustomerIdRef.current !== customerId) return;
     const reqId = ++detailReqIdRef.current;
     try {
       const res = await api.get(`/api/khata/customers/${customerId}`, {
@@ -249,6 +259,8 @@ export default function KhataScreen({ navigation }) {
 
   const fetchEntries = useCallback(
     async (customerId, targetPage = 1, shouldAppend = false) => {
+      // Stop when another customer is open so we do not bump entriesReqIdRef.
+      if (openCustomerIdRef.current !== customerId) return;
       const reqId = ++entriesReqIdRef.current;
       if (shouldAppend) setEntriesLoadingMore(true);
       else setEntriesLoading(true);
@@ -370,12 +382,14 @@ export default function KhataScreen({ navigation }) {
   }, [isOnline, showToast]);
 
   const closeCustomerModal = useCallback(() => {
+    if (savingCustomerRef.current) return;
     setCustomerModalOpen(false);
     setEditingCustomer(null);
     setCustomerFormError('');
   }, []);
 
   const closeEntryModal = useCallback(() => {
+    if (savingEntryRef.current) return;
     setEntryModalOpen(false);
     setEditingEntry(null);
     setEntryFormError('');
@@ -436,8 +450,10 @@ export default function KhataScreen({ navigation }) {
   };
 
   const updateCustomerForm = (patch) => {
+    const changed = Object.keys(patch).some((key) => customerForm[key] !== patch[key]);
     setCustomerForm((prev) => ({ ...prev, ...patch }));
-    if (!editingCustomer) {
+    // Keep the same idempotency key while the typed data stays the same.
+    if (!editingCustomer && changed) {
       customerIdemKeyRef.current = generateUuid();
     }
     setCustomerFormError('');
@@ -478,8 +494,13 @@ export default function KhataScreen({ navigation }) {
 
       if (res.status === 401) return;
       if (res.status === 0) {
-        setCustomerFormError(OFFLINE_WRITE_MSG);
-        showToast(OFFLINE_WRITE_MSG, 'error');
+        setCustomerFormError(UNCONFIRMED_WRITE_MSG);
+        showToast(UNCONFIRMED_WRITE_MSG, 'error');
+        if (openCustomerIdRef.current) {
+          fetchCustomerDetail(openCustomerIdRef.current);
+          fetchEntries(openCustomerIdRef.current, 1, false);
+        }
+        fetchCustomers(1, false);
         return;
       }
       if (!res.ok) {
@@ -501,6 +522,9 @@ export default function KhataScreen({ navigation }) {
       }
       showToast(editingCustomer ? 'Customer updated' : 'Customer added', 'success');
       const editedId = editingCustomer?.id;
+      // Clear saving before closing so closeCustomerModal lets success close the form.
+      savingCustomerRef.current = false;
+      setSavingCustomer(false);
       closeCustomerModal();
       if (editedId && openCustomerIdRef.current === editedId && res.data) {
         setSelectedCustomer(res.data);
@@ -588,8 +612,10 @@ export default function KhataScreen({ navigation }) {
   };
 
   const updateEntryForm = (patch) => {
+    const changed = Object.keys(patch).some((key) => entryForm[key] !== patch[key]);
     setEntryForm((prev) => ({ ...prev, ...patch }));
-    if (!editingEntry) {
+    // Keep the same idempotency key while the typed data stays the same.
+    if (!editingEntry && changed) {
       entryIdemKeyRef.current = generateUuid();
     }
     setEntryFormError('');
@@ -598,8 +624,10 @@ export default function KhataScreen({ navigation }) {
   const handleSaveEntry = async () => {
     if (savingEntryRef.current || !selectedCustomer) return;
     const customerId = selectedCustomer.id;
-    const numAmt = Number(entryForm.amount);
-    if (!entryForm.amount || !Number.isFinite(numAmt) || numAmt <= 0) {
+    // Remove commas and spaces before checking and sending the amount.
+    const cleanAmount = String(entryForm.amount ?? '').replace(/[\s,]+/g, '');
+    const numAmt = Number(cleanAmount);
+    if (!cleanAmount || !Number.isFinite(numAmt) || numAmt <= 0) {
       setEntryFormError('Enter an amount above 0');
       showToast('Enter an amount above 0', 'error');
       return;
@@ -620,7 +648,7 @@ export default function KhataScreen({ navigation }) {
     try {
       const payload = {
         entryType: entryForm.entryType,
-        amount: String(entryForm.amount).trim(),
+        amount: cleanAmount,
         entryDate: entryForm.entryDate || todayIso(),
         paymentMode: entryForm.paymentMode || null,
         note: entryForm.note.trim() || null,
@@ -639,8 +667,11 @@ export default function KhataScreen({ navigation }) {
 
       if (res.status === 401) return;
       if (res.status === 0) {
-        setEntryFormError(OFFLINE_WRITE_MSG);
-        showToast(OFFLINE_WRITE_MSG, 'error');
+        setEntryFormError(UNCONFIRMED_WRITE_MSG);
+        showToast(UNCONFIRMED_WRITE_MSG, 'error');
+        fetchCustomerDetail(customerId);
+        fetchEntries(customerId, 1, false);
+        fetchCustomers(1, false);
         return;
       }
       if (!res.ok) {
@@ -661,8 +692,11 @@ export default function KhataScreen({ navigation }) {
         entryIdemKeyRef.current = generateUuid();
       }
       showToast(editingEntry ? 'Entry updated' : 'Entry saved', 'success');
+      // Clear saving before closing so closeEntryModal lets success close the form.
+      savingEntryRef.current = false;
+      setSavingEntry(false);
       closeEntryModal();
-      await Promise.all([
+      Promise.all([
         fetchCustomerDetail(customerId),
         fetchEntries(customerId, 1, false),
         fetchCustomers(1, false),
@@ -803,6 +837,7 @@ export default function KhataScreen({ navigation }) {
           hasMore={hasMore}
           listError={listError}
           showingCache={showingCache}
+          hasLoadedList={hasLoadedList}
           searchInput={searchInput}
           filter={filter}
           isOwner={isOwner}

@@ -30,6 +30,7 @@ export default function KhataCustomerList({
   hasMore,
   listError,
   showingCache,
+  hasLoadedList,
   searchInput,
   filter,
   isOwner,
@@ -43,6 +44,7 @@ export default function KhataCustomerList({
   onRetry,
 }) {
   const { theme } = useTheme();
+  const showSummary = Boolean(hasLoadedList || showingCache);
 
   const renderCustomerRow = ({ item }) => {
     const meta = getBalanceMeta(item.balance, theme);
@@ -120,7 +122,7 @@ export default function KhataCustomerList({
             numberOfLines={1}
             adjustsFontSizeToFit
           >
-            ₹{formatRupees(totals.youWillGet)}
+            {showSummary ? `₹${formatRupees(totals.youWillGet)}` : '—'}
           </Text>
         </View>
 
@@ -140,7 +142,7 @@ export default function KhataCustomerList({
             numberOfLines={1}
             adjustsFontSizeToFit
           >
-            ₹{formatRupees(totals.youWillGive)}
+            {showSummary ? `₹${formatRupees(totals.youWillGive)}` : '—'}
           </Text>
         </View>
       </View>
@@ -203,9 +205,11 @@ export default function KhataCustomerList({
         ) : (
           <View />
         )}
-        <Text style={[styles.countText, { color: theme.colors.textDim }]}>
-          {totalCount} customer{totalCount === 1 ? '' : 's'}
-        </Text>
+        {showSummary ? (
+          <Text style={[styles.countText, { color: theme.colors.textDim }]}>
+            {totalCount} customer{totalCount === 1 ? '' : 's'}
+          </Text>
+        ) : null}
       </View>
     </View>
   );

@@ -34,10 +34,16 @@ export function CustomerFormModal({
   onSubmit,
   onClose,
 }) {
+  // Ignore close actions while a save is running.
+  const handleClose = () => {
+    if (saving) return;
+    onClose?.();
+  };
+
   return (
     <Modal
       visible={visible}
-      onClose={onClose}
+      onClose={handleClose}
       title={editingCustomer ? 'Edit customer' : 'Add customer'}
       isDirty={isDirty && !saving}
     >
@@ -80,7 +86,7 @@ export function CustomerFormModal({
           title="Cancel"
           variant="secondary"
           disabled={saving}
-          onPress={onClose}
+          onPress={handleClose}
           style={styles.actionBtn}
         />
         <Button
@@ -114,10 +120,16 @@ export function EntryFormModal({
     ? 'You gave'
     : 'You got';
 
+  // Ignore close actions while a save is running.
+  const handleClose = () => {
+    if (saving) return;
+    onClose?.();
+  };
+
   return (
     <Modal
       visible={visible}
-      onClose={onClose}
+      onClose={handleClose}
       title={title}
       isDirty={isDirty && !saving}
     >
@@ -253,7 +265,7 @@ export function EntryFormModal({
           title="Cancel"
           variant="secondary"
           disabled={saving}
-          onPress={onClose}
+          onPress={handleClose}
           style={styles.actionBtn}
         />
         <Button

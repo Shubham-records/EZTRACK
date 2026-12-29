@@ -5,7 +5,7 @@ Last update: 2026-12-29. Read this file first in a new session. Read `CLAUDE.md`
 ## 1. Current state
 
 - All work up to 2026-12-29 is on `main`. The website has the section 2c changes (checked live). The mobile changes are in the 2026-12-29 APK. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
-- Database head: `016_branch_signature`.
+- Database head: `017_khata_migration`.
 - Backend tests: 310 passed (last full run, 2026-12-28, new throwaway databases). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 16 of 16 passed against a local stack.
 - Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-29 13:13 with the section 2c changes. It is installed on the phone, and a copy to share is on the phone: `Download/EZTRACK-2026-12-29.apk`. The older `Download/eztrack.apk` (2026-12-16) is out of date.
@@ -103,7 +103,10 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 - Tests: all 366 backend tests pass (run in 4 parts, one local database for each part). Playwright 13 and 14 cover Khata and Migration. Many logins in one Playwright run can reach the login limit (429); run the failed spec again alone.
 - The real export files were imported in a temporary local database: all totals and all 92 customer balances agree. Expect about 10 bills that need a customer choice.
 - Real files and notes are outside the repo (`EZTRACK-import` in the user folder). Never commit them. `.migration_ref/` is local only.
-- Next: the user exports new files and imports them in the live Migration tab (owner login). Then test the mobile Khata page (branch `mobile`, flow `expo/.maestro/khata.yaml`, not run yet) in Expo Go.
+- Live check (2026-12-29): the new server and website are live, and the Khata and Migration routes answer. Not checked: live pages with a real login, and a live import. Some requests to `pages.dev` addresses fail from the user computer; the API has no failures.
+- Mobile Khata page: tested on the phone in Expo Go with the local backend. `expo/.maestro/khata.yaml` passes (82 steps). Sonnet reviewed the code, and the findings are fixed (closing a form during a save, late answers, false zero totals, a save with no server answer, commas in the amount).
+- `adb` can stop answering after a Maestro run. Use `timeout` on each command. Restart the adb server only if this session started it.
+- Next: the user exports new files and imports them in the live Migration tab (owner login).
 
 ## 3. Next steps (in order)
 

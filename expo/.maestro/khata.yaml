@@ -67,7 +67,7 @@ appId: host.exp.exponent
 - extendedWaitUntil:
     visible: "₹500"
     timeout: 10000
-- assertVisible: "Balance (You will get)"
+- assertVisible: "(?i)balance \\(you will get\\)"
 - tapOn:
     id: "khata-got-btn"
 - extendedWaitUntil:
@@ -92,7 +92,7 @@ appId: host.exp.exponent
 - extendedWaitUntil:
     visible: "₹300"
     timeout: 10000
-- assertVisible: "Balance (You will get)"
+- assertVisible: "(?i)balance \\(you will get\\)"
 - tapOn:
     id: "khata-delete-entry-.*"
     index: 0
@@ -103,7 +103,7 @@ appId: host.exp.exponent
 - extendedWaitUntil:
     visible: "₹500"
     timeout: 10000
-- assertVisible: "Balance (You will get)"
+- assertVisible: "(?i)balance \\(you will get\\)"
 - tapOn:
     id: "khata-delete-entry-.*"
     index: 0
@@ -112,7 +112,7 @@ appId: host.exp.exponent
     timeout: 5000
 - tapOn: "(?i)^delete$"
 - extendedWaitUntil:
-    visible: "Balance (Settled)"
+    visible: "(?i)balance \\(settled\\)"
     timeout: 10000
 - assertVisible: "₹0"
 - tapOn:

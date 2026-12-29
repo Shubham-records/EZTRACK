@@ -377,7 +377,9 @@ export const extractErrorMessage = (responseData, defaultMessage = 'An error occ
         if (!err) return '';
         if (typeof err === 'string') return err.trim();
         const field = err.loc && err.loc.length > 1 ? err.loc.slice(1).join('.') : '';
-        return `${field ? field + ': ' : ''}${err.msg || JSON.stringify(err)}`;
+        // Remove the Pydantic "Value error, " prefix from 422 messages.
+        const msg = typeof err.msg === 'string' ? err.msg.replace(/^Value error, /, '') : err.msg;
+        return `${field ? field + ': ' : ''}${msg || JSON.stringify(err)}`;
       })
       .filter(Boolean)
       .join(', ');
