@@ -6,9 +6,9 @@ import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
 import {
-  validateContactFields, loadPricingAndSettings,
+  loadPricingAndSettings,
   computeBasePrice, computePtAmount, computeTotal, buildMembershipInvoiceItems,
-  inputStyle, labelStyle, selectStyle,
+  inputStyle, labelStyle, selectStyle, parseApiDate, useLookupGuard,
 } from './utils/formHelpers';
 import { blobToPdfImageDataUrl } from './utils/whatsappShare';
 
@@ -16,6 +16,7 @@ export default function Renewal() {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
   const [clientNumber, setClientNumber] = useState('');
+  const lookup = useLookupGuard();
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [formData, setFormData] = useState({
@@ -75,9 +76,11 @@ export default function Renewal() {
     setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
   };
 
-  const fetchClientData = async () => {
+  const fetchClientData = async ({ fromBlur = false } = {}) => {
     // Guard: don't fetch if clientNumber is empty or not a valid number
     if (!clientNumber || String(clientNumber).trim() === '' || isNaN(Number(clientNumber))) return;
+    if (!lookup.start(clientNumber, fromBlur)) return;
+    let found = false;
     try {
 
       const response = await api.get(`/api/members/client/${clientNumber}`);
@@ -97,10 +100,12 @@ export default function Renewal() {
         throw new Error(`Failed to fetch client: ${response.status}`);
       }
       const data = response.data;
+      found = true;
       showToast('Client found', 'success');
       setImageFile(null);
       setImagePreview(data.imageUrl || null);
-      const lastExp = data.NextDuedate ? format(new Date(data.NextDuedate), 'yyyy-MM-dd') : '';
+      const dueDate = parseApiDate(data.NextDuedate);
+      const lastExp = dueDate ? format(dueDate, 'yyyy-MM-dd') : '';
       setFormData(prev => ({
         ...prev,
         ...data,
@@ -123,13 +128,17 @@ export default function Renewal() {
         console.debug('Could not compute total from client data yet', err);
       }
     } catch (error) {
+      found = false;
       showToast(error.message, 'error');
+    } finally {
+      lookup.end(clientNumber, found);
     }
   };
 
   // Only reset form when clientNumber is explicitly cleared
   useEffect(() => {
     if (!clientNumber) {
+      lookup.reset();
       setImageFile(null);
       setImagePreview(null);
       setFormData({
@@ -258,7 +267,6 @@ export default function Renewal() {
       if (!formData.DateOfRenewal) throw new Error('Renewal Date is required.');
       if (!formData.PlanType) throw new Error('Plan is required.');
       if (!formData.PlanPeriod) throw new Error('Duration is required.');
-      validateContactFields(formData);
 
       const hasMatrixPrice = Boolean(
         formData.PlanType && formData.PlanPeriod && pricingMatrix?.[formData.PlanType]?.[formData.PlanPeriod]
@@ -340,7 +348,7 @@ export default function Renewal() {
                 type="text"
                 value={clientNumber}
                 onChange={(e) => setClientNumber(e.target.value)}
-                onBlur={fetchClientData}
+                onBlur={() => fetchClientData({ fromBlur: true })}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); fetchClientData(); } }}
                 placeholder="Enter Client ID and press Tab or Enter"
                 className={inputStyle}
@@ -348,7 +356,7 @@ export default function Renewal() {
               />
               <button
                 type="button"
-                onClick={fetchClientData}
+                onClick={() => fetchClientData()}
                 className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:bg-teal-700 transition-colors whitespace-nowrap"
               >
                 Search

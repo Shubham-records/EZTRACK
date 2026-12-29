@@ -975,7 +975,7 @@ export default function AdminSettings() {
                         </div>
                         <div>
                             <label className={labelStyle}>Readmission Discount (%)</label>
-                            <input type="number" name="readmissionDiscount" value={settings.readmissionDiscount || 50} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
+                            <input type="number" name="readmissionDiscount" value={settings.readmissionDiscount ?? 50} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                             <p className="text-xs text-zinc-500 mt-1">Discount for returning members</p>
                         </div>
                     </div>

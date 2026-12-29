@@ -8,7 +8,7 @@ import BillingSuccessModal from './components/BillingSuccessModal';
 import {
   validateContactFields, loadPricingAndSettings,
   computeBasePrice, computePtAmount, computeTotal, buildMembershipInvoiceItems,
-  inputStyle, labelStyle, selectStyle,
+  inputStyle, labelStyle, selectStyle, parseApiDate, useLookupGuard, toFormContact,
 } from './utils/formHelpers';
 import { blobToPdfImageDataUrl } from './utils/whatsappShare';
 
@@ -16,6 +16,7 @@ export default function ReAdmission() {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
   const [clientNumber, setClientNumber] = useState('');
+  const lookup = useLookupGuard();
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [formData, setFormData] = useState({
@@ -39,6 +40,8 @@ export default function ReAdmission() {
     admissionExpiryDays: 365
   });
   const [isAdmissionActive, setIsAdmissionActive] = useState(false);
+  // A lookup before the settings load uses a fee of 0.
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [ptPricingMatrix, setPtPricingMatrix] = useState({});
   const [ptPlans, setPtPlans] = useState([]);
   const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
@@ -53,16 +56,19 @@ export default function ReAdmission() {
       if (ptpm) setPtPricingMatrix(ptpm);
       if (ptList) setPtPlans(ptList);
       if (settings) {
+        const discount = parseFloat(settings.readmissionDiscount);
         const s = {
           admissionFee: parseFloat(settings.admissionFee) || 0,
           reAdmissionFee: parseFloat(settings.reAdmissionFee) || 0,
-          readmissionDiscount: parseFloat(settings.readmissionDiscount) || 50,
+          readmissionDiscount: Number.isNaN(discount) ? 50 : discount,
           admissionExpiryDays: parseInt(settings.admissionExpiryDays) || 365
         };
         setGymSettings(s);
-        setFormData(prev => ({ ...prev, admissionPrice: s.reAdmissionFee }));
+        // Do not change the fee of a member that is on the form.
+        setFormData(prev => (prev.MembershipReceiptnumber ? prev : { ...prev, admissionPrice: s.reAdmissionFee }));
         if (settings.enablePersonalTraining) setEnablePersonalTraining(true);
       }
+      setSettingsLoaded(true);
 
       try {
         const resTerms = await api.get('/api/terms?appliesTo=Re-Admission');
@@ -87,9 +93,11 @@ export default function ReAdmission() {
     setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
   };
 
-  const fetchClientData = async () => {
+  const fetchClientData = async ({ fromBlur = false } = {}) => {
     // Guard: don't fetch if clientNumber is empty or not a valid number
     if (!clientNumber || String(clientNumber).trim() === '' || isNaN(Number(clientNumber))) return;
+    if (!lookup.start(clientNumber, fromBlur)) return;
+    let found = false;
     try {
 
       const response = await api.get(`/api/members/client/${clientNumber}`);
@@ -110,37 +118,47 @@ export default function ReAdmission() {
         }
         throw new Error(`Failed to fetch client: ${response.status}`);
       }
-      const data = response.data;
+      const data = toFormContact(response.data);
+      found = true;
       showToast('Client found', 'success');
       setImageFile(null);
       setImagePreview(data.imageUrl || null);
 
       let admissionActive = false;
       let computedAdmissionPrice = gymSettings.reAdmissionFee;
-      if (data.DateOfJoining) {
-        try {
-          const joinDate = parse(data.DateOfJoining, 'yyyy-MM-dd', new Date());
-          const daysSinceJoining = Math.floor((new Date() - joinDate) / (1000 * 60 * 60 * 24));
-          if (daysSinceJoining <= gymSettings.admissionExpiryDays) {
-            admissionActive = true;
-            computedAdmissionPrice = Math.round(
-              gymSettings.admissionFee * (gymSettings.readmissionDiscount / 100)
-            );
-          }
-        } catch (e) {
-          console.error("Error parsing DateOfJoining", e);
+      const joinDate = parseApiDate(data.DateOfJoining);
+      if (joinDate) {
+        const daysSinceJoining = Math.floor((new Date() - joinDate) / (1000 * 60 * 60 * 24));
+        if (daysSinceJoining <= gymSettings.admissionExpiryDays) {
+          admissionActive = true;
+          computedAdmissionPrice = Math.max(
+            0,
+            Math.round(gymSettings.admissionFee * (1 - gymSettings.readmissionDiscount / 100))
+          );
         }
       }
 
       setIsAdmissionActive(admissionActive);
+      // Calculate the total again. An old payment amount must not stay on the new bill.
+      const total = computeBasePrice(data, pricingMatrix)
+        + (applyAdmissionFee ? (parseFloat(computedAdmissionPrice) || 0) : 0);
       setFormData(prev => ({
         ...prev,
         ...data,
         DateOfReJoin: format(new Date(), 'yyyy-MM-dd'),
-        admissionPrice: computedAdmissionPrice
+        admissionPrice: computedAdmissionPrice,
+        // An old extra amount from the member record must not change the new bill.
+        extraAmount: 0,
+        ptPlanType: '',
+        ptAmount: 0,
+        LastPaymentAmount: total,
+        paidAmount: total
       }));
     } catch (error) {
+      found = false;
       showToast(error.message, 'error');
+    } finally {
+      lookup.end(clientNumber, found);
     }
   };
 
@@ -176,6 +194,7 @@ export default function ReAdmission() {
   // Only reset form when clientNumber is explicitly cleared
   useEffect(() => {
     if (!clientNumber) {
+      lookup.reset();
       setFormData({
         Name: '', MembershipReceiptnumber: '', Gender: '', Age: '', height: '', weight: '',
         DateOfJoining: '', DateOfReJoin: format(new Date(), 'yyyy-MM-dd'), Billtype: '', Address: '', Whatsapp: '',
@@ -194,7 +213,8 @@ export default function ReAdmission() {
 
   useEffect(() => {
     if (formData.PlanPeriod && formData.DateOfReJoin && gymSettings) updateExpiryDate();
-  }, [formData.PlanPeriod, formData.DateOfReJoin, gymSettings]);
+    // NextDuedate: a lookup puts the old date of the member in the form. Calculate it again.
+  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.NextDuedate, gymSettings]);
 
   const buildReAdmissionInvoiceData = (responseData) => {
     const hasMatrixPrice = Boolean(
@@ -354,15 +374,17 @@ export default function ReAdmission() {
                 type="text"
                 value={clientNumber}
                 onChange={(e) => setClientNumber(e.target.value)}
-                onBlur={fetchClientData}
+                onBlur={() => fetchClientData({ fromBlur: true })}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); fetchClientData(); } }}
                 placeholder="Enter Client ID and press Tab or Enter"
+                disabled={!settingsLoaded}
                 className={inputStyle}
                 maxLength="10"
               />
               <button
                 type="button"
-                onClick={fetchClientData}
+                onClick={() => fetchClientData()}
+                disabled={!settingsLoaded}
                 className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:bg-teal-700 transition-colors whitespace-nowrap"
               >
                 Search
@@ -474,7 +496,7 @@ export default function ReAdmission() {
                   Admission Fee
                   {isAdmissionActive && (
                     <span className="text-xs text-green-600 dark:text-green-400 font-medium bg-green-50 dark:bg-green-900/30 px-2 py-0.5 rounded-full">
-                      Active: ₹{gymSettings.admissionFee} × {gymSettings.readmissionDiscount}%
+                      Active: ₹{gymSettings.admissionFee} − {gymSettings.readmissionDiscount}%
                     </span>
                   )}
                 </span>

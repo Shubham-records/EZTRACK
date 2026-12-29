@@ -1,4 +1,38 @@
 import { getAuthHeaders } from '@/lib/api';
+import { isValid, parse, parseISO } from 'date-fns';
+import { useRef } from 'react';
+
+/**
+ * Stop a second client lookup from the ID field. A lookup fills the form again,
+ * so it removes the values that the user typed after the first lookup.
+ */
+export function useLookupGuard() {
+  const busy = useRef(null);
+  const loaded = useRef(null);
+  return {
+    // Enter and Search can read again. A blur cannot.
+    start: (number, fromBlur) => {
+      if (busy.current === number || (fromBlur && loaded.current === number)) return false;
+      busy.current = number;
+      return true;
+    },
+    end: (number, found) => {
+      busy.current = null;
+      loaded.current = found ? number : null;
+    },
+    reset: () => { loaded.current = null; },
+  };
+}
+
+/** Parse a date from the API (dd/MM/yyyy or ISO). Return null if it is not a date. */
+export function parseApiDate(value) {
+  if (!value) return null;
+  const text = String(value);
+  // Do not use new Date(): it reads 05/03/2026 as month/day and rejects 31/12/2026.
+  const date = /^\d{2}\/\d{2}\/\d{4}$/.test(text) ? parse(text, 'dd/MM/yyyy', new Date()) : parseISO(text);
+  return isValid(date) ? date : null;
+}
+
 
 // ── Shared fetch helper ────────────────────────────────────────────────────────
 export async function fetchJson(url) {
@@ -19,6 +53,21 @@ export function validateContactFields(data) {
   if (data.Aadhaar && !/^[0-9]{12}$/.test(data.Aadhaar)) {
     throw new Error('Aadhaar must be exactly 12 digits.');
   }
+}
+
+/**
+ * Change stored contact values to the form format, for a member lookup.
+ * The server sends phones as +91XXXXXXXXXX and can mask the Aadhaar number.
+ * The server does not change the Aadhaar number when the value is empty.
+ */
+export function toFormContact(data) {
+  const phone = (value) => (value ? String(value).replace(/^\+91(?=\d{10}$)/, '') : value);
+  return {
+    ...data,
+    Mobile: phone(data.Mobile),
+    Whatsapp: phone(data.Whatsapp),
+    Aadhaar: /^[0-9]{12}$/.test(data.Aadhaar || '') ? data.Aadhaar : '',
+  };
 }
 
 // ── Pricing / settings loader ──────────────────────────────────────────────────
