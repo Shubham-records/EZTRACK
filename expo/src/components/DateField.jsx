@@ -39,6 +39,7 @@ const parseYmd = (val) => {
 export default function DateField({
   label,
   value,
+  displayValue,
   onChange,
   testID,
   error,
@@ -124,7 +125,7 @@ export default function DateField({
           ]}
           numberOfLines={1}
         >
-          {value || placeholder}
+          {displayValue || value || placeholder}
         </Text>
       </TouchableOpacity>
 

@@ -18,6 +18,7 @@ import AnalyticsScreen from '../screens/analytics/AnalyticsScreen';
 import SearchResultsScreen from '../screens/search/SearchResultsScreen';
 import SyncStatusScreen from '../screens/sync/SyncStatusScreen';
 import MemberDetailScreen from '../screens/members/MemberDetailScreen';
+import KhataScreen from '../screens/khata/KhataScreen';
 import AuditLogsScreen from '../screens/audit/AuditLogsScreen';
 import SettingsScreen from '../screens/settings/SettingsScreen';
 import BranchDetailsSettingsScreen from '../screens/settings/BranchDetailsSettingsScreen';
@@ -39,6 +40,7 @@ export default function AppNavigator() {
   const { theme } = useTheme();
   const isStaff = userRole === 'STAFF';
   const canViewStaff = userRole === 'OWNER' || userRole === 'MANAGER';
+  const canViewKhata = userRole === 'OWNER' || userRole === 'MANAGER';
 
   if (isLoading) {
     return (
@@ -168,6 +170,13 @@ export default function AppNavigator() {
               <Stack.Screen
                 name="Staff"
                 component={StaffScreen}
+                options={{ animation: 'slide_from_right' }}
+              />
+            )}
+            {canViewKhata && (
+              <Stack.Screen
+                name="Khata"
+                component={KhataScreen}
                 options={{ animation: 'slide_from_right' }}
               />
             )}

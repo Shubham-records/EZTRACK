@@ -1,0 +1,128 @@
+appId: host.exp.exponent
+---
+# Khata end-to-end flow on Expo Go with a local backend and invented test data.
+- runFlow: login_owner.yaml
+- tapOn:
+    id: "header-menu-btn"
+- extendedWaitUntil:
+    visible:
+      id: "drawer-nav-khata"
+    timeout: 5000
+- tapOn:
+    id: "drawer-nav-khata"
+- extendedWaitUntil:
+    visible:
+      id: "khata-add-customer-btn"
+    timeout: 10000
+- tapOn:
+    id: "khata-add-customer-btn"
+- extendedWaitUntil:
+    visible:
+      id: "khata-customer-name-input"
+    timeout: 5000
+- tapOn:
+    id: "khata-customer-name-input"
+- inputText: "Maestro Khata Test"
+- hideKeyboard
+- tapOn:
+    id: "khata-customer-phone-input"
+- inputText: "9876501234"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "khata-customer-submit"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "khata-customer-submit"
+- extendedWaitUntil:
+    visible: "Maestro Khata Test"
+    timeout: 10000
+- tapOn: "Maestro Khata Test"
+- extendedWaitUntil:
+    visible:
+      id: "khata-detail-view"
+    timeout: 10000
+- tapOn:
+    id: "khata-gave-btn"
+- extendedWaitUntil:
+    visible:
+      id: "khata-entry-amount-input"
+    timeout: 5000
+- tapOn:
+    id: "khata-entry-amount-input"
+- inputText: "500"
+- hideKeyboard
+- tapOn:
+    id: "khata-entry-note-input"
+- inputText: "Given cash"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "khata-entry-submit"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "khata-entry-submit"
+- extendedWaitUntil:
+    visible: "₹500"
+    timeout: 10000
+- assertVisible: "Balance (You will get)"
+- tapOn:
+    id: "khata-got-btn"
+- extendedWaitUntil:
+    visible:
+      id: "khata-entry-amount-input"
+    timeout: 5000
+- tapOn:
+    id: "khata-entry-amount-input"
+- inputText: "200"
+- hideKeyboard
+- tapOn:
+    id: "khata-entry-note-input"
+- inputText: "Got payment"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "khata-entry-submit"
+    direction: "DOWN"
+    timeout: 5000
+- tapOn:
+    id: "khata-entry-submit"
+- extendedWaitUntil:
+    visible: "₹300"
+    timeout: 10000
+- assertVisible: "Balance (You will get)"
+- tapOn:
+    id: "khata-delete-entry-.*"
+    index: 0
+- extendedWaitUntil:
+    visible: "Delete entry"
+    timeout: 5000
+- tapOn: "(?i)^delete$"
+- extendedWaitUntil:
+    visible: "₹500"
+    timeout: 10000
+- assertVisible: "Balance (You will get)"
+- tapOn:
+    id: "khata-delete-entry-.*"
+    index: 0
+- extendedWaitUntil:
+    visible: "Delete entry"
+    timeout: 5000
+- tapOn: "(?i)^delete$"
+- extendedWaitUntil:
+    visible: "Balance (Settled)"
+    timeout: 10000
+- assertVisible: "₹0"
+- tapOn:
+    id: "khata-delete-customer-btn"
+- extendedWaitUntil:
+    visible: "Delete customer"
+    timeout: 5000
+- tapOn: "(?i)^delete$"
+- extendedWaitUntil:
+    visible:
+      id: "khata-add-customer-btn"
+    timeout: 10000
+- assertNotVisible: "Maestro Khata Test"

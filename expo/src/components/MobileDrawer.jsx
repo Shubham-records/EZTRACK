@@ -79,6 +79,9 @@ export default function MobileDrawer({
       ? [{ name: 'Finance', label: 'Invoices & Expenses', icon: 'cash-outline', route: 'Finance' }]
       : []),
     ...(userRole === 'OWNER' || userRole === 'MANAGER'
+      ? [{ name: 'Khata', label: 'Khata', icon: 'book-outline', route: 'Khata' }]
+      : []),
+    ...(userRole === 'OWNER' || userRole === 'MANAGER'
       ? [{ name: 'Analytics', label: 'Analytics', icon: 'stats-chart-outline', route: 'Analytics' }]
       : []),
     { name: 'BMI', label: 'BMI & Diet Calc', icon: 'fitness-outline', route: 'BmiCalculator' },

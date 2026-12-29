@@ -114,6 +114,8 @@ export const getCsrfToken = async () => {
   return await AsyncStorage.getItem(STORAGE_KEYS.CSRF_TOKEN);
 };
 
+export const KHATA_CACHE_KEY_PREFIX = 'ezt_khata_customers_';
+
 export const clearAuthStorage = async () => {
   try {
     await AsyncStorage.multiRemove([
@@ -127,6 +129,18 @@ export const clearAuthStorage = async () => {
     memoryScope = null;
   } catch (e) {
     console.error('Failed to clear auth storage', e);
+  }
+  // Delete all cached Khata lists. A failure here must not stop logout.
+  try {
+    const keys = (await AsyncStorage.getAllKeys()) || [];
+    const khataKeys = keys.filter(
+      (key) => typeof key === 'string' && key.startsWith(KHATA_CACHE_KEY_PREFIX)
+    );
+    if (khataKeys.length > 0) {
+      await AsyncStorage.multiRemove(khataKeys);
+    }
+  } catch (e) {
+    console.error('Failed to clear Khata cache', e);
   }
 };
 
