@@ -55,6 +55,13 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - **Live since 2026-12-30 02:36** (`69a3421`). The server started with the new code, so migration 018 ran. The website has the new version. Live Khata numbers are not checked in the live app: the user must look at them.
 - No backup of the live database exists from before migration 018.
 
+**The user will check these later (not done on 2026-12-30). Ask for the result at the start of the next session.**
+- [ ] Refresh the website on each computer that has it open.
+- [ ] Khata totals under All, Supplement and Member. The old entries must be under Supplement.
+- [ ] Double dues: the same sale in the old Khatabook data and in an unpaid EZTRACK bill shows two times. The user must tell us before a delete.
+- [ ] "Readmission Discount (%)" in Settings is the percent to take off the admission fee.
+- [ ] Until the new APK: type 0 in "Paid" in the mobile app when a customer pays nothing.
+
 **Next steps, in order**
 1. Ask the user if the live Khata totals are correct. Look for double dues: an unpaid EZTRACK bill and an old Khata entry for the same sale. A read-only comparison was offered. Ask before you read live data.
 2. Ask the user to check "Readmission Discount (%)" in Settings.
