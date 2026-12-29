@@ -1,14 +1,14 @@
 # EZTRACK session handoff
 
-Last update: 2026-12-28. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
+Last update: 2026-12-29. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
 
 ## 1. Current state
 
-- All work is on `main` and deployed. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
+- All work up to 2026-12-28 is on `main` and deployed. The 2026-12-29 work (section 2c) is on `webapp` and is not deployed. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
 - Database head: `016_branch_signature`.
 - Backend tests: 310 passed (last full run, 2026-12-28, new throwaway databases). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 16 of 16 passed against a local stack.
-- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-28 16:21 with the new bill layout. **It is not installed on the phone yet.** The phone has the build before it (old bill layout).
+- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-28 16:21 with the new bill layout. Installed on the phone on 2026-12-29. It does not contain the section 2c changes.
 
 ## 2. Done (this period)
 
@@ -62,7 +62,7 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 - **Signature**: `Branch` fields `authorizedSignatory` and `signatureImage` (migration `016_branch_signature`). Set them only in Settings > Branch Details (web and mobile). The PDF reads them from the branch details. Bills do not store a branch, so all bills use the default branch. One bill PDF was checked after this move. The changed backend, Playwright and Maestro signature tests were not run (user decision).
 - **WhatsApp (mobile)**: every bill and reminder goes as a PNG image with the message as its caption, in one intent (user decision). The local module `expo/modules/eztrack-whatsapp` changes the PDF to a PNG (1600 px wide). The message has no links. The PDF stays for Download and Print only. Reason: WhatsApp ignores the text that comes with a PDF.
 - **Payment reminder (mobile)**: Billing > Pending > Remind sends a due card image and a message (`expo/src/services/paymentReminder.js`). The web reminder stays text only, because a browser cannot attach a file to WhatsApp.
-- To fix (older web faults, not from this work): `AdminSettings.jsx` uses `handleInputChange` (GST on), `proteinDefaults` and `handleProteinDefaultChange`, which do not exist. `webappSidebar.jsx` and `MobileSidebar.jsx` use `Activity` without an import.
+- Fixed on 2026-12-29, see 2c (older web faults): `AdminSettings.jsx` uses `handleInputChange` (GST on), `proteinDefaults` and `handleProteinDefaultChange`, which do not exist. `webappSidebar.jsx` and `MobileSidebar.jsx` use `Activity` without an import.
 - **Terms on bills (web and mobile)**: each bill prints the terms for its own type (`termsForBill` in both PDF generators). The mobile bill screen loads the latest terms before it makes the bill. A type with no terms prints none, so set terms for all four types in Settings > Terms.
 - **Bill layout (web and mobile, user design 2026-12-28)**: joined member lines (Name and Client #, Mobile / WhatsApp when equal, Gender and Age, Type and Plan), one summary bar (two rows for more than 5 values), terms in 3 columns.
 - **Logo upload**: the web app converts the logo to a PNG (max 800 px) before the upload and shows the reason from the server. The server deletes the old logo only after the new one is saved. The cause of the user fault on the live site is not confirmed: if it occurs again, read the new message ("Image storage is not available" means that the storage settings on Render are wrong).
@@ -79,19 +79,29 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 - **Warning:** Metro keeps `EXPO_PUBLIC_API_URL` in its cache. After a local-API APK build, use an empty `TEMP` folder for the production build. Then check that `assets/index.android.bundle` contains `eztrack.onrender.com` and not `localhost:9000`.
 - For a faster local APK build, add `-x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`. Do not run the backend tests during a build (the CPU is full and the tests time out).
 
+## 2c. Web faults and Expo Go (2026-12-29)
+
+- **Rule from the user:** test the phone in Expo Go only, with the local backend. Do not test on the installed APK.
+- Web: the GST tab failed when GST was on (`handleInputChange` does not exist). It now uses `handleChange`. The unreachable protein defaults block is removed. The two sidebars import `Activity`. New test: `12-settings-gst.spec.js`.
+- Mobile: the app crashed at start in Expo Go, because `whatsappShare.js` imported `react-native-share`. It now loads that library only when the native WhatsApp module exists.
+- Mobile: the PDF share failed in Expo Go ("Not allowed to read file under given URL"). `printHtmlToCacheFile` in `invoicePdf.js` makes the PDF again as base64 when the copy fails. The payment reminder uses it too.
+- Checks: Playwright 11 and 12 pass, the web build passes, Sonnet found no blocking issues. In Expo Go, `login_owner`, `invoice_receipt_and_icons` and `settings_branch_signature` pass. The PDFs of one admission bill and one protein bill show the new layout, the correct terms, the signatory and the creator.
+- Not tested: these mobile changes in an APK, WhatsApp image sending (the module is not in Expo Go), the signature image on a phone bill, and the payment reminder in Expo Go.
+- With exactly 4 terms, the bill shows 2 + 2 and the third column is empty. This is normal for the 3-column layout.
+- The user uploaded the branch logo and signature on the live website with success.
+- Local setup: Expo Go 58.0.7 is on the phone. Set all storage, email and superadmin variables to blank or local values before you start the backend, because it also reads the root `.env` (production values).
+
 ## 3. Next steps (in order)
 
 **Start here in the next session:**
-- a. Install the new APK on the phone: `adb install -r expo/android/app/build/outputs/apk/release/eztrack.apk`. Check that the bundle has `eztrack.onrender.com` first.
-- b. Ask the user to upload the branch logo again on the live website. If it fails, read the new message.
-- c. Send one admission bill and one protein bill from the live gym. Check the new layout, the terms and the signature. Use only the two numbers that the user permits.
-- d. Fix the older web faults in `AdminSettings.jsx` and the two sidebars (see 2b). The user has not approved this yet.
-- e. Run the two new Maestro flows and `11-invoice-signature.spec.js`.
+- a. If section 2c is not on `main` yet, ask the user before the push (it deploys).
+- b. Send one admission bill and one protein bill from the live gym. Check the layout, logo, terms and signature. Use only the two numbers that the user permits.
+- c. Before the next release: build a new APK with the section 2c changes. Ask the user before you test WhatsApp image sending on it (`invoice_whatsapp_image.yaml`).
 
 Then:
 
 1. **User check of the latest APK** (phone): WhatsApp opens with image + message, round icons on the invoice screen, Subscription in the side menu, receipt number starts with `EZT-`.
-2. **User setup** (by the user, in the live gym): logo, address, phone, signatory name and signature in Settings > Branch Details. Terms for all four bill types in Settings > Terms (the user says that the terms are saved).
+2. **User setup** (by the user, in the live gym): address, phone and signatory name in Settings > Branch Details (logo and signature are done). Terms for all four bill types in Settings > Terms (the user says that the terms are saved).
 3. **Clean test data in production**: delete members named "Zz Phonetest Mxtr" and "Zz Pdftest ..." (6 members).
 4. **Maestro flows** (`expo/.maestro/`): convert the phone checks into scripts: admission bill with photo and discount, PDF download, WhatsApp, invoice icons, coupon flow, Subscription menu. Run them with Haiku.
 5. **Phone test of other bill types**: Renewal, Re-admission, Supplement bill PDF, and re-download from the Invoices page (web and phone).
