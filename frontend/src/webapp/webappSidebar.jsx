@@ -15,7 +15,7 @@ import useSidebarData from './hooks/useSidebarData';
 
 export default function WebappSidebar({ selectedPage, clickedBUTTON }) {
   const router = useRouter();
-  const { userRole, gymInfo, gymLogoUrl, sidebarItems, handleLogout } = useSidebarData();
+  const { userRole, gymInfo, gymLogoUrl, sidebarItems, handleLogout, handleLogoError, handleLogoLoad } = useSidebarData();
   const [selectedItem, setSelectedItem] = useState('Dashboard');
   const [openDropdown, setOpenDropdown] = useState(null);
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -67,7 +67,14 @@ export default function WebappSidebar({ selectedPage, clickedBUTTON }) {
           <div className="flex items-center overflow-hidden">
             {gymLogoUrl ? (
               <div className="h-10 max-w-[160px] flex items-center">
-                <img src={gymLogoUrl} alt="Logo" className="h-full w-auto object-contain" />
+                <img
+                  src={gymLogoUrl}
+                  alt="Logo"
+                  data-testid="sidebar-logo"
+                  onError={handleLogoError}
+                  onLoad={handleLogoLoad}
+                  className="h-full w-auto object-contain"
+                />
               </div>
             ) : (
               <h1 className="font-bold text-lg tracking-tight text-zinc-900 dark:text-white truncate">

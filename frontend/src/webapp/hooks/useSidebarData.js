@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useToast } from "@/context/ToastContext";
 import {
   LayoutDashboard, BarChart2, UserCheck, Users, Package, BookOpen, Upload,
@@ -41,6 +41,14 @@ export default function useSidebarData() {
   const [userRole, setUserRole] = useState(null);
   const [gymInfo, setGymInfo] = useState({ gymName: 'EZTRACK', slogan: '' });
   const [gymLogoUrl, setGymLogoUrl] = useState(null);
+  const gymLogoUrlRef = useRef(null);
+  const hasRetriedLogoRef = useRef(false);
+  const isRetryingLogoRef = useRef(false);
+
+  const updateLogoUrl = useCallback((url) => {
+    gymLogoUrlRef.current = url;
+    setGymLogoUrl(url);
+  }, []);
 
   useEffect(() => {
     const fetchUser = async () => {
@@ -64,7 +72,7 @@ export default function useSidebarData() {
         if (res.ok) {
           const data = res.data;
           setGymInfo({ gymName: data.gymName || 'EZTRACK', slogan: data.slogan || '' });
-          if (data.hasLogo && data.logoUrl) setGymLogoUrl(data.logoUrl);
+          updateLogoUrl(data.hasLogo && data.logoUrl ? data.logoUrl : null);
         }
       } catch (e) {
         console.error('Failed to fetch gym details', e);
@@ -73,7 +81,51 @@ export default function useSidebarData() {
 
     fetchUser();
     fetchGymDetails();
+  }, [updateLogoUrl]);
+
+  const handleLogoLoad = useCallback(() => {
+    // Allow one new retry after a successful image load.
+    hasRetriedLogoRef.current = false;
   }, []);
+
+  const handleLogoError = useCallback(async () => {
+    if (isRetryingLogoRef.current) return;
+    if (hasRetriedLogoRef.current) {
+      updateLogoUrl(null);
+      return;
+    }
+
+    // Reload branch details once on image error, then fall back to the gym name.
+    hasRetriedLogoRef.current = true;
+    isRetryingLogoRef.current = true;
+    const failedUrl = gymLogoUrlRef.current;
+
+    try {
+      const token = localStorage.getItem('eztracker_jwt_access_control_token');
+      if (!token) {
+        updateLogoUrl(null);
+        return;
+      }
+      const res = await api.get('/api/branch-details?include_logo=true', { skipCache: true });
+      if (res.ok && res.data) {
+        const data = res.data;
+        setGymInfo({ gymName: data.gymName || 'EZTRACK', slogan: data.slogan || '' });
+        const nextLogoUrl = data.hasLogo && data.logoUrl ? data.logoUrl : null;
+        if (!nextLogoUrl || nextLogoUrl === failedUrl) {
+          updateLogoUrl(null);
+        } else {
+          updateLogoUrl(nextLogoUrl);
+        }
+      } else {
+        updateLogoUrl(null);
+      }
+    } catch (e) {
+      console.error('Failed to reload gym logo', e);
+      updateLogoUrl(null);
+    } finally {
+      isRetryingLogoRef.current = false;
+    }
+  }, [updateLogoUrl]);
 
   const withSubscription = userRole === 'OWNER'
     ? [...BASE_ITEMS.slice(0, 10), SUBSCRIPTION_ITEM, ...BASE_ITEMS.slice(10)]
@@ -112,5 +164,5 @@ export default function useSidebarData() {
     await handleUnauthorized();
   };
 
-  return { userRole, gymInfo, gymLogoUrl, sidebarItems, handleLogout };
+  return { userRole, gymInfo, gymLogoUrl, sidebarItems, handleLogout, handleLogoError, handleLogoLoad };
 }

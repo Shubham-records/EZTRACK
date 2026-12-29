@@ -60,6 +60,8 @@ const CACHED_GET_URLS = [
     '/api/whatsapp-templates'
 ];
 
+const CACHE_TTL_MS = 20 * 60 * 1000;
+
 const isCacheableUrl = (url, method) => {
     if (method.toUpperCase() !== 'GET') return false;
     return CACHED_GET_URLS.some(cachedUrl => {
@@ -224,17 +226,19 @@ const parseResponseBody = async (response) => {
  * @returns {Promise<{ok: boolean, data: any, status: number}>}
  */
 export const apiFetch = async (url, options = {}) => {
+    const { skipCache = false, ...fetchOptions } = options;
+
     // If the URL is relative, prepend the backend API URL
     // This connects the browser directly to Vercel instead of proxying through Cloudflare (which triggers bot challenges)
     const fullUrl = url.startsWith('/') ? `${baseUrl}${url}` : url;
 
     const headers = {
         ...getAuthHeaders(),
-        ...options.headers,
+        ...fetchOptions.headers,
     };
 
     // SEC-VULN-10: Send X-CSRF-Token for state-changing requests
-    const method = (options.method || 'GET').toUpperCase();
+    const method = (fetchOptions.method || 'GET').toUpperCase();
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
         const csrfToken = getCsrfToken();
         if (csrfToken) {
@@ -244,26 +248,42 @@ export const apiFetch = async (url, options = {}) => {
 
     // Cache hit logic
     const isCacheable = isCacheableUrl(fullUrl, method);
-    if (isCacheable && typeof window !== 'undefined') {
+    if (isCacheable && !skipCache && typeof window !== 'undefined') {
         const cacheKey = getCacheKey(fullUrl);
         try {
             const cachedVal = sessionStorage.getItem(cacheKey);
             if (cachedVal) {
                 const parsed = JSON.parse(cachedVal);
-                return {
-                    ok: true,
-                    data: parsed,
-                    status: 200,
-                };
+                const isNewFormat = (
+                    parsed !== null &&
+                    typeof parsed === 'object' &&
+                    !Array.isArray(parsed) &&
+                    typeof parsed.savedAt === 'number' &&
+                    Number.isFinite(parsed.savedAt) &&
+                    Object.prototype.hasOwnProperty.call(parsed, 'data')
+                );
+                // Use cache only if the entry uses the new format and is younger than 20 minutes.
+                if (isNewFormat && Date.now() - parsed.savedAt < CACHE_TTL_MS) {
+                    return {
+                        ok: true,
+                        data: parsed.data,
+                        status: 200,
+                    };
+                }
+                // Remove expired or old-format cache keys before a server load.
+                sessionStorage.removeItem(cacheKey);
             }
         } catch (e) {
             console.error('Failed to read from cache', e);
+            try {
+                sessionStorage.removeItem(cacheKey);
+            } catch (_) { /* ignore */ }
         }
     }
 
     try {
         let response = await fetch(fullUrl, {
-            ...options,
+            ...fetchOptions,
             headers,
             credentials: 'include', // AUDIT-FIX (DATA-05/P1-4): Send cookies for refresh/logout
         });
@@ -284,7 +304,7 @@ export const apiFetch = async (url, options = {}) => {
                 }
                 
                 const retryResponse = await fetch(fullUrl, {
-                    ...options,
+                    ...fetchOptions,
                     headers,
                     credentials: 'include',
                 });
@@ -317,7 +337,11 @@ export const apiFetch = async (url, options = {}) => {
             if (isCacheable && data !== null && typeof window !== 'undefined') {
                 const cacheKey = getCacheKey(fullUrl);
                 try {
-                    sessionStorage.setItem(cacheKey, JSON.stringify(data));
+                    // Save the response with a timestamp so old signed links expire.
+                    sessionStorage.setItem(cacheKey, JSON.stringify({
+                        savedAt: Date.now(),
+                        data,
+                    }));
                 } catch (e) {
                     console.error('Failed to write to cache', e);
                 }
@@ -413,7 +437,7 @@ export const apiFetchBlob = async (url, { timeoutMs = 5000 } = {}) => {
  * Convenience methods
  */
 export const api = {
-    get: (url) => apiFetch(url, { method: 'GET' }),
+    get: (url, options = {}) => apiFetch(url, { ...(options || {}), method: 'GET' }),
 
     getBlob: (url, options) => apiFetchBlob(url, options),
 
