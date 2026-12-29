@@ -1,7 +1,5 @@
-import * as Print from 'expo-print';
-import * as FileSystem from 'expo-file-system/legacy';
 import { api } from './api';
-import { fetchBranchDetailsForInvoice } from './invoicePdf';
+import { fetchBranchDetailsForInvoice, printHtmlToCacheFile } from './invoicePdf';
 import { sendInvoiceOnWhatsApp } from './whatsappShare';
 
 const escapeHtml = (value) =>
@@ -57,13 +55,13 @@ export async function sendPaymentReminder(balanceId, { gymId = null } = {}) {
   const rawLogo = branch?.logoBase64 || '';
   const logoSrc = rawLogo && !rawLogo.startsWith('data:') ? `data:image/png;base64,${rawLogo}` : rawLogo;
 
-  const { uri } = await Print.printToFileAsync({
-    html: buildReminderHtml(reminder, logoSrc),
-    width: 400,
-    height: 560,
-  });
-  const pdfUri = `${FileSystem.cacheDirectory}Payment_Reminder.pdf`;
-  await FileSystem.deleteAsync(pdfUri, { idempotent: true });
-  await FileSystem.moveAsync({ from: uri, to: pdfUri });
+  const pdfUri = await printHtmlToCacheFile(
+    {
+      html: buildReminderHtml(reminder, logoSrc),
+      width: 400,
+      height: 560,
+    },
+    'Payment_Reminder.pdf'
+  );
   await sendInvoiceOnWhatsApp({ phone: reminder.phone, pdfUri, message: reminder.message });
 }

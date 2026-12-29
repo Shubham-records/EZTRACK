@@ -1,10 +1,10 @@
-appId: com.eztrack.mobile
+appId: host.exp.exponent
 ---
 # Invoice signature settings are in Settings > Branch Details (regression for 2026-12-28).
 # The owner must be logged in. Use a local backend: this flow changes the signatory name.
 # The old name must have 25 characters or fewer (a long erase is slow).
-- launchApp:
-    stopApp: true
+# Expo Go only: open the project with the shared open_app flow (no stopApp, no clearState).
+- runFlow: common/open_app.yaml
 - extendedWaitUntil:
     visible: "Quick Actions"
     timeout: 20000

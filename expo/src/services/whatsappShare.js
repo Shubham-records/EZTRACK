@@ -1,6 +1,5 @@
 import { Linking, Alert, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import RNShare from 'react-native-share';
 import EztrackWhatsApp from '../../modules/eztrack-whatsapp';
 import { api } from './api';
 import { saveWhatsAppTemplateCache, loadWhatsAppTemplateCache } from './financeCache';
@@ -138,6 +137,8 @@ const WHATSAPP_BUSINESS_PKG = 'com.whatsapp.w4b';
 
 async function isAppInstalled(pkg) {
   try {
+    // Expo Go does not have this module, so load it only here.
+    const RNShare = require('react-native-share').default;
     const res = await RNShare.isPackageInstalled(pkg);
     return Boolean(res?.isInstalled);
   } catch (_) {

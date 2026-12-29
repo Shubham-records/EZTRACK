@@ -966,6 +966,45 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
 }
 
 /**
+ * Print HTML to a PDF file and save it in the cache folder.
+ */
+export async function printHtmlToCacheFile(printOptions, fileName) {
+  const result = await Print.printToFileAsync(printOptions);
+  const uri = result?.uri;
+  if (!uri) {
+    throw new Error('Failed to generate PDF file');
+  }
+
+  const cacheDir = FileSystem.cacheDirectory;
+  if (!cacheDir) {
+    return uri;
+  }
+
+  const targetUri = `${cacheDir}${fileName}`;
+  try {
+    await FileSystem.deleteAsync(targetUri, { idempotent: true });
+    await FileSystem.copyAsync({ from: uri, to: targetUri });
+    try {
+      await FileSystem.deleteAsync(uri, { idempotent: true });
+    } catch (_) {}
+    return targetUri;
+  } catch (_) {
+    // Expo Go cannot read the print folder.
+    try {
+      const b64Result = await Print.printToFileAsync({ ...printOptions, base64: true });
+      if (!b64Result?.base64) {
+        return uri;
+      }
+      const encoding = FileSystem.EncodingType?.Base64 || 'base64';
+      await FileSystem.writeAsStringAsync(targetUri, b64Result.base64, { encoding });
+      return targetUri;
+    } catch (_) {
+      return uri;
+    }
+  }
+}
+
+/**
  * Generate a branded invoice PDF file via expo-print and return its local file URI.
  */
 export async function generateInvoicePdf(invoice, options = {}) {
@@ -1046,29 +1085,12 @@ export async function generateInvoicePdf(invoice, options = {}) {
     options.gymName
   );
 
-  const result = await Print.printToFileAsync({ html });
-  const uri = result?.uri;
-  if (!uri) {
-    throw new Error('Failed to generate PDF file');
-  }
-
-  // Rename to a clean readable filename in cacheDirectory when possible
-  try {
-    const cacheDir = FileSystem.cacheDirectory;
-    if (cacheDir) {
-      const safeName = String(mergedInvoice.customerName || 'Customer')
-        .replace(/[^a-zA-Z0-9_-]/g, '_')
-        .slice(0, 32);
-      const dateStr = new Date().toISOString().slice(0, 10);
-      const fileName = options.fileName || `Invoice_${safeName}_${dateStr}.pdf`;
-      const targetUri = `${cacheDir}${fileName}`;
-      await FileSystem.copyAsync({ from: uri, to: targetUri });
-      await FileSystem.deleteAsync(uri, { idempotent: true });
-      return targetUri;
-    }
-  } catch (_) {}
-
-  return uri;
+  const safeName = String(mergedInvoice.customerName || 'Customer')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 32);
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const fileName = options.fileName || `Invoice_${safeName}_${dateStr}.pdf`;
+  return printHtmlToCacheFile({ html }, fileName);
 }
 
 /**
