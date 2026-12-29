@@ -52,7 +52,16 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - **Mobile**: same features and fixes, and an empty Paid field blocks the save. **Not in an APK yet.** The old APK saves an empty Paid field as fully paid.
 - Phone test (Expo Go, local backend): `khata.yaml` 95 steps passed, filters passed, "You got" on a member due passed. **Not tested on the phone:** admission, renewal, re-admission and protein forms with a discount, discount payments in Finance and Pending Balances, an offline bill, the Khata bill row link.
 - For the next phone test: log in on the phone as `owner_khphone` first (local database `eztrack_khata_phone`; the plan prices are in this gym). The seed script and the password file are in the session scratchpad and can be gone; then make a new gym. `expo/.maestro/billing-discount.yaml` is not complete and is not in git.
-- Next: finish the phone test, then build the APK, then merge `main` into `mobile`.
+- **Live since 2026-12-30 02:36** (`69a3421`). The server started with the new code, so migration 018 ran. The website has the new version. Live Khata numbers are not checked in the live app: the user must look at them.
+- No backup of the live database exists from before migration 018.
+
+**Next steps, in order**
+1. Ask the user if the live Khata totals are correct. Look for double dues: an unpaid EZTRACK bill and an old Khata entry for the same sale. A read-only comparison was offered. Ask before you read live data.
+2. Ask the user to check "Readmission Discount (%)" in Settings.
+3. Connect the phone (unlocked). Finish the phone test in Expo Go (list above). Use Haiku. Complete `billing-discount.yaml`, then add it to git.
+4. Build the new APK and copy it to the phone. Then merge `main` into `mobile`.
+5. Open points: were any of the 8 Khatabook bills with extra money skipped at the import; the branch Phone and WhatsApp fields contain two numbers each; the user checks the live GST page, bills and signatory name.
+6. Later: daily database backups, paid Render plan, Razorpay after KYC, CI, own domain.
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
 
