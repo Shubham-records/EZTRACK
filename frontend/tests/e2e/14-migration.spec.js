@@ -56,6 +56,7 @@ test('Migration full flow for OWNER and hidden for MANAGER', async ({ page, requ
     // Start migration draft.
     await page.getByTestId('migration-start-btn').click();
     await expect(page.getByTestId('migration-step-customers')).toBeVisible();
+    await expect(page.getByTestId('migration-where-to-find-customers')).toBeVisible();
 
     // Download sample template for Customers and build a modified workbook from it.
     const [download] = await Promise.all([
@@ -125,20 +126,24 @@ test('Migration full flow for OWNER and hidden for MANAGER', async ({ page, requ
       path.join(FIXTURES_DIR, 'sample_customers.pdf')
     );
     await expect(page.getByTestId('migration-step-result-customers')).toContainText('5 rows read');
+    await expect(page.getByTestId('migration-where-to-find-customers')).toBeVisible();
     await page.getByTestId('migration-next-customers').click();
 
+    await expect(page.getByTestId('migration-where-to-find-stock')).toBeVisible();
     await page.getByTestId('migration-file-input-stock').setInputFiles(
       path.join(FIXTURES_DIR, 'sample_stock.xlsx')
     );
     await expect(page.getByTestId('migration-step-result-stock')).toContainText('4 rows read');
     await page.getByTestId('migration-next-stock').click();
 
+    await expect(page.getByTestId('migration-where-to-find-sales')).toBeVisible();
     await page.getByTestId('migration-file-input-sales').setInputFiles(
       path.join(FIXTURES_DIR, 'sample_sales.xls')
     );
     await expect(page.getByTestId('migration-step-result-sales')).toContainText('5 rows read');
     await page.getByTestId('migration-next-sales').click();
 
+    await expect(page.getByTestId('migration-where-to-find-transactions')).toBeVisible();
     await page.getByTestId('migration-file-input-transactions').setInputFiles(
       path.join(FIXTURES_DIR, 'sample_transactions.pdf')
     );

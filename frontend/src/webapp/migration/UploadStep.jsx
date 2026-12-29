@@ -384,7 +384,7 @@ export default function UploadStep({
                             {stepMeta.whatContains}
                         </p>
                         <p className="text-xs text-zinc-500 mt-1">
-                            Accepted files: {stepMeta.acceptedLabel}. Upload an export file from your old khata app, or our sample file.
+                            Accepted files: {stepMeta.acceptedLabel}
                         </p>
                     </div>
 
@@ -400,6 +400,29 @@ export default function UploadStep({
                         Download sample file
                     </button>
                 </div>
+
+                {/* Always show where to find the file */}
+                {stepMeta.whereToFind && (
+                    <div
+                        data-testid={`migration-where-to-find-${step}`}
+                        className="p-3.5 sm:p-4 rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 space-y-2"
+                    >
+                        <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">
+                            Where to find this file in Khatabook
+                        </h3>
+                        <ol className="list-decimal pl-5 space-y-1 text-sm text-zinc-700 dark:text-zinc-300">
+                            {stepMeta.whereToFind.steps.map((text, idx) => (
+                                <li key={idx}>{text}</li>
+                            ))}
+                        </ol>
+                        <p className="text-xs text-zinc-600 dark:text-zinc-300 font-medium">
+                            {stepMeta.whereToFind.tip}
+                        </p>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                            Menu names can be different in other versions of the app. If you use a different app or a notebook, download our sample file and fill it in.
+                        </p>
+                    </div>
+                )}
 
                 {/* Hidden file input */}
                 <input

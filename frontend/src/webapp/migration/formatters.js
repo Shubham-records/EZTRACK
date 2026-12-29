@@ -9,6 +9,15 @@ export const STEPS = [
         whatContains: 'Customer names, phone numbers, and current balances.',
         acceptedLabel: 'PDF or Excel (.xlsx)',
         accept: '.pdf,.xlsx',
+        whereToFind: {
+            steps: [
+                'Open Khatabook and tap Parties.',
+                'Tap View Reports.',
+                'Below Customer Reports, tap Customer list pdf.',
+                'Save the PDF, for example with Files by Google or Drive.',
+            ],
+            tip: 'The PDF has the names, phone numbers and balances of all customers.',
+        },
     },
     {
         key: 'stock',
@@ -18,6 +27,15 @@ export const STEPS = [
         whatContains: 'Product names, quantities, sale prices, and purchase prices.',
         acceptedLabel: 'Excel (.xlsx)',
         accept: '.xlsx',
+        whereToFind: {
+            steps: [
+                'Open Khatabook and tap More, then Items.',
+                'Tap View Reports, then Stock Summary.',
+                'Tap PDF, EXCEL and select Download Excel.',
+                'Tap Download and save the file.',
+            ],
+            tip: 'Check the stock quantities in Khatabook before you download the file.',
+        },
     },
     {
         key: 'sales',
@@ -27,6 +45,16 @@ export const STEPS = [
         whatContains: 'Old sales bills, dates, customer names, and sold items.',
         acceptedLabel: 'Excel (.xls or .xlsx)',
         accept: '.xls,.xlsx',
+        whereToFind: {
+            steps: [
+                'Open Khatabook and tap Bills.',
+                'Tap View Reports to open the Sales Report.',
+                'Tap the report duration and select the dates that include all your bills.',
+                'Tap PDF, EXCEL and select Download Excel.',
+                'Tap Download and save the file.',
+            ],
+            tip: 'Select Excel, not PDF. The option This year has only the bills of the current calendar year.',
+        },
     },
     {
         key: 'transactions',
@@ -36,6 +64,16 @@ export const STEPS = [
         whatContains: 'Customer credit entries (You gave and You got).',
         acceptedLabel: 'PDF or Excel (.xlsx)',
         accept: '.pdf,.xlsx',
+        whereToFind: {
+            steps: [
+                'Open Khatabook and tap Parties.',
+                'Tap View Reports.',
+                'Below Customer Reports, tap Customer Transactions report.',
+                'Tap the report duration and select All.',
+                'Tap Download and save the PDF.',
+            ],
+            tip: 'Select All, or the balances will not agree.',
+        },
     },
     {
         key: 'review',
