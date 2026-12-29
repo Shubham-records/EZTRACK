@@ -1,4 +1,5 @@
 import logging
+import math
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request, BackgroundTasks
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -54,33 +55,41 @@ class StockAdjustment(BaseModel):
     reason: Optional[str] = Field(None, max_length=500)
 
 
-def calculate_selling_price(landing_price, margin: float, offer: float) -> float:
-    """Calculate selling price: Landing + Margin - Offer"""
-    try:
-        landing = float(landing_price) if landing_price else 0
-        return landing + (margin or 0) - (offer or 0)
-    except (ValueError, TypeError):
-        return 0
+def _to_float(value) -> float:
+    """Convert value to a finite float. Return 0.0 for None."""
+    if value is None:
+        return 0.0
+    if isinstance(value, bool):
+        raise TypeError("Boolean is not a valid price.")
+    num = float(value)
+    if not math.isfinite(num):
+        raise ValueError("Price must be finite.")
+    return num
+
+
+def calculate_selling_price(landing_price, margin: float = 0, offer: float = 0) -> float:
+    """Calculate selling price: Landing + Margin - Offer."""
+    landing = _to_float(landing_price)
+    margin_val = _to_float(margin)
+    offer_val = _to_float(offer)
+    return round(landing + margin_val - offer_val, 2)
 
 
 def calculate_profit_amount(selling_price, landing_price) -> float:
-    """Calculate profit amount per pcs: Selling - Landing"""
-    try:
-        selling = float(selling_price) if selling_price else 0
-        landing = float(landing_price) if landing_price else 0
-        return round(selling - landing, 2)
-    except (ValueError, TypeError):
-        return 0
+    """Calculate profit amount per unit: Selling - Landing."""
+    selling = _to_float(selling_price)
+    landing = _to_float(landing_price)
+    return round(selling - landing, 2)
 
 
 def recalculate_computed_fields(protein):
-    """Always recalculate ProfitAmount after any edit. TotalPrice is computed in response."""
+    """Recalculate ProfitAmount after an edit. Keep the old value on invalid input."""
     try:
-        landing = float(protein.LandingPrice) if protein.LandingPrice else 0.0
-        selling = float(protein.SellingPrice) if protein.SellingPrice else 0.0
+        landing = _to_float(protein.LandingPrice)
+        selling = _to_float(protein.SellingPrice)
         protein.ProfitAmount = round(selling - landing, 2)
-    except (ValueError, TypeError):
-        pass
+    except (ValueError, TypeError) as exc:
+        logger.warning("Keep old ProfitAmount after invalid price input: %s", exc)
 
 
 
@@ -544,9 +553,21 @@ async def bulk_delete_proteins(
         raise HTTPException(status_code=500, detail="Operation failed. Please try again.")
 
 
-async def _apply_protein_update(protein: ProteinStock, update_dict: dict, current_gym: Gym, db: AsyncSession):
-    # Capture old prices before mutation for audit diff
-    old_prices = {k: getattr(protein, k, None) for k in ['SellingPrice', 'LandingPrice', 'MarginPrice', 'OfferPrice', 'MRPPrice']}
+async def _apply_protein_update(
+    protein: ProteinStock,
+    update_dict: dict,
+    current_gym: Gym,
+    db: AsyncSession,
+    background_tasks: BackgroundTasks = None,
+):
+    # Capture old prices as float before mutation for JSON-safe audit diff.
+    price_fields = ['SellingPrice', 'LandingPrice', 'MarginPrice', 'OfferPrice', 'MRPPrice']
+    old_prices = {
+        k: (float(getattr(protein, k)) if getattr(protein, k, None) is not None else None)
+        for k in price_fields
+    }
+    old_landing = old_prices.get('LandingPrice') or 0.0
+    old_selling = old_prices.get('SellingPrice') or 0.0
     
     # Parse ExpiryDate string → native Date
     if 'ExpiryDate' in update_dict and isinstance(update_dict['ExpiryDate'], str):
@@ -563,25 +584,59 @@ async def _apply_protein_update(protein: ProteinStock, update_dict: dict, curren
         if key in _PROTEIN_UPDATE_ALLOWLIST and hasattr(protein, key):
             setattr(protein, key, value)
     
-    # Only recalculate selling price if margin/offer pricing fields changed
-    # AND the user did NOT explicitly set SellingPrice in this request
-    if any(k in update_dict for k in ['LandingPrice', 'MarginPrice', 'OfferPrice']) and 'SellingPrice' not in update_dict:
-        protein.SellingPrice = calculate_selling_price(
-            protein.LandingPrice,
-            protein.MarginPrice,
-            protein.OfferPrice
-        )
+    has_new_selling = update_dict.get('SellingPrice') is not None
+    has_new_margin = update_dict.get('MarginPrice') is not None
+    try:
+        new_landing = _to_float(update_dict.get('LandingPrice')) if update_dict.get('LandingPrice') is not None else 0.0
+    except (ValueError, TypeError):
+        new_landing = 0.0
+    has_new_landing = update_dict.get('LandingPrice') is not None and new_landing > 0
+    is_first_landing = (
+        has_new_landing
+        and old_landing == 0.0
+        and not has_new_selling
+        and not has_new_margin
+        and old_selling > 0.0
+    )
+
+    if is_first_landing:
+        # Keep existing SellingPrice when first LandingPrice is entered without SellingPrice or MarginPrice.
+        protein.SellingPrice = old_selling
+        try:
+            offer = _to_float(protein.OfferPrice)
+            landing = _to_float(protein.LandingPrice)
+            protein.MarginPrice = round(old_selling - landing + offer, 2)
+        except (ValueError, TypeError) as exc:
+            logger.warning("Keep old MarginPrice after invalid price input: %s", exc)
+            protein.MarginPrice = old_prices.get('MarginPrice')
+    elif any(k in update_dict for k in ['LandingPrice', 'MarginPrice', 'OfferPrice']) and 'SellingPrice' not in update_dict:
+        # Recalculate SellingPrice when pricing fields change without an explicit SellingPrice.
+        # Keep the old SellingPrice if any input is invalid.
+        try:
+            protein.SellingPrice = calculate_selling_price(
+                protein.LandingPrice,
+                protein.MarginPrice,
+                protein.OfferPrice,
+            )
+        except (ValueError, TypeError) as exc:
+            logger.warning("Keep old SellingPrice after invalid price input: %s", exc)
+            protein.SellingPrice = old_prices.get('SellingPrice')
     
     # Recalculate computed fields only if relevant fields changed
     if any(k in update_dict for k in ['Quantity', 'LandingPrice', 'SellingPrice', 'MarginPrice', 'OfferPrice']):
         recalculate_computed_fields(protein)
     
     # Audit log for price changes (powers price history endpoint)
-    price_fields = ['SellingPrice', 'LandingPrice', 'MarginPrice', 'OfferPrice', 'MRPPrice']
     price_diff = {}
     for k in price_fields:
-        if k in update_dict and getattr(protein, k, None) != old_prices.get(k):
-            price_diff[k] = {"from": old_prices.get(k), "to": getattr(protein, k, None)}
+        new_raw = getattr(protein, k, None)
+        try:
+            new_val = float(new_raw) if new_raw is not None else None
+        except (ValueError, TypeError):
+            continue
+        old_val = old_prices.get(k)
+        if (k in update_dict or (is_first_landing and k == 'MarginPrice')) and new_val != old_val:
+            price_diff[k] = {"from": old_val, "to": new_val}
     if price_diff:
         log_audit(db, current_gym.id, "ProteinStock", protein.id, "UPDATE",
                   price_diff, current_gym.username, background_tasks=background_tasks)
@@ -612,7 +667,7 @@ async def update_protein(
     except AttributeError:
         update_data = data.dict(exclude_unset=True)
         
-    await _apply_protein_update(protein, update_data, current_gym, db)
+    await _apply_protein_update(protein, update_data, current_gym, db, background_tasks=background_tasks)
     await db.commit()
     await db.refresh(protein)
     return map_protein_response(protein)
