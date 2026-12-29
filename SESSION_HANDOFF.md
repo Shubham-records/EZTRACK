@@ -92,6 +92,19 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 - The user uploaded the branch logo and signature on the live website with success.
 - Local setup: Expo Go 58.0.7 is on the phone. Set all storage, email and superadmin variables to blank or local values before you start the backend, because it also reads the root `.env` (production values).
 
+## 2d. Khata and Migration (2026-12-29)
+
+- Plan and rules: `MIGRATION_PLAN.md`. Web only: `Khata.jsx`, `Migration.jsx`, `webapp/migration/`. Server: `routers/khata.py`, `routers/migration.py`, `services/khata_import/`, Alembic `017_khata_migration` (new tables only).
+- Khata: OWNER and MANAGER. Migration: OWNER only, always visible. Steps: customers, stock, sales, transactions, check and import. Undo is possible until the data is used or changed.
+- Balance = sum of "You gave" minus sum of "You got". Old sales never change the balance, invoices or income reports.
+- The database keeps the parsed rows, not the uploaded files. Unknown customers in bills or entries become new customers.
+- Product prices: a price edit failed in the old code (`background_tasks` was not defined), and `SellingPrice` could become 0. Both are corrected (`test_proteins.py`).
+- Settings page: a late answer no longer removes unsaved changes. After a failed load, Save is not available.
+- Tests: all 366 backend tests pass (run in 4 parts, one local database for each part). Playwright 13 and 14 cover Khata and Migration. Many logins in one Playwright run can reach the login limit (429); run the failed spec again alone.
+- The real export files were imported in a temporary local database: all totals and all 92 customer balances agree. Expect about 10 bills that need a customer choice.
+- Real files and notes are outside the repo (`EZTRACK-import` in the user folder). Never commit them. `.migration_ref/` is local only.
+- Next: the user exports new files and imports them in the live Migration tab (owner login). Then test the mobile Khata page (branch `mobile`, flow `expo/.maestro/khata.yaml`, not run yet) in Expo Go.
+
 ## 3. Next steps (in order)
 
 **Start here in the next session:**

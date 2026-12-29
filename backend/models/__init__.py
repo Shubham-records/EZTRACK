@@ -8,3 +8,4 @@ from .audit import AuditQueue, AuditLog, SoftDeleteArchive
 from .jobs import BackgroundJob
 from .idempotency import IdempotencyKey
 from .platform import SuperAdmin, PlanTier, PlatformSetting, Coupon, CouponRedemption, PlanPayment
+from .khata import MigrationJob, KhataCustomer, KhataEntry, KhataSale, KhataSaleItem

@@ -7,6 +7,8 @@ export default function ConfirmModal({ isOpen, onClose, onConfirm, title, messag
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200" onClick={onClose}>
             <div
+                role="dialog"
+                aria-modal="true"
                 className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl w-full max-w-sm border border-zinc-200 dark:border-zinc-800 overflow-hidden"
                 onClick={e => e.stopPropagation()}
             >

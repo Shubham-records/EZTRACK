@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react';
 import { useToast } from "@/context/ToastContext";
 import {
-  LayoutDashboard, BarChart2, UserCheck, Users, Package,
+  LayoutDashboard, BarChart2, UserCheck, Users, Package, BookOpen, Upload,
   DollarSign, Utensils, Calendar, Settings, History, ShieldCheck, CreditCard,
 } from 'lucide-react';
 
@@ -12,12 +12,15 @@ const BASE_ITEMS = [
   { name: 'Billing', label: 'Billing', icon: UserCheck, dropdownItems: [] },
   { name: 'AllMember', label: 'Members', icon: Users, dropdownItems: [] },
   { name: 'Protein', label: 'Supplements', icon: Package, dropdownItems: [] },
+  { name: 'Khata', label: 'Khata', icon: BookOpen, dropdownItems: [] },
   { name: 'Finance', icon: DollarSign, dropdownItems: ['Invoices', 'Expenses'] },
   { name: 'Bmi', label: 'diet', icon: Utensils, dropdownItems: [] },
   { name: 'Attendance', icon: Calendar, dropdownItems: ['Attendance data', 'Add face'] },
   { name: 'Settings', icon: Settings, dropdownItems: [] },
   { name: 'AuditLogs', icon: History, dropdownItems: [] },
 ];
+
+const MIGRATION_ITEM = { name: 'Migration', label: 'Migration', icon: Upload, dropdownItems: [] };
 
 const SUBSCRIPTION_ITEM = { name: 'Subscription', icon: CreditCard, dropdownItems: [] };
 
@@ -73,27 +76,37 @@ export default function useSidebarData() {
   }, []);
 
   const withSubscription = userRole === 'OWNER'
-    ? [...BASE_ITEMS.slice(0, 9), SUBSCRIPTION_ITEM, ...BASE_ITEMS.slice(9)]
+    ? [...BASE_ITEMS.slice(0, 10), SUBSCRIPTION_ITEM, ...BASE_ITEMS.slice(10)]
     : BASE_ITEMS;
 
   const allItems =
     userRole === 'OWNER' || userRole === 'MANAGER'
-      ? [...withSubscription.slice(0, 6), STAFF_ITEM, ...withSubscription.slice(6)]
+      ? [...withSubscription.slice(0, 7), STAFF_ITEM, ...withSubscription.slice(7)]
       : withSubscription;
 
+  const withMigration = userRole === 'OWNER'
+    ? (() => {
+        const khataIdx = allItems.findIndex(item => item.name === 'Khata');
+        if (khataIdx === -1) return [...allItems, MIGRATION_ITEM];
+        return [...allItems.slice(0, khataIdx + 1), MIGRATION_ITEM, ...allItems.slice(khataIdx + 1)];
+      })()
+    : allItems;
+
   const sidebarItems = userRole === 'STAFF'
-    ? allItems.filter(item => {
+    ? withMigration.filter(item => {
         const name = item.name.toLowerCase();
         return name !== 'analytics' &&
                name !== 'settings' &&
                name !== 'staff' &&
                name !== 'protein' &&
+               name !== 'khata' &&
+               name !== 'migration' &&
                name !== 'allmember' &&
                name !== 'finance' &&
                name !== 'attendance' &&
                name !== 'auditlogs';
       })
-    : allItems;
+    : withMigration;
 
   const handleLogout = async () => {
     await handleUnauthorized();

@@ -35,7 +35,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from routers import (
     auth, members, staff, proteins, invoices, dashboard,
-    settings, expenses, contacts, automation, audit,
+    settings, expenses, contacts, automation, audit, khata, migration,
     terms, branch_details, whatsapp_templates, analytics, superadmin, public, subscription,
 )
 from core.dependencies import require_owner, get_current_gym
@@ -150,6 +150,8 @@ app.include_router(invoices.router,           prefix="/api/invoices",           
 app.include_router(dashboard.router,          prefix="/api/dashboard",           tags=["Dashboard"])
 app.include_router(settings.router,           prefix="/api/settings",            tags=["Settings"])
 app.include_router(expenses.router,           prefix="/api/expenses",            tags=["Expenses"])
+app.include_router(khata.router,              prefix="/api/khata",               tags=["Khata"])
+app.include_router(migration.router,          prefix="/api/migration",           tags=["Migration"])
 app.include_router(contacts.router,           prefix="/api/contacts",            tags=["Contacts"])
 app.include_router(automation.router,         prefix="/api/automation",          tags=["Automation"])
 app.include_router(audit.router,              prefix="/api/audit",               tags=["Audit Logs"])

@@ -142,8 +142,8 @@ export const attemptRefresh = async () => {
             });
 
             if (res.ok) {
-                const data = await res.json();
-                if (data.access_token) {
+                const data = await parseResponseBody(res);
+                if (data && data.access_token) {
                     // CSRF-FIX: Persist the new csrf_token returned by the refresh endpoint
                     if (data.csrf_token) {
                         storeCsrfToken(data.csrf_token);
@@ -195,6 +195,22 @@ const throwIfReadOnly = (response, data) => {
         readOnlyError.isReadOnly = true;
         throw readOnlyError;
     }
+};
+
+// Return null for 204, 205, or empty bodies; parse JSON or text otherwise.
+const parseResponseBody = async (response) => {
+    if (response.status === 204 || response.status === 205) {
+        return null;
+    }
+    const text = await response.text();
+    if (!text || !text.trim()) {
+        return null;
+    }
+    const contentType = response.headers.get('content-type');
+    if (contentType && contentType.includes('application/json')) {
+        return JSON.parse(text);
+    }
+    return text;
 };
 
 /**
@@ -290,21 +306,15 @@ export const apiFetch = async (url, options = {}) => {
             return apiFetch(redirectUrl, options);
         }
 
-        // Try to parse JSON, fallback to text
-        let data;
-        const contentType = response.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-            data = await response.json();
-        } else {
-            data = await response.text();
-        }
+        // Parse JSON or text; return null for 204, 205, or empty bodies.
+        const data = await parseResponseBody(response);
 
         // Handle 423 Locked (read-only trial/plan expiry or maintenance) — never log out
         throwIfReadOnly(response, data);
 
         // Cache store logic and cache clear logic
         if (response.ok) {
-            if (isCacheable && typeof window !== 'undefined') {
+            if (isCacheable && data !== null && typeof window !== 'undefined') {
                 const cacheKey = getCacheKey(fullUrl);
                 try {
                     sessionStorage.setItem(cacheKey, JSON.stringify(data));
@@ -344,7 +354,9 @@ export const extractErrorMessage = (responseData, defaultMessage = 'An error occ
     if (Array.isArray(responseData.detail)) {
         return responseData.detail.map(err => {
             const field = err.loc && err.loc.length > 1 ? err.loc.slice(1).join('.') : '';
-            return `${field ? field + ': ' : ''}${err.msg}`;
+            // Remove Pydantic's "Value error, " prefix from 422 messages.
+            const msg = typeof err.msg === 'string' ? err.msg.replace(/^Value error, /, '') : err.msg;
+            return `${field ? field + ': ' : ''}${msg}`;
         }).join(', ');
     }
     return responseData.message || responseData.error || (typeof responseData.detail === 'object' ? JSON.stringify(responseData.detail) : responseData.detail) || defaultMessage;
@@ -405,14 +417,21 @@ export const api = {
 
     getBlob: (url, options) => apiFetchBlob(url, options),
 
-    post: (url, body) => apiFetch(url, {
+    post: (url, body, headers) => apiFetch(url, {
         method: 'POST',
         body: JSON.stringify(body),
+        ...(headers ? { headers } : {}),
     }),
 
     put: (url, body) => apiFetch(url, {
         method: 'PUT',
         body: JSON.stringify(body),
+    }),
+
+    patch: (url, body, headers) => apiFetch(url, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+        ...(headers ? { headers } : {}),
     }),
 
     delete: (url) => apiFetch(url, { method: 'DELETE' }),
@@ -433,35 +452,45 @@ export const api = {
         const formData = new FormData();
         formData.append(fieldName, file);
 
-        // SEC-VULN-10: Send X-CSRF-Token for form data upload
-        const csrfToken = getCsrfToken();
-        const headers = {
-            // Don't set Content-Type — browser sets it with boundary for FormData
+        const buildHeaders = () => {
+            const headers = {};
+            if (typeof window !== 'undefined') {
+                const token = localStorage.getItem('ezt_access_token');
+                if (token) headers['Authorization'] = `Bearer ${token}`;
+            }
+            const csrfToken = getCsrfToken();
+            if (csrfToken) {
+                headers['X-CSRF-Token'] = csrfToken;
+            }
+            return headers;
         };
-        if (csrfToken) {
-            headers['X-CSRF-Token'] = csrfToken;
-        }
 
         try {
-            const response = await fetch(fullUrl, {
+            let response = await fetch(fullUrl, {
                 method: 'POST',
-                headers,
+                headers: buildHeaders(),
                 body: formData,
                 credentials: 'include',
             });
+
+            if (response.status === 401) {
+                const refreshed = await attemptRefresh();
+                if (refreshed) {
+                    response = await fetch(fullUrl, {
+                        method: 'POST',
+                        headers: buildHeaders(),
+                        body: formData,
+                        credentials: 'include',
+                    });
+                }
+            }
 
             if (response.status === 401) {
                 handleUnauthorized();
                 return { ok: false, data: null, status: 401, error: 'Unauthorized' };
             }
 
-            let data;
-            const contentType = response.headers.get('content-type');
-            if (contentType && contentType.includes('application/json')) {
-                data = await response.json();
-            } else {
-                data = await response.text();
-            }
+            const data = await parseResponseBody(response);
 
             throwIfReadOnly(response, data);
 

@@ -1,0 +1,37 @@
+{
+  "customers": {
+    "count": 5,
+    "withPhone": 4,
+    "withoutPhone": 1,
+    "youGetTotal": "2105.50",
+    "youGiveTotal": "0.00",
+    "raviName": "Sample Ravi Kumar Long"
+  },
+  "transactions": {
+    "entries": 8,
+    "gaveCount": 5,
+    "gotCount": 3,
+    "gaveTotal": "5410.00",
+    "gotTotal": "2500.00",
+    "firstDate": "2026-03-02",
+    "lastDate": "2026-05-05"
+  },
+  "sales": {
+    "bills": 5,
+    "billTotal": "4349.00",
+    "receivedTotal": "1850.00",
+    "unpaidTotal": "2499.00",
+    "itemLines": 5,
+    "itemSum": "4349.00",
+    "suffixedBillNumbers": ["264-1"]
+  },
+  "stock": {
+    "count": 4,
+    "qtyZero": 2,
+    "qtySum": 4,
+    "saleValueSum": "1360.00",
+    "purchaseValueSum": "1020.00",
+    "firstItemName": "Sample Item A"
+  },
+  "balance_agrees": false
+}

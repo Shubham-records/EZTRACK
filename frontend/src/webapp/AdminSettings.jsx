@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useToast } from "@/context/ToastContext";
 import { getAuthHeaders, api } from '@/lib/api';
-import { Save, Settings, DollarSign, Bell, Package, FileText, Plus, Trash2, Dumbbell, Pencil, Check, Building2, MessageSquare, Upload, Image as ImageIcon, ArrowLeft } from 'lucide-react';
+import { Save, Settings, DollarSign, Bell, Package, FileText, Plus, Trash2, Dumbbell, Pencil, Check, Building2, MessageSquare, Upload, Image as ImageIcon, ArrowLeft, AlertCircle, RefreshCw } from 'lucide-react';
 import AddPlanModal from './components/AddPlanModal';
 import ConfirmModal from './components/ConfirmModal';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
@@ -28,59 +28,83 @@ const EXPIRY_PLACEHOLDERS = [
     '{customerName}', '{gymName}', '{daysLeft}', '{expiryDate}', '{planType}',
 ];
 
+const DEFAULT_SETTINGS = {
+    // General
+    currency: 'INR',
+    dateFormat: 'DD/MM/YYYY',
+    timezone: 'Asia/Kolkata',
+    financialYearStart: 'April',
+    // GST
+    enableGST: false,
+    memberGSTPercent: 18,
+    proteinGSTPercent: 18,
+    gstin: '',
+    showGSTBreakup: true,
+    hsnService: '99979',
+    hsnGoods: '21069099',
+    // Billing
+    invoicePrefix: 'EZT-',
+    receiptPrefix: 'RCP-',
+    invoiceStartNumber: 1,
+    showLogoOnInvoice: true,
+    // Stock
+    lowStockThreshold: 5,
+    expiryWarningDays: 30,
+    // Notifications
+    enableWhatsAppReminders: true,
+    reminderDaysBefore: 3,
+    expiryRange: 30,
+    postExpiryGraceDays: 30,
+    admissionExpiryDays: 365,
+    readmissionDiscount: 50,
+    // Fees
+    admissionFee: 0,
+    reAdmissionFee: 0,
+    enablePersonalTraining: false,
+};
+
 export default function AdminSettings() {
     const { showToast } = useToast();
     const [activeTab, setActiveTab] = useState('general');
     const [loading, setLoading] = useState(true);
+    const [pricingLoading, setPricingLoading] = useState(true);
+    const [ptPricingLoading, setPtPricingLoading] = useState(true);
+    const [termsLoading, setTermsLoading] = useState(true);
+    const [branchesLoading, setBranchesLoading] = useState(true);
+    const [waTemplatesLoading, setWaTemplatesLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [confirmModal, setConfirmModal] = useState({ isOpen: false, action: null, title: '', message: '' });
     const [isAddPlanModalOpen, setIsAddPlanModalOpen] = useState(false);
     const [isAddPtPlanModalOpen, setIsAddPtPlanModalOpen] = useState(false);
 
-    const [settings, setSettings] = useState({
-        // General
-        currency: 'INR',
-        dateFormat: 'DD/MM/YYYY',
-        timezone: 'Asia/Kolkata',
-        financialYearStart: 'April',
-        // GST
-        enableGST: false,
-        memberGSTPercent: 18,
-        proteinGSTPercent: 18,
-        gstin: '',
-        showGSTBreakup: true,
-        hsnService: '99979',
-        hsnGoods: '21069099',
-        // Billing
-        invoicePrefix: 'EZT-',
-        receiptPrefix: 'RCP-',
-        invoiceStartNumber: 1,
-        showLogoOnInvoice: true,
-        // Stock
-        lowStockThreshold: 5,
-        expiryWarningDays: 30,
-        // Notifications
-        enableWhatsAppReminders: true,
-        reminderDaysBefore: 3,
-        expiryRange: 30, // Default 30 days
-        postExpiryGraceDays: 30, // Default 30 days
-        admissionExpiryDays: 365, // Default 365 days
-        readmissionDiscount: 50, // Default 50%
-        // Fees
-        admissionFee: 0,
-        reAdmissionFee: 0,
-        enablePersonalTraining: false,
-    });
+    const isMountedRef = useRef(false);
+    const settingsReqRef = useRef(0);
+    const settingsDirtyRef = useRef(false);
+    const pricingReqRef = useRef(0);
+    const pricingDirtyRef = useRef(false);
+    const ptPricingReqRef = useRef(0);
+    const ptPricingDirtyRef = useRef(false);
+    const termsReqRef = useRef(0);
+    const gymDetailsReqRef = useRef(0);
+    const branchesReqRef = useRef(0);
+    const waTemplatesReqRef = useRef(0);
+    const templateDirtyRef = useRef(false);
+
+    const [settings, setSettings] = useState(DEFAULT_SETTINGS);
 
     const [initialSettings, setInitialSettings] = useState(null);
+    const [settingsError, setSettingsError] = useState('');
     const [pricingMatrix, setPricingMatrix] = useState({});
-    const [initialPricingMatrix, setInitialPricingMatrix] = useState({});
+    const [initialPricingMatrix, setInitialPricingMatrix] = useState(null);
+    const [pricingError, setPricingError] = useState('');
 
     const [ptPricingMatrix, setPtPricingMatrix] = useState({});
-    const [initialPtPricingMatrix, setInitialPtPricingMatrix] = useState({});
+    const [initialPtPricingMatrix, setInitialPtPricingMatrix] = useState(null);
+    const [ptPricingError, setPtPricingError] = useState('');
 
     // Terms & Conditions
     const [terms, setTerms] = useState([]);
+    const [termsError, setTermsError] = useState('');
     const [isEditingTerm, setIsEditingTerm] = useState(null);
     const [termForm, setTermForm] = useState({ text: '', appliesTo: [] });
 
@@ -96,6 +120,7 @@ export default function AdminSettings() {
 
     // Branch Management
     const [branches, setBranches] = useState([]);
+    const [branchesError, setBranchesError] = useState('');
     const [selectedBranch, setSelectedBranch] = useState(null);
     const [isAddingBranch, setIsAddingBranch] = useState(false);
     const [branchForm, setBranchForm] = useState({
@@ -111,6 +136,7 @@ export default function AdminSettings() {
 
     // WhatsApp Templates
     const [waTemplates, setWaTemplates] = useState([]);
+    const [waTemplatesError, setWaTemplatesError] = useState('');
     const [activeTemplateType, setActiveTemplateType] = useState('Admission');
     const [editingTemplate, setEditingTemplate] = useState('');
     const [savingTemplate, setSavingTemplate] = useState(false);
@@ -129,6 +155,7 @@ export default function AdminSettings() {
     ];
 
     useEffect(() => {
+        isMountedRef.current = true;
         fetchSettings();
         fetchPricingMatrix();
         fetchPtPricingMatrix();
@@ -136,65 +163,115 @@ export default function AdminSettings() {
         fetchGymDetails();
         fetchBranches();
         fetchWaTemplates();
+        return () => {
+            isMountedRef.current = false;
+        };
     }, []);
 
     const fetchSettings = async () => {
+        const reqId = ++settingsReqRef.current;
+        setSettingsError('');
         try {
             const res = await api.get('/api/settings');
-            if (res.ok) {
-                const data = res.data;
-                setSettings(prev => {
-                    const next = { ...prev, ...data };
-                    setInitialSettings(next);
-                    return next;
-                });
+            if (!isMountedRef.current || settingsReqRef.current !== reqId) return;
+            if (!res.ok) {
+                const msg = api.extractErrorMessage(res.data, 'Could not load settings.');
+                setSettingsError(msg);
+                return;
+            }
+            if (!settingsDirtyRef.current) {
+                const next = { ...DEFAULT_SETTINGS, ...res.data };
+                setSettings(next);
+                setInitialSettings(next);
             }
         } catch (e) {
-            showToast('Failed to load settings', 'error');
+            if (!isMountedRef.current || settingsReqRef.current !== reqId) return;
+            setSettingsError('Could not load settings.');
+            showToast('Could not load settings.', 'error');
         } finally {
-            setLoading(false);
+            if (isMountedRef.current && settingsReqRef.current === reqId) {
+                setLoading(false);
+            }
         }
     };
 
     const fetchPricingMatrix = async () => {
+        const reqId = ++pricingReqRef.current;
+        setPricingError('');
         try {
             const res = await api.get('/api/settings/pricing/member-matrix');
-            if (res.ok) {
+            if (!isMountedRef.current || pricingReqRef.current !== reqId) return;
+            if (!res.ok) {
+                setPricingError(api.extractErrorMessage(res.data, 'Could not load member pricing.'));
+                return;
+            }
+            if (!pricingDirtyRef.current) {
                 const data = res.data;
                 setPricingMatrix(data);
                 setInitialPricingMatrix(data);
             }
         } catch (e) {
-            console.error('Failed to load pricing matrix', e);
+            if (!isMountedRef.current || pricingReqRef.current !== reqId) return;
+            setPricingError('Could not load member pricing.');
+        } finally {
+            if (isMountedRef.current && pricingReqRef.current === reqId) {
+                setPricingLoading(false);
+            }
         }
     };
 
     const fetchPtPricingMatrix = async () => {
+        const reqId = ++ptPricingReqRef.current;
+        setPtPricingError('');
         try {
             const res = await api.get('/api/settings/pricing/pt-matrix');
-            if (res.ok) {
+            if (!isMountedRef.current || ptPricingReqRef.current !== reqId) return;
+            if (!res.ok) {
+                setPtPricingError(api.extractErrorMessage(res.data, 'Could not load PT pricing.'));
+                return;
+            }
+            if (!ptPricingDirtyRef.current) {
                 const data = res.data;
                 setPtPricingMatrix(data);
                 setInitialPtPricingMatrix(data);
             }
         } catch (e) {
-            console.error('Failed to load PT pricing matrix', e);
+            if (!isMountedRef.current || ptPricingReqRef.current !== reqId) return;
+            setPtPricingError('Could not load PT pricing.');
+        } finally {
+            if (isMountedRef.current && ptPricingReqRef.current === reqId) {
+                setPtPricingLoading(false);
+            }
         }
     };
 
     const fetchTerms = async () => {
+        const reqId = ++termsReqRef.current;
+        setTermsError('');
         try {
             const res = await api.get('/api/terms');
-            if (res.ok) setTerms(res.data);
+            if (!isMountedRef.current || termsReqRef.current !== reqId) return;
+            if (!res.ok) {
+                setTermsError(api.extractErrorMessage(res.data, 'Could not load terms.'));
+                return;
+            }
+            setTerms(res.data);
         } catch (e) {
-            console.error('Failed to load terms', e);
+            if (!isMountedRef.current || termsReqRef.current !== reqId) return;
+            setTermsError('Could not load terms.');
+        } finally {
+            if (isMountedRef.current && termsReqRef.current === reqId) {
+                setTermsLoading(false);
+            }
         }
     };
 
     // ---- Gym Details ----
     const fetchGymDetails = async () => {
+        const reqId = ++gymDetailsReqRef.current;
         try {
             const res = await api.get('/api/branch-details?include_logo=true');
+            if (!isMountedRef.current || gymDetailsReqRef.current !== reqId) return;
             if (res.ok) {
                 const data = res.data;
                 setGymDetails({
@@ -279,13 +356,23 @@ export default function AdminSettings() {
 
     // ---- Branch Details / Management ----
     const fetchBranches = async () => {
+        const reqId = ++branchesReqRef.current;
+        setBranchesError('');
         try {
             const res = await api.get('/api/branch-details/all?include_logo=true');
-            if (res.ok) {
-                setBranches(res.data || []);
+            if (!isMountedRef.current || branchesReqRef.current !== reqId) return;
+            if (!res.ok) {
+                setBranchesError(api.extractErrorMessage(res.data, 'Could not load branches.'));
+                return;
             }
+            setBranches(res.data || []);
         } catch (e) {
-            console.error('Failed to load branches', e);
+            if (!isMountedRef.current || branchesReqRef.current !== reqId) return;
+            setBranchesError('Could not load branches.');
+        } finally {
+            if (isMountedRef.current && branchesReqRef.current === reqId) {
+                setBranchesLoading(false);
+            }
         }
     };
 
@@ -476,20 +563,33 @@ export default function AdminSettings() {
 
     // ---- WhatsApp Templates ----
     const fetchWaTemplates = async () => {
+        const reqId = ++waTemplatesReqRef.current;
+        setWaTemplatesError('');
         try {
             const res = await api.get('/api/whatsapp-templates');
-            if (res.ok) {
-                const data = res.data;
-                setWaTemplates(data);
+            if (!isMountedRef.current || waTemplatesReqRef.current !== reqId) return;
+            if (!res.ok) {
+                setWaTemplatesError(api.extractErrorMessage(res.data, 'Could not load WhatsApp templates.'));
+                return;
+            }
+            const data = res.data;
+            setWaTemplates(data);
+            if (!templateDirtyRef.current) {
                 const active = data.find(t => t.templateType === activeTemplateType);
                 if (active) setEditingTemplate(active.messageTemplate);
             }
         } catch (e) {
-            console.error('Failed to load WhatsApp templates', e);
+            if (!isMountedRef.current || waTemplatesReqRef.current !== reqId) return;
+            setWaTemplatesError('Could not load WhatsApp templates.');
+        } finally {
+            if (isMountedRef.current && waTemplatesReqRef.current === reqId) {
+                setWaTemplatesLoading(false);
+            }
         }
     };
 
     useEffect(() => {
+        if (templateDirtyRef.current) return;
         const active = waTemplates.find(t => t.templateType === activeTemplateType);
         setEditingTemplate(active ? active.messageTemplate : '');
     }, [activeTemplateType, waTemplates]);
@@ -518,6 +618,7 @@ export default function AdminSettings() {
         try {
             const res = await api.put(`/api/whatsapp-templates/${encodeURIComponent(activeTemplateType)}`, { messageTemplate: editingTemplate });
             if (res.ok) {
+                templateDirtyRef.current = false;
                 showToast('Template saved successfully', 'success');
                 fetchWaTemplates();
             } else {
@@ -532,6 +633,7 @@ export default function AdminSettings() {
 
     const handleChange = (e) => {
         const { name, value, type, checked } = e.target;
+        settingsDirtyRef.current = true;
         setSettings(prev => ({
             ...prev,
             [name]: type === 'checkbox' ? checked : (type === 'number' ? parseFloat(value) || 0 : value)
@@ -544,10 +646,11 @@ export default function AdminSettings() {
 
         try {
             // Save Settings (General, GST, Billing, Stock, Notifications)
-            if (JSON.stringify(settings) !== JSON.stringify(initialSettings)) {
+            if (!settingsError && initialSettings !== null && JSON.stringify(settings) !== JSON.stringify(initialSettings)) {
                 const res = await api.put('/api/settings', settings);
                 if (res.ok) {
                     setInitialSettings(settings);
+                    settingsDirtyRef.current = false;
                 } else {
                     success = false;
                     showToast('Failed to save general settings', 'error');
@@ -555,7 +658,7 @@ export default function AdminSettings() {
             }
 
             // Save Pricing Matrix
-            if (JSON.stringify(pricingMatrix) !== JSON.stringify(initialPricingMatrix)) {
+            if (!pricingError && initialPricingMatrix !== null && JSON.stringify(pricingMatrix) !== JSON.stringify(initialPricingMatrix)) {
                 const data = {};
                 for (const [plan, periods] of Object.entries(pricingMatrix)) {
                     data[plan] = {};
@@ -567,6 +670,7 @@ export default function AdminSettings() {
                 const res = await api.post('/api/settings/pricing/member-matrix/bulk', { matrix: data });
                 if (res.ok) {
                     setInitialPricingMatrix(pricingMatrix);
+                    pricingDirtyRef.current = false;
                 } else {
                     success = false;
                     showToast('Failed to save pricing', 'error');
@@ -574,7 +678,7 @@ export default function AdminSettings() {
             }
 
             // Save PT Pricing Matrix
-            if (JSON.stringify(ptPricingMatrix) !== JSON.stringify(initialPtPricingMatrix)) {
+            if (!ptPricingError && initialPtPricingMatrix !== null && JSON.stringify(ptPricingMatrix) !== JSON.stringify(initialPtPricingMatrix)) {
                 const data = {};
                 for (const [plan, periods] of Object.entries(ptPricingMatrix)) {
                     data[plan] = {};
@@ -586,6 +690,7 @@ export default function AdminSettings() {
                 const res = await api.post('/api/settings/pricing/pt-matrix/bulk', { matrix: data });
                 if (res.ok) {
                     setInitialPtPricingMatrix(ptPricingMatrix);
+                    ptPricingDirtyRef.current = false;
                 } else {
                     success = false;
                     showToast('Failed to save PT pricing', 'error');
@@ -609,12 +714,14 @@ export default function AdminSettings() {
             showToast(`Plan "${name}" already exists`, 'error');
             return;
         }
+        pricingDirtyRef.current = true;
         setPricingMatrix(prev => ({ ...prev, [name]: {} }));
         showToast(`Plan "${name}" added`, 'success');
         setIsAddPlanModalOpen(false);
     };
 
     const handlePricingChange = (plan, period, value) => {
+        pricingDirtyRef.current = true;
         setPricingMatrix(prev => ({
             ...prev,
             [plan]: {
@@ -629,12 +736,14 @@ export default function AdminSettings() {
             showToast(`PT Plan "${name}" already exists`, 'error');
             return;
         }
+        ptPricingDirtyRef.current = true;
         setPtPricingMatrix(prev => ({ ...prev, [name]: {} }));
         showToast(`PT Plan "${name}" added`, 'success');
         setIsAddPtPlanModalOpen(false);
     };
 
     const handlePtPricingChange = (plan, period, value) => {
+        ptPricingDirtyRef.current = true;
         setPtPricingMatrix(prev => ({
             ...prev,
             [plan]: {
@@ -713,15 +822,65 @@ export default function AdminSettings() {
 
     const periods = ['Daily', 'Monthly', 'Quaterly', 'HalfYearly', 'Yearly'];
 
+    const isSettingsTab = ['general', 'gst', 'stock', 'notifications'].includes(activeTab);
+    const activeTabHasError =
+        (isSettingsTab && Boolean(settingsError)) ||
+        (activeTab === 'pricing' && Boolean(pricingError)) ||
+        (activeTab === 'ptPricing' && Boolean(ptPricingError || settingsError)) ||
+        (activeTab === 'gymDetails' && Boolean(branchesError)) ||
+        (activeTab === 'terms' && Boolean(termsError)) ||
+        (activeTab === 'whatsapp' && Boolean(waTemplatesError));
+
     const hasChanges = () => {
-        const settingsChanged = JSON.stringify(settings) !== JSON.stringify(initialSettings);
-        const pricingChanged = JSON.stringify(pricingMatrix) !== JSON.stringify(initialPricingMatrix);
-        const ptPricingChanged = JSON.stringify(ptPricingMatrix) !== JSON.stringify(initialPtPricingMatrix);
+        const settingsChanged = !settingsError && initialSettings !== null && JSON.stringify(settings) !== JSON.stringify(initialSettings);
+        const pricingChanged = !pricingError && initialPricingMatrix !== null && JSON.stringify(pricingMatrix) !== JSON.stringify(initialPricingMatrix);
+        const ptPricingChanged = !ptPricingError && initialPtPricingMatrix !== null && JSON.stringify(ptPricingMatrix) !== JSON.stringify(initialPtPricingMatrix);
 
         return settingsChanged || pricingChanged || ptPricingChanged;
     };
 
-    const showSaveButton = hasChanges();
+    const showSaveButton = !activeTabHasError && hasChanges();
+
+    const retrySettings = () => {
+        setLoading(true);
+        fetchSettings();
+    };
+    const retryPricing = () => {
+        setPricingLoading(true);
+        fetchPricingMatrix();
+    };
+    const retryPtPricing = () => {
+        setPtPricingLoading(true);
+        fetchPtPricingMatrix();
+    };
+    const retryTerms = () => {
+        setTermsLoading(true);
+        fetchTerms();
+    };
+    const retryBranches = () => {
+        setBranchesLoading(true);
+        fetchBranches();
+    };
+    const retryWaTemplates = () => {
+        setWaTemplatesLoading(true);
+        fetchWaTemplates();
+    };
+
+    const renderTabError = (message, onRetry) => (
+        <div role="alert" className={`${cardStyle} flex flex-wrap items-center justify-between gap-3`}>
+            <div className="flex items-center gap-2.5 text-rose-600 dark:text-rose-400 text-sm">
+                <AlertCircle size={18} className="shrink-0" />
+                <span>{message}</span>
+            </div>
+            <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-sm font-semibold text-zinc-800 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+            >
+                <RefreshCw size={14} /> Try again
+            </button>
+        </div>
+    );
 
     return (
         <div className=" mx-auto space-y-6">
@@ -765,6 +924,7 @@ export default function AdminSettings() {
 
             {/* General Tab */}
             {activeTab === 'general' && (
+                settingsError ? renderTabError(settingsError, retrySettings) : (
                 <div className={cardStyle}>
                     <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-4">General Settings</h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -859,10 +1019,12 @@ export default function AdminSettings() {
                         </div>
                     </div>
                 </div>
+                )
             )}
 
             {/* GST Tab */}
             {activeTab === 'gst' && (
+                settingsError ? renderTabError(settingsError, retrySettings) : (
                 <div className={cardStyle}>
                     <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-4">GST & Tax Configuration</h2>
 
@@ -932,10 +1094,18 @@ export default function AdminSettings() {
                         </div>
                     )}
                 </div>
+                )
             )}
 
             {/* Member Pricing Tab */}
             {activeTab === 'pricing' && (
+                pricingLoading ? (
+                    <div className="flex items-center justify-center h-48">
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                    </div>
+                ) : pricingError ? (
+                    renderTabError(pricingError, retryPricing)
+                ) : (
                 <div className={cardStyle}>
                     <div className="flex justify-between items-center mb-4">
                         <div>
@@ -1003,7 +1173,11 @@ export default function AdminSettings() {
                                                                     setPricingMatrix(prev => {
                                                                         const next = { ...prev };
                                                                         delete next[plan];
-                                                                        setInitialPricingMatrix(next); // Sync initial state
+                                                                        return next;
+                                                                    });
+                                                                    setInitialPricingMatrix(prev => {
+                                                                        const next = { ...prev };
+                                                                        delete next[plan];
                                                                         return next;
                                                                     });
                                                                     showToast('Plan deleted', 'success');
@@ -1027,10 +1201,21 @@ export default function AdminSettings() {
                         </table>
                     </div>
                 </div>
+                )
             )}
 
             {/* PT Pricing Tab */}
             {activeTab === 'ptPricing' && (
+                ptPricingLoading ? (
+                    <div className="flex items-center justify-center h-48">
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                    </div>
+                ) : (ptPricingError || settingsError) ? (
+                    renderTabError(ptPricingError || settingsError, () => {
+                        if (ptPricingError) retryPtPricing();
+                        if (settingsError) retrySettings();
+                    })
+                ) : (
                 <div className={cardStyle}>
                     <div className="flex justify-between items-center mb-4">
                         <div>
@@ -1118,7 +1303,11 @@ export default function AdminSettings() {
                                                                     setPtPricingMatrix(prev => {
                                                                         const next = { ...prev };
                                                                         delete next[plan];
-                                                                        setInitialPtPricingMatrix(next);
+                                                                        return next;
+                                                                    });
+                                                                    setInitialPtPricingMatrix(prev => {
+                                                                        const next = { ...prev };
+                                                                        delete next[plan];
                                                                         return next;
                                                                     });
                                                                     showToast('PT plan deleted', 'success');
@@ -1142,10 +1331,12 @@ export default function AdminSettings() {
                         </table>
                     </div>
                 </div>
+                )
             )}
 
             {/* Stock Tab */}
             {activeTab === 'stock' && (
+                settingsError ? renderTabError(settingsError, retrySettings) : (
                 <div className={cardStyle}>
                     <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-4">Stock Management Settings</h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1161,10 +1352,12 @@ export default function AdminSettings() {
                         </div>
                     </div>
                 </div>
+                )
             )}
 
             {/* Notifications Tab */}
             {activeTab === 'notifications' && (
+                settingsError ? renderTabError(settingsError, retrySettings) : (
                 <div className={cardStyle}>
                     <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-4">Notification Settings</h2>
                     <div className="space-y-4">
@@ -1194,10 +1387,18 @@ export default function AdminSettings() {
                         )}
                     </div>
                 </div>
+                )
             )}
 
             {/* Terms & Conditions Tab */}
             {activeTab === 'terms' && (
+                termsLoading ? (
+                    <div className="flex items-center justify-center h-48">
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                    </div>
+                ) : termsError ? (
+                    renderTabError(termsError, retryTerms)
+                ) : (
                 <div className={cardStyle}>
                     <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-4">Terms & Conditions Management</h2>
                     <p className="text-sm text-zinc-500 mb-6">Manage terms that appear on different billing pages and invoices. You can specify which billing type each term applies to.</p>
@@ -1292,10 +1493,18 @@ export default function AdminSettings() {
                         )}
                     </div>
                 </div>
+                )
             )}
 
             {/* Branch Details / Management Tab */}
             {activeTab === 'gymDetails' && (
+                branchesLoading ? (
+                    <div className="flex items-center justify-center h-48">
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                    </div>
+                ) : branchesError ? (
+                    renderTabError(branchesError, retryBranches)
+                ) : (
                 <div className="space-y-6">
                     {(!selectedBranch && !isAddingBranch) ? (
                         <div className={cardStyle}>
@@ -1540,10 +1749,18 @@ export default function AdminSettings() {
                         </div>
                     )}
                 </div>
+                )
             )}
 
             {/* WhatsApp Templates Tab */}
             {activeTab === 'whatsapp' && (
+                waTemplatesLoading ? (
+                    <div className="flex items-center justify-center h-48">
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                    </div>
+                ) : waTemplatesError ? (
+                    renderTabError(waTemplatesError, retryWaTemplates)
+                ) : (
                 <div className={cardStyle}>
                     <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-4">WhatsApp Message Templates</h2>
                     <p className="text-sm text-zinc-500 mb-6">Customize the greeting message sent with invoice PDFs for each billing type.</p>
@@ -1553,7 +1770,7 @@ export default function AdminSettings() {
                         {WA_TEMPLATE_TYPES.map(type => (
                             <button
                                 key={type}
-                                onClick={() => setActiveTemplateType(type)}
+                                onClick={() => { templateDirtyRef.current = false; setActiveTemplateType(type); }}
                                 className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${activeTemplateType === type
                                     ? 'bg-primary text-white shadow-md'
                                     : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700'}`}
@@ -1569,7 +1786,7 @@ export default function AdminSettings() {
                             <label className={labelStyle}>Message Template</label>
                             <textarea
                                 value={editingTemplate}
-                                onChange={(e) => setEditingTemplate(e.target.value)}
+                                onChange={(e) => { templateDirtyRef.current = true; setEditingTemplate(e.target.value); }}
                                 rows={6}
                                 className={inputStyle + ' resize-none font-mono'}
                                 placeholder="Type your WhatsApp message template here..."
@@ -1581,7 +1798,7 @@ export default function AdminSettings() {
                                         <button
                                             key={ph}
                                             type="button"
-                                            onClick={() => setEditingTemplate(prev => prev + ' ' + ph)}
+                                            onClick={() => { templateDirtyRef.current = true; setEditingTemplate(prev => prev + ' ' + ph); }}
                                             className="px-2 py-1 text-[11px] font-mono bg-primary/10 text-primary rounded-md hover:bg-primary/20 transition-colors cursor-pointer"
                                         >
                                             {ph}
@@ -1608,6 +1825,7 @@ export default function AdminSettings() {
                         </button>
                     </div>
                 </div>
+                )
             )}
 
             <ConfirmModal

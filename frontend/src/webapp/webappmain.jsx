@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
-import { getAuthHeaders, handleUnauthorized, api } from '@/lib/api';
+import { getAuthHeaders, handleUnauthorized, api, clearSettingsCache } from '@/lib/api';
 import { Menu } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import useIsMobile from "./utils/useIsMobile";
@@ -19,17 +19,38 @@ import Analytics from './Analytics';
 import AuditLogs from './AuditLogs';
 import Invoices from './Invoices';
 import Expenses from './Expenses';
+import Khata from './Khata';
+import Migration from './Migration';
 
 import SearchResultsPage from './SearchResults';
 import AccessBanner from './components/AccessBanner';
 import Subscription from './Subscription';
+
+const VALID_PAGES = new Set([
+  "Dashboard",
+  "Billing",
+  "Bmi",
+  "Invoices",
+  "Expenses",
+  "Khata",
+  "Migration",
+  "AllMember",
+  "Protein",
+  "AllStaff",
+  "Settings",
+  "Pending",
+  "Analytics",
+  "AuditLogs",
+  "Subscription",
+]);
 
 export default function WebappMain() {
   const { isMobile, isLoading: isDeviceLoading } = useIsMobile();
   const [selectedPage, setSelectedPage] = useState(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      return params.get('page') || "Dashboard";
+      const pageParam = params.get('page');
+      return pageParam && VALID_PAGES.has(pageParam) ? pageParam : "Dashboard";
     }
     return "Dashboard";
   });
@@ -67,11 +88,11 @@ export default function WebappMain() {
   }, []);
 
   useEffect(() => {
-    if (currentUser && currentUser.role !== 'OWNER' && selectedPage === 'Subscription') {
+    if (currentUser && currentUser.role !== 'OWNER' && (selectedPage === 'Subscription' || selectedPage === 'Migration')) {
       setSelectedPage('Dashboard');
     }
     if (currentUser?.role === 'STAFF') {
-      const hiddenForStaff = ["AllMember", "Protein", "AllStaff", "Settings", "Pending", "Analytics", "AuditLogs", "Attendance", "Attendance data", "Add face", "Finance", "Invoices", "Expenses", "Subscription"];
+      const hiddenForStaff = ["AllMember", "Protein", "Khata", "Migration", "AllStaff", "Settings", "Pending", "Analytics", "AuditLogs", "Attendance", "Attendance data", "Add face", "Finance", "Invoices", "Expenses", "Subscription"];
       if (hiddenForStaff.includes(selectedPage)) {
         setSelectedPage("Dashboard");
       }
@@ -332,6 +353,19 @@ export default function WebappMain() {
   ];
 
 
+  const refreshSupplementsAndKhataCache = async () => {
+    clearSettingsCache();
+    Setproteinsdata([]);
+    try {
+      const result = await api.get('/api/proteins/?page=1&page_size=30');
+      if (result.ok) {
+        Setproteinsdata(result.data);
+      }
+    } catch (err) {
+      console.error('Proteins refresh error:', err.message);
+    }
+  };
+
   const handleUpdateData = (updatedData) => {
     Setgymmemberdata(updatedData);
   };
@@ -465,6 +499,13 @@ export default function WebappMain() {
             }}
           />}
           {selectedPage === "Expenses" && currentUser?.role !== 'STAFF' && <Expenses initialFilter={pageSearchFilter} />}
+          {selectedPage === "Khata" && currentUser?.role !== 'STAFF' && <Khata />}
+          {selectedPage === "Migration" && currentUser?.role === 'OWNER' && (
+            <Migration
+              onNavigate={handlenavbarClick}
+              onDataChanged={refreshSupplementsAndKhataCache}
+            />
+          )}
           {selectedPage === "AllMember" && <TableComponent initialFilter={pageSearchFilter} highlightId={highlightId} gymmemberdata={gymmemberdata} allColumns={memberscol} onUpdateData={handleUpdateData} dataType="member" onNavigate={handlenavbarClick} />}
 
           {selectedPage === "Protein" && <TableComponent initialFilter={pageSearchFilter} highlightId={highlightId} gymmemberdata={proteinsdata} allColumns={proteins} dataType="protein" onUpdateData={handleproteinsData} />}
