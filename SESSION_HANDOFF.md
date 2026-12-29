@@ -8,7 +8,7 @@ Last update: 2026-12-29. Read this file first in a new session. Read `CLAUDE.md`
 - Database head: `017_khata_migration`.
 - Backend tests: 310 passed (last full run, 2026-12-28, new throwaway databases). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 16 of 16 passed against a local stack.
-- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-29 13:13 with the section 2c changes. It is installed on the phone, and a copy to share is on the phone: `Download/EZTRACK-2026-12-29.apk`. The older `Download/eztrack.apk` (2026-12-16) is out of date.
+- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-29 22:01 from `e81cc39` with the Khata page. A copy to share is on the phone: `Download/EZTRACK-2026-12-29-khata.apk`. The user installs it. The older `Download/EZTRACK-2026-12-29.apk` (13:13) has no Khata page. The older `Download/eztrack.apk` (2026-12-16) is out of date.
 
 ## 2. Done (this period)
 
