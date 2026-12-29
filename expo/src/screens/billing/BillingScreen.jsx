@@ -32,7 +32,14 @@ import {
   computeNextDueDate,
   computeExpiryDate,
   buildMembershipInvoiceItems,
+  roundMoney,
+  getFormDiscount,
+  applyFormDiscount,
+  followPaid,
+  paidOverTotalError,
+  paidMissingError,
 } from '../../services/pricing';
+import MoneySummary from '../../components/MoneySummary';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
 import PhotoPicker from '../../components/PhotoPicker';
@@ -216,6 +223,7 @@ export default function BillingScreen({ navigation, route }) {
   const [cartItems, setCartItems] = useState([]);
   const [highlightedProduct, setHighlightedProduct] = useState(null);
   const [discount, setDiscount] = useState('0');
+  const [additionalAmount, setAdditionalAmount] = useState('');
   const [supplementForm, setSupplementForm] = useState(createEmptySupplementForm);
   const [saleErrors, setSaleErrors] = useState({});
 
@@ -374,7 +382,8 @@ export default function BillingScreen({ navigation, route }) {
     setAdmissionForm((prev) => ({
       ...prev,
       LastPaymentAmount: String(total),
-      paidAmount: String(total),
+      paidAmount: followPaid(prev, total),
+      discountInput: null,
     }));
   }, [
     admissionBasePrice,
@@ -432,7 +441,8 @@ export default function BillingScreen({ navigation, route }) {
     setRenewalForm((prev) => ({
       ...prev,
       LastPaymentAmount: String(total),
-      paidAmount: String(total),
+      paidAmount: followPaid(prev, total),
+      discountInput: null,
     }));
   }, [renewalBasePrice, renewalForm.ptPlanType, renewalForm.ptAmount]);
 
@@ -518,7 +528,12 @@ export default function BillingScreen({ navigation, route }) {
     [cartItems]
   );
   const supplementDiscountNum = parseFloat(discount) || 0;
-  const supplementTotal = Math.max(0, supplementSubtotal - supplementDiscountNum);
+  const additionalInput = parseFloat(additionalAmount) || 0;
+  const additionalNum = roundMoney(Math.max(0, additionalInput));
+  const supplementTotal = Math.max(
+    0,
+    roundMoney(supplementSubtotal + additionalNum - supplementDiscountNum)
+  );
 
   useEffect(() => {
     if (supplementForm.paymentStatus === 'PAID') {
@@ -585,6 +600,9 @@ export default function BillingScreen({ navigation, route }) {
       parseFloat(admissionForm.LastPaymentAmount) || 0
     );
     if (paidErr) errs.paidAmount = paidErr;
+    // The field shows this error while Paid is empty. It is not kept in the field state.
+    const paidMissing = paidMissingError(admissionForm.paidAmount, admissionForm.LastPaymentAmount);
+    if (paidMissing) errs.paidMissing = paidMissing;
     if (!admissionForm.agreeTerms) errs.agreeTerms = 'Please agree to the terms and conditions';
 
     setAdmissionErrors(errs);
@@ -616,6 +634,7 @@ export default function BillingScreen({ navigation, route }) {
     setCartItems([]);
     setHighlightedProduct(null);
     setDiscount('0');
+    setAdditionalAmount('');
     setSupplementSearch('');
     setSupplementForm(createEmptySupplementForm());
     setSaleErrors({});
@@ -637,8 +656,7 @@ export default function BillingScreen({ navigation, route }) {
       const whatsappTrimmed = admissionForm.Whatsapp.trim();
       const aadhaarTrimmed = admissionForm.Aadhaar.trim();
       const totalNum = parseFloat(admissionForm.LastPaymentAmount) || 0;
-      const paidNum =
-        admissionForm.paidAmount === '' ? totalNum : parseFloat(admissionForm.paidAmount) || 0;
+      const paidNum = parseFloat(admissionForm.paidAmount) || 0;
       const ageNum = parseInt(admissionForm.Age, 10);
       const heightNum = admissionForm.height ? parseFloat(admissionForm.height) : null;
       const weightNum = admissionForm.weight ? parseInt(admissionForm.weight, 10) : null;
@@ -921,6 +939,8 @@ export default function BillingScreen({ navigation, route }) {
       parseFloat(renewalForm.LastPaymentAmount) || 0
     );
     if (paidErr) errs.paidAmount = paidErr;
+    const paidMissing = paidMissingError(renewalForm.paidAmount, renewalForm.LastPaymentAmount);
+    if (paidMissing) errs.paidMissing = paidMissing;
     if (!renewalForm.agreeTerms) errs.agreeTerms = 'Please agree to the terms and conditions';
     setRenewalErrors(errs);
     if (Object.keys(errs).length > 0) {
@@ -929,8 +949,7 @@ export default function BillingScreen({ navigation, route }) {
     }
 
     const totalNum = parseFloat(renewalForm.LastPaymentAmount) || 0;
-    const paidNum =
-      renewalForm.paidAmount === '' ? totalNum : parseFloat(renewalForm.paidAmount) || 0;
+    const paidNum = parseFloat(renewalForm.paidAmount) || 0;
     const renewalReceiptNum = renewalForm.RenewalReceiptNumber
       ? parseInt(renewalForm.RenewalReceiptNumber, 10)
       : null;
@@ -1160,6 +1179,11 @@ export default function BillingScreen({ navigation, route }) {
       const paidErr = validatePaidAmount(supplementForm.paidAmount, supplementTotal);
       if (paidErr) errs.paidAmount = paidErr;
     }
+    if (supplementForm.paymentStatus === 'PARTIAL') {
+      const paidMissing = paidMissingError(supplementForm.paidAmount, supplementTotal);
+      if (paidMissing) errs.paidAmount = paidMissing;
+    }
+    if (additionalInput < 0) errs.additional = 'Additional amount cannot be negative';
     if (Object.keys(errs).length > 0) {
       setSaleErrors(errs);
       showToast(Object.values(errs)[0], 'error');
@@ -1178,7 +1202,11 @@ export default function BillingScreen({ navigation, route }) {
       }
     }
 
-    const paidAmt = parseFloat(supplementForm.paidAmount) || 0;
+    // Status PAID with an empty amount means fully paid.
+    const paidAmt =
+      supplementForm.paymentStatus === 'PAID' && supplementForm.paidAmount === ''
+        ? supplementTotal
+        : parseFloat(supplementForm.paidAmount) || 0;
     let status = 'PENDING';
     if (paidAmt >= supplementTotal) status = 'PAID';
     else if (paidAmt > 0) status = 'PARTIAL';
@@ -1210,8 +1238,20 @@ export default function BillingScreen({ navigation, route }) {
           rate: i.price,
           amount: i.price * i.quantity,
           proteinStockId: i.id,
-        })),
-        subTotal: supplementSubtotal,
+        })).concat(
+          // No proteinStockId: this line does not change stock.
+          additionalNum > 0
+            ? [
+                {
+                  description: 'Additional amount',
+                  quantity: 1,
+                  rate: additionalNum,
+                  amount: additionalNum,
+                },
+              ]
+            : []
+        ),
+        subTotal: roundMoney(supplementSubtotal + additionalNum),
         tax: 0,
         discount: supplementDiscountNum,
         total: supplementTotal,
@@ -1250,7 +1290,7 @@ export default function BillingScreen({ navigation, route }) {
               customerWhatsapp: whatsapp || createdInvoice?.customerPhone || null,
               customerPhone: createdInvoice?.customerPhone || whatsapp || null,
               invoiceDate: createdInvoice?.invoiceDate || new Date().toISOString(),
-              subTotal: createdInvoice?.subTotal ?? supplementSubtotal,
+              subTotal: createdInvoice?.subTotal ?? invoiceStep.body.subTotal,
               tax: createdInvoice?.tax ?? 0,
               discount: createdInvoice?.discount ?? supplementDiscountNum,
               total: resolvedTotal,
@@ -1299,10 +1339,21 @@ export default function BillingScreen({ navigation, route }) {
     ...ptPlans.map((p) => ({ label: p, value: p })),
   ];
   const admissionTotalNum = parseFloat(admissionForm.LastPaymentAmount) || 0;
-  const admissionPaidNum =
-    admissionForm.paidAmount === '' ? admissionTotalNum : parseFloat(admissionForm.paidAmount) || 0;
-  const admissionPendingAmt = Math.max(0, admissionTotalNum - admissionPaidNum);
+  const admissionPaidEmpty = admissionForm.paidAmount === '';
+  const admissionPaidNum = parseFloat(admissionForm.paidAmount) || 0;
+  const admissionPendingAmt = admissionPaidEmpty ? 0 : Math.max(0, admissionTotalNum - admissionPaidNum);
   const admissionPtAmt = admissionForm.ptPlanType ? parseFloat(admissionForm.ptAmount) || 0 : 0;
+
+  const admissionSumBefore = roundMoney(
+    admissionBasePrice +
+      (applyAdmissionFee ? parseFloat(admissionForm.admissionPrice) || 0 : 0) +
+      admissionPtAmt
+  );
+  const admissionDiscount = getFormDiscount(
+    admissionSumBefore,
+    admissionForm.LastPaymentAmount,
+    admissionBasePrice > 0
+  );
 
   const renewalPlanOptions = planTypes.map((p) => ({ label: p, value: p }));
   const renewalPeriodOptions = getPlanPeriods(memberMatrix, renewalForm.PlanType).map((p) => ({
@@ -1314,10 +1365,17 @@ export default function BillingScreen({ navigation, route }) {
     ...ptPlans.map((p) => ({ label: p, value: p })),
   ];
   const renewalTotalNum = parseFloat(renewalForm.LastPaymentAmount) || 0;
-  const renewalPaidNum =
-    renewalForm.paidAmount === '' ? renewalTotalNum : parseFloat(renewalForm.paidAmount) || 0;
-  const renewalPendingAmt = Math.max(0, renewalTotalNum - renewalPaidNum);
+  const renewalPaidEmpty = renewalForm.paidAmount === '';
+  const renewalPaidNum = parseFloat(renewalForm.paidAmount) || 0;
+  const renewalPendingAmt = renewalPaidEmpty ? 0 : Math.max(0, renewalTotalNum - renewalPaidNum);
   const renewalPtAmt = renewalForm.ptPlanType ? parseFloat(renewalForm.ptAmount) || 0 : 0;
+
+  const renewalSumBefore = roundMoney(renewalBasePrice + renewalPtAmt);
+  const renewalDiscount = getFormDiscount(
+    renewalSumBefore,
+    renewalForm.LastPaymentAmount,
+    renewalBasePrice > 0
+  );
 
   const specProduct = highlightedProduct
     ? supplements.find((p) => p.id === highlightedProduct.id) || highlightedProduct
@@ -1781,12 +1839,32 @@ export default function BillingScreen({ navigation, route }) {
                 )}
 
                 <Input
+                  testID="admission-discount-input"
+                  label="Discount (₹)"
+                  keyboardType="numeric"
+                  placeholder="0"
+                  editable={admissionBasePrice > 0}
+                  value={
+                    admissionForm.discountInput ??
+                    (admissionDiscount > 0 ? String(admissionDiscount) : '')
+                  }
+                  onChangeText={(t) =>
+                    setAdmissionForm((p) => ({ ...p, ...applyFormDiscount(t, admissionSumBefore, p) }))
+                  }
+                />
+
+                <Input
                   testID="admission-total-payable"
                   label="Total Payable (₹)"
                   keyboardType="numeric"
                   value={admissionForm.LastPaymentAmount}
                   onChangeText={(t) => {
-                    setAdmissionForm((p) => ({ ...p, LastPaymentAmount: t, paidAmount: t }));
+                    setAdmissionForm((p) => ({
+                      ...p,
+                      LastPaymentAmount: t,
+                      paidAmount: followPaid(p, t),
+                      discountInput: null,
+                    }));
                   }}
                 />
 
@@ -1796,15 +1874,31 @@ export default function BillingScreen({ navigation, route }) {
                   keyboardType="numeric"
                   value={admissionForm.paidAmount}
                   onChangeText={(t) => {
-                    setAdmissionForm((p) => ({ ...p, paidAmount: t }));
+                    // An empty field follows the total again.
+                    setAdmissionForm((p) => ({ ...p, paidAmount: t, paidTouched: t !== '' }));
                     clearAdmissionError('paidAmount');
                   }}
-                  error={admissionErrors.paidAmount}
+                  error={
+                    admissionErrors.paidAmount ||
+                    paidMissingError(admissionForm.paidAmount, admissionForm.LastPaymentAmount) ||
+                    paidOverTotalError(admissionForm)
+                  }
                   errorTestID="error-admission-paid"
                   containerStyle={{
                     marginTop: 10,
                     marginBottom: admissionPendingAmt > 0 ? 8 : 0,
                   }}
+                />
+
+                <MoneySummary
+                  testID="admission-money-summary"
+                  rows={[
+                    { label: 'Subtotal', value: admissionTotalNum + admissionDiscount },
+                    { label: 'Discount', value: admissionDiscount, minus: true },
+                    { label: 'Total', value: admissionTotalNum, strong: true },
+                    { label: 'Paid', value: admissionPaidEmpty ? null : admissionPaidNum },
+                    { label: 'Due', value: admissionPaidEmpty ? null : admissionPendingAmt, testID: 'admission-due' },
+                  ]}
                 />
 
                 {admissionPendingAmt > 0 && (
@@ -2244,12 +2338,32 @@ export default function BillingScreen({ navigation, route }) {
                     )}
 
                     <Input
+                      testID="renewal-discount-input"
+                      label="Discount (₹)"
+                      keyboardType="numeric"
+                      placeholder="0"
+                      editable={renewalBasePrice > 0}
+                      value={
+                        renewalForm.discountInput ??
+                        (renewalDiscount > 0 ? String(renewalDiscount) : '')
+                      }
+                      onChangeText={(t) =>
+                        setRenewalForm((p) => ({ ...p, ...applyFormDiscount(t, renewalSumBefore, p) }))
+                      }
+                    />
+
+                    <Input
                       testID="renewal-total-payable"
                       label="Total Payable (₹)"
                       keyboardType="numeric"
                       value={renewalForm.LastPaymentAmount}
                       onChangeText={(t) => {
-                        setRenewalForm((p) => ({ ...p, LastPaymentAmount: t, paidAmount: t }));
+                        setRenewalForm((p) => ({
+                          ...p,
+                          LastPaymentAmount: t,
+                          paidAmount: followPaid(p, t),
+                          discountInput: null,
+                        }));
                       }}
                     />
 
@@ -2259,15 +2373,30 @@ export default function BillingScreen({ navigation, route }) {
                       keyboardType="numeric"
                       value={renewalForm.paidAmount}
                       onChangeText={(t) => {
-                        setRenewalForm((p) => ({ ...p, paidAmount: t }));
+                        setRenewalForm((p) => ({ ...p, paidAmount: t, paidTouched: t !== '' }));
                         setRenewalErrors((e) => (e.paidAmount ? { ...e, paidAmount: undefined } : e));
                       }}
-                      error={renewalErrors.paidAmount}
+                      error={
+                    renewalErrors.paidAmount ||
+                    paidMissingError(renewalForm.paidAmount, renewalForm.LastPaymentAmount) ||
+                    paidOverTotalError(renewalForm)
+                  }
                       errorTestID="error-renewal-paid"
                       containerStyle={{
                         marginTop: 10,
                         marginBottom: renewalPendingAmt > 0 ? 8 : 0,
                       }}
+                    />
+
+                    <MoneySummary
+                      testID="renewal-money-summary"
+                      rows={[
+                        { label: 'Subtotal', value: renewalTotalNum + renewalDiscount },
+                        { label: 'Discount', value: renewalDiscount, minus: true },
+                        { label: 'Total', value: renewalTotalNum, strong: true },
+                        { label: 'Paid', value: renewalPaidEmpty ? null : renewalPaidNum },
+                        { label: 'Due', value: renewalPaidEmpty ? null : renewalPendingAmt, testID: 'renewal-due' },
+                      ]}
                     />
 
                     {renewalPendingAmt > 0 && (
@@ -2833,6 +2962,16 @@ export default function BillingScreen({ navigation, route }) {
                     ₹{supplementSubtotal.toLocaleString('en-IN')}
                   </Text>
                 </View>
+
+                <Input
+                  testID="supplement-additional-input"
+                  label="Additional amount (₹)"
+                  keyboardType="numeric"
+                  placeholder="0"
+                  value={additionalAmount}
+                  onChangeText={setAdditionalAmount}
+                  error={saleErrors.additional}
+                />
 
                 <Input
                   testID="supplement-discount-input"

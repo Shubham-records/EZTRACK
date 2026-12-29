@@ -13,6 +13,8 @@ import KhataCustomerList from './KhataCustomerList';
 import KhataCustomerDetail from './KhataCustomerDetail';
 import { CustomerFormModal, EntryFormModal } from './KhataModals';
 import {
+  appliedBillsMessage,
+  categoryBalance,
   extractServerError,
   filterCachedCustomers,
   loadKhataCache,
@@ -24,9 +26,11 @@ import {
 const OFFLINE_WRITE_MSG = 'You need internet for this.';
 const UNCONFIRMED_WRITE_MSG = 'Not confirmed. Check the list before you try again.';
 const EMPTY_CUSTOMER_FORM = () => ({ name: '', phone: '', notes: '' });
-const EMPTY_ENTRY_FORM = (entryType = 'GAVE') => ({
+const EMPTY_ENTRY_FORM = (entryType = 'GAVE', category = 'SUPPLEMENT') => ({
   entryType,
+  category,
   amount: '',
+  discount: '',
   entryDate: todayIso(),
   paymentMode: 'CASH',
   note: '',
@@ -60,6 +64,8 @@ export default function KhataScreen({ navigation }) {
   const [searchInput, setSearchInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [filter, setFilter] = useState('all');
+  const [category, setCategory] = useState('all');
+  const [detailCategory, setDetailCategory] = useState('all');
 
   // Detail state
   const [selectedCustomer, setSelectedCustomer] = useState(null);
@@ -96,6 +102,7 @@ export default function KhataScreen({ navigation }) {
 
   // Guards for stale responses, double taps, and idempotency keys
   const openCustomerIdRef = useRef(null);
+  const detailCategoryRef = useRef('all');
   const listReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
   const entriesReqIdRef = useRef(0);
@@ -118,8 +125,10 @@ export default function KhataScreen({ navigation }) {
   }, [searchInput]);
 
   const applyCachedList = useCallback(
-    async (targetFilter, targetSearch) => {
-      const cached = await loadKhataCache(gymId);
+    async (targetFilter, targetSearch, targetCategory, reqId) => {
+      const cached = await loadKhataCache(gymId, targetCategory);
+      // A newer request owns the list now.
+      if (listReqIdRef.current !== reqId) return true;
       if (!cached) return false;
       const filtered = filterCachedCustomers(cached.data, targetFilter, targetSearch);
       setCustomers(filtered);
@@ -152,6 +161,7 @@ export default function KhataScreen({ navigation }) {
 
         const qs = new URLSearchParams({
           filter,
+          category,
           page: String(targetPage),
           page_size: '30',
         });
@@ -172,7 +182,7 @@ export default function KhataScreen({ navigation }) {
 
         if (res.status === 0) {
           if (targetPage === 1 && !shouldAppend) {
-            const loaded = await applyCachedList(filter, searchTerm);
+            const loaded = await applyCachedList(filter, searchTerm, category, reqId);
             if (listReqIdRef.current !== reqId) return;
             if (!loaded) {
               setHasMore(false);
@@ -213,12 +223,16 @@ export default function KhataScreen({ navigation }) {
         setHasMore(targetPage < totalPages && rows.length > 0);
 
         if (targetPage === 1 && !shouldAppend && filter === 'all' && !searchTerm) {
-          saveKhataCache({ data: rows, totals: nextTotals, total: body.total ?? rows.length }, gymId);
+          saveKhataCache(
+            { data: rows, totals: nextTotals, total: body.total ?? rows.length },
+            gymId,
+            category
+          );
         }
       } catch (_) {
         if (listReqIdRef.current !== reqId) return;
         if (targetPage === 1 && !shouldAppend) {
-          const loaded = await applyCachedList(filter, searchTerm);
+          const loaded = await applyCachedList(filter, searchTerm, category, reqId);
           if (!loaded) {
             setHasMore(false);
             setListError('Could not load Khata customers.');
@@ -232,7 +246,7 @@ export default function KhataScreen({ navigation }) {
         }
       }
     },
-    [canViewKhata, filter, searchTerm, gymId, applyCachedList, showToast]
+    [canViewKhata, filter, category, searchTerm, gymId, applyCachedList, showToast]
   );
 
   useEffect(() => {
@@ -267,8 +281,10 @@ export default function KhataScreen({ navigation }) {
       setEntriesError('');
 
       try {
+        const cat = detailCategoryRef.current;
+        const catQuery = cat === 'all' ? '' : `&category=${cat}`;
         const res = await api.get(
-          `/api/khata/customers/${customerId}/entries?page=${targetPage}&page_size=30`,
+          `/api/khata/customers/${customerId}/entries?page=${targetPage}&page_size=30${catQuery}`,
           { skipOfflineQueue: true }
         );
         if (openCustomerIdRef.current !== customerId || entriesReqIdRef.current !== reqId) return;
@@ -349,6 +365,8 @@ export default function KhataScreen({ navigation }) {
 
   const openCustomerDetail = (customer) => {
     openCustomerIdRef.current = customer.id;
+    detailCategoryRef.current = category;
+    setDetailCategory(category);
     setSelectedCustomer(customer);
     setActiveTab('entries');
     setEntries([]);
@@ -362,6 +380,33 @@ export default function KhataScreen({ navigation }) {
     fetchCustomerDetail(customer.id);
     fetchEntries(customer.id, 1, false);
     fetchSales(customer.id, 1, false);
+  };
+
+  const changeCategory = (next) => {
+    if (next === category) return;
+    // Remove the rows and totals of the old category before the new data arrives.
+    listReqIdRef.current += 1;
+    setCategory(next);
+    setCustomers([]);
+    setTotals({ youWillGet: '0.00', youWillGive: '0.00' });
+    setTotalCount(0);
+    setPage(1);
+    setHasMore(false);
+    setShowingCache(false);
+    setHasLoadedList(false);
+    setListError('');
+    setRefreshing(false);
+    setLoadingMore(false);
+  };
+
+  const changeDetailCategory = (next) => {
+    if (next === detailCategoryRef.current || !selectedCustomer) return;
+    detailCategoryRef.current = next;
+    setDetailCategory(next);
+    setEntries([]);
+    setEntriesPage(1);
+    setEntriesHasMore(false);
+    fetchEntries(selectedCustomer.id, 1, false);
   };
 
   const closeCustomerDetail = useCallback(() => {
@@ -583,10 +628,23 @@ export default function KhataScreen({ navigation }) {
     );
   };
 
+  // "You got" under "All" takes the category that has a due. '' means the user must choose.
+  const defaultEntryCategory = (entryType) => {
+    if (detailCategory !== 'all') return detailCategory.toUpperCase();
+    if (entryType === 'GOT') {
+      const hasDue = (cat) => Number(categoryBalance(selectedCustomer, cat)) > 0;
+      const supp = hasDue('supplement');
+      const memb = hasDue('member');
+      if (supp && memb) return '';
+      if (memb) return 'MEMBER';
+    }
+    return 'SUPPLEMENT';
+  };
+
   const openNewEntry = async (entryType) => {
     if (!(await ensureOnline())) return;
     entryIdemKeyRef.current = generateUuid();
-    const blank = EMPTY_ENTRY_FORM(entryType);
+    const blank = EMPTY_ENTRY_FORM(entryType, defaultEntryCategory(entryType));
     setEditingEntry(null);
     setEntryForm(blank);
     setEntryFormSnapshot(blank);
@@ -599,7 +657,9 @@ export default function KhataScreen({ navigation }) {
     entryIdemKeyRef.current = '';
     const snap = {
       entryType: entry.entryType,
+      category: entry.category || 'SUPPLEMENT',
       amount: String(entry.amount),
+      discount: '',
       entryDate: String(entry.entryDate).slice(0, 10),
       paymentMode: entry.paymentMode || '',
       note: entry.note || '',
@@ -611,7 +671,13 @@ export default function KhataScreen({ navigation }) {
     setEntryModalOpen(true);
   };
 
-  const updateEntryForm = (patch) => {
+  const updateEntryForm = (input) => {
+    let patch = input;
+    if (input.category) {
+      patch = { ...input, categoryPicked: true };
+    } else if (input.entryType && !editingEntry && !entryForm.categoryPicked) {
+      patch = { ...input, category: defaultEntryCategory(input.entryType) };
+    }
     const changed = Object.keys(patch).some((key) => entryForm[key] !== patch[key]);
     setEntryForm((prev) => ({ ...prev, ...patch }));
     // Keep the same idempotency key while the typed data stays the same.
@@ -626,15 +692,38 @@ export default function KhataScreen({ navigation }) {
     const customerId = selectedCustomer.id;
     // Remove commas and spaces before checking and sending the amount.
     const cleanAmount = String(entryForm.amount ?? '').replace(/[\s,]+/g, '');
-    const numAmt = Number(cleanAmount);
-    if (!cleanAmount || !Number.isFinite(numAmt) || numAmt <= 0) {
-      setEntryFormError('Enter an amount above 0');
-      showToast('Enter an amount above 0', 'error');
+    const numAmt = Number(cleanAmount || 0);
+    // A discount is only possible for a new "You got" entry.
+    const canDiscount = !editingEntry && entryForm.entryType === 'GOT';
+    const cleanDiscount = canDiscount
+      ? String(entryForm.discount ?? '').replace(/[\s,]+/g, '')
+      : '';
+    const numDiscount = Number(cleanDiscount || 0);
+    let amountError = '';
+    if (!Number.isFinite(numDiscount) || numDiscount < 0) {
+      amountError = 'Enter a discount of 0 or more';
+    } else if (!Number.isFinite(numAmt) || numAmt < 0 || (numAmt === 0 && numDiscount === 0)) {
+      amountError = 'Enter an amount above 0';
+    } else if (numDiscount > 0 && entryForm.category) {
+      const balance = categoryBalance(selectedCustomer, entryForm.category.toLowerCase());
+      const due = Math.max(0, Number(balance) || 0);
+      if (Math.round(numDiscount * 100) > Math.max(0, Math.round((due - numAmt) * 100))) {
+        amountError = 'Discount is more than the due.';
+      }
+    }
+    if (amountError) {
+      setEntryFormError(amountError);
+      showToast(amountError, 'error');
       return;
     }
     if (entryForm.entryDate && entryForm.entryDate > todayIso()) {
       setEntryFormError('Date cannot be in the future');
       showToast('Date cannot be in the future', 'error');
+      return;
+    }
+    if (!entryForm.category) {
+      setEntryFormError('Choose Supplement or Member');
+      showToast('Choose Supplement or Member', 'error');
       return;
     }
     if (!(await ensureOnline())) {
@@ -648,7 +737,9 @@ export default function KhataScreen({ navigation }) {
     try {
       const payload = {
         entryType: entryForm.entryType,
-        amount: cleanAmount,
+        category: entryForm.category,
+        amount: cleanAmount || '0',
+        ...(numDiscount > 0 ? { discount: cleanDiscount } : {}),
         entryDate: entryForm.entryDate || todayIso(),
         paymentMode: entryForm.paymentMode || null,
         note: entryForm.note.trim() || null,
@@ -691,7 +782,8 @@ export default function KhataScreen({ navigation }) {
       if (!editingEntry) {
         entryIdemKeyRef.current = generateUuid();
       }
-      showToast(editingEntry ? 'Entry updated' : 'Entry saved', 'success');
+      const billsMessage = editingEntry ? '' : appliedBillsMessage(res.data?.appliedToBills);
+      showToast(billsMessage || (editingEntry ? 'Entry updated' : 'Entry saved'), 'success');
       // Clear saving before closing so closeEntryModal lets success close the form.
       savingEntryRef.current = false;
       setSavingEntry(false);
@@ -782,6 +874,8 @@ export default function KhataScreen({ navigation }) {
       ) : selectedCustomer ? (
         <KhataCustomerDetail
           customer={selectedCustomer}
+          category={detailCategory}
+          onChangeCategory={changeDetailCategory}
           activeTab={activeTab}
           onChangeTab={setActiveTab}
           onBack={closeCustomerDetail}
@@ -840,6 +934,8 @@ export default function KhataScreen({ navigation }) {
           hasLoadedList={hasLoadedList}
           searchInput={searchInput}
           filter={filter}
+          category={category}
+          onChangeCategory={changeCategory}
           isOwner={isOwner}
           isOnline={isOnline}
           onChangeSearch={setSearchInput}
@@ -873,6 +969,7 @@ export default function KhataScreen({ navigation }) {
       <EntryFormModal
         visible={entryModalOpen}
         editingEntry={editingEntry}
+        customer={selectedCustomer}
         form={entryForm}
         formError={entryFormError}
         saving={savingEntry}

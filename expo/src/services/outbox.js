@@ -389,7 +389,7 @@ const shouldRotateKeyOnRetry = (row) => {
   return false;
 };
 
-/** Sum of queued (not yet synced) payment amounts per server invoice id. */
+/** Sum of queued (not yet synced) due reductions (payment plus discount) per server invoice id. */
 export const computePendingPayments = (outboxItems) => {
   const map = {};
   for (const item of outboxItems || []) {
@@ -399,9 +399,26 @@ export const computePendingPayments = (outboxItems) => {
     ) {
       const match = normalizePath(item.path).match(PAYMENT_PATH_REGEX);
       if (match) {
-        const amt = Number(item.parsedBody?.amount || 0);
+        const amt =
+          Number(item.parsedBody?.amount || 0) + Number(item.parsedBody?.discount || 0);
         map[match[1]] = (map[match[1]] || 0) + (Number.isFinite(amt) ? amt : 0);
       }
+    }
+  }
+  return map;
+};
+
+/** Sum of queued (not yet synced) discounts per server invoice id. */
+export const computePendingDiscounts = (outboxItems) => {
+  const map = {};
+  for (const item of outboxItems || []) {
+    if (
+      item.entity_type === 'invoice_payment' &&
+      (item.status === OUTBOX_STATUS.PENDING || item.status === OUTBOX_STATUS.SYNCING)
+    ) {
+      const match = normalizePath(item.path).match(PAYMENT_PATH_REGEX);
+      const value = Number(item.parsedBody?.discount || 0);
+      if (match && Number.isFinite(value)) map[match[1]] = (map[match[1]] || 0) + value;
     }
   }
   return map;

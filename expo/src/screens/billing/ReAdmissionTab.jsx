@@ -7,7 +7,7 @@ import {
   Switch,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { format, parse } from 'date-fns';
+import { format } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
@@ -26,7 +26,15 @@ import {
   computeNextDueDate,
   computeExpiryDate,
   buildMembershipInvoiceItems,
+  roundMoney,
+  getFormDiscount,
+  applyFormDiscount,
+  followPaid,
+  paidOverTotalError,
+  paidMissingError,
+  parseApiDate,
 } from '../../services/pricing';
+import MoneySummary from '../../components/MoneySummary';
 import Input from '../../components/Input';
 import PhotoPicker from '../../components/PhotoPicker';
 import DateField from '../../components/DateField';
@@ -111,6 +119,8 @@ export default function ReAdmissionTab({ navigation }) {
   const [applyAdmissionFee, setApplyAdmissionFee] = useState(true);
   const [isAdmissionActive, setIsAdmissionActive] = useState(false);
   const [showingSavedConfig, setShowingSavedConfig] = useState(false);
+  // A lookup before the settings load uses a fee of 0.
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [termsPoints, setTermsPoints] = useState([]);
   const [gymSettings, setGymSettings] = useState({
     admissionFee: 0,
@@ -138,21 +148,27 @@ export default function ReAdmissionTab({ navigation }) {
         setTermsPoints(Array.isArray(terms) ? terms : []);
 
         if (settings && Object.keys(settings).length > 0) {
+          const discount = parseFloat(settings.readmissionDiscount);
           const sv = {
             admissionFee: parseFloat(settings.admissionFee) || 0,
             reAdmissionFee: parseFloat(settings.reAdmissionFee) || 0,
-            readmissionDiscount: parseFloat(settings.readmissionDiscount) || 50,
+            readmissionDiscount: Number.isNaN(discount) ? 50 : discount,
             admissionExpiryDays: Number.isNaN(parseInt(settings.admissionExpiryDays, 10))
               ? 365
               : parseInt(settings.admissionExpiryDays, 10),
           };
           setGymSettings(sv);
-          setFormData((prev) => ({ ...prev, admissionPrice: String(sv.reAdmissionFee) }));
+          // Do not change the fee of a member that is on the form.
+          setFormData((prev) =>
+            prev.MembershipReceiptnumber ? prev : { ...prev, admissionPrice: String(sv.reAdmissionFee) }
+          );
           if (settings.enablePersonalTraining) {
             setEnablePersonalTraining(true);
           }
         }
       } catch (_) {}
+      // A failed load must not block the search.
+      if (!cancelled) setSettingsLoaded(true);
     };
     loadConfig();
     return () => {
@@ -181,7 +197,8 @@ export default function ReAdmissionTab({ navigation }) {
     setFormData((prev) => ({
       ...prev,
       LastPaymentAmount: String(total),
-      paidAmount: String(total),
+      paidAmount: followPaid(prev, total),
+      discountInput: null,
     }));
   }, [
     formData.PlanType,
@@ -213,9 +230,11 @@ export default function ReAdmissionTab({ navigation }) {
       MembershipExpiryDate: admissionExpiry,
       NextDuedate: nextDue,
     }));
-  }, [formData.PlanPeriod, formData.DateOfReJoin, gymSettings.admissionExpiryDays]);
+    // NextDuedate: a lookup puts the old date of the member in the form. Calculate it again.
+  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.NextDuedate, gymSettings.admissionExpiryDays]);
 
   const fetchClientData = async () => {
+    if (!settingsLoaded) return;
     const cleanNum = clientNumber.trim();
     if (!cleanNum || isNaN(Number(cleanNum))) {
       showToast('Enter a valid numeric Client ID', 'error');
@@ -256,33 +275,44 @@ export default function ReAdmissionTab({ navigation }) {
 
       let admissionActive = false;
       let computedAdmissionPrice = gymSettings.reAdmissionFee;
-      if (data.DateOfJoining) {
-        try {
-          const joinDate = parse(data.DateOfJoining, 'yyyy-MM-dd', new Date());
-          const daysSinceJoining = Math.floor((new Date() - joinDate) / (1000 * 60 * 60 * 24));
-          if (daysSinceJoining <= gymSettings.admissionExpiryDays) {
-            admissionActive = true;
-            computedAdmissionPrice = Math.round(
-              gymSettings.admissionFee * (gymSettings.readmissionDiscount / 100)
-            );
-          }
-        } catch (_) {}
+      const joinDate = parseApiDate(data.DateOfJoining);
+      if (joinDate) {
+        const daysSinceJoining = Math.floor((new Date() - joinDate) / (1000 * 60 * 60 * 24));
+        if (daysSinceJoining <= gymSettings.admissionExpiryDays) {
+          admissionActive = true;
+          computedAdmissionPrice = Math.max(
+            0,
+            Math.round(gymSettings.admissionFee * (1 - gymSettings.readmissionDiscount / 100))
+          );
+        }
       }
 
       setIsAdmissionActive(admissionActive);
-      setFormData((prev) => ({
-        ...prev,
-        ...data,
-        MembershipReceiptnumber: String(data.MembershipReceiptnumber || cleanNum),
-        Age: data.Age != null ? String(data.Age) : '',
-        height: data.height != null ? String(data.height) : '',
-        weight: data.weight != null ? String(data.weight) : '',
-        RenewalReceiptNumber: data.RenewalReceiptNumber != null ? String(data.RenewalReceiptNumber) : '',
-        DateOfReJoin: format(new Date(), 'yyyy-MM-dd'),
-        admissionPrice: String(computedAdmissionPrice),
-        paymentMode: prev.paymentMode || 'CASH',
-        agreeTerms: prev.agreeTerms,
-      }));
+      setFormData((prev) => {
+        const next = {
+          ...prev,
+          ...data,
+          discountInput: null,
+          paidTouched: false,
+          MembershipReceiptnumber: String(data.MembershipReceiptnumber || cleanNum),
+          Age: data.Age != null ? String(data.Age) : '',
+          height: data.height != null ? String(data.height) : '',
+          weight: data.weight != null ? String(data.weight) : '',
+          RenewalReceiptNumber: data.RenewalReceiptNumber != null ? String(data.RenewalReceiptNumber) : '',
+          DateOfReJoin: format(new Date(), 'yyyy-MM-dd'),
+          admissionPrice: String(computedAdmissionPrice),
+          paymentMode: prev.paymentMode || 'CASH',
+          agreeTerms: prev.agreeTerms,
+        };
+        // Calculate the total again. The old payment of the member is not a discount.
+        const base = computeBasePrice(next.PlanType, next.PlanPeriod);
+        const pt = next.ptPlanType
+          ? getPtPrice(ptPricingMatrix, next.ptPlanType, next.PlanPeriod)
+          : 0;
+        const fee = applyAdmissionFee ? computedAdmissionPrice || 0 : 0;
+        const total = plans.length === 0 && base === 0 ? '' : String(roundMoney(base + fee + pt));
+        return { ...next, ptAmount: String(pt), LastPaymentAmount: total, paidAmount: total };
+      });
     } catch (_) {
       showToast('Network error while searching client', 'error');
     } finally {
@@ -336,7 +366,13 @@ export default function ReAdmissionTab({ navigation }) {
     }
 
     const totalNum = parseFloat(formData.LastPaymentAmount) || 0;
-    const paidNum = formData.paidAmount === '' ? totalNum : parseFloat(formData.paidAmount) || 0;
+    // The field shows this error while Paid is empty.
+    const paidMissing = paidMissingError(formData.paidAmount, totalNum);
+    if (paidMissing) {
+      showToast(paidMissing, 'error');
+      return;
+    }
+    const paidNum = parseFloat(formData.paidAmount) || 0;
     if (paidNum < 0 || paidNum > totalNum) {
       const msg =
         paidNum < 0
@@ -518,9 +554,14 @@ export default function ReAdmissionTab({ navigation }) {
   const planOptions = plans.length > 0 ? plans : ['Gym', 'Gym & Cardio', 'Personal Training'];
   const basePrice = computeBasePrice(formData.PlanType, formData.PlanPeriod);
   const totalPayable = parseFloat(formData.LastPaymentAmount) || 0;
-  const paidNum = formData.paidAmount === '' ? totalPayable : parseFloat(formData.paidAmount) || 0;
-  const pendingAmt = Math.max(0, totalPayable - paidNum);
+  const paidEmpty = formData.paidAmount === '';
+  const paidNum = parseFloat(formData.paidAmount) || 0;
+  const pendingAmt = paidEmpty ? 0 : Math.max(0, totalPayable - paidNum);
   const ptAmtNum = formData.ptPlanType ? parseFloat(formData.ptAmount) || 0 : 0;
+  const sumBefore = roundMoney(
+    basePrice + (applyAdmissionFee ? parseFloat(formData.admissionPrice) || 0 : 0) + ptAmtNum
+  );
+  const discountNum = getFormDiscount(sumBefore, formData.LastPaymentAmount, basePrice > 0);
 
   return (
     <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
@@ -578,6 +619,7 @@ export default function ReAdmissionTab({ navigation }) {
           title="Search"
           size="md"
           loading={searching}
+          disabled={!settingsLoaded}
           onPress={fetchClientData}
           style={{ marginTop: 20 }}
         />
@@ -729,7 +771,7 @@ export default function ReAdmissionTab({ navigation }) {
             </Text>
             {isAdmissionActive && (
               <Text style={{ color: colors.success, fontSize: 11, fontWeight: '600', marginTop: 2 }}>
-                Active: ₹{gymSettings.admissionFee} × {gymSettings.readmissionDiscount}%
+                Active: ₹{gymSettings.admissionFee} − {gymSettings.readmissionDiscount}%
               </Text>
             )}
           </View>
@@ -766,12 +808,27 @@ export default function ReAdmissionTab({ navigation }) {
         )}
 
         <Input
+          testID="readmission-discount-input"
+          label="Discount (₹)"
+          keyboardType="numeric"
+          placeholder="0"
+          editable={basePrice > 0}
+          value={formData.discountInput ?? (discountNum > 0 ? String(discountNum) : '')}
+          onChangeText={(t) => setFormData((p) => ({ ...p, ...applyFormDiscount(t, sumBefore, p) }))}
+        />
+
+        <Input
           testID="readmission-total-payable"
           label="Total Payable (₹)"
           keyboardType="numeric"
           value={formData.LastPaymentAmount}
           onChangeText={(t) => {
-            setFormData((p) => ({ ...p, LastPaymentAmount: t, paidAmount: t }));
+            setFormData((p) => ({
+              ...p,
+              LastPaymentAmount: t,
+              paidAmount: followPaid(p, t),
+              discountInput: null,
+            }));
           }}
         />
 
@@ -781,12 +838,27 @@ export default function ReAdmissionTab({ navigation }) {
           keyboardType="numeric"
           value={formData.paidAmount}
           onChangeText={(t) => {
-            setFormData((p) => ({ ...p, paidAmount: t }));
+            setFormData((p) => ({ ...p, paidAmount: t, paidTouched: t !== '' }));
             setPaidError('');
           }}
-          error={paidError}
+          error={
+            paidError ||
+            paidMissingError(formData.paidAmount, formData.LastPaymentAmount) ||
+            paidOverTotalError(formData)
+          }
           errorTestID="error-readmission-paid"
           containerStyle={{ marginTop: 10, marginBottom: pendingAmt > 0 ? 8 : 0 }}
+        />
+
+        <MoneySummary
+          testID="readmission-money-summary"
+          rows={[
+            { label: 'Subtotal', value: totalPayable + discountNum },
+            { label: 'Discount', value: discountNum, minus: true },
+            { label: 'Total', value: totalPayable, strong: true },
+            { label: 'Paid', value: paidEmpty ? null : paidNum },
+            { label: 'Due', value: paidEmpty ? null : pendingAmt, testID: 'readmission-due' },
+          ]}
         />
 
         {pendingAmt > 0 && (

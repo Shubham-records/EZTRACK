@@ -25,6 +25,23 @@ export function buildFallbackMessage(invoiceData = {}) {
   return `Hi ${invoiceData.customerName || 'there'}! 🙏 Thank you for choosing ${gymName}. Please find your invoice attached. Stay fit! 💪`;
 }
 
+/** Add the discount and the additional amount of a bill to the message. */
+export function appendBillExtras(message, invoiceData = {}) {
+  const items = invoiceData.items || invoiceData.lineItems || [];
+  const additional = items
+    .filter((i) => i?.description === 'Additional amount')
+    .reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
+  const discount = Number(invoiceData.discount) || 0;
+  const lines = [];
+  // Do not add a line that the message already has.
+  const add = (line) => {
+    if (!String(message).includes(line)) lines.push(line);
+  };
+  if (additional > 0) add(`Additional amount: ₹${additional.toLocaleString('en-IN')}`);
+  if (discount > 0) add(`Discount: ₹${discount.toLocaleString('en-IN')}`);
+  return lines.length ? `${message}\n\n${lines.join('\n')}` : message;
+}
+
 /**
  * Render a WhatsApp template string by replacing supported placeholders with invoice/member values.
  * Mirrors frontend/src/webapp/utils/whatsappShare.js renderTemplate.
@@ -166,7 +183,7 @@ const IMAGE_WIDTH = 1600;
  * If the native module is missing or fails, use the system share sheet with the PDF.
  */
 export async function sendInvoiceOnWhatsApp({ phone, pdfUri, message, invoiceData = {} } = {}) {
-  const text = message || buildFallbackMessage(invoiceData);
+  const text = appendBillExtras(message || buildFallbackMessage(invoiceData), invoiceData);
   if (!pdfUri) {
     if (!phone) throw new Error('No phone number or bill to send on WhatsApp');
     await openWhatsAppChat(phone, text);

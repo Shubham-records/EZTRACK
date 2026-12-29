@@ -11,6 +11,46 @@ export const FILTER_OPTIONS = [
   { key: 'settled', label: 'Settled' },
 ];
 
+export const CATEGORY_OPTIONS = [
+  { key: 'all', label: 'All' },
+  { key: 'supplement', label: 'Supplement' },
+  { key: 'member', label: 'Member' },
+];
+
+export const categoryLabel = (value) =>
+  String(value || '').toUpperCase() === 'MEMBER' ? 'Member' : 'Supplement';
+
+export const isBillEntry = (entry) =>
+  entry?.source === 'BILL' || entry?.source === 'BILL_PAYMENT';
+
+/** Balance of one category. "all" is the sum of both category balances. */
+export function categoryBalance(customer, category = 'all') {
+  const supp = customer?.supplementBalance;
+  const memb = customer?.memberBalance;
+  if (supp === undefined || supp === null || memb === undefined || memb === null) {
+    return customer?.balance;
+  }
+  if (category === 'supplement') return supp;
+  if (category === 'member') return memb;
+  return (Math.round((Number(supp) + Number(memb)) * 100) / 100).toFixed(2);
+}
+
+/** Short message for a payment that the server put on bills. '' when there is none. */
+export function appliedBillsMessage(appliedToBills) {
+  if (!Array.isArray(appliedToBills) || appliedToBills.length === 0) return '';
+  const sum = (key) =>
+    Math.round(appliedToBills.reduce((total, b) => total + (Number(b[key]) || 0), 0) * 100) / 100;
+  const paid = sum('amount');
+  const discount = sum('discount');
+  const where =
+    appliedToBills.length === 1
+      ? `bill ${appliedToBills[0].billLabel}`
+      : `${appliedToBills.length} bills`;
+  if (paid <= 0) return `₹${formatRupees(discount)} discount on ${where}`;
+  const extra = discount > 0 ? `, ₹${formatRupees(discount)} discount` : '';
+  return `₹${formatRupees(paid)} paid on ${where}${extra}`;
+}
+
 export const PAYMENT_MODE_OPTIONS = [
   { key: '', label: 'None' },
   { key: 'CASH', label: 'Cash' },
@@ -123,18 +163,22 @@ export function extractServerError(res, fallback) {
   return extractErrorMessage(res?.data, fallback);
 }
 
+// Each category has its own cache, so one category never shows as another.
+const khataCacheKey = (gid, category) =>
+  `${KHATA_CACHE_KEY_PREFIX}${gid}${category && category !== 'all' ? `:${category}` : ''}`;
+
 const resolveGymId = async (gymId) => {
   if (gymId) return String(gymId);
   const scope = await getStoredAuthScope();
   return scope?.gymId || null;
 };
 
-export async function saveKhataCache(payload, gymId = null) {
+export async function saveKhataCache(payload, gymId = null, category = 'all') {
   try {
     const gid = await resolveGymId(gymId);
     if (!gid || !payload || !Array.isArray(payload.data)) return false;
     await AsyncStorage.setItem(
-      `${KHATA_CACHE_KEY_PREFIX}${gid}`,
+      khataCacheKey(gid, category),
       JSON.stringify({
         savedAt: new Date().toISOString(),
         data: payload.data,
@@ -148,11 +192,11 @@ export async function saveKhataCache(payload, gymId = null) {
   }
 }
 
-export async function loadKhataCache(gymId = null) {
+export async function loadKhataCache(gymId = null, category = 'all') {
   try {
     const gid = await resolveGymId(gymId);
     if (!gid) return null;
-    const raw = await AsyncStorage.getItem(`${KHATA_CACHE_KEY_PREFIX}${gid}`);
+    const raw = await AsyncStorage.getItem(khataCacheKey(gid, category));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed?.data) ? parsed : null;

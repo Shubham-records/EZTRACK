@@ -15,7 +15,13 @@ import { useAuth } from '../../context/AuthContext';
 import { useSync } from '../../context/SyncContext';
 import { api } from '../../services/api';
 import { saveBillingCache, loadBillingCache } from '../../services/billingCache';
-import { OUTBOX_STATUS, computePendingPayments } from '../../services/outbox';
+import {
+  OUTBOX_STATUS,
+  computePendingPayments,
+  computePendingDiscounts,
+} from '../../services/outbox';
+import { checkDuePayment, duePaymentRows, roundMoney } from '../../services/pricing';
+import MoneySummary from '../../components/MoneySummary';
 import { sendPaymentReminder } from '../../services/paymentReminder';
 import Input from '../../components/Input';
 import Button from '../../components/Button';
@@ -77,15 +83,20 @@ export default function PendingBalancesTab() {
 
   const [paymentData, setPaymentData] = useState({
     amount: '',
+    discount: '',
     paymentMode: 'CASH',
     notes: '',
   });
   const [initialPayAmount, setInitialPayAmount] = useState('');
-  const isPayDirty = !!(paymentData.amount !== initialPayAmount || paymentData.notes);
+  const isPayDirty = !!(
+    paymentData.amount !== initialPayAmount ||
+    paymentData.notes ||
+    paymentData.discount
+  );
   const closePayModal = () => {
     setPayTarget(null);
     setInitialPayAmount('');
-    setPaymentData({ amount: '', paymentMode: 'CASH', notes: '' });
+    setPaymentData({ amount: '', discount: '', paymentMode: 'CASH', notes: '' });
   };
 
   const fetchBalances = useCallback(async () => {
@@ -158,6 +169,18 @@ export default function PendingBalancesTab() {
 
   // Payments queued against server balances: shown as a note, stored numbers are untouched.
   const queuedPayments = useMemo(() => computePendingPayments(outboxItems), [outboxItems]);
+  const queuedDiscounts = useMemo(() => computePendingDiscounts(outboxItems), [outboxItems]);
+  // Due of the open balance, less the payments that wait for sync.
+  const payDue = payTarget
+    ? roundMoney(
+        Math.max(
+          0,
+          (Number(payTarget.amount) || 0) -
+            (Number(payTarget.paidAmount) || 0) -
+            (queuedPayments[payTarget.id] || 0)
+        )
+      )
+    : 0;
 
   const getQueuedBadge = (status) => {
     if (status === OUTBOX_STATUS.CONFLICT) return <Badge label="Conflict" type="danger" size="sm" />;
@@ -207,11 +230,17 @@ export default function PendingBalancesTab() {
 
   const handleRecordPayment = async () => {
     if (!payTarget) return;
-    const amountNum = parseFloat(paymentData.amount);
-    if (isNaN(amountNum) || amountNum <= 0) {
-      showToast('Please enter a valid payment amount', 'error');
+    const check = checkDuePayment({
+      due: payDue,
+      amountText: paymentData.amount,
+      discountText: paymentData.discount,
+    });
+    if (check.error) {
+      showToast(check.error, 'error');
       return;
     }
+    const amountNum = check.amount;
+    const discountNum = check.discount;
 
     setSubmitting(true);
     try {
@@ -219,8 +248,11 @@ export default function PendingBalancesTab() {
         amount: amountNum,
         paymentMode: paymentData.paymentMode.toLowerCase(),
         notes: paymentData.notes.trim() || undefined,
+        ...(discountNum > 0 ? { discount: discountNum } : {}),
       }, {
-        label: `Payment ₹${amountNum} – ${payTarget.entityName || 'balance'}`,
+        label: `Payment ₹${amountNum}${discountNum > 0 ? ` + discount ₹${discountNum}` : ''} – ${
+          payTarget.entityName || 'balance'
+        }`,
         entityType: 'invoice_payment',
       });
 
@@ -459,7 +491,11 @@ export default function PendingBalancesTab() {
                         testID="payment-pending-note"
                         style={[styles.paidText, { color: colors.warning }]}
                       >
-                        (₹{queuedAmt.toLocaleString('en-IN')} payment pending sync)
+                        (₹{roundMoney(queuedAmt - (queuedDiscounts[item.id] || 0)).toLocaleString('en-IN')} payment
+                        {queuedDiscounts[item.id] > 0
+                          ? ` and ₹${queuedDiscounts[item.id].toLocaleString('en-IN')} discount`
+                          : ''}{' '}
+                        pending sync)
                       </Text>
                     ) : null}
                     {item.paidAmount > 0 ? (
@@ -490,6 +526,7 @@ export default function PendingBalancesTab() {
                       setInitialPayAmount(initialAmt);
                       setPaymentData({
                         amount: initialAmt,
+                        discount: '',
                         paymentMode: 'CASH',
                         notes: '',
                       });
@@ -633,6 +670,25 @@ export default function PendingBalancesTab() {
               required
             />
 
+            <Input
+              testID="pay-discount-input"
+              label="Discount (₹)"
+              keyboardType="numeric"
+              placeholder="0"
+              value={paymentData.discount}
+              onChangeText={(t) => setPaymentData((p) => ({ ...p, discount: t }))}
+            />
+            <MoneySummary
+              testID="pay-money-summary"
+              rows={duePaymentRows(
+                checkDuePayment({
+                  due: payDue,
+                  amountText: paymentData.amount,
+                  discountText: paymentData.discount,
+                })
+              )}
+            />
+
             <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>
             <View style={styles.pillRow}>
               {PAYMENT_MODES.map((m) => {
@@ -640,6 +696,7 @@ export default function PendingBalancesTab() {
                 return (
                   <TouchableOpacity
                     key={m}
+                    testID={`pending-pay-mode-${m.toLowerCase()}`}
                     onPress={() => setPaymentData((p) => ({ ...p, paymentMode: m }))}
                     style={[
                       styles.modePill,

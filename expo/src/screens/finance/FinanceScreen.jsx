@@ -20,6 +20,8 @@ import { useSync } from '../../context/SyncContext';
 import { api, getAccessToken, attemptRefresh } from '../../services/api';
 import { buildFullUrl } from '../../services/httpClient';
 import { OUTBOX_STATUS, computePendingPayments } from '../../services/outbox';
+import { checkDuePayment, duePaymentRows, roundMoney } from '../../services/pricing';
+import MoneySummary from '../../components/MoneySummary';
 import { persistUploadFile, deleteLocalUploadFile } from '../../services/uploadQueue';
 import { loadMembersCache } from '../../services/membersCache';
 import {
@@ -274,6 +276,7 @@ export default function FinanceScreen({ navigation, route }) {
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState('CASH');
   const [payNotes, setPayNotes] = useState('');
+  const [payDiscount, setPayDiscount] = useState('');
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
 
   // -------------------------------------------------------------
@@ -787,7 +790,7 @@ export default function FinanceScreen({ navigation, route }) {
   const isPayDirty =
     !!selectedInvoice &&
     getPayableBalance(selectedInvoice) > 0 &&
-    !!(payAmount !== initialPayAmount || payNotes);
+    !!(payAmount !== initialPayAmount || payNotes || payDiscount);
 
   const closeInvoiceModal = () => {
     invoiceMemberRequest.current = null;
@@ -800,6 +803,7 @@ export default function FinanceScreen({ navigation, route }) {
     setPayAmount('');
     setPayMode('CASH');
     setPayNotes('');
+    setPayDiscount('');
     setPdfError(null);
   };
 
@@ -870,6 +874,7 @@ export default function FinanceScreen({ navigation, route }) {
     setPayAmount(initialAmt);
     setPayMode(invoice.paymentMode || 'CASH');
     setPayNotes('');
+    setPayDiscount('');
     loadInvoiceDetailExtras(invoice);
   };
 
@@ -885,6 +890,7 @@ export default function FinanceScreen({ navigation, route }) {
       .map((item) => ({
         id: `outbox-${item.id}`,
         amount: Number(item.parsedBody?.amount) || 0,
+        discount: Number(item.parsedBody?.discount) || 0,
         paymentMode: item.parsedBody?.paymentMode || 'CASH',
         notes: item.parsedBody?.notes || '',
         createdAt: item.created_at,
@@ -895,11 +901,17 @@ export default function FinanceScreen({ navigation, route }) {
   // Collect Payment action
   const handleCollectPayment = async () => {
     if (!selectedInvoice) return;
-    const amountNum = parseFloat(payAmount);
     const payable = getPayableBalance(selectedInvoice);
+    const check = checkDuePayment({
+      due: payable,
+      amountText: payAmount,
+      discountText: payDiscount,
+    });
+    const amountNum = check.amount;
+    const discountNum = check.discount;
 
-    if (isNaN(amountNum) || amountNum <= 0) {
-      showToast('Please enter a valid positive payment amount', 'error');
+    if (check.error) {
+      showToast(check.error, 'error');
       return;
     }
     if (amountNum > payable) {
@@ -915,9 +927,12 @@ export default function FinanceScreen({ navigation, route }) {
           amount: amountNum,
           paymentMode: payMode.toUpperCase(),
           notes: payNotes.trim() || undefined,
+          ...(discountNum > 0 ? { discount: discountNum } : {}),
         },
         {
-          label: `Payment ₹${amountNum} – ${selectedInvoice.customerName || 'invoice'}`,
+          label: `Payment ₹${amountNum}${discountNum > 0 ? ` + discount ₹${discountNum}` : ''} – ${
+            selectedInvoice.customerName || 'invoice'
+          }`,
           entityType: 'invoice_payment',
         }
       );
@@ -938,6 +953,7 @@ export default function FinanceScreen({ navigation, route }) {
             setInitialPayAmount(nextInit);
             setPayAmount(nextInit);
             setPayNotes('');
+            setPayDiscount('');
             loadInvoiceDetailExtras(singleRes.data);
           } else {
             closeInvoiceModal();
@@ -2750,6 +2766,7 @@ export default function FinanceScreen({ navigation, route }) {
                     </View>
                     <Text style={[styles.historyAmount, { color: colors.success }]}>
                       +{formatCurrency(pl.amount)}
+                      {pl.discount > 0 ? `\nDiscount ${formatCurrency(pl.discount)}` : ''}
                     </Text>
                   </View>
                 ))}
@@ -2788,7 +2805,18 @@ export default function FinanceScreen({ navigation, route }) {
                 <View style={styles.quickChipsRow}>
                   <TouchableOpacity
                     testID="invoice-pay-full-chip"
-                    onPress={() => setPayAmount(String(getPayableBalance(selectedInvoice)))}
+                    onPress={() =>
+                      setPayAmount(
+                        String(
+                          roundMoney(
+                            Math.max(
+                              0,
+                              getPayableBalance(selectedInvoice) - (parseFloat(payDiscount) || 0)
+                            )
+                          )
+                        )
+                      )
+                    }
                     style={[styles.quickChip, { backgroundColor: colors.primaryMuted }]}
                   >
                     <Text style={[styles.quickChipText, { color: colors.primary }]}>
@@ -2809,6 +2837,25 @@ export default function FinanceScreen({ navigation, route }) {
                     </TouchableOpacity>
                   )}
                 </View>
+
+                <Input
+                  testID="pay-discount-input"
+                  label="Discount (₹)"
+                  value={payDiscount}
+                  onChangeText={setPayDiscount}
+                  placeholder="0"
+                  keyboardType="numeric"
+                />
+                <MoneySummary
+                  testID="pay-money-summary"
+                  rows={duePaymentRows(
+                    checkDuePayment({
+                      due: getPayableBalance(selectedInvoice),
+                      amountText: payAmount,
+                      discountText: payDiscount,
+                    })
+                  )}
+                />
 
                 <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>
                 <View style={styles.modeRow}>

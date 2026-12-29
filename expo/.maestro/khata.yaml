@@ -14,6 +14,14 @@ appId: host.exp.exponent
     visible:
       id: "khata-add-customer-btn"
     timeout: 10000
+# A customer with no entry shows only in "All".
+- tapOn:
+    id: "khata-category-all"
+- extendedWaitUntil:
+    visible:
+      id: "khata-category-all"
+      selected: true
+    timeout: 5000
 - tapOn:
     id: "khata-add-customer-btn"
 - extendedWaitUntil:
@@ -50,6 +58,20 @@ appId: host.exp.exponent
       id: "khata-entry-amount-input"
     timeout: 5000
 - tapOn:
+    id: "khata-entry-category-member"
+- extendedWaitUntil:
+    visible:
+      id: "khata-entry-category-member"
+      selected: true
+    timeout: 5000
+- tapOn:
+    id: "khata-entry-category-supplement"
+- extendedWaitUntil:
+    visible:
+      id: "khata-entry-category-supplement"
+      selected: true
+    timeout: 5000
+- tapOn:
     id: "khata-entry-amount-input"
 - inputText: "500"
 - hideKeyboard
@@ -78,6 +100,11 @@ appId: host.exp.exponent
     id: "khata-entry-amount-input"
 - inputText: "200"
 - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "khata-entry-note-input"
+    direction: "DOWN"
+    timeout: 5000
 - tapOn:
     id: "khata-entry-note-input"
 - inputText: "Got payment"
@@ -93,6 +120,48 @@ appId: host.exp.exponent
     visible: "₹300"
     timeout: 10000
 - assertVisible: "(?i)balance \\(you will get\\)"
+# Category filter: the customer has Supplement entries only.
+- tapOn:
+    id: "khata-back-btn"
+- extendedWaitUntil:
+    visible:
+      id: "khata-category-member"
+    timeout: 5000
+- tapOn:
+    id: "khata-category-member"
+- extendedWaitUntil:
+    visible:
+      id: "khata-category-member"
+      selected: true
+    timeout: 5000
+- extendedWaitUntil:
+    notVisible: "Maestro Khata Test"
+    timeout: 10000
+- tapOn:
+    id: "khata-category-supplement"
+- extendedWaitUntil:
+    visible:
+      id: "khata-category-supplement"
+      selected: true
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Maestro Khata Test"
+    timeout: 10000
+- tapOn:
+    id: "khata-category-all"
+- extendedWaitUntil:
+    visible:
+      id: "khata-category-all"
+      selected: true
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Maestro Khata Test"
+    timeout: 10000
+- tapOn: "Maestro Khata Test"
+- extendedWaitUntil:
+    visible:
+      id: "khata-delete-entry-.*"
+    timeout: 10000
 - tapOn:
     id: "khata-delete-entry-.*"
     index: 0

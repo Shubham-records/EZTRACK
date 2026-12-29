@@ -16,6 +16,15 @@ const parseYmdDate = (value) => {
   return null;
 };
 
+/** Parse a date from the API (dd/MM/yyyy or ISO). Return null if it is not a date. */
+export const parseApiDate = (value) => {
+  if (typeof value === 'string' && /^\d{2}\/\d{2}\/\d{4}$/.test(value)) {
+    const parsed = parse(value, 'dd/MM/yyyy', new Date());
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return parseYmdDate(value);
+};
+
 const normalizeSettings = (raw) => {
   if (!raw || typeof raw !== 'object') return {};
   const copy = { ...raw };
@@ -284,3 +293,79 @@ export function buildMembershipInvoiceItems({
 
   return { items, subTotal, discount };
 }
+
+export const roundMoney = (value) => Math.round((Number(value) || 0) * 100) / 100;
+
+/**
+ * Discount of a membership form: the difference between the sum before the discount and the total.
+ * A higher total gives 0. Without a plan list price the server cannot record a discount.
+ */
+export function getFormDiscount(sumBefore, total, hasListPrice) {
+  if (!hasListPrice) return 0;
+  return roundMoney(Math.max(0, sumBefore - (parseFloat(total) || 0)));
+}
+
+/** Paid follows the total only while the user did not type in Paid. */
+export const followPaid = (form, total) => (form.paidTouched ? form.paidAmount : String(total));
+
+export const PAID_MISSING_TEXT = 'Enter the paid amount. Enter 0 if nothing is paid.';
+
+/** Error text when Paid is empty and the total is above 0, else null. */
+export const paidMissingError = (paid, total) =>
+  (paid === '' || paid === null || paid === undefined) && roundMoney(parseFloat(total) || 0) > 0
+    ? PAID_MISSING_TEXT
+    : null;
+
+/** Error text when a typed paid amount is above the total, else null. */
+export const paidOverTotalError = (form) =>
+  form.paidTouched && (parseFloat(form.paidAmount) || 0) > (parseFloat(form.LastPaymentAmount) || 0)
+    ? `Paid amount cannot exceed total (₹${(parseFloat(form.LastPaymentAmount) || 0).toLocaleString('en-IN')})`
+    : null;
+
+/** Form changes when the user types a discount. The discount is not above the sum before it. */
+export function applyFormDiscount(text, sumBefore, form) {
+  const clean = String(text).replace(/[^0-9.]/g, '');
+  const typed = parseFloat(clean) || 0;
+  const discount = Math.min(typed, sumBefore);
+  const total = String(roundMoney(sumBefore - discount));
+  return {
+    discountInput: typed > sumBefore ? String(sumBefore) : clean,
+    LastPaymentAmount: total,
+    paidAmount: followPaid(form, total),
+  };
+}
+
+/**
+ * Check a payment on a due with an optional discount.
+ * Returns the amounts, the due after the payment, and an error text ('' when correct).
+ */
+export function checkDuePayment({ due, amountText, discountText }) {
+  const parse = (text) => {
+    const clean = String(text ?? '').replace(/[\s,]+/g, '');
+    return clean ? Number(clean) : 0;
+  };
+  const amount = parse(amountText);
+  const discount = parse(discountText);
+  const dueNum = roundMoney(Math.max(0, Number(due) || 0));
+  const valid = (n) => Number.isFinite(n) && n >= 0;
+  let error = '';
+  if (!valid(discount)) error = 'Enter a discount of 0 or more';
+  else if (!valid(amount) || (amount === 0 && discount === 0)) {
+    error = 'Please enter a valid positive payment amount';
+  } else if (discount > 0 && discount > roundMoney(Math.max(0, dueNum - amount))) {
+    error = 'Discount is more than the due.';
+  }
+  const dueAfter = roundMoney(
+    Math.max(0, dueNum - (valid(amount) ? amount : 0) - (valid(discount) ? discount : 0))
+  );
+  return { amount, discount, due: dueNum, dueAfter, error };
+}
+
+/** MoneySummary rows for a payment on a due. */
+export const duePaymentRows = (check) => [
+  { label: 'Due', value: check.due },
+  { label: 'Paid now', value: check.amount || 0 },
+  { label: 'Discount', value: check.discount || 0, minus: true },
+  { label: 'Due after this payment', value: check.dueAfter, strong: true, testID: 'pay-due-after' },
+];
+

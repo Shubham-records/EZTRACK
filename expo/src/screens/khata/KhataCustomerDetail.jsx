@@ -16,15 +16,21 @@ import Badge from '../../components/Badge';
 import Button from '../../components/Button';
 import { colors } from '../../theme/colors';
 import {
+  CATEGORY_OPTIONS,
+  categoryBalance,
+  categoryLabel,
   computeUnpaid,
   formatKhataDate,
   formatRupees,
   formatSignedRupees,
   getBalanceMeta,
+  isBillEntry,
 } from './khataHelpers';
 
 export default function KhataCustomerDetail({
   customer,
+  category,
+  onChangeCategory,
   activeTab,
   onChangeTab,
   onBack,
@@ -54,7 +60,11 @@ export default function KhataCustomerDetail({
   const { showToast } = useToast();
   const [expandedSales, setExpandedSales] = useState({});
 
-  const balanceMeta = getBalanceMeta(customer.balance, theme);
+  const balanceMeta = getBalanceMeta(categoryBalance(customer, category), theme);
+  // Show both balances when the customer has both types.
+  const hasBothTypes =
+    (Number(customer.supplementBalance || 0) !== 0 && Number(customer.memberBalance || 0) !== 0) ||
+    new Set((entries || []).map((e) => e.category).filter(Boolean)).size > 1;
 
   const handleCall = () => {
     if (!customer.phone) return;
@@ -186,6 +196,15 @@ export default function KhataCustomerDetail({
             >
               {balanceMeta.amountText}
             </Text>
+            {hasBothTypes ? (
+              <Text
+                testID="khata-detail-category-balances"
+                style={[styles.customerNotes, { color: theme.colors.textMuted }]}
+              >
+                Supplement: {formatSignedRupees(customer.supplementBalance)} • Member:{' '}
+                {formatSignedRupees(customer.memberBalance)}
+              </Text>
+            ) : null}
           </View>
         </View>
 
@@ -256,12 +275,44 @@ export default function KhataCustomerDetail({
           </Text>
         </TouchableOpacity>
       </View>
+
+      {isEntriesTab ? (
+        <View style={styles.categoryRow}>
+          {CATEGORY_OPTIONS.map((opt) => {
+            const active = category === opt.key;
+            return (
+              <TouchableOpacity
+                key={opt.key}
+                testID={`khata-category-${opt.key}`}
+                activeOpacity={0.75}
+                onPress={() => onChangeCategory(opt.key)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                style={[
+                  styles.categoryPill,
+                  {
+                    backgroundColor: active ? colors.primary : theme.colors.card,
+                    borderColor: active ? colors.primary : theme.colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.categoryText, { color: active ? '#fff' : theme.colors.textMuted }]}
+                >
+                  {opt.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
     </View>
   );
 
   const renderEntryItem = ({ item }) => {
     const isGave = item.entryType === 'GAVE';
     const isOld = item.source === 'OLD_RECORD';
+    const isBill = isBillEntry(item);
     const amtColor = isGave ? colors.danger : colors.success;
 
     return (
@@ -292,11 +343,33 @@ export default function KhataCustomerDetail({
                 <Badge label="Old record" type="warning" size="sm" />
               </View>
             ) : null}
+            {isBill ? (
+              <View testID="khata-bill-badge">
+                <Badge label="Bill" type="info" size="sm" />
+              </View>
+            ) : null}
+            {category === 'all' && item.category ? (
+              <Text style={[styles.metaSmall, { color: theme.colors.textDim }]}>
+                • {categoryLabel(item.category)}
+              </Text>
+            ) : null}
           </View>
+
+          {isBill ? (
+            <Text style={[styles.billTitle, { color: theme.colors.text }]}>
+              {[item.billType, item.billLabel].filter(Boolean).join(' • ')}
+            </Text>
+          ) : null}
 
           {item.note ? (
             <Text style={[styles.noteText, { color: theme.colors.textMuted }]}>
               {item.note}
+            </Text>
+          ) : null}
+
+          {isBill ? (
+            <Text style={[styles.noteText, { color: theme.colors.textDim }]}>
+              Change this bill in Finance
             </Text>
           ) : null}
         </View>
@@ -317,7 +390,7 @@ export default function KhataCustomerDetail({
             </Text>
           </View>
 
-          {!isOld ? (
+          {!isOld && !isBill ? (
             <View style={styles.entryIcons}>
               <TouchableOpacity
                 testID={`khata-edit-entry-${item.id}`}
@@ -350,8 +423,7 @@ export default function KhataCustomerDetail({
     const isExpanded = Boolean(expandedSales[item.id]);
     const unpaid = computeUnpaid(item.total, item.received);
     const itemsList = Array.isArray(item.items) ? item.items : [];
-    const unconfirmed =
-      item.itemMatchStatus === 'no_fit' || item.itemMatchStatus === 'ambiguous';
+    const unconfirmed = item.itemMatchStatus === 'ambiguous';
 
     return (
       <TouchableOpacity
@@ -610,6 +682,27 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '700',
+  },
+  categoryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  categoryPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9999,
+    borderWidth: 1,
+  },
+  categoryText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  billTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 6,
   },
   tabsRow: {
     flexDirection: 'row',

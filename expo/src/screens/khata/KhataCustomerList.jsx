@@ -14,6 +14,7 @@ import Input from '../../components/Input';
 import Button from '../../components/Button';
 import { colors } from '../../theme/colors';
 import {
+  CATEGORY_OPTIONS,
   FILTER_OPTIONS,
   formatKhataDate,
   formatRupees,
@@ -33,6 +34,8 @@ export default function KhataCustomerList({
   hasLoadedList,
   searchInput,
   filter,
+  category,
+  onChangeCategory,
   isOwner,
   isOnline,
   onChangeSearch,
@@ -145,6 +148,35 @@ export default function KhataCustomerList({
             {showSummary ? `₹${formatRupees(totals.youWillGive)}` : '—'}
           </Text>
         </View>
+      </View>
+
+      <View style={styles.filtersRow}>
+        {CATEGORY_OPTIONS.map((opt) => {
+          const active = category === opt.key;
+          return (
+            <TouchableOpacity
+              key={opt.key}
+              testID={`khata-category-${opt.key}`}
+              activeOpacity={0.75}
+              onPress={() => onChangeCategory(opt.key)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: active ? colors.primary : theme.colors.card,
+                  borderColor: active ? colors.primary : theme.colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={[styles.filterText, { color: active ? '#fff' : theme.colors.textMuted }]}
+              >
+                {opt.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       <Input

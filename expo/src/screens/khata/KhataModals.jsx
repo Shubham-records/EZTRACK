@@ -6,10 +6,16 @@ import Modal from '../../components/Modal';
 import Input from '../../components/Input';
 import DateField from '../../components/DateField';
 import Button from '../../components/Button';
+import MoneySummary from '../../components/MoneySummary';
+import { checkDuePayment, duePaymentRows } from '../../services/pricing';
 import { colors } from '../../theme/colors';
 import {
+  CATEGORY_OPTIONS,
   PAYMENT_MODE_OPTIONS,
+  categoryBalance,
+  categoryLabel,
   formatKhataDate,
+  formatRupees,
   todayIso,
 } from './khataHelpers';
 
@@ -105,6 +111,7 @@ export function CustomerFormModal({
 export function EntryFormModal({
   visible,
   editingEntry,
+  customer,
   form,
   formError,
   saving,
@@ -198,6 +205,48 @@ export function EntryFormModal({
         </TouchableOpacity>
       </View>
 
+      <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Category</Text>
+      <View style={styles.modeRow}>
+        {CATEGORY_OPTIONS.filter((opt) => opt.key !== 'all').map((opt) => {
+          const value = opt.key.toUpperCase();
+          const active = form.category === value;
+          return (
+            <TouchableOpacity
+              key={opt.key}
+              testID={`khata-entry-category-${opt.key}`}
+              activeOpacity={0.75}
+              onPress={() => onChange({ category: value })}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={[
+                styles.modePill,
+                {
+                  backgroundColor: active ? colors.primaryMuted : theme.colors.surfaceElevated,
+                  borderColor: active ? colors.primary : theme.colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.modePillText,
+                  { color: active ? colors.primary : theme.colors.textMuted },
+                ]}
+              >
+                {opt.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      <Text testID="khata-entry-due" style={[styles.dueText, { color: theme.colors.textMuted }]}>
+        {form.category
+          ? `${categoryLabel(form.category)} due: ₹${formatRupees(
+              Math.max(0, Number(categoryBalance(customer, form.category.toLowerCase())) || 0)
+            )}`
+          : 'Choose Supplement or Member'}
+      </Text>
+
       <Input
         testID="khata-entry-amount-input"
         label="Amount (₹)"
@@ -207,6 +256,29 @@ export function EntryFormModal({
         onChangeText={(text) => onChange({ amount: text })}
         placeholder="0"
       />
+
+      {!editingEntry && form.entryType === 'GOT' && form.category ? (
+        <>
+          <Input
+            testID="khata-entry-discount-input"
+            label="Discount (₹)"
+            keyboardType="decimal-pad"
+            value={form.discount}
+            onChangeText={(text) => onChange({ discount: text })}
+            placeholder="0"
+          />
+          <MoneySummary
+            testID="khata-entry-money-summary"
+            rows={duePaymentRows(
+              checkDuePayment({
+                due: categoryBalance(customer, String(form.category).toLowerCase()),
+                amountText: form.amount,
+                discountText: form.discount,
+              })
+            )}
+          />
+        </>
+      ) : null}
 
       <DateField
         testID="khata-entry-date-input"
@@ -321,6 +393,12 @@ const styles = StyleSheet.create({
   typePillText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  dueText: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: -8,
+    marginBottom: 12,
   },
   modeRow: {
     flexDirection: 'row',
