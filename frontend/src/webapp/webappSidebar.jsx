@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import logo from "../assets/logo.png";
 import {
+  Activity,
   ChevronDown,
   ChevronRight,
   LogOut,

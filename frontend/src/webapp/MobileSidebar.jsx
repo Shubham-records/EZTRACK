@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronDown, ChevronRight, LogOut, X } from 'lucide-react';
+import { Activity, ChevronDown, ChevronRight, LogOut, X } from 'lucide-react';
 import useSidebarData from './hooks/useSidebarData';
 
 export default function MobileSidebar({ isOpen, onClose, selectedPage, clickedBUTTON }) {

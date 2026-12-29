@@ -191,10 +191,6 @@ export default function AdminSettings() {
         }
     };
 
-    const fetchProteinDefaults = async () => {
-        // deprecated: protein defaults managed per-supplement now
-    };
-
     // ---- Gym Details ----
     const fetchGymDetails = async () => {
         try {
@@ -716,7 +712,6 @@ export default function AdminSettings() {
     }
 
     const periods = ['Daily', 'Monthly', 'Quaterly', 'HalfYearly', 'Yearly'];
-    const defaultBrands = ['Optimum Nutrition', 'MuscleBlaze', 'Dymatize', 'MyProtein', 'GNC', 'MuscleTech'];
 
     const hasChanges = () => {
         const settingsChanged = JSON.stringify(settings) !== JSON.stringify(initialSettings);
@@ -893,12 +888,13 @@ export default function AdminSettings() {
                                     <input type="number" name="memberGSTPercent" value={settings.memberGSTPercent} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
                                 </div>
                                 <div className="space-y-2">
-                                    <label className={labelStyle}>Protein GST %</label>
+                                    <label htmlFor="proteinGSTPercent" className={labelStyle}>Protein GST %</label>
                                     <input
+                                        id="proteinGSTPercent"
                                         type="number"
                                         name="proteinGSTPercent"
                                         value={settings.proteinGSTPercent}
-                                        onChange={handleInputChange}
+                                        onChange={handleChange}
                                         className={inputStyle} onWheel={(e) => e.target.blur()} />
                                 </div>
                             </div>
@@ -1139,60 +1135,6 @@ export default function AdminSettings() {
                                             >
                                                 <Trash2 size={16} />
                                             </button>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            )}
-
-            {/* Protein Pricing Tab */}
-            {activeTab === 'protein' && (
-                <div className={cardStyle}>
-                    <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-2">Protein Pricing Defaults by Brand</h2>
-                    <p className="text-sm text-zinc-500 mb-4">Default margins applied to new products. Can be overridden per product.</p>
-
-                    <div className="overflow-x-auto">
-                        <table className="w-full border-collapse">
-                            <thead>
-                                <tr className="bg-zinc-50 dark:bg-zinc-800">
-                                    <th className="px-4 py-3 text-left text-xs font-bold text-zinc-500 uppercase">Brand</th>
-                                    <th className="px-4 py-3 text-center text-xs font-bold text-zinc-500 uppercase">Margin Type</th>
-                                    <th className="px-4 py-3 text-center text-xs font-bold text-zinc-500 uppercase">Margin Value</th>
-                                    <th className="px-4 py-3 text-center text-xs font-bold text-zinc-500 uppercase">Offer Discount</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {defaultBrands.map(brand => (
-                                    <tr key={brand} className="border-b border-zinc-100 dark:border-zinc-800">
-                                        <td className="px-4 py-3 font-medium text-zinc-900 dark:text-white">{brand}</td>
-                                        <td className="px-4 py-3">
-                                            <select
-                                                value={proteinDefaults[brand]?.marginType || 'percentage'}
-                                                onChange={(e) => handleProteinDefaultChange(brand, 'marginType', e.target.value)}
-                                                className="w-full text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none"
-                                            >
-                                                <option value="percentage">Percentage (%)</option>
-                                                <option value="fixed">Fixed (₹)</option>
-                                            </select>
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <input
-                                                type="number"
-                                                value={proteinDefaults[brand]?.marginValue || ''}
-                                                onChange={(e) => handleProteinDefaultChange(brand, 'marginValue', e.target.value)}
-                                                placeholder={proteinDefaults[brand]?.marginType === 'fixed' ? '₹' : '%'}
-                                                className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none mx-auto block" onWheel={(e) => e.target.blur()} />
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <input
-                                                type="number"
-                                                value={proteinDefaults[brand]?.offerDiscount || ''}
-                                                onChange={(e) => handleProteinDefaultChange(brand, 'offerDiscount', e.target.value)}
-                                                placeholder="₹"
-                                                className="w-24 text-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-2 py-1.5 text-sm focus:ring-2 focus:ring-primary outline-none mx-auto block" onWheel={(e) => e.target.blur()} />
                                         </td>
                                     </tr>
                                 ))}
