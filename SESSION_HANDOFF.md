@@ -54,7 +54,7 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 - WhatsApp and PDF actions on the invoice screen now wait for the member data (without it there is no number). Checked on the phone.
 - To do: ask the user before a push to `main` (deploys). Then check on the phone that a new admission PDF shows "Type: Admission".
 - WhatsApp: the test number 9000000001 has no WhatsApp account. WhatsApp then shows the last open chat without the PDF (nothing is sent). Ask the user for a real number to test. Do not message real contacts.
-- Test data to delete: member "Zz Apktest Phone" (Client #10, invoice EZT-4BB6EAA9).
+- Test data "Zz Apktest Phone": already gone (checked 2026-12-29).
 
 ## 2b. Bills, WhatsApp images, signature, logo (2026-12-28, pushed to `main`)
 
@@ -97,13 +97,12 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 **Start here in the next session:**
 - a. Section 2c is deployed (commit `c90bbf5`). Ask the user before each push to `main`.
 - b. The user checks the live website and the live bills and reports faults.
-- c. Delete the test members and their bills (user approved, see step 3 below).
 
 Then:
 
 1. **User check of the latest APK** (phone): WhatsApp opens with image + message, round icons on the invoice screen, Subscription in the side menu, receipt number starts with `EZT-`.
 2. **User setup** (by the user, in the live gym): address, phone and signatory name in Settings > Branch Details (logo and signature are done). Terms for all four bill types in Settings > Terms (the user says that the terms are saved).
-3. **Clean test data in production** (user approved 2026-12-29, members and their bills): "Zz Phonetest Mxtr", "Zz Pdftest ..." and "Zz Apktest Phone". They are not in the gym that the user logged in to on 2026-12-29 (active members and invoices checked). They are probably in the demo account. The user must log in to that account first. Delete the bills, then the members, in the app.
+3. **Clean test data in production**: nothing to do. A read-only check of the live database on 2026-12-29 found no test members and no test bills. It has one gym, 2 members and 2 bills (real data: do not delete).
 4. **Maestro flows** (`expo/.maestro/`): convert the phone checks into scripts: admission bill with photo and discount, PDF download, WhatsApp, invoice icons, coupon flow, Subscription menu. Run them with Haiku.
 5. **Phone test of other bill types**: Renewal, Re-admission, Supplement bill PDF, and re-download from the Invoices page (web and phone).
 6. **Before real gyms use the app**:
