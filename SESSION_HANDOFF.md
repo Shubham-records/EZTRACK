@@ -4,7 +4,7 @@ Last update: 2026-12-29. Read this file first in a new session. Read `CLAUDE.md`
 
 ## 1. Current state
 
-- All work up to 2026-12-28 is on `main` and deployed. The 2026-12-29 work (section 2c) is on `webapp` and is not deployed. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
+- All work up to 2026-12-29 is on `main`. The website has the section 2c changes (checked live). The mobile changes need a new APK. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
 - Database head: `016_branch_signature`.
 - Backend tests: 310 passed (last full run, 2026-12-28, new throwaway databases). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 16 of 16 passed against a local stack.
@@ -94,7 +94,7 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 ## 3. Next steps (in order)
 
 **Start here in the next session:**
-- a. If section 2c is not on `main` yet, ask the user before the push (it deploys).
+- a. Section 2c is deployed (commit `c90bbf5`). Ask the user before each push to `main`.
 - b. Send one admission bill and one protein bill from the live gym. Check the layout, logo, terms and signature. Use only the two numbers that the user permits.
 - c. Before the next release: build a new APK with the section 2c changes. Ask the user before you test WhatsApp image sending on it (`invoice_whatsapp_image.yaml`).
 
