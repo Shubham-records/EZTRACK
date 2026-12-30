@@ -12,7 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { useSync } from '../../context/SyncContext';
 import { useToast } from '../../context/ToastContext';
-import { OUTBOX_STATUS, isOutcomeUnknown } from '../../services/outbox';
+import { OUTBOX_STATUS, isOutcomeUnknown, isUploadEntityType } from '../../services/outbox';
 import { getBackgroundSyncStatus } from '../../services/backgroundSync';
 import Header from '../../components/Header';
 import Badge from '../../components/Badge';
@@ -208,6 +208,7 @@ export default function SyncStatusScreen({ navigation }) {
     if (
       item.group_id &&
       item.status !== OUTBOX_STATUS.DONE &&
+      !isUploadEntityType(item.entity_type) &&
       groupInfo?.hasDone
     ) {
       Alert.alert(

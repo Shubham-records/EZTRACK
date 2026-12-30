@@ -710,28 +710,34 @@ export default function BillingScreen({ navigation, route }) {
         ...(hasMatrixPrice ? { planListPrice: admissionBasePrice } : {}),
       };
 
-      const res = await api.post('/api/members', payload, {
+      const res = await api.postWithPhoto('/api/members', payload, admissionPhoto, {
         label: `Admission – ${nameTrimmed}`,
         entityType: 'member',
+        memberName: nameTrimmed,
       });
 
       if (res.ok) {
         if (res.queued) {
-          showToast('Saved offline, will sync', 'success');
+          if (res.photoError) {
+            showToast(
+              'Bill saved, but the photo was not uploaded. Add it on the member page.',
+              'error'
+            );
+          } else {
+            showToast('Saved offline, will sync', 'success');
+          }
           setApplyAdmissionFee(true);
           setAdmissionPhoto(null);
           setAdmissionForm(createEmptyAdmissionForm(gymSettings.admissionFee, null));
           setAdmissionErrors({});
         } else {
-          if (admissionPhoto && res.data?.id) {
-            try {
-              await api.uploadFile(
-                `/api/members/${res.data.id}/image`,
-                admissionPhoto.uri,
-                admissionPhoto.fileName,
-                admissionPhoto.mimeType
-              );
-            } catch (_) {}
+          if (res.photoQueued) {
+            showToast('Photo will upload when online.', 'info');
+          } else if (res.photoError) {
+            showToast(
+              'Bill saved, but the photo was not uploaded. Add it on the member page.',
+              'error'
+            );
           }
           const admFee = applyAdmissionFee ? parseFloat(admissionForm.admissionPrice) || 0 : 0;
           const ptAmt = admissionForm.ptPlanType ? parseFloat(admissionForm.ptAmount) || 0 : 0;
@@ -1018,25 +1024,31 @@ export default function BillingScreen({ navigation, route }) {
         Remark: renewalForm.Remark?.trim() || null,
       };
 
-      const res = await api.post('/api/members/renewal', payload, {
+      const res = await api.postWithPhoto('/api/members/renewal', payload, renewalPhoto, {
         label: `Renewal – ${renewalName}`,
         entityType: 'member_renewal',
+        memberName: renewalName,
       });
 
       if (res.ok) {
         if (res.queued) {
-          showToast('Saved offline, will sync', 'success');
+          if (res.photoError) {
+            showToast(
+              'Bill saved, but the photo was not uploaded. Add it on the member page.',
+              'error'
+            );
+          } else {
+            showToast('Saved offline, will sync', 'success');
+          }
           resetRenewalForm();
         } else {
-          if (renewalPhoto && res.data?.id) {
-            try {
-              await api.uploadFile(
-                `/api/members/${res.data.id}/image`,
-                renewalPhoto.uri,
-                renewalPhoto.fileName,
-                renewalPhoto.mimeType
-              );
-            } catch (_) {}
+          if (res.photoQueued) {
+            showToast('Photo will upload when online.', 'info');
+          } else if (res.photoError) {
+            showToast(
+              'Bill saved, but the photo was not uploaded. Add it on the member page.',
+              'error'
+            );
           }
           const ptAmt = renewalForm.ptPlanType ? parseFloat(renewalForm.ptAmount) || 0 : 0;
           const { items, subTotal, discount: invoiceDiscount } = buildMembershipInvoiceItems({

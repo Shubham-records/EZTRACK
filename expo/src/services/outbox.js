@@ -338,6 +338,12 @@ export const inferEntityType = (method, path) => {
   return 'write';
 };
 
+/** A photo or receipt upload. It can be removed without its group. */
+export const isUploadEntityType = (entityType) =>
+  entityType === 'member_photo_upload' ||
+  entityType === 'protein_photo_upload' ||
+  entityType === 'expense_receipt_upload';
+
 export const isUnknownOutcomeStatusCode = (statusCode) => {
   if (statusCode === null || statusCode === undefined) return false;
   const code = Number(statusCode);
@@ -1200,24 +1206,18 @@ export const discard = async (id, scopeArg = null) => {
         [id, scope.gymId, scope.userId]
       );
       await cleanupRowUploadFile(row);
+    } else if (isUploadEntityType(row.entity_type)) {
+      // Remove only the photo. The bill or record of the group must stay.
+      await db.runAsync(
+        `DELETE FROM outbox WHERE id = ? AND gym_id = ? AND user_id = ?`,
+        [id, scope.gymId, scope.userId]
+      );
+      await cleanupRowUploadFile(row);
     } else {
       const hasDoneStep = (groupRows || []).some(
         (g) => g.status === OUTBOX_STATUS.DONE
       );
       if (hasDoneStep) {
-        if (
-          row.entity_type === 'member_photo_upload' ||
-          row.entity_type === 'protein_photo_upload' ||
-          row.entity_type === 'expense_receipt_upload'
-        ) {
-          await db.runAsync(
-            `DELETE FROM outbox WHERE id = ? AND gym_id = ? AND user_id = ?`,
-            [id, scope.gymId, scope.userId]
-          );
-          await cleanupRowUploadFile(row);
-          notifyListeners();
-          return { ok: true };
-        }
         return {
           ok: false,
           reason: 'partial_group_done',

@@ -98,8 +98,11 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
   - Renewal and Re-Admission stop the save when the plan or duration of the old member is not in Settings. Before, a bill of 0 rupees was possible.
   - Pending Balances loads all pages.
 - Checks: 396 backend tests passed after the first fix. After the other changes, only the related tests ran (47 passed, user decision). The web build passes. The Playwright suite was not run. Phone check PASS. Sonnet review: no blocking issues.
-- Known limits: the Finance title "Invoices (50)" counts the loaded bills only. A New Admission that is saved offline loses its photo (`BillingScreen.jsx`, queued path). A due that is paid while more than 200 rows load can hide one row until the next refresh.
-- Not done: read-only check of the live Khata data for double sales. Ask the user first.
+- Known limits: the Finance title "Invoices (50)" counts the loaded bills only. A due that is paid while more than 200 rows load can hide one row until the next refresh.
+- **Offline photo (mobile, needs a new APK):** New Admission, Renewal and Re-Admission lost the photo when the save was queued offline, and hid a failed upload. `api.postWithPhoto` now queues the bill and the photo together. In the sync list, "Discard" on a photo row removes only the photo. Before, it also removed the bill that was not sent.
+  - Phone test (Expo Go, local backend, fake local photo storage): admission online, admission offline and re-admission offline PASS. Discard of a photo PASS. Renewal offline with a photo was not tested. In one run the first tap on save did nothing and the second one worked; the cause is not known (possibly the test driver and the terms switch).
+  - A STAFF user cannot upload a member photo (403), so the photo row fails for that user.
+- **Open: double sales in the live Khata.** The user permits a read-only check. The office network does not resolve the Supabase host name, so use a different network. Show the list to the user before a delete.
 - **Next:** build the APK, copy it to the phone, then merge `main` into `mobile`.
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)

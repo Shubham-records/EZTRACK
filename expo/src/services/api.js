@@ -371,7 +371,15 @@ export const api = {
         try {
           const scope = await getStoredAuthScope();
           if (!scope) {
-            return { ok: false, queued: false, data: null, status: 0, error: OFFLINE_SAVE_ERROR };
+            return {
+              ok: false,
+              queued: false,
+              data: null,
+              results: stepResponses,
+              status: 0,
+              error: OFFLINE_SAVE_ERROR,
+              partialCompletedCount: i,
+            };
           }
           const nextRetryAt = new Date(Date.now() + computeBackoffMs(1)).toISOString();
           const remaining = preparedSteps.slice(i).map((rem, offset) => {
@@ -416,8 +424,10 @@ export const api = {
             ok: false,
             queued: false,
             data: null,
+            results: stepResponses,
             status: 0,
             error: `Could not save offline: ${e?.message || 'storage error'}`,
+            partialCompletedCount: i,
           };
         }
       }
@@ -454,6 +464,99 @@ export const api = {
       status: lastResponse?.status ?? 200,
       error: null,
     };
+  },
+
+  /**
+   * Send a JSON write and an optional member photo in one ordered group.
+   * Keep the local photo until the upload finishes or fails on a saved bill.
+   */
+  postWithPhoto: async (path, body, photo, options = {}) => {
+    const { label, entityType, memberName } = options || {};
+    if (!photo?.uri) {
+      return api.post(path, body, { label, entityType });
+    }
+
+    let persistedUri = null;
+    try {
+      persistedUri = await persistUploadFile(
+        photo.uri,
+        photo.fileName || 'photo.jpg',
+        photo.mimeType || 'image/jpeg'
+      );
+    } catch (e) {
+      const res = await api.post(path, body, { label, entityType });
+      return {
+        ...res,
+        photoError: e?.message || 'Could not copy photo for upload',
+      };
+    }
+
+    const photoMemberName = memberName || body?.Name || '';
+    const res = await api.postGroup([
+      {
+        method: 'POST',
+        path,
+        body,
+        entityType,
+        label,
+      },
+      {
+        method: 'POST',
+        path: '/api/members/{memberId}/image',
+        requestType: 'multipart',
+        entityType: 'member_photo_upload',
+        label: photoMemberName ? `Upload photo: ${photoMemberName}` : 'Upload photo',
+        body: {
+          __type: 'multipart',
+          fileUri: persistedUri,
+          fileName: photo.fileName || 'photo.jpg',
+          mimeType: photo.mimeType || 'image/jpeg',
+          fieldName: 'file',
+          pathTemplate: '/api/members/{memberId}/image',
+          memberName: photoMemberName || null,
+        },
+      },
+    ]);
+
+    if (res.ok && !res.queued) {
+      return {
+        ok: true,
+        queued: false,
+        data: res.results?.[0]?.data ?? null,
+        status: res.results?.[0]?.status ?? res.status ?? 200,
+        error: null,
+      };
+    }
+
+    if (res.ok && res.queued) {
+      if (res.partialCompletedCount === 1) {
+        return {
+          ok: true,
+          queued: false,
+          data: res.results?.[0]?.data ?? null,
+          status: res.results?.[0]?.status ?? 200,
+          error: null,
+          photoQueued: true,
+        };
+      }
+      return res;
+    }
+
+    // The bill is saved. A second save would make a second bill.
+    if (res.failedStepIndex === 1 || res.partialCompletedCount === 1) {
+      await deleteLocalUploadFile(persistedUri);
+      return {
+        ok: true,
+        queued: false,
+        data: res.results?.[0]?.data ?? null,
+        status: res.results?.[0]?.status ?? 200,
+        error: null,
+        photoError: res.error || extractErrorMessage(res.data, 'Photo upload failed'),
+      };
+    }
+
+    await deleteLocalUploadFile(persistedUri);
+    return res;
   },
 
   /**

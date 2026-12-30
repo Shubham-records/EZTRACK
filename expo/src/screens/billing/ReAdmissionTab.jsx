@@ -467,24 +467,30 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
         ...(hasMatrixPrice ? { planListPrice: listPriceNum } : {}),
       };
 
-      const res = await api.post('/api/members/re-admission', payload, {
+      const res = await api.postWithPhoto('/api/members/re-admission', payload, photo, {
         label: `Re-admission – ${payload.Name}`,
         entityType: 'member_readmission',
+        memberName: payload.Name,
       });
       if (res.ok) {
         if (res.queued) {
-          showToast('Saved offline, will sync', 'success');
+          if (res.photoError) {
+            showToast(
+              'Bill saved, but the photo was not uploaded. Add it on the member page.',
+              'error'
+            );
+          } else {
+            showToast('Saved offline, will sync', 'success');
+          }
           resetForm();
         } else {
-          if (photo && res.data?.id) {
-            try {
-              await api.uploadFile(
-                `/api/members/${res.data.id}/image`,
-                photo.uri,
-                photo.fileName,
-                photo.mimeType
-              );
-            } catch (_) {}
+          if (res.photoQueued) {
+            showToast('Photo will upload when online.', 'info');
+          } else if (res.photoError) {
+            showToast(
+              'Bill saved, but the photo was not uploaded. Add it on the member page.',
+              'error'
+            );
           }
           const admFee = applyAdmissionFee ? parseFloat(formData.admissionPrice) || 0 : 0;
           const ptAmt = formData.ptPlanType ? parseFloat(formData.ptAmount) || 0 : 0;
