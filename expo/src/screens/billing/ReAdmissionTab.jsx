@@ -21,6 +21,7 @@ import {
   getPlanTypes,
   getPlanPeriods,
   getPlanPrice,
+  planPriceError,
   getPtPlans,
   getPtPrice,
   computeNextDueDate,
@@ -106,6 +107,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
   const [searching, setSearching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [paidError, setPaidError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const [successModalData, setSuccessModalData] = useState(null);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [photo, setPhoto] = useState(null);
@@ -119,6 +121,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
   const [applyAdmissionFee, setApplyAdmissionFee] = useState(true);
   const [isAdmissionActive, setIsAdmissionActive] = useState(false);
   const [showingSavedConfig, setShowingSavedConfig] = useState(false);
+  const [memberMatrixFailed, setMemberMatrixFailed] = useState(false);
   // A lookup before the settings load uses a fee of 0.
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [termsPoints, setTermsPoints] = useState([]);
@@ -134,10 +137,11 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
     let cancelled = false;
     const loadConfig = async () => {
       try {
-        const [{ memberMatrix, ptMatrix, settings, fromCache }, terms] = await Promise.all([
-          loadPricingContext({ gymId }),
-          loadTermsFor('Re-Admission', { gymId }),
-        ]);
+        const [{ memberMatrix, ptMatrix, settings, fromCache, memberMatrixFailed: matrixFailed }, terms] =
+          await Promise.all([
+            loadPricingContext({ gymId }),
+            loadTermsFor('Re-Admission', { gymId }),
+          ]);
         if (cancelled) return;
 
         setPricingMatrix(memberMatrix || {});
@@ -145,6 +149,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
         setPtPricingMatrix(ptMatrix || {});
         setPtPlans(getPtPlans(ptMatrix));
         setShowingSavedConfig(Boolean(fromCache));
+        setMemberMatrixFailed(Boolean(matrixFailed));
         setTermsPoints(Array.isArray(terms) ? terms : []);
 
         if (settings && Object.keys(settings).length > 0) {
@@ -261,6 +266,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
             admissionPrice: String(gymSettings.reAdmissionFee || 0),
           });
           setIsAdmissionActive(false);
+          setFieldErrors({});
           showToast('Client not found', 'error');
           return;
         }
@@ -270,6 +276,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
 
       const data = res.data;
       showToast('Client found', 'success');
+      setFieldErrors({});
       setPhoto(null);
       setExistingImageUrl(data.imageUrl || null);
 
@@ -325,6 +332,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
     setPhoto(null);
     setExistingImageUrl(null);
     setIsAdmissionActive(false);
+    setFieldErrors({});
     setFormData({
       ...EMPTY_FORM(),
       admissionPrice: String(gymSettings.reAdmissionFee || 0),
@@ -339,6 +347,9 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
       PlanPeriod:
         nextPeriods.length === 0 || nextPeriods.includes(p.PlanPeriod) ? p.PlanPeriod : '',
     }));
+    setFieldErrors((e) =>
+      e.PlanType || e.PlanPeriod ? { ...e, PlanType: undefined, PlanPeriod: undefined } : e
+    );
   };
 
   const handleSubmit = async () => {
@@ -364,7 +375,14 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
     }
 
     const errs = {};
-    if (!formData.PlanType) {
+    // Validate empty plan list even before the user selects a plan or duration.
+    const priceErr =
+      (formData.PlanType && formData.PlanPeriod) || getPlanTypes(pricingMatrix).length === 0
+        ? planPriceError(pricingMatrix, formData.PlanType, formData.PlanPeriod, memberMatrixFailed)
+        : null;
+    if (priceErr) {
+      errs[priceErr.field] = priceErr.message;
+    } else if (!formData.PlanType) {
       errs.PlanType = 'Please select a Plan and Duration';
     } else if (!formData.PlanPeriod) {
       errs.PlanPeriod = 'Please select a Plan and Duration';
@@ -395,9 +413,11 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
     }
 
     if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
       showFirstError(errs);
       return;
     }
+    setFieldErrors({});
     const ageNum = formData.Age ? parseInt(formData.Age, 10) : NaN;
     const heightNum = formData.height ? parseFloat(formData.height) : NaN;
     const weightNum = formData.weight ? parseInt(formData.weight, 10) : NaN;
@@ -566,7 +586,6 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
       ? matrixPeriods
       : DEFAULT_PERIODS;
 
-  const planOptions = plans.length > 0 ? plans : ['Gym', 'Gym & Cardio', 'Personal Training'];
   const basePrice = computeBasePrice(formData.PlanType, formData.PlanPeriod);
   const totalPayable = parseFloat(formData.LastPaymentAmount) || 0;
   const paidEmpty = formData.paidAmount === '';
@@ -624,6 +643,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
                   admissionPrice: String(gymSettings.reAdmissionFee || 0),
                 });
                 setIsAdmissionActive(false);
+                setFieldErrors({});
               }
             }}
             containerStyle={{ marginBottom: 0 }}
@@ -717,10 +737,16 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
             testID="readmission-plan-select"
             label="Plan"
             placeholder="Select Plan"
-            emptyText="No plans yet. Add a plan in Settings first."
+            emptyText={
+              memberMatrixFailed
+                ? 'Plan prices did not load. Connect to the internet.'
+                : 'No plans yet. Add a plan in Settings first.'
+            }
             value={formData.PlanType}
-            options={planOptions.map((p) => ({ label: p, value: p }))}
+            options={plans.map((p) => ({ label: p, value: p }))}
             onChange={handlePlanChange}
+            error={fieldErrors.PlanType}
+            errorTestID="error-readmission-plan"
             required
           />
         </View>
@@ -731,7 +757,12 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
             placeholder="Select Duration"
             value={formData.PlanPeriod}
             options={durationOptions.map((p) => ({ label: p, value: p }))}
-            onChange={(period) => setFormData((p) => ({ ...p, PlanPeriod: period }))}
+            onChange={(period) => {
+              setFormData((p) => ({ ...p, PlanPeriod: period }));
+              setFieldErrors((e) => (e.PlanPeriod ? { ...e, PlanPeriod: undefined } : e));
+            }}
+            error={fieldErrors.PlanPeriod}
+            errorTestID="error-readmission-period"
             required
           />
         </View>

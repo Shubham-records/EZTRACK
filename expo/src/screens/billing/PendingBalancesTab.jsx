@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -99,57 +99,107 @@ export default function PendingBalancesTab() {
     setPaymentData({ amount: '', discount: '', paymentMode: 'CASH', notes: '' });
   };
 
+  const requestIdRef = useRef(0);
+
   const fetchBalances = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    const pageSize = 200;
+    const maxPages = 100;
+    const basePath =
+      filter === 'overdue' ? '/api/invoices/pending/overdue' : '/api/invoices/pending';
+    const seenIds = new Set();
+    const allRows = [];
+
     try {
       setLoading(true);
-      let url = '/api/invoices/pending';
-      if (filter === 'overdue') {
-        url = '/api/invoices/pending/overdue';
-      } else if (filter !== 'all') {
-        url += `?status_filter=${filter}`;
+      const sumPromise = api.get('/api/invoices/pending/summary');
+      let sumRes = null;
+      let pageFailed = false;
+
+      // Load pages in order until a page returns fewer than 200 rows.
+      for (let page = 1; page <= maxPages; page += 1) {
+        let url = `${basePath}?page=${page}&page_size=${pageSize}`;
+        if (filter !== 'overdue' && filter !== 'all') {
+          url += `&status_filter=${encodeURIComponent(filter)}`;
+        }
+
+        let balRes;
+        if (page === 1) {
+          [balRes, sumRes] = await Promise.all([api.get(url), sumPromise]);
+        } else {
+          balRes = await api.get(url);
+        }
+
+        // Ignore late answers after the filter changes.
+        if (requestId !== requestIdRef.current) return;
+
+        if (balRes.status === 403 || sumRes?.status === 403) {
+          setForbidden(true);
+          setBalances([]);
+          return;
+        }
+
+        if (!balRes.ok || !Array.isArray(balRes.data)) {
+          pageFailed = true;
+          break;
+        }
+
+        for (const row of balRes.data) {
+          const rowId = row?.id ?? row?._id;
+          if (rowId != null) {
+            if (seenIds.has(rowId)) continue;
+            seenIds.add(rowId);
+          }
+          allRows.push(row);
+        }
+
+        if (balRes.data.length < pageSize) {
+          break;
+        }
       }
 
-      const [balRes, sumRes] = await Promise.all([
-        api.get(url),
-        api.get('/api/invoices/pending/summary'),
-      ]);
-
-      if (balRes.status === 403 || sumRes.status === 403) {
-        setForbidden(true);
-        setBalances([]);
-        return;
-      }
+      if (requestId !== requestIdRef.current) return;
 
       setForbidden(false);
-      if (balRes.ok && Array.isArray(balRes.data)) {
-        setBalances(balRes.data);
+      if (!pageFailed) {
+        setBalances(allRows);
         setShowingCache(false);
-        saveBillingCache(`pending_list_${filter}`, balRes.data, gymId);
-        if (sumRes.ok && sumRes.data) {
+        saveBillingCache(`pending_list_${filter}`, allRows, gymId);
+        if (sumRes?.ok && sumRes.data) {
           setSummary(sumRes.data);
           saveBillingCache('pending_summary', sumRes.data, gymId);
         }
       } else {
-        // Offline / unreachable: show the last saved list for this gym.
+        // Offline or failed page: show the last saved list for this gym.
         const cachedList = await loadBillingCache(`pending_list_${filter}`, gymId);
+        if (requestId !== requestIdRef.current) return;
         if (cachedList && Array.isArray(cachedList.data)) {
           setBalances(cachedList.data);
           setShowingCache(true);
           const cachedSum = await loadBillingCache('pending_summary', gymId);
+          if (requestId !== requestIdRef.current) return;
           if (cachedSum?.data) setSummary(cachedSum.data);
         } else {
           setBalances([]);
+          // An empty list alone looks like no dues.
+          showToast('Failed to load pending balances', 'error');
         }
       }
     } catch (_) {
+      if (requestId !== requestIdRef.current) return;
       showToast('Failed to load pending balances', 'error');
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [filter, showToast, gymId]);
 
   useEffect(() => {
     fetchBalances();
+    return () => {
+      requestIdRef.current += 1;
+    };
   }, [fetchBalances]);
 
   useEffect(() => {

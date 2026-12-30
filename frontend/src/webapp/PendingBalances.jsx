@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import { Search, Filter, DollarSign, Phone, MessageCircle, Plus, X } from 'lucide-react';
@@ -33,34 +33,74 @@ export default function PendingBalances() {
         notes: ''
     });
 
+    const requestIdRef = useRef(0);
+
     useEffect(() => {
         fetchBalances();
         fetchSummary();
+        return () => {
+            requestIdRef.current += 1;
+        };
     }, [filter]);
 
     const fetchBalances = async () => {
+        const requestId = ++requestIdRef.current;
+        const pageSize = 200;
+        const maxPages = 100;
+        const basePath = filter === 'overdue' ? '/api/invoices/pending/overdue' : '/api/invoices/pending';
+        const seenIds = new Set();
+        const allRows = [];
+
         try {
-            let url = '/api/invoices/pending';
-            if (filter === 'overdue') {
-                url = '/api/invoices/pending/overdue';
-            } else if (filter !== 'all') {
-                url += `?status_filter=${filter}`;
+            // Load pages in order until a page returns fewer than 200 rows.
+            for (let page = 1; page <= maxPages; page += 1) {
+                const params = new URLSearchParams({
+                    page: String(page),
+                    page_size: String(pageSize),
+                });
+                if (filter !== 'overdue' && filter !== 'all') {
+                    params.set('status_filter', filter);
+                }
+
+                const res = await api.get(`${basePath}?${params.toString()}`);
+                // Ignore late answers after the filter changes.
+                if (requestId !== requestIdRef.current) return;
+
+                if (!res.ok || !Array.isArray(res.data)) {
+                    if (page > 1 || res.status !== 404) {
+                        const message = res.status === 0
+                            ? 'Could not reach the server. Check your connection.'
+                            : api.extractErrorMessage(res.data, 'Failed to load pending balances.');
+                        showToast(message, 'error');
+                    }
+                    return;
+                }
+
+                for (const row of res.data) {
+                    const rowId = row?.id ?? row?._id;
+                    if (rowId != null) {
+                        if (seenIds.has(rowId)) continue;
+                        seenIds.add(rowId);
+                    }
+                    allRows.push(row);
+                }
+
+                if (res.data.length < pageSize) {
+                    break;
+                }
             }
 
-            const res = await api.get(url);
-            if (res.ok) {
-                const data = res.data;
-                // Empty array = no pending balances, which is fine — show nothing
-                setBalances(data);
-            } else if (res.status !== 404) {
-                // Genuine server error (not just "no data")
-                console.warn('Pending balances fetch returned', res.status);
-            }
+            setBalances(allRows);
         } catch (e) {
+            if (requestId !== requestIdRef.current) return;
             // Network failure only
-            showToast('Could not reach the server. Check your connection.', 'error');
+            if (!e?.isReadOnly) {
+                showToast('Could not reach the server. Check your connection.', 'error');
+            }
         } finally {
-            setLoading(false);
+            if (requestId === requestIdRef.current) {
+                setLoading(false);
+            }
         }
     };
 

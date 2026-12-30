@@ -27,6 +27,7 @@ import {
   getPlanTypes,
   getPlanPeriods,
   getPlanPrice,
+  planPriceError,
   getPtPlans,
   getPtPrice,
   computeNextDueDate,
@@ -197,6 +198,8 @@ export default function BillingScreen({ navigation, route }) {
     enablePersonalTraining: false,
   });
   const [pricingFromCache, setPricingFromCache] = useState(false);
+  const [memberMatrixFailed, setMemberMatrixFailed] = useState(false);
+  const [pricingLoaded, setPricingLoaded] = useState(false);
   const [countryCode, setCountryCode] = useState('+91');
   const [admissionTerms, setAdmissionTerms] = useState([]);
   const [renewalTerms, setRenewalTerms] = useState([]);
@@ -287,6 +290,7 @@ export default function BillingScreen({ navigation, route }) {
       setMemberMatrix(pricingCtx.memberMatrix || {});
       setPtMatrix(pricingCtx.ptMatrix || {});
       setPricingFromCache(Boolean(pricingCtx.fromCache));
+      setMemberMatrixFailed(Boolean(pricingCtx.memberMatrixFailed));
       setAdmissionTerms(Array.isArray(admTerms) ? admTerms : []);
       setRenewalTerms(Array.isArray(renTerms) ? renTerms : []);
       setProteinTerms(Array.isArray(proTerms) ? proTerms : []);
@@ -311,6 +315,8 @@ export default function BillingScreen({ navigation, route }) {
           !prev.Name && prev.admissionPrice === '0' ? String(admFee) : prev.admissionPrice,
       }));
     } catch (_) {}
+    // A failed load must not block the forms.
+    setPricingLoaded(true);
   }, [gymId]);
 
   const fetchSupplements = useCallback(async () => {
@@ -935,9 +941,23 @@ export default function BillingScreen({ navigation, route }) {
       showToast('Please select a member first', 'error');
       return;
     }
+    // Without the prices, the plan check gives a wrong message.
+    if (!pricingLoaded) {
+      showToast('Plan prices are not loaded yet. Try again in a moment.', 'error');
+      return;
+    }
     const errs = {};
-    if (!renewalForm.PlanType) errs.PlanType = 'Plan is required';
-    if (!renewalForm.PlanPeriod) errs.PlanPeriod = 'Duration is required';
+    // Validate empty plan list even before the user selects a plan or duration.
+    const priceErr =
+      (renewalForm.PlanType && renewalForm.PlanPeriod) || getPlanTypes(memberMatrix).length === 0
+        ? planPriceError(memberMatrix, renewalForm.PlanType, renewalForm.PlanPeriod, memberMatrixFailed)
+        : null;
+    if (priceErr) {
+      errs[priceErr.field] = priceErr.message;
+    } else {
+      if (!renewalForm.PlanType) errs.PlanType = 'Plan is required';
+      if (!renewalForm.PlanPeriod) errs.PlanPeriod = 'Duration is required';
+    }
     if (!renewalForm.DateOfRenewal) errs.DateOfRenewal = 'Renewal Date is required';
     const paidErr = validatePaidAmount(
       renewalForm.paidAmount,
@@ -1697,7 +1717,13 @@ export default function BillingScreen({ navigation, route }) {
                     testID="admission-plan-select"
                     label="Gym Plan"
                     placeholder="Select Plan"
-                    emptyText="No plans yet. Add a plan in Settings first."
+                    emptyText={
+                      memberMatrixFailed
+                        ? 'Plan prices did not load. Connect to the internet.'
+                        : !pricingLoaded
+                        ? 'Plan prices are not loaded yet.'
+                        : 'No plans yet. Add a plan in Settings first.'
+                    }
                     value={admissionForm.PlanType}
                     options={admissionPlanOptions}
                     onChange={(plan) => {
@@ -2200,7 +2226,13 @@ export default function BillingScreen({ navigation, route }) {
                         testID="renewal-plan-select"
                         label="Plan"
                         placeholder="Select Plan"
-                        emptyText="No plans yet. Add a plan in Settings first."
+                        emptyText={
+                          memberMatrixFailed
+                            ? 'Plan prices did not load. Connect to the internet.'
+                            : !pricingLoaded
+                            ? 'Plan prices are not loaded yet.'
+                            : 'No plans yet. Add a plan in Settings first.'
+                        }
                         value={renewalForm.PlanType}
                         options={renewalPlanOptions}
                         onChange={(plan) => {
@@ -2210,7 +2242,11 @@ export default function BillingScreen({ navigation, route }) {
                             PlanType: plan,
                             PlanPeriod: validPeriods.includes(p.PlanPeriod) ? p.PlanPeriod : '',
                           }));
-                          setRenewalErrors((e) => (e.PlanType ? { ...e, PlanType: undefined } : e));
+                          setRenewalErrors((e) =>
+                            e.PlanType || e.PlanPeriod
+                              ? { ...e, PlanType: undefined, PlanPeriod: undefined }
+                              : e
+                          );
                         }}
                         error={renewalErrors.PlanType}
                         errorTestID="error-renewal-plan"

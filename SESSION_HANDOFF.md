@@ -59,13 +59,13 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - [ ] Refresh the website on each computer that has it open.
 - [ ] Khata totals under All, Supplement and Member. The old entries must be under Supplement.
 - [ ] Double dues: the same sale in the old Khatabook data and in an unpaid EZTRACK bill shows two times. The user must tell us before a delete.
-- [ ] "Readmission Discount (%)" in Settings is the percent to take off the admission fee.
+- [x] "Readmission Discount (%)" is the percent to take off the admission fee (user confirmed the rule on 2026-12-30).
 - [ ] Until the new APK: type 0 in "Paid" in the mobile app when a customer pays nothing.
 
 **Next steps, in order**
 1. Ask the user if the live Khata totals are correct. Look for double dues: an unpaid EZTRACK bill and an old Khata entry for the same sale. A read-only comparison was offered. Ask before you read live data.
-2. Ask the user to check "Readmission Discount (%)" in Settings.
-3. Connect the phone (unlocked). Test the four fixes of section 2e. Use Haiku.
+2. Done: the user confirmed the "Readmission Discount (%)" rule.
+3. Done: phone test of section 2e.
 4. Build the new APK and copy it to the phone. Then merge `main` into `mobile`.
 5. Open points: were any of the 8 Khatabook bills with extra money skipped at the import; the branch Phone and WhatsApp fields contain two numbers each; the user checks the live GST page, bills and signatory name.
 6. Later: daily database backups, paid Render plan, Razorpay after KYC, CI, own domain.
@@ -73,15 +73,34 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 ## 2e. Phone test and mobile fixes (2026-12-30, later session)
 
 - Phone test (Expo Go, local gym KHATAPHONE, login `owner_khataphone`): admission, renewal, re-admission and protein with a discount and part payment PASS. Empty "Paid" blocks the save in all four forms. Discount payments in Finance and Pending Balances PASS. Khata filters and balance PASS. An offline bill syncs one time only.
-- **Fixed in the code, NOT tested on the phone, NOT in an APK:**
+- **Fixed in the code and pushed to `webapp` and `main` (`704dfbf`, docs `e0fc920`). Tested on the phone, NOT in an APK.** The push had no backend or website change. After it, the API and the website answered 200. The deploy status was not checked. Sonnet review: no blocking issues.
   - Finance loads the invoice list again on each focus. Before, a new bill showed only after a pull down.
   - Khata bill rows have an "Open bill" link. It opens the bill in Finance.
   - A stopped save scrolls to the highest wrong field and shows the message of that field (`useScrollToField.js`).
   - A gym with no plan shows "No plans yet. Add a plan in Settings first."
 - `expo/.maestro/billing-discount.yaml`: all bill and payment steps passed in one run (178 steps). The last step (close the window with Back) passed only in a separate short test. Run the full file one time more. Names must have letters only, and each run needs new names and phones.
 - Known limit: "Open bill" puts a new copy of the tabs on top of Khata, as the side menu does. Back returns to Khata.
-- **Next:** connect the phone, test the four fixes, run the Maestro file, build the APK, then merge `main` into `mobile`.
-- Ask the user: was the Cloudflare password change on 2026-12-30 at 15:25 done by the user?
+- **Phone test of the four fixes: PASS (2026-12-30, Expo Go, local backend).** `billing-discount.yaml` passed in full (179 steps, exit 0). "Open bill" needs 4 Back presses to return to Khata. The scroll in Re-Admission is not proved, because the wrong field was possibly already on the screen.
+- Test files, outside the repo, in `C:/Users/KushagneeMohanta/AppData/Local/Temp/claude/s/`: `640727834352/scratchpad/khata_phone_env.sh` (backend variables), `khata_phone_owner.env` in the same folder (login for KHATAPHONE), `855516597023/scratchpad/ph.py` (fast phone driver; do not run it together with Maestro).
+- Local gym with no plan: `owner_noplan` / `OwnerPass123` in `eztrack_khata_phone`. It has 205 unpaid bills "Bulk 001" to "Bulk 205". KHATAPHONE member 21 had a plan "Old Plan" that is not in Settings.
+- Last names and phones used in tests: "Zb ... Ac", up to 9000000215. Use new ones.
+- The user wants fast phone tests: fill all fields at once and test only what changed.
+- Cloudflare: the user moved it to a different account on 2026-12-30 and made the password change. Rule from the user: push only, do not run deploy commands. Check production about 1 minute after a push to `main`. Edit the production database only when the user says so.
+
+## 2f. List order, Pending Balances and plan checks (2026-12-30, last session)
+
+- **Server and web:**
+  - Bills, expenses and pending balances have a stable order. Bills and expenses of one day show the newest first. Before, the order was random and a page could skip or repeat a row.
+  - Pending Balances loads all bills. Before, web and mobile showed a maximum of 50 with no message. The server default is now 200, which also helps the old APK.
+  - A deleted plan (member or Personal Training) that is added again shows again. Before, it stayed hidden.
+- **Mobile (needs a new APK):**
+  - Re-Admission has no invented plans when the gym has none.
+  - Renewal and Re-Admission stop the save when the plan or duration of the old member is not in Settings. Before, a bill of 0 rupees was possible.
+  - Pending Balances loads all pages.
+- Checks: 396 backend tests passed after the first fix. After the other changes, only the related tests ran (47 passed, user decision). The web build passes. The Playwright suite was not run. Phone check PASS. Sonnet review: no blocking issues.
+- Known limits: the Finance title "Invoices (50)" counts the loaded bills only. A New Admission that is saved offline loses its photo (`BillingScreen.jsx`, queued path). A due that is paid while more than 200 rows load can hide one row until the next refresh.
+- Not done: read-only check of the live Khata data for double sales. Ask the user first.
+- **Next:** build the APK, copy it to the phone, then merge `main` into `mobile`.
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
 
@@ -153,7 +172,7 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 ## 3. Next steps (in order)
 
 **Start here in the next session:**
-- a. Section 2c is deployed (commit `c90bbf5`). Ask the user before each push to `main`.
+- a. Build the new APK (sections 2e and 2f have the mobile changes). Copy it to the phone. Then merge `main` into `mobile`.
 - b. The user checks the live website and the live bills and reports faults.
 
 Then:

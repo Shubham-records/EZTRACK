@@ -100,7 +100,16 @@ async def get_expenses(
     else:
         offset = (page - 1) * page_size
 
-    stmt = stmt.order_by(Expense.date.desc()).offset(offset).limit(page_size + 1)
+    # Order same-day expenses by creation time and ID so pages stay stable.
+    stmt = (
+        stmt.order_by(
+            Expense.date.desc(),
+            Expense.createdAt.desc().nulls_last(),
+            Expense.id.desc(),
+        )
+        .offset(offset)
+        .limit(page_size + 1)
+    )
     res = await db.execute(stmt)
     rows = res.scalars().all()
 

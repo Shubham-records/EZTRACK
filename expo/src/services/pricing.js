@@ -43,6 +43,7 @@ export async function loadPricingContext({ gymId = null } = {}) {
   let ptMatrix = {};
   let settings = {};
   let fromCache = false;
+  let memberMatrixFailed = false;
 
   const [memberRes, ptRes, settingsRes] = await Promise.all([
     api.get('/api/settings/pricing/member-matrix').catch(() => ({ ok: false, data: null })),
@@ -58,6 +59,8 @@ export async function loadPricingContext({ gymId = null } = {}) {
     if (cached?.data && typeof cached.data === 'object') {
       memberMatrix = cached.data;
       fromCache = true;
+    } else {
+      memberMatrixFailed = true;
     }
   }
 
@@ -83,7 +86,7 @@ export async function loadPricingContext({ gymId = null } = {}) {
     }
   }
 
-  return { memberMatrix, ptMatrix, settings, fromCache };
+  return { memberMatrix, ptMatrix, settings, fromCache, memberMatrixFailed };
 }
 
 /**
@@ -137,6 +140,33 @@ export function getPlanPrice(memberMatrix, planType, planPeriod) {
     return cfg.price ? parseFloat(cfg.price) || 0 : 0;
   }
   return cfg ? parseFloat(cfg) || 0 : 0;
+}
+
+/** Return an error object when the plan or duration is missing from the matrix. */
+export function planPriceError(matrix, planType, planPeriod, loadFailed = false) {
+  const planTypes = getPlanTypes(matrix);
+  if (planTypes.length === 0) {
+    return {
+      field: 'PlanType',
+      message: loadFailed
+        ? 'Plan prices did not load. Connect to the internet and open this page again.'
+        : 'No plans yet. Add a plan in Settings first.',
+    };
+  }
+  if (!planTypes.includes(planType)) {
+    return {
+      field: 'PlanType',
+      message: 'This plan is not in Settings. Select a plan.',
+    };
+  }
+  const planPeriods = getPlanPeriods(matrix, planType);
+  if (!planPeriods.includes(planPeriod)) {
+    return {
+      field: 'PlanPeriod',
+      message: 'This duration is not in Settings. Select a duration.',
+    };
+  }
+  return null;
 }
 
 export function getPtPlans(ptMatrix) {

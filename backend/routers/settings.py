@@ -136,6 +136,8 @@ async def update_member_pricing_bulk(
             existing = res.scalars().first()
             if existing:
                 existing.basePrice = float(price)
+                # A deleted plan that is added again must show again.
+                existing.isActive = True
             else:
                 db.add(MemberPricing(
                     gymId=current_gym.id,
@@ -287,6 +289,8 @@ async def update_pt_pricing_bulk(
             existing = res.scalars().first()
             if existing:
                 existing.basePrice = float(price)
+                # A deleted plan that is added again must show again.
+                existing.isActive = True
             else:
                 new_config = PTPricing(
                     gymId=current_gym.id,

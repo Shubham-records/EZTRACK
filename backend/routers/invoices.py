@@ -196,7 +196,12 @@ async def get_invoices(
     # backward compat). List views that don't need line-item detail should pass ?include_lines=false.
     if include_lines:
         stmt = stmt.options(selectinload(Invoice.lineItems))
-    stmt = (stmt.order_by(Invoice.invoiceDate.desc())
+    # Order same-day bills by creation time and ID so offset pages stay stable.
+    stmt = (stmt.order_by(
+                   Invoice.invoiceDate.desc(),
+                   Invoice.createdAt.desc().nulls_last(),
+                   Invoice.id.desc(),
+               )
                .offset(offset)
                .limit(page_size + 1))
     inv_res = await db.execute(stmt)
@@ -458,7 +463,7 @@ async def get_pending_balances(
     status_filter: Optional[str] = None,
     entity_type: Optional[str] = None,
     page: int = 1,
-    page_size: int = 50,
+    page_size: int = 200,
     current_gym: Gym = Depends(get_current_gym),
     branch_filter: list | None = Depends(get_branch_filter),
     db: AsyncSession = Depends(get_async_db),
@@ -483,7 +488,16 @@ async def get_pending_balances(
     elif entity_type == 'external':
         stmt = stmt.where(Invoice.memberId == None)
 
-    stmt = stmt.order_by(Invoice.dueDate).offset((page - 1) * page_size).limit(page_size)
+    # Order equal due dates by creation time and ID so pages stay stable.
+    stmt = (
+        stmt.order_by(
+            Invoice.dueDate.asc().nulls_last(),
+            Invoice.createdAt.asc().nulls_last(),
+            Invoice.id.asc(),
+        )
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
     res = await db.execute(stmt)
     invoices = res.scalars().all()
 
@@ -578,7 +592,7 @@ async def get_pending_summary(
 @pending_router.get("/overdue")
 async def get_overdue_balances(
     page: int = 1,
-    page_size: int = 50,
+    page_size: int = 200,
     current_gym: Gym = Depends(get_current_gym),
     branch_filter: list | None = Depends(get_branch_filter),
     db: AsyncSession = Depends(get_async_db),
@@ -595,7 +609,16 @@ async def get_overdue_balances(
     if branch_filter is not None:
         stmt = stmt.where(or_(Invoice.branchId.in_(branch_filter), Invoice.branchId.is_(None)))
 
-    stmt = stmt.order_by(Invoice.dueDate).offset((page - 1) * page_size).limit(page_size)
+    # Order equal due dates by creation time and ID so pages stay stable.
+    stmt = (
+        stmt.order_by(
+            Invoice.dueDate.asc().nulls_last(),
+            Invoice.createdAt.asc().nulls_last(),
+            Invoice.id.asc(),
+        )
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
     res = await db.execute(stmt)
     invoices = res.scalars().all()
 
