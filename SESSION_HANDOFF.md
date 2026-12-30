@@ -1,6 +1,6 @@
 # EZTRACK session handoff
 
-Last update: 2026-12-30. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
+Last update: 2026-12-31. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
 
 ## 1. Current state
 
@@ -8,7 +8,7 @@ Last update: 2026-12-30. Read this file first in a new session. Read `CLAUDE.md`
 - Database head: `018_khata_bills` (see section 2d).
 - Backend tests: 395 passed (last full run, 2026-12-30, three new local databases `eztrack_rel_a/b/c` in parallel). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 26 of 26 passed against a local stack (2026-12-30).
-- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-29 22:01 from `e81cc39` with the Khata page. A copy to share is on the phone: `Download/EZTRACK-2026-12-29-khata.apk`. The user installs it. The older `Download/EZTRACK-2026-12-29.apk` (13:13) has no Khata page. The older `Download/eztrack.apk` (2026-12-16) is out of date.
+- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-31 00:48 from `3ab9602` with all mobile fixes of sections 2d, 2e and 2f. Copy on the phone: `Download/EZTRACK-2026-12-31.apk`. The user installs it (not installed yet; the phone has the 2026-12-29 13:13 build). The three older EZTRACK files in `Download` are out of date.
 
 ## 2. Done (this period)
 
@@ -102,8 +102,8 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - **Offline photo (mobile, needs a new APK):** New Admission, Renewal and Re-Admission lost the photo when the save was queued offline, and hid a failed upload. `api.postWithPhoto` now queues the bill and the photo together. In the sync list, "Discard" on a photo row removes only the photo. Before, it also removed the bill that was not sent.
   - Phone test (Expo Go, local backend, fake local photo storage): admission online, admission offline and re-admission offline PASS. Discard of a photo PASS. Renewal offline with a photo was not tested. In one run the first tap on save did nothing and the second one worked; the cause is not known (possibly the test driver and the terms switch).
   - A STAFF user cannot upload a member photo (403), so the photo row fails for that user.
-- **Open: double sales in the live Khata.** The user permits a read-only check. The office network does not resolve the Supabase host name, so use a different network. Show the list to the user before a delete.
-- **Next:** build the APK, copy it to the phone, then merge `main` into `mobile`.
+- **Open: double sales in the live Khata.** The user permits a read-only check. The company tunnel on this computer (`ZTNATunnelService`) does not resolve the Supabase host name, also on the home Wi-Fi. The user must turn it off, or run the query in the Supabase SQL Editor. Show the list to the user before a delete.
+- **Next:** the user installs the new APK and checks it.
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
 
@@ -175,7 +175,7 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 ## 3. Next steps (in order)
 
 **Start here in the next session:**
-- a. Build the new APK (sections 2e and 2f have the mobile changes). Copy it to the phone. Then merge `main` into `mobile`.
+- a. Ask the user for the result of the new APK (2026-12-31) and of the double sale check.
 - b. The user checks the live website and the live bills and reports faults.
 
 Then:
