@@ -1,0 +1,628 @@
+appId: host.exp.exponent
+---
+# Billing discount and part payment (Expo Go, LOCAL backend only, invented data).
+#
+# Covers: New Admission, Renewal, Re-Admission, Supplement (protein) with a
+# discount and a part payment each, then one discount payment in Finance.
+#
+# Needs in the phone app: logged in to the test gym (Gym KHATAPHONE, local backend).
+# Needs one existing member in that gym with an open bill: EXISTING_NAME (renewal search) and EXISTING_CLIENT_ID (numeric Client ID, re-admission search).
+# No password is in this file. Log in once by hand before the run.
+#
+# Example (run from the repo root, phone over adb, Metro on 9081):
+#   maestro test expo/.maestro/billing-discount.yaml ^
+#     -e ADM_NAME="Zt Disc Admit Ab" -e ADM_MOBILE=9000000174 ^
+#     -e EXISTING_NAME="Zt Admit One" -e EXISTING_CLIENT_ID=6 ^
+#     -e PROTEIN_NAME="Zt Disc Protein Ab" -e PROTEIN_MOBILE=9000000175
+#
+# Names must have letters and spaces only (2 to 50 characters). No digits.
+# Use a new name and a new phone for each run (ADM_* and PROTEIN_*).
+# A name with digits stops the Save with an error at the top of the form.
+# Amounts asserted below match the test data: Test Whey 300, admission fee 1000.
+- runFlow: common/open_app.yaml
+- tapOn:
+    id: "header-menu-btn"
+    optional: true
+- tapOn:
+    id: "drawer-nav-billing"
+    optional: true
+- swipe:
+    start: "10%,14%"
+    end: "90%,14%"
+    duration: 150
+- swipe:
+    start: "10%,14%"
+    end: "90%,14%"
+    duration: 150
+- extendedWaitUntil:
+    visible:
+      id: "billing-tab-admission"
+    timeout: 10000
+- swipe:
+    start: "20%,14%"
+    end: "90%,14%"
+    duration: 150
+- tapOn:
+    id: "billing-tab-admission"
+# ---------- 1. New Admission: discount 100, part payment 500 ----------
+- swipe:
+    start: "50%,30%"
+    end: "50%,90%"
+    duration: 150
+- swipe:
+    start: "50%,30%"
+    end: "50%,90%"
+    duration: 150
+- tapOn:
+    id: "admission-name-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 60
+- inputText: "${ADM_NAME}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-gender-select"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 100
+    timeout: 30000
+- tapOn:
+    id: "admission-gender-select"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "admission-gender-select-option-M"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "admission-age-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 15
+- inputText: "29"
+- hideKeyboard
+- swipe:
+    start: "50%,70%"
+    end: "50%,45%"
+    duration: 200
+- tapOn:
+    id: "admission-mobile-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 40
+- inputText: "${ADM_MOBILE}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-plan-select"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 80
+    timeout: 30000
+- tapOn:
+    id: "admission-plan-select"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "admission-plan-select-option-strength"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "admission-period-select"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "admission-period-select-option-Monthly"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "admission-discount-input"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "admission-discount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "100"
+- hideKeyboard
+- tapOn:
+    id: "admission-paid-amount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "500"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "admission-agree-terms-switch"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- runFlow:
+    when:
+      visible:
+        id: "admission-agree-terms-switch"
+        checked: false
+    commands:
+      - tapOn:
+          id: "admission-agree-terms-switch"
+          retryTapIfNoChange: false
+          waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "admission-submit-btn"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- assertVisible: ".*1,900.*"
+- assertVisible: ".*1,400.*"
+- tapOn:
+    id: "admission-submit-btn"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "admission-dup-continue-btn"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "billing-done-btn"
+    timeout: 15000
+- tapOn:
+    id: "billing-done-btn"
+- extendedWaitUntil:
+    notVisible:
+      id: "billing-done-btn"
+    timeout: 10000
+# ---------- 2. Renewal: discount 50, part payment 200 ----------
+- tapOn:
+    id: "billing-tab-renewal"
+- runFlow:
+    when:
+      visible:
+        id: "renewal-clear-member-btn"
+    commands:
+      - tapOn:
+          id: "renewal-clear-member-btn"
+- tapOn:
+    id: "renewal-search-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- inputText: "${EXISTING_NAME}"
+- hideKeyboard
+- tapOn:
+    id: "renewal-result-0"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "renewal-plan-select"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "renewal-plan-select"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "renewal-plan-select-option-strength"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "renewal-period-select"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "renewal-period-select-option-Monthly"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "renewal-discount-input"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "renewal-discount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "50"
+- hideKeyboard
+- tapOn:
+    id: "renewal-paid-amount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "200"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "renewal-payment-mode-UPI"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "renewal-payment-mode-UPI"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "renewal-agree-terms-switch"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- runFlow:
+    when:
+      visible:
+        id: "renewal-agree-terms-switch"
+        checked: false
+    commands:
+      - tapOn:
+          id: "renewal-agree-terms-switch"
+          retryTapIfNoChange: false
+          waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "renewal-submit-btn"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- assertVisible: ".*Due.*"
+- tapOn:
+    id: "renewal-submit-btn"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "admission-dup-continue-btn"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "billing-done-btn"
+    timeout: 15000
+- tapOn:
+    id: "billing-done-btn"
+- extendedWaitUntil:
+    notVisible:
+      id: "billing-done-btn"
+    timeout: 10000
+# ---------- 3. Re-Admission: discount 100, part payment 400 ----------
+- tapOn:
+    id: "billing-tab-readmission"
+- runFlow:
+    when:
+      visible:
+        id: "readmission-client-input"
+    commands:
+      - tapOn:
+          id: "readmission-client-input"
+          retryTapIfNoChange: false
+          waitToSettleTimeoutMs: 200
+      - eraseText: 40
+      - inputText: "${EXISTING_CLIENT_ID}"
+      - hideKeyboard
+      - tapOn:
+          id: "readmission-search-btn"
+          retryTapIfNoChange: false
+          waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "readmission-plan-select"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "readmission-plan-select"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "readmission-plan-select-option-strength"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "readmission-period-select"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "readmission-period-select-option-Monthly"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "readmission-discount-input"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "readmission-discount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "100"
+- hideKeyboard
+- tapOn:
+    id: "readmission-paid-amount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "400"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "readmission-payment-mode-UPI"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "readmission-payment-mode-UPI"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "readmission-agree-terms-switch"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- runFlow:
+    when:
+      visible:
+        id: "readmission-agree-terms-switch"
+        checked: false
+    commands:
+      - tapOn:
+          id: "readmission-agree-terms-switch"
+          retryTapIfNoChange: false
+          waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "readmission-submit-btn"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- assertVisible: ".*Due.*"
+- tapOn:
+    id: "readmission-submit-btn"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "admission-dup-continue-btn"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "billing-done-btn"
+    timeout: 15000
+- tapOn:
+    id: "billing-done-btn"
+- extendedWaitUntil:
+    notVisible:
+      id: "billing-done-btn"
+    timeout: 10000
+# ---------- 4. Supplement (protein): additional 50, discount 30, part payment 100 ----------
+- swipe:
+    start: "90%,14%"
+    end: "20%,14%"
+    duration: 150
+- tapOn:
+    id: "billing-tab-supplement"
+- swipe:
+    start: "50%,30%"
+    end: "50%,90%"
+    duration: 150
+- swipe:
+    start: "50%,30%"
+    end: "50%,90%"
+    duration: 150
+- tapOn:
+    id: "supplement-customer-name-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 40
+- inputText: "${PROTEIN_NAME}"
+- hideKeyboard
+- tapOn:
+    id: "supplement-whatsapp-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 40
+- inputText: "${PROTEIN_MOBILE}"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-product-[0-9a-f-]{36}"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 100
+    timeout: 30000
+- tapOn:
+    id: "supplement-product-[0-9a-f-]{36}"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- extendedWaitUntil:
+    visible:
+      id: "supplement-cart-item-.*"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "supplement-additional-input"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "supplement-additional-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "50"
+- hideKeyboard
+- tapOn:
+    id: "supplement-discount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "30"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-payment-status-select"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "supplement-payment-status-select"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- tapOn:
+    id: "supplement-payment-status-select-option-PARTIAL"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "supplement-paid-amount-input"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "supplement-paid-amount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "100"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "supplement-payment-mode-UPI"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "supplement-payment-mode-UPI"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "supplement-submit-btn"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- assertVisible: ".*₹320.*"
+- assertVisible: ".*₹220.*"
+- tapOn:
+    id: "supplement-submit-btn"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- extendedWaitUntil:
+    visible:
+      id: "billing-done-btn"
+    timeout: 15000
+- tapOn:
+    id: "billing-done-btn"
+- extendedWaitUntil:
+    notVisible:
+      id: "billing-done-btn"
+    timeout: 10000
+# ---------- 5. Finance: discount payment on the new admission bill (300 paid, 100 discount) ----------
+- tapOn:
+    id: "header-menu-btn"
+    optional: true
+- tapOn:
+    id: "drawer-nav-finance"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "invoices-search-input"
+    timeout: 10000
+- swipe:
+    start: "50%,38%"
+    end: "50%,70%"
+    duration: 300
+- extendedWaitUntil:
+    visible:
+      id: "invoice-status-filter-all"
+    timeout: 10000
+- tapOn:
+    id: "invoices-search-clear-btn"
+    optional: true
+- tapOn:
+    id: "invoices-search-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- inputText: "${ADM_NAME}"
+- hideKeyboard
+- tapOn:
+    text: "Collect Payment"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- scrollUntilVisible:
+    element:
+      id: "invoice-pay-amount-input"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "invoice-pay-amount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "300"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: "pay-discount-input"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "pay-discount-input"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+- eraseText: 10
+- inputText: "100"
+- hideKeyboard
+- assertVisible: ".*1,000.*"
+- scrollUntilVisible:
+    element:
+      id: "invoice-confirm-payment-btn"
+    direction: "DOWN"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+- tapOn:
+    id: "invoice-confirm-payment-btn"
+    retryTapIfNoChange: false
+    waitToSettleTimeoutMs: 200
+# The payment is saved when the balance is 1,000 (1,400 - 300 paid - 100 discount).
+- scrollUntilVisible:
+    element:
+      text: "Full Balance .*1,000.*"
+    direction: "UP"
+    visibilityPercentage: 50
+    speed: 40
+    timeout: 30000
+# Maestro does not find the close button of this window, so use the Back key.
+- back
+- extendedWaitUntil:
+    notVisible: "Invoice Details"
+    timeout: 8000

@@ -79,7 +79,7 @@ const EMPTY_FORM = () => ({
   ptAmount: '0',
 });
 
-export default function ReAdmissionTab({ navigation }) {
+export default function ReAdmissionTab({ navigation, registerField, scrollToFirstError }) {
   const { theme } = useTheme();
   const { showToast } = useToast();
   const { currentUser, gymId, userId } = useAuth();
@@ -342,47 +342,62 @@ export default function ReAdmissionTab({ navigation }) {
   };
 
   const handleSubmit = async () => {
+    const showFirstError = (errs) => {
+      if (scrollToFirstError) {
+        scrollToFirstError(errs, (_key, message) => {
+          showToast(message, 'error');
+        });
+      } else {
+        showToast(Object.values(errs)[0], 'error');
+      }
+    };
+
     if (!formData.Name || !formData.MembershipReceiptnumber) {
-      showToast('Search and select a valid Client ID first', 'error');
-      return;
-    }
-    if (!formData.PlanType || !formData.PlanPeriod) {
-      showToast('Please select a Plan and Duration', 'error');
-      return;
-    }
-    if (!formData.DateOfReJoin) {
-      showToast('Please select a Re-Join Date', 'error');
-      return;
-    }
-    if (!formData.agreeTerms) {
-      showToast('Please agree to the terms and conditions', 'error');
+      showFirstError({ clientNumber: 'Search and select a valid Client ID first' });
       return;
     }
 
     const receiptNum = parseInt(formData.MembershipReceiptnumber, 10);
     if (isNaN(receiptNum)) {
-      showToast('Invalid Client ID', 'error');
+      showFirstError({ clientNumber: 'Invalid Client ID' });
       return;
+    }
+
+    const errs = {};
+    if (!formData.PlanType) {
+      errs.PlanType = 'Please select a Plan and Duration';
+    } else if (!formData.PlanPeriod) {
+      errs.PlanPeriod = 'Please select a Plan and Duration';
+    }
+    if (!formData.DateOfReJoin) {
+      errs.DateOfReJoin = 'Please select a Re-Join Date';
     }
 
     const totalNum = parseFloat(formData.LastPaymentAmount) || 0;
     // The field shows this error while Paid is empty.
     const paidMissing = paidMissingError(formData.paidAmount, totalNum);
-    if (paidMissing) {
-      showToast(paidMissing, 'error');
-      return;
-    }
     const paidNum = parseFloat(formData.paidAmount) || 0;
-    if (paidNum < 0 || paidNum > totalNum) {
+    if (paidMissing) {
+      errs.paidMissing = paidMissing;
+    } else if (paidNum < 0 || paidNum > totalNum) {
       const msg =
         paidNum < 0
           ? 'Paid amount cannot be negative'
           : `Paid amount cannot exceed total (₹${totalNum.toLocaleString('en-IN')})`;
       setPaidError(msg);
-      showToast(msg, 'error');
+      errs.paidAmount = msg;
+    } else {
+      setPaidError('');
+    }
+
+    if (!formData.agreeTerms) {
+      errs.agreeTerms = 'Please agree to the terms and conditions';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      showFirstError(errs);
       return;
     }
-    setPaidError('');
     const ageNum = formData.Age ? parseInt(formData.Age, 10) : NaN;
     const heightNum = formData.height ? parseFloat(formData.height) : NaN;
     const weightNum = formData.weight ? parseInt(formData.weight, 10) : NaN;
@@ -593,7 +608,7 @@ export default function ReAdmissionTab({ navigation }) {
       )}
 
       {/* Search by Client ID */}
-      <View style={styles.searchRow}>
+      <View ref={registerField?.('clientNumber')} collapsable={false} style={styles.searchRow}>
         <View style={{ flex: 1, marginRight: 8 }}>
           <Input
             testID="readmission-client-input"
@@ -697,26 +712,29 @@ export default function ReAdmissionTab({ navigation }) {
 
       {/* Plan & Duration selectors */}
       <View style={styles.twoCol}>
-        <SelectField
-          testID="readmission-plan-select"
-          label="Plan"
-          placeholder="Select Plan"
-          value={formData.PlanType}
-          options={planOptions.map((p) => ({ label: p, value: p }))}
-          onChange={handlePlanChange}
-          required
-          containerStyle={{ flex: 1, marginRight: 8 }}
-        />
-        <SelectField
-          testID="readmission-period-select"
-          label="Duration"
-          placeholder="Select Duration"
-          value={formData.PlanPeriod}
-          options={durationOptions.map((p) => ({ label: p, value: p }))}
-          onChange={(period) => setFormData((p) => ({ ...p, PlanPeriod: period }))}
-          required
-          containerStyle={{ flex: 1 }}
-        />
+        <View ref={registerField?.('PlanType')} collapsable={false} style={{ flex: 1, marginRight: 8 }}>
+          <SelectField
+            testID="readmission-plan-select"
+            label="Plan"
+            placeholder="Select Plan"
+            emptyText="No plans yet. Add a plan in Settings first."
+            value={formData.PlanType}
+            options={planOptions.map((p) => ({ label: p, value: p }))}
+            onChange={handlePlanChange}
+            required
+          />
+        </View>
+        <View ref={registerField?.('PlanPeriod')} collapsable={false} style={{ flex: 1 }}>
+          <SelectField
+            testID="readmission-period-select"
+            label="Duration"
+            placeholder="Select Duration"
+            value={formData.PlanPeriod}
+            options={durationOptions.map((p) => ({ label: p, value: p }))}
+            onChange={(period) => setFormData((p) => ({ ...p, PlanPeriod: period }))}
+            required
+          />
+        </View>
       </View>
 
       {enablePersonalTraining && ptPlans.length > 0 && (
@@ -733,13 +751,15 @@ export default function ReAdmissionTab({ navigation }) {
         />
       )}
 
-      <DateField
-        testID="readmission-rejoin-date"
-        label="Re-Join Date"
-        value={formData.DateOfReJoin}
-        onChange={(d) => setFormData((p) => ({ ...p, DateOfReJoin: d }))}
-        required
-      />
+      <View ref={registerField?.('DateOfReJoin')} collapsable={false}>
+        <DateField
+          testID="readmission-rejoin-date"
+          label="Re-Join Date"
+          value={formData.DateOfReJoin}
+          onChange={(d) => setFormData((p) => ({ ...p, DateOfReJoin: d }))}
+          required
+        />
+      </View>
 
       <View
         testID="readmission-expiry-date"
@@ -832,23 +852,25 @@ export default function ReAdmissionTab({ navigation }) {
           }}
         />
 
-        <Input
-          testID="readmission-paid-amount-input"
-          label="Paid Amount (₹)"
-          keyboardType="numeric"
-          value={formData.paidAmount}
-          onChangeText={(t) => {
-            setFormData((p) => ({ ...p, paidAmount: t, paidTouched: t !== '' }));
-            setPaidError('');
-          }}
-          error={
-            paidError ||
-            paidMissingError(formData.paidAmount, formData.LastPaymentAmount) ||
-            paidOverTotalError(formData)
-          }
-          errorTestID="error-readmission-paid"
-          containerStyle={{ marginTop: 10, marginBottom: pendingAmt > 0 ? 8 : 0 }}
-        />
+        <View ref={registerField?.('paidAmount')} collapsable={false}>
+          <Input
+            testID="readmission-paid-amount-input"
+            label="Paid Amount (₹)"
+            keyboardType="numeric"
+            value={formData.paidAmount}
+            onChangeText={(t) => {
+              setFormData((p) => ({ ...p, paidAmount: t, paidTouched: t !== '' }));
+              setPaidError('');
+            }}
+            error={
+              paidError ||
+              paidMissingError(formData.paidAmount, formData.LastPaymentAmount) ||
+              paidOverTotalError(formData)
+            }
+            errorTestID="error-readmission-paid"
+            containerStyle={{ marginTop: 10, marginBottom: pendingAmt > 0 ? 8 : 0 }}
+          />
+        </View>
 
         <MoneySummary
           testID="readmission-money-summary"
@@ -916,7 +938,7 @@ export default function ReAdmissionTab({ navigation }) {
         </View>
       )}
 
-      <View style={styles.termsRow}>
+      <View ref={registerField?.('agreeTerms')} collapsable={false} style={styles.termsRow}>
         <Switch
           testID="readmission-agree-terms-switch"
           value={!!formData.agreeTerms}

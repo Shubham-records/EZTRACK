@@ -52,6 +52,7 @@ import MobileDrawer from '../../components/MobileDrawer';
 import BillingSuccessModal from '../../components/BillingSuccessModal';
 import PendingBalancesTab from './PendingBalancesTab';
 import ReAdmissionTab from './ReAdmissionTab';
+import useScrollToField from './useScrollToField';
 import { colors } from '../../theme/colors';
 
 const PAYMENT_MODES = ['CASH', 'UPI', 'CARD', 'BANK'];
@@ -179,6 +180,8 @@ export default function BillingScreen({ navigation, route }) {
   ); // 'admission' | 'readmission' | 'renewal' | 'pending' | 'supplement'
   const tabBarScrollRef = useRef(null);
   const tabLayoutsRef = useRef({});
+  const scrollViewRef = useRef(null);
+  const { registerField, scrollToFirstError } = useScrollToField(scrollViewRef);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [supplementsForbidden, setSupplementsForbidden] = useState(false);
@@ -607,7 +610,9 @@ export default function BillingScreen({ navigation, route }) {
 
     setAdmissionErrors(errs);
     if (Object.keys(errs).length > 0) {
-      showToast(Object.values(errs)[0], 'error');
+      scrollToFirstError(errs, (_key, message) => {
+        showToast(message, 'error');
+      });
       return false;
     }
     return true;
@@ -944,7 +949,9 @@ export default function BillingScreen({ navigation, route }) {
     if (!renewalForm.agreeTerms) errs.agreeTerms = 'Please agree to the terms and conditions';
     setRenewalErrors(errs);
     if (Object.keys(errs).length > 0) {
-      showToast(Object.values(errs)[0], 'error');
+      scrollToFirstError(errs, (_key, message) => {
+        showToast(message, 'error');
+      });
       return;
     }
 
@@ -1186,7 +1193,9 @@ export default function BillingScreen({ navigation, route }) {
     if (additionalInput < 0) errs.additional = 'Additional amount cannot be negative';
     if (Object.keys(errs).length > 0) {
       setSaleErrors(errs);
-      showToast(Object.values(errs)[0], 'error');
+      scrollToFirstError(errs, (_key, message) => {
+        showToast(message, 'error');
+      });
       return;
     }
     setSaleErrors({});
@@ -1461,7 +1470,11 @@ export default function BillingScreen({ navigation, route }) {
         behavior="padding"
         style={{ flex: 1 }}
       >
-        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          ref={scrollViewRef}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
           {/* TAB 1: NEW ADMISSION */}
           {activeTab === 'admission' && (
             <View
@@ -1516,82 +1529,88 @@ export default function BillingScreen({ navigation, route }) {
                 onRemove={() => setAdmissionPhoto(null)}
               />
 
-              <Input
-                testID="admission-name-input"
-                label="Full Name"
-                placeholder="e.g. John Doe"
-                value={admissionForm.Name}
-                onChangeText={(t) => {
-                  setAdmissionForm((p) => ({ ...p, Name: t.slice(0, 50) }));
-                  clearAdmissionError('Name');
-                }}
-                error={admissionErrors.Name}
-                errorTestID="error-admission-name"
-                required
-              />
-
-              <View style={styles.twoCol}>
-                <SelectField
-                  testID="admission-gender-select"
-                  label="Gender"
-                  placeholder="Select Gender"
-                  value={admissionForm.Gender}
-                  options={GENDER_OPTIONS}
-                  onChange={(v) => {
-                    setAdmissionForm((p) => ({ ...p, Gender: v }));
-                    clearAdmissionError('Gender');
-                  }}
-                  error={admissionErrors.Gender}
-                  errorTestID="error-admission-gender"
-                  required
-                  containerStyle={{ flex: 1, marginRight: 8 }}
-                />
+              <View ref={registerField('Name')} collapsable={false}>
                 <Input
-                  testID="admission-age-input"
-                  label="Age"
-                  placeholder="Years"
-                  keyboardType="numeric"
-                  value={admissionForm.Age}
+                  testID="admission-name-input"
+                  label="Full Name"
+                  placeholder="e.g. John Doe"
+                  value={admissionForm.Name}
                   onChangeText={(t) => {
-                    setAdmissionForm((p) => ({ ...p, Age: t }));
-                    clearAdmissionError('Age');
+                    setAdmissionForm((p) => ({ ...p, Name: t.slice(0, 50) }));
+                    clearAdmissionError('Name');
                   }}
-                  error={admissionErrors.Age}
-                  errorTestID="error-admission-age"
+                  error={admissionErrors.Name}
+                  errorTestID="error-admission-name"
                   required
-                  containerStyle={{ flex: 1 }}
                 />
               </View>
 
               <View style={styles.twoCol}>
-                <Input
-                  testID="admission-height-input"
-                  label="Height (ft)"
-                  placeholder="e.g. 5.8"
-                  keyboardType="decimal-pad"
-                  value={admissionForm.height}
-                  onChangeText={(t) => {
-                    setAdmissionForm((p) => ({ ...p, height: t }));
-                    clearAdmissionError('height');
-                  }}
-                  error={admissionErrors.height}
-                  errorTestID="error-admission-height"
-                  containerStyle={{ flex: 1, marginRight: 8 }}
-                />
-                <Input
-                  testID="admission-weight-input"
-                  label="Weight (kg)"
-                  placeholder="e.g. 70"
-                  keyboardType="numeric"
-                  value={admissionForm.weight}
-                  onChangeText={(t) => {
-                    setAdmissionForm((p) => ({ ...p, weight: t }));
-                    clearAdmissionError('weight');
-                  }}
-                  error={admissionErrors.weight}
-                  errorTestID="error-admission-weight"
-                  containerStyle={{ flex: 1 }}
-                />
+                <View ref={registerField('Gender')} collapsable={false} style={{ flex: 1, marginRight: 8 }}>
+                  <SelectField
+                    testID="admission-gender-select"
+                    label="Gender"
+                    placeholder="Select Gender"
+                    value={admissionForm.Gender}
+                    options={GENDER_OPTIONS}
+                    onChange={(v) => {
+                      setAdmissionForm((p) => ({ ...p, Gender: v }));
+                      clearAdmissionError('Gender');
+                    }}
+                    error={admissionErrors.Gender}
+                    errorTestID="error-admission-gender"
+                    required
+                  />
+                </View>
+                <View ref={registerField('Age')} collapsable={false} style={{ flex: 1 }}>
+                  <Input
+                    testID="admission-age-input"
+                    label="Age"
+                    placeholder="Years"
+                    keyboardType="numeric"
+                    value={admissionForm.Age}
+                    onChangeText={(t) => {
+                      setAdmissionForm((p) => ({ ...p, Age: t }));
+                      clearAdmissionError('Age');
+                    }}
+                    error={admissionErrors.Age}
+                    errorTestID="error-admission-age"
+                    required
+                  />
+                </View>
+              </View>
+
+              <View style={styles.twoCol}>
+                <View ref={registerField('height')} collapsable={false} style={{ flex: 1, marginRight: 8 }}>
+                  <Input
+                    testID="admission-height-input"
+                    label="Height (ft)"
+                    placeholder="e.g. 5.8"
+                    keyboardType="decimal-pad"
+                    value={admissionForm.height}
+                    onChangeText={(t) => {
+                      setAdmissionForm((p) => ({ ...p, height: t }));
+                      clearAdmissionError('height');
+                    }}
+                    error={admissionErrors.height}
+                    errorTestID="error-admission-height"
+                  />
+                </View>
+                <View ref={registerField('weight')} collapsable={false} style={{ flex: 1 }}>
+                  <Input
+                    testID="admission-weight-input"
+                    label="Weight (kg)"
+                    placeholder="e.g. 70"
+                    keyboardType="numeric"
+                    value={admissionForm.weight}
+                    onChangeText={(t) => {
+                      setAdmissionForm((p) => ({ ...p, weight: t }));
+                      clearAdmissionError('weight');
+                    }}
+                    error={admissionErrors.weight}
+                    errorTestID="error-admission-weight"
+                  />
+                </View>
               </View>
 
               <Input
@@ -1604,121 +1623,130 @@ export default function BillingScreen({ navigation, route }) {
                 numberOfLines={2}
               />
 
-              <Input
-                testID="admission-aadhaar-input"
-                label="Aadhaar Number"
-                placeholder="12-digit Aadhaar (optional)"
-                keyboardType="numeric"
-                value={admissionForm.Aadhaar}
-                onChangeText={(t) => {
-                  setAdmissionForm((p) => ({ ...p, Aadhaar: t.slice(0, 12) }));
-                  clearAdmissionError('Aadhaar');
-                }}
-                error={admissionErrors.Aadhaar}
-                errorTestID="error-admission-aadhaar"
-              />
+              <View ref={registerField('Aadhaar')} collapsable={false}>
+                <Input
+                  testID="admission-aadhaar-input"
+                  label="Aadhaar Number"
+                  placeholder="12-digit Aadhaar (optional)"
+                  keyboardType="numeric"
+                  value={admissionForm.Aadhaar}
+                  onChangeText={(t) => {
+                    setAdmissionForm((p) => ({ ...p, Aadhaar: t.slice(0, 12) }));
+                    clearAdmissionError('Aadhaar');
+                  }}
+                  error={admissionErrors.Aadhaar}
+                  errorTestID="error-admission-aadhaar"
+                />
+              </View>
 
               <View style={styles.twoCol}>
-                <Input
-                  testID="admission-mobile-input"
-                  label="Mobile No"
-                  placeholder="10-digit mobile"
-                  keyboardType="phone-pad"
-                  leftIcon={
-                    <Text style={[styles.countryPrefix, { color: theme.colors.textMuted }]}>
-                      {countryCode}
-                    </Text>
-                  }
-                  value={admissionForm.Mobile}
-                  onChangeText={(t) => {
-                    const clean = t.slice(0, 10);
-                    setAdmissionForm((p) => {
-                      const whatsappUnchanged = !p.Whatsapp || p.Whatsapp === p.Mobile;
-                      return {
+                <View ref={registerField('Mobile')} collapsable={false} style={{ flex: 1, marginRight: 8 }}>
+                  <Input
+                    testID="admission-mobile-input"
+                    label="Mobile No"
+                    placeholder="10-digit mobile"
+                    keyboardType="phone-pad"
+                    leftIcon={
+                      <Text style={[styles.countryPrefix, { color: theme.colors.textMuted }]}>
+                        {countryCode}
+                      </Text>
+                    }
+                    value={admissionForm.Mobile}
+                    onChangeText={(t) => {
+                      const clean = t.slice(0, 10);
+                      setAdmissionForm((p) => {
+                        const whatsappUnchanged = !p.Whatsapp || p.Whatsapp === p.Mobile;
+                        return {
+                          ...p,
+                          Mobile: clean,
+                          ...(whatsappUnchanged ? { Whatsapp: clean } : {}),
+                        };
+                      });
+                      clearAdmissionError('Mobile');
+                    }}
+                    error={admissionErrors.Mobile}
+                    errorTestID="error-admission-mobile"
+                    required
+                  />
+                </View>
+                <View ref={registerField('Whatsapp')} collapsable={false} style={{ flex: 1 }}>
+                  <Input
+                    testID="admission-whatsapp-input"
+                    label="WhatsApp No"
+                    placeholder="10-digit WhatsApp"
+                    keyboardType="phone-pad"
+                    leftIcon={
+                      <Text style={[styles.countryPrefix, { color: theme.colors.textMuted }]}>
+                        {countryCode}
+                      </Text>
+                    }
+                    value={admissionForm.Whatsapp}
+                    onChangeText={(t) => {
+                      setAdmissionForm((p) => ({ ...p, Whatsapp: t.slice(0, 10) }));
+                      clearAdmissionError('Whatsapp');
+                    }}
+                    error={admissionErrors.Whatsapp}
+                    errorTestID="error-admission-whatsapp"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.twoCol}>
+                <View ref={registerField('PlanType')} collapsable={false} style={{ flex: 1, marginRight: 8 }}>
+                  <SelectField
+                    testID="admission-plan-select"
+                    label="Gym Plan"
+                    placeholder="Select Plan"
+                    emptyText="No plans yet. Add a plan in Settings first."
+                    value={admissionForm.PlanType}
+                    options={admissionPlanOptions}
+                    onChange={(plan) => {
+                      const validPeriods = getPlanPeriods(memberMatrix, plan);
+                      setAdmissionForm((p) => ({
                         ...p,
-                        Mobile: clean,
-                        ...(whatsappUnchanged ? { Whatsapp: clean } : {}),
-                      };
-                    });
-                    clearAdmissionError('Mobile');
-                  }}
-                  error={admissionErrors.Mobile}
-                  errorTestID="error-admission-mobile"
-                  required
-                  containerStyle={{ flex: 1, marginRight: 8 }}
-                />
-                <Input
-                  testID="admission-whatsapp-input"
-                  label="WhatsApp No"
-                  placeholder="10-digit WhatsApp"
-                  keyboardType="phone-pad"
-                  leftIcon={
-                    <Text style={[styles.countryPrefix, { color: theme.colors.textMuted }]}>
-                      {countryCode}
-                    </Text>
-                  }
-                  value={admissionForm.Whatsapp}
-                  onChangeText={(t) => {
-                    setAdmissionForm((p) => ({ ...p, Whatsapp: t.slice(0, 10) }));
-                    clearAdmissionError('Whatsapp');
-                  }}
-                  error={admissionErrors.Whatsapp}
-                  errorTestID="error-admission-whatsapp"
-                  containerStyle={{ flex: 1 }}
-                />
+                        PlanType: plan,
+                        PlanPeriod: validPeriods.includes(p.PlanPeriod) ? p.PlanPeriod : '',
+                      }));
+                      clearAdmissionError('PlanType');
+                    }}
+                    error={admissionErrors.PlanType}
+                    errorTestID="error-admission-plan"
+                    required
+                  />
+                </View>
+                <View ref={registerField('PlanPeriod')} collapsable={false} style={{ flex: 1 }}>
+                  <SelectField
+                    testID="admission-period-select"
+                    label="Duration"
+                    placeholder={admissionForm.PlanType ? 'Select Duration' : 'Select Plan first'}
+                    value={admissionForm.PlanPeriod}
+                    options={admissionPeriodOptions}
+                    disabled={!admissionForm.PlanType}
+                    onChange={(period) => {
+                      setAdmissionForm((p) => ({ ...p, PlanPeriod: period }));
+                      clearAdmissionError('PlanPeriod');
+                    }}
+                    error={admissionErrors.PlanPeriod}
+                    errorTestID="error-admission-period"
+                    required
+                  />
+                </View>
               </View>
 
-              <View style={styles.twoCol}>
-                <SelectField
-                  testID="admission-plan-select"
-                  label="Gym Plan"
-                  placeholder="Select Plan"
-                  value={admissionForm.PlanType}
-                  options={admissionPlanOptions}
-                  onChange={(plan) => {
-                    const validPeriods = getPlanPeriods(memberMatrix, plan);
-                    setAdmissionForm((p) => ({
-                      ...p,
-                      PlanType: plan,
-                      PlanPeriod: validPeriods.includes(p.PlanPeriod) ? p.PlanPeriod : '',
-                    }));
-                    clearAdmissionError('PlanType');
+              <View ref={registerField('DateOfJoining')} collapsable={false}>
+                <DateField
+                  testID="admission-join-date"
+                  label="Join Date"
+                  value={admissionForm.DateOfJoining}
+                  onChange={(d) => {
+                    setAdmissionForm((p) => ({ ...p, DateOfJoining: d }));
+                    clearAdmissionError('DateOfJoining');
                   }}
-                  error={admissionErrors.PlanType}
-                  errorTestID="error-admission-plan"
+                  error={admissionErrors.DateOfJoining}
+                  errorTestID="error-admission-join-date"
                   required
-                  containerStyle={{ flex: 1, marginRight: 8 }}
-                />
-                <SelectField
-                  testID="admission-period-select"
-                  label="Duration"
-                  placeholder={admissionForm.PlanType ? 'Select Duration' : 'Select Plan first'}
-                  value={admissionForm.PlanPeriod}
-                  options={admissionPeriodOptions}
-                  disabled={!admissionForm.PlanType}
-                  onChange={(period) => {
-                    setAdmissionForm((p) => ({ ...p, PlanPeriod: period }));
-                    clearAdmissionError('PlanPeriod');
-                  }}
-                  error={admissionErrors.PlanPeriod}
-                  errorTestID="error-admission-period"
-                  required
-                  containerStyle={{ flex: 1 }}
                 />
               </View>
-
-              <DateField
-                testID="admission-join-date"
-                label="Join Date"
-                value={admissionForm.DateOfJoining}
-                onChange={(d) => {
-                  setAdmissionForm((p) => ({ ...p, DateOfJoining: d }));
-                  clearAdmissionError('DateOfJoining');
-                }}
-                error={admissionErrors.DateOfJoining}
-                errorTestID="error-admission-join-date"
-                required
-              />
 
               <View style={styles.twoCol}>
                 <View
@@ -1868,27 +1896,29 @@ export default function BillingScreen({ navigation, route }) {
                   }}
                 />
 
-                <Input
-                  testID="admission-paid-amount-input"
-                  label="Paid Amount (₹)"
-                  keyboardType="numeric"
-                  value={admissionForm.paidAmount}
-                  onChangeText={(t) => {
-                    // An empty field follows the total again.
-                    setAdmissionForm((p) => ({ ...p, paidAmount: t, paidTouched: t !== '' }));
-                    clearAdmissionError('paidAmount');
-                  }}
-                  error={
-                    admissionErrors.paidAmount ||
-                    paidMissingError(admissionForm.paidAmount, admissionForm.LastPaymentAmount) ||
-                    paidOverTotalError(admissionForm)
-                  }
-                  errorTestID="error-admission-paid"
-                  containerStyle={{
-                    marginTop: 10,
-                    marginBottom: admissionPendingAmt > 0 ? 8 : 0,
-                  }}
-                />
+                <View ref={registerField('paidAmount')} collapsable={false}>
+                  <Input
+                    testID="admission-paid-amount-input"
+                    label="Paid Amount (₹)"
+                    keyboardType="numeric"
+                    value={admissionForm.paidAmount}
+                    onChangeText={(t) => {
+                      // An empty field follows the total again.
+                      setAdmissionForm((p) => ({ ...p, paidAmount: t, paidTouched: t !== '' }));
+                      clearAdmissionError('paidAmount');
+                    }}
+                    error={
+                      admissionErrors.paidAmount ||
+                      paidMissingError(admissionForm.paidAmount, admissionForm.LastPaymentAmount) ||
+                      paidOverTotalError(admissionForm)
+                    }
+                    errorTestID="error-admission-paid"
+                    containerStyle={{
+                      marginTop: 10,
+                      marginBottom: admissionPendingAmt > 0 ? 8 : 0,
+                    }}
+                  />
+                </View>
 
                 <MoneySummary
                   testID="admission-money-summary"
@@ -1982,7 +2012,7 @@ export default function BillingScreen({ navigation, route }) {
                 </View>
               )}
 
-              <View style={styles.termsRow}>
+              <View ref={registerField('agreeTerms')} collapsable={false} style={styles.termsRow}>
                 <Switch
                   testID="admission-agree-terms-switch"
                   value={!!admissionForm.agreeTerms}
@@ -2056,7 +2086,13 @@ export default function BillingScreen({ navigation, route }) {
           )}
 
           {/* TAB 2: RE-ADMISSION */}
-          {activeTab === 'readmission' && <ReAdmissionTab navigation={navigation} />}
+          {activeTab === 'readmission' && (
+            <ReAdmissionTab
+              navigation={navigation}
+              registerField={registerField}
+              scrollToFirstError={scrollToFirstError}
+            />
+          )}
 
           {/* TAB 3: RENEWAL */}
           {activeTab === 'renewal' && (
@@ -2159,42 +2195,45 @@ export default function BillingScreen({ navigation, route }) {
                   </View>
 
                   <View style={styles.twoCol}>
-                    <SelectField
-                      testID="renewal-plan-select"
-                      label="Plan"
-                      placeholder="Select Plan"
-                      value={renewalForm.PlanType}
-                      options={renewalPlanOptions}
-                      onChange={(plan) => {
-                        const validPeriods = getPlanPeriods(memberMatrix, plan);
-                        setRenewalForm((p) => ({
-                          ...p,
-                          PlanType: plan,
-                          PlanPeriod: validPeriods.includes(p.PlanPeriod) ? p.PlanPeriod : '',
-                        }));
-                        setRenewalErrors((e) => (e.PlanType ? { ...e, PlanType: undefined } : e));
-                      }}
-                      error={renewalErrors.PlanType}
-                      errorTestID="error-renewal-plan"
-                      required
-                      containerStyle={{ flex: 1, marginRight: 8 }}
-                    />
-                    <SelectField
-                      testID="renewal-period-select"
-                      label="Duration"
-                      placeholder={renewalForm.PlanType ? 'Select Duration' : 'Select Plan first'}
-                      value={renewalForm.PlanPeriod}
-                      options={renewalPeriodOptions}
-                      disabled={!renewalForm.PlanType}
-                      onChange={(period) => {
-                        setRenewalForm((p) => ({ ...p, PlanPeriod: period }));
-                        setRenewalErrors((e) => (e.PlanPeriod ? { ...e, PlanPeriod: undefined } : e));
-                      }}
-                      error={renewalErrors.PlanPeriod}
-                      errorTestID="error-renewal-period"
-                      required
-                      containerStyle={{ flex: 1 }}
-                    />
+                    <View ref={registerField('PlanType')} collapsable={false} style={{ flex: 1, marginRight: 8 }}>
+                      <SelectField
+                        testID="renewal-plan-select"
+                        label="Plan"
+                        placeholder="Select Plan"
+                        emptyText="No plans yet. Add a plan in Settings first."
+                        value={renewalForm.PlanType}
+                        options={renewalPlanOptions}
+                        onChange={(plan) => {
+                          const validPeriods = getPlanPeriods(memberMatrix, plan);
+                          setRenewalForm((p) => ({
+                            ...p,
+                            PlanType: plan,
+                            PlanPeriod: validPeriods.includes(p.PlanPeriod) ? p.PlanPeriod : '',
+                          }));
+                          setRenewalErrors((e) => (e.PlanType ? { ...e, PlanType: undefined } : e));
+                        }}
+                        error={renewalErrors.PlanType}
+                        errorTestID="error-renewal-plan"
+                        required
+                      />
+                    </View>
+                    <View ref={registerField('PlanPeriod')} collapsable={false} style={{ flex: 1 }}>
+                      <SelectField
+                        testID="renewal-period-select"
+                        label="Duration"
+                        placeholder={renewalForm.PlanType ? 'Select Duration' : 'Select Plan first'}
+                        value={renewalForm.PlanPeriod}
+                        options={renewalPeriodOptions}
+                        disabled={!renewalForm.PlanType}
+                        onChange={(period) => {
+                          setRenewalForm((p) => ({ ...p, PlanPeriod: period }));
+                          setRenewalErrors((e) => (e.PlanPeriod ? { ...e, PlanPeriod: undefined } : e));
+                        }}
+                        error={renewalErrors.PlanPeriod}
+                        errorTestID="error-renewal-period"
+                        required
+                      />
+                    </View>
                   </View>
 
                   <View style={styles.twoCol}>
@@ -2238,20 +2277,22 @@ export default function BillingScreen({ navigation, route }) {
                     </View>
                   </View>
 
-                  <DateField
-                    testID="renewal-date-input"
-                    label="Renewal Date"
-                    value={renewalForm.DateOfRenewal}
-                    onChange={(d) => {
-                      setRenewalForm((p) => ({ ...p, DateOfRenewal: d }));
-                      setRenewalErrors((e) =>
-                        e.DateOfRenewal ? { ...e, DateOfRenewal: undefined } : e
-                      );
-                    }}
-                    error={renewalErrors.DateOfRenewal}
-                    errorTestID="error-renewal-date"
-                    required
-                  />
+                  <View ref={registerField('DateOfRenewal')} collapsable={false}>
+                    <DateField
+                      testID="renewal-date-input"
+                      label="Renewal Date"
+                      value={renewalForm.DateOfRenewal}
+                      onChange={(d) => {
+                        setRenewalForm((p) => ({ ...p, DateOfRenewal: d }));
+                        setRenewalErrors((e) =>
+                          e.DateOfRenewal ? { ...e, DateOfRenewal: undefined } : e
+                        );
+                      }}
+                      error={renewalErrors.DateOfRenewal}
+                      errorTestID="error-renewal-date"
+                      required
+                    />
+                  </View>
 
                   <View style={styles.twoCol}>
                     <View
@@ -2367,26 +2408,28 @@ export default function BillingScreen({ navigation, route }) {
                       }}
                     />
 
-                    <Input
-                      testID="renewal-paid-amount-input"
-                      label="Paid Amount (₹)"
-                      keyboardType="numeric"
-                      value={renewalForm.paidAmount}
-                      onChangeText={(t) => {
-                        setRenewalForm((p) => ({ ...p, paidAmount: t, paidTouched: t !== '' }));
-                        setRenewalErrors((e) => (e.paidAmount ? { ...e, paidAmount: undefined } : e));
-                      }}
-                      error={
-                    renewalErrors.paidAmount ||
-                    paidMissingError(renewalForm.paidAmount, renewalForm.LastPaymentAmount) ||
-                    paidOverTotalError(renewalForm)
-                  }
-                      errorTestID="error-renewal-paid"
-                      containerStyle={{
-                        marginTop: 10,
-                        marginBottom: renewalPendingAmt > 0 ? 8 : 0,
-                      }}
-                    />
+                    <View ref={registerField('paidAmount')} collapsable={false}>
+                      <Input
+                        testID="renewal-paid-amount-input"
+                        label="Paid Amount (₹)"
+                        keyboardType="numeric"
+                        value={renewalForm.paidAmount}
+                        onChangeText={(t) => {
+                          setRenewalForm((p) => ({ ...p, paidAmount: t, paidTouched: t !== '' }));
+                          setRenewalErrors((e) => (e.paidAmount ? { ...e, paidAmount: undefined } : e));
+                        }}
+                        error={
+                      renewalErrors.paidAmount ||
+                      paidMissingError(renewalForm.paidAmount, renewalForm.LastPaymentAmount) ||
+                      paidOverTotalError(renewalForm)
+                    }
+                        errorTestID="error-renewal-paid"
+                        containerStyle={{
+                          marginTop: 10,
+                          marginBottom: renewalPendingAmt > 0 ? 8 : 0,
+                        }}
+                      />
+                    </View>
 
                     <MoneySummary
                       testID="renewal-money-summary"
@@ -2479,7 +2522,7 @@ export default function BillingScreen({ navigation, route }) {
                     </View>
                   )}
 
-                  <View style={styles.termsRow}>
+                  <View ref={registerField('agreeTerms')} collapsable={false} style={styles.termsRow}>
                     <Switch
                       testID="renewal-agree-terms-switch"
                       value={!!renewalForm.agreeTerms}
@@ -2581,54 +2624,58 @@ export default function BillingScreen({ navigation, route }) {
               )}
 
               <View style={styles.twoCol}>
-                <Input
-                  testID="supplement-customer-name-input"
-                  label="Customer Name"
-                  placeholder="Buyer's name"
-                  value={supplementForm.customerName}
-                  onChangeText={(t) => {
-                    setSupplementForm((p) => ({ ...p, customerName: t.slice(0, 50) }));
-                    setSaleErrors((e) => (e.customerName ? { ...e, customerName: undefined } : e));
-                  }}
-                  error={saleErrors.customerName}
-                  errorTestID="error-customer-name"
-                  required
-                  containerStyle={{ flex: 1, marginRight: 8 }}
-                />
-                <Input
-                  testID="supplement-whatsapp-input"
-                  label="WhatsApp Number"
-                  placeholder="10-digit number"
-                  keyboardType="phone-pad"
-                  value={supplementForm.customerWhatsapp}
-                  onChangeText={(t) => {
-                    setSupplementForm((p) => ({ ...p, customerWhatsapp: t.slice(0, 10) }));
-                    setSaleErrors((e) =>
-                      e.customerWhatsapp ? { ...e, customerWhatsapp: undefined } : e
-                    );
-                  }}
-                  error={saleErrors.customerWhatsapp}
-                  errorTestID="error-customer-whatsapp"
-                  containerStyle={{ flex: 1 }}
-                />
+                <View ref={registerField('customerName')} collapsable={false} style={{ flex: 1, marginRight: 8 }}>
+                  <Input
+                    testID="supplement-customer-name-input"
+                    label="Customer Name"
+                    placeholder="Buyer's name"
+                    value={supplementForm.customerName}
+                    onChangeText={(t) => {
+                      setSupplementForm((p) => ({ ...p, customerName: t.slice(0, 50) }));
+                      setSaleErrors((e) => (e.customerName ? { ...e, customerName: undefined } : e));
+                    }}
+                    error={saleErrors.customerName}
+                    errorTestID="error-customer-name"
+                    required
+                  />
+                </View>
+                <View ref={registerField('customerWhatsapp')} collapsable={false} style={{ flex: 1 }}>
+                  <Input
+                    testID="supplement-whatsapp-input"
+                    label="WhatsApp Number"
+                    placeholder="10-digit number"
+                    keyboardType="phone-pad"
+                    value={supplementForm.customerWhatsapp}
+                    onChangeText={(t) => {
+                      setSupplementForm((p) => ({ ...p, customerWhatsapp: t.slice(0, 10) }));
+                      setSaleErrors((e) =>
+                        e.customerWhatsapp ? { ...e, customerWhatsapp: undefined } : e
+                      );
+                    }}
+                    error={saleErrors.customerWhatsapp}
+                    errorTestID="error-customer-whatsapp"
+                  />
+                </View>
               </View>
 
               {/* Searchable Product Picker */}
-              <Input
-                testID="supplement-search-input"
-                label="Search & Select Product"
-                placeholder="Search by product, brand, flavour, weight..."
-                value={supplementSearch}
-                onChangeText={setSupplementSearch}
-                leftIcon={<Ionicons name="search" size={18} color={theme.colors.textDim} />}
-                rightIcon={
-                  supplementSearch ? (
-                    <TouchableOpacity onPress={() => setSupplementSearch('')}>
-                      <Ionicons name="close-circle" size={18} color={theme.colors.textDim} />
-                    </TouchableOpacity>
-                  ) : null
-                }
-              />
+              <View ref={registerField('product')} collapsable={false}>
+                <Input
+                  testID="supplement-search-input"
+                  label="Search & Select Product"
+                  placeholder="Search by product, brand, flavour, weight..."
+                  value={supplementSearch}
+                  onChangeText={setSupplementSearch}
+                  leftIcon={<Ionicons name="search" size={18} color={theme.colors.textDim} />}
+                  rightIcon={
+                    supplementSearch ? (
+                      <TouchableOpacity onPress={() => setSupplementSearch('')}>
+                        <Ionicons name="close-circle" size={18} color={theme.colors.textDim} />
+                      </TouchableOpacity>
+                    ) : null
+                  }
+                />
+              </View>
 
               {supplements.length === 0 && (
                 <Text style={{ color: theme.colors.textDim, fontSize: 13, marginBottom: 8 }}>
@@ -2963,15 +3010,17 @@ export default function BillingScreen({ navigation, route }) {
                   </Text>
                 </View>
 
-                <Input
-                  testID="supplement-additional-input"
-                  label="Additional amount (₹)"
-                  keyboardType="numeric"
-                  placeholder="0"
-                  value={additionalAmount}
-                  onChangeText={setAdditionalAmount}
-                  error={saleErrors.additional}
-                />
+                <View ref={registerField('additional')} collapsable={false}>
+                  <Input
+                    testID="supplement-additional-input"
+                    label="Additional amount (₹)"
+                    keyboardType="numeric"
+                    placeholder="0"
+                    value={additionalAmount}
+                    onChangeText={setAdditionalAmount}
+                    error={saleErrors.additional}
+                  />
+                </View>
 
                 <Input
                   testID="supplement-discount-input"
@@ -3001,20 +3050,21 @@ export default function BillingScreen({ navigation, route }) {
                     onChange={(v) => setSupplementForm((p) => ({ ...p, paymentStatus: v }))}
                     containerStyle={{ flex: 1, marginRight: 8 }}
                   />
-                  <Input
-                    testID="supplement-paid-amount-input"
-                    label="Paid Amount (₹)"
-                    keyboardType="numeric"
-                    editable={supplementForm.paymentStatus === 'PARTIAL'}
-                    value={supplementForm.paidAmount}
-                    onChangeText={(t) => {
-                      setSupplementForm((p) => ({ ...p, paidAmount: t }));
-                      setSaleErrors((e) => (e.paidAmount ? { ...e, paidAmount: undefined } : e));
-                    }}
-                    error={saleErrors.paidAmount}
-                    errorTestID="error-supplement-paid"
-                    containerStyle={{ flex: 1 }}
-                  />
+                  <View ref={registerField('paidAmount')} collapsable={false} style={{ flex: 1 }}>
+                    <Input
+                      testID="supplement-paid-amount-input"
+                      label="Paid Amount (₹)"
+                      keyboardType="numeric"
+                      editable={supplementForm.paymentStatus === 'PARTIAL'}
+                      value={supplementForm.paidAmount}
+                      onChangeText={(t) => {
+                        setSupplementForm((p) => ({ ...p, paidAmount: t }));
+                        setSaleErrors((e) => (e.paidAmount ? { ...e, paidAmount: undefined } : e));
+                      }}
+                      error={saleErrors.paidAmount}
+                      errorTestID="error-supplement-paid"
+                    />
+                  </View>
                 </View>
 
                 <Text style={[styles.fieldLabel, { color: theme.colors.text }]}>Payment Mode</Text>

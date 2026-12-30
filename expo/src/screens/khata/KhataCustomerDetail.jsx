@@ -39,6 +39,7 @@ export default function KhataCustomerDetail({
   onNewEntry,
   onEditEntry,
   onDeleteEntry,
+  onOpenBill,
   entries,
   entriesLoading,
   entriesLoadingMore,
@@ -368,9 +369,23 @@ export default function KhataCustomerDetail({
           ) : null}
 
           {isBill ? (
-            <Text style={[styles.noteText, { color: theme.colors.textDim }]}>
-              Change this bill in Finance
-            </Text>
+            item.invoiceId ? (
+              <TouchableOpacity
+                testID={`khata-open-bill-${item.id}`}
+                onPress={() => onOpenBill?.(item.invoiceId)}
+                accessibilityRole="button"
+                accessibilityLabel="Open bill"
+                hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                activeOpacity={0.7}
+                style={styles.openBillLink}
+              >
+                <Text style={styles.openBillText}>Open bill</Text>
+              </TouchableOpacity>
+            ) : (
+              <Text style={[styles.noteText, { color: theme.colors.textDim }]}>
+                Change this bill in Finance
+              </Text>
+            )
           ) : null}
         </View>
 
@@ -755,6 +770,15 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 6,
     lineHeight: 17,
+  },
+  openBillLink: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+  },
+  openBillText: {
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: '600',
   },
   entryRight: {
     flexDirection: 'row',

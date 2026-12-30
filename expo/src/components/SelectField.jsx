@@ -15,6 +15,7 @@ export default function SelectField({
   errorTestID,
   disabled = false,
   placeholder = 'Select...',
+  emptyText = 'No options available',
   required = false,
   containerStyle,
 }) {
@@ -96,7 +97,7 @@ export default function SelectField({
       >
         {normalizedOptions.length === 0 ? (
           <Text style={[styles.emptyText, { color: theme.colors.textDim }]}>
-            No options available
+            {emptyText}
           </Text>
         ) : (
           <View style={styles.optionsList}>

@@ -247,6 +247,14 @@ export default function FinanceScreen({ navigation, route }) {
   const [invoiceHasMore, setInvoiceHasMore] = useState(false);
   const [showingCachedInvoices, setShowingCachedInvoices] = useState(false);
   const [invoicesForbidden, setInvoicesForbidden] = useState(!canViewInvoices);
+  const invoicePage1ReqRef = useRef(0);
+  const visibleInvoiceLoadRef = useRef(0);
+  const hasFocusedInvoicesRef = useRef(false);
+  const openInvoiceByIdReqRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const invoicesRef = useRef(invoices);
+  invoicesRef.current = invoices;
+  const openInvoiceDetailRef = useRef(null);
 
   // Invoice filters
   const [invoiceSearch, setInvoiceSearch] = useState('');
@@ -363,20 +371,31 @@ export default function FinanceScreen({ navigation, route }) {
   }, [canViewExpenses, gymId]);
 
   const fetchInvoices = useCallback(
-    async (pageNum = 1, shouldAppend = false) => {
+    async (pageNum = 1, shouldAppend = false, options = {}) => {
+      const silent = Boolean(options?.silent);
+      const isPage1Load = pageNum === 1 && !shouldAppend;
       if (!canViewInvoices) {
         setInvoicesForbidden(true);
         setInvoices([]);
         setLoadingInvoices(false);
         return;
       }
+      // A silent reload must not cancel a normal load that is still running.
+      if (silent && visibleInvoiceLoadRef.current) return;
+      const reqId = isPage1Load ? ++invoicePage1ReqRef.current : 0;
+      if (isPage1Load && !silent) visibleInvoiceLoadRef.current = reqId;
+      const page1Gen = invoicePage1ReqRef.current;
       try {
-        if (pageNum === 1 && !shouldAppend) {
-          setLoadingInvoices(true);
+        if (isPage1Load) {
+          if (!silent) {
+            setLoadingInvoices(true);
+          }
         } else {
           setLoadingMoreInvoices(true);
         }
         const res = await api.get(`/api/invoices/?page=${pageNum}&page_size=${INVOICE_PAGE_SIZE}`);
+        // Also drop a "load more" answer when page 1 was loaded again.
+        if (invoicePage1ReqRef.current !== page1Gen) return;
         if (res.status === 403) {
           setInvoicesForbidden(true);
           setInvoices([]);
@@ -405,30 +424,42 @@ export default function FinanceScreen({ navigation, route }) {
               ? list.length === INVOICE_PAGE_SIZE
               : pageNum < totalPages && list.length > 0
           );
-        } else if (res.status === 0 && pageNum === 1 && !shouldAppend) {
-          const cached = await loadInvoicesCache(gymId);
-          if (cached) {
-            setInvoices(cached.list);
-            setInvoiceHasMore(false);
-            setShowingCachedInvoices(true);
-          } else {
-            setInvoices([]);
+        } else if (res.status === 0 && isPage1Load) {
+          if (!silent) {
+            const cached = await loadInvoicesCache(gymId);
+            if (invoicePage1ReqRef.current !== reqId) return;
+            if (cached) {
+              setInvoices(cached.list);
+              setInvoiceHasMore(false);
+              setShowingCachedInvoices(true);
+            } else {
+              setInvoices([]);
+            }
           }
         } else if (res.status !== 0 && !shouldAppend) {
-          setInvoices([]);
-        }
-      } catch {
-        if (pageNum === 1 && !shouldAppend) {
-          const cached = await loadInvoicesCache(gymId);
-          if (cached) {
-            setInvoices(cached.list);
-            setShowingCachedInvoices(true);
+          if (!silent) {
+            setInvoices([]);
           }
         }
-        showToast('Failed to load invoices', 'error');
+      } catch {
+        if (isPage1Load && invoicePage1ReqRef.current !== reqId) return;
+        if (!silent) {
+          if (isPage1Load) {
+            const cached = await loadInvoicesCache(gymId);
+            if (invoicePage1ReqRef.current !== reqId) return;
+            if (cached) {
+              setInvoices(cached.list);
+              setShowingCachedInvoices(true);
+            }
+          }
+          showToast('Failed to load invoices', 'error');
+        }
       } finally {
-        setLoadingInvoices(false);
-        setLoadingMoreInvoices(false);
+        if (reqId && visibleInvoiceLoadRef.current === reqId) visibleInvoiceLoadRef.current = 0;
+        if (!isPage1Load || invoicePage1ReqRef.current === reqId) {
+          setLoadingInvoices(false);
+          setLoadingMoreInvoices(false);
+        }
       }
     },
     [showToast, canViewInvoices, gymId]
@@ -525,8 +556,28 @@ export default function FinanceScreen({ navigation, route }) {
   }, [fetchInvoices, fetchExpenses, fetchExpenseCategories, canViewInvoices, gymId]);
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!navigation?.addListener) return undefined;
+    const unsubscribe = navigation.addListener('focus', () => {
+      // Skip the first focus because loadData already loads page 1 on mount.
+      if (!hasFocusedInvoicesRef.current) {
+        hasFocusedInvoicesRef.current = true;
+        return;
+      }
+      fetchInvoices(1, false, { silent: true });
+    });
+    return unsubscribe;
+  }, [navigation, fetchInvoices]);
 
   useEffect(() => {
     if (lastSyncedAt && isOnline) {
@@ -542,11 +593,47 @@ export default function FinanceScreen({ navigation, route }) {
     }
   }, [activeTab, canViewInvoices, canViewExpenses, invoicesForbidden, expensesForbidden]);
 
+  const openInvoiceById = useCallback(
+    async (invoiceId) => {
+      const targetId = String(invoiceId);
+      const reqId = ++openInvoiceByIdReqRef.current;
+      const findLoaded = () =>
+        invoicesRef.current.find((inv) => String(inv.id || inv._id) === targetId);
+      try {
+        const res = await api.get(`/api/invoices/${encodeURIComponent(targetId)}`);
+        if (!isMountedRef.current || openInvoiceByIdReqRef.current !== reqId) return;
+        if (res.ok && res.data) {
+          openInvoiceDetailRef.current?.(res.data);
+          return;
+        }
+        const fallback = findLoaded();
+        if (fallback) {
+          openInvoiceDetailRef.current?.(fallback);
+        } else {
+          showToast(
+            api.extractErrorMessage(res.data, res.error || 'Failed to load invoice'),
+            'error'
+          );
+        }
+      } catch {
+        if (!isMountedRef.current || openInvoiceByIdReqRef.current !== reqId) return;
+        const fallback = findLoaded();
+        if (fallback) {
+          openInvoiceDetailRef.current?.(fallback);
+        } else {
+          showToast('Failed to load invoice', 'error');
+        }
+      }
+    },
+    [showToast]
+  );
+
   useEffect(() => {
     const requestedTab = route?.params?.tab;
     const requestedAction = route?.params?.action;
     const requestedSearch = route?.params?.search;
-    if (!requestedTab && !requestedAction && !requestedSearch) return;
+    const requestedInvoiceId = route?.params?.invoiceId;
+    if (!requestedTab && !requestedAction && !requestedSearch && !requestedInvoiceId) return;
 
     if (requestedSearch) {
       if (requestedTab === 'expenses') setExpenseSearch(String(requestedSearch));
@@ -569,17 +656,24 @@ export default function FinanceScreen({ navigation, route }) {
       setIsAddExpenseModalOpen(true);
     }
 
+    if (requestedInvoiceId && canViewInvoices) {
+      setActiveTab('invoices');
+      openInvoiceById(requestedInvoiceId);
+    }
+
     navigation?.setParams?.({ tab: undefined, action: undefined, search: undefined, invoiceId: undefined });
   }, [
     route?.params?.search,
     route?.params?.tab,
     route?.params?.action,
+    route?.params?.invoiceId,
     userRole,
     canViewInvoices,
     canViewExpenses,
     canCreateExpense,
     expensesLoaded,
     expensesForbidden,
+    openInvoiceById,
     navigation,
   ]);
 
@@ -865,6 +959,8 @@ export default function FinanceScreen({ navigation, route }) {
   );
 
   const handleOpenInvoiceDetail = (invoice) => {
+    // A late "Open bill" answer must not replace this window.
+    openInvoiceByIdReqRef.current += 1;
     setSelectedInvoice(invoice);
     setInvoiceMember(null);
     setPaymentHistory(Array.isArray(invoice.paymentLogs) ? invoice.paymentLogs : []);
@@ -877,6 +973,7 @@ export default function FinanceScreen({ navigation, route }) {
     setPayDiscount('');
     loadInvoiceDetailExtras(invoice);
   };
+  openInvoiceDetailRef.current = handleOpenInvoiceDetail;
 
   const pendingPaymentsForSelectedInvoice = useMemo(() => {
     if (!selectedInvoice?.id) return [];

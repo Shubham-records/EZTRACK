@@ -848,6 +848,23 @@ export default function KhataScreen({ navigation }) {
     );
   };
 
+  const handleOpenBill = useCallback(
+    (invoiceId) => {
+      if (!invoiceId || !navigation?.navigate) return;
+      const state = navigation.getState?.();
+      const currentRouteNames = state?.routeNames || [];
+      if (currentRouteNames.includes('Finance')) {
+        navigation.navigate('Finance', { tab: 'invoices', invoiceId });
+      } else {
+        navigation.navigate('MainTabs', {
+          screen: 'Finance',
+          params: { tab: 'invoices', invoiceId },
+        });
+      }
+    },
+    [navigation]
+  );
+
   const isCustomerDirty =
     customerModalOpen && JSON.stringify(customerForm) !== JSON.stringify(customerFormSnapshot);
   const isEntryDirty =
@@ -884,6 +901,7 @@ export default function KhataScreen({ navigation }) {
           onNewEntry={openNewEntry}
           onEditEntry={openEditEntry}
           onDeleteEntry={handleDeleteEntry}
+          onOpenBill={handleOpenBill}
           entries={entries}
           entriesLoading={entriesLoading}
           entriesLoadingMore={entriesLoadingMore}
