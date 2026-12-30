@@ -12,6 +12,7 @@ export default function StatCard({
   type = 'primary', // 'primary' | 'success' | 'danger' | 'warning'
   icon = 'people',
   style,
+  testID,
 }) {
   const { theme } = useTheme();
 
@@ -42,7 +43,7 @@ export default function StatCard({
         style,
       ]}
     >
-      <Text style={[styles.value, { color: metricColor }]} numberOfLines={1} adjustsFontSizeToFit>
+      <Text testID={testID} style={[styles.value, { color: metricColor }]} numberOfLines={1} adjustsFontSizeToFit>
         {value}
       </Text>
 

@@ -46,6 +46,9 @@ export default function DashboardScreen({ navigation }) {
     lowStockItems: 0,
   });
 
+  // null until the first good answer.
+  const [khataGet, setKhataGet] = useState(null);
+
   // Action Required Alerts State
   const [alerts, setAlerts] = useState([]);
   const [stockAlerts, setStockAlerts] = useState({ lowStock: [], expiring: [] });
@@ -75,6 +78,16 @@ export default function DashboardScreen({ navigation }) {
     return `₹${num.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
   };
 
+  // A failure keeps the last value.
+  const fetchKhataTotal = useCallback(async () => {
+    try {
+      const res = await api.get('/api/khata/customers?page=1&page_size=1');
+      if (res?.ok && res.data?.youWillGet != null) setKhataGet(Number(res.data.youWillGet));
+    } catch (err) {
+      // Keep the last value.
+    }
+  }, []);
+
   // Fetch Dashboard data
   const fetchData = useCallback(
     async (isPullToRefresh = false) => {
@@ -87,6 +100,8 @@ export default function DashboardScreen({ navigation }) {
         setRefreshing(false);
         return;
       }
+      // Do not await: this request must not delay the dashboard.
+      if (canViewStats) fetchKhataTotal();
       try {
         if (!isPullToRefresh && !hasLoadedRef.current) {
           setLoading(true);
@@ -189,7 +204,7 @@ export default function DashboardScreen({ navigation }) {
         setRefreshing(false);
       }
     },
-    [showToast, userRole, isStaff, canViewStats, canViewAlerts, canViewStockAlerts]
+    [showToast, userRole, isStaff, canViewStats, canViewAlerts, canViewStockAlerts, fetchKhataTotal]
   );
 
   useEffect(() => {
@@ -488,7 +503,18 @@ export default function DashboardScreen({ navigation }) {
                 style={styles.statGridItem}
               />
 
-              {/* 4. Expiring Soon */}
+              {/* 4. You Will Get */}
+              <StatCard
+                testID="dashboard-khata-get"
+                title="You Will Get"
+                value={khataGet === null ? '—' : formatCurrency(khataGet)}
+                subtext="Khata dues"
+                type={khataGet > 0 ? 'danger' : 'primary'}
+                icon="book"
+                style={styles.statGridItem}
+              />
+
+              {/* 5. Expiring Soon */}
               <StatCard
                 title="Expiring Soon"
                 value={(stats.expiringToday || 0) + (stats.expiringThisWeek || 0)}
@@ -498,7 +524,7 @@ export default function DashboardScreen({ navigation }) {
                 style={styles.statGridItem}
               />
 
-              {/* 5. Active Members */}
+              {/* 6. Active Members */}
               <StatCard
                 title="Active Members"
                 value={stats.activeMembers || 0}
@@ -508,7 +534,7 @@ export default function DashboardScreen({ navigation }) {
                 style={styles.statGridItem}
               />
 
-              {/* 6. Low Stock Items */}
+              {/* 7. Low Stock Items */}
               <StatCard
                 title="Low Stock Items"
                 value={stats.lowStockItems || 0}
@@ -518,14 +544,14 @@ export default function DashboardScreen({ navigation }) {
                 style={styles.statGridItem}
               />
 
-              {/* 7. Net Profit */}
+              {/* 8. Net Profit */}
               <StatCard
                 title="Net Profit"
                 value={formatCurrency(stats.netProfit)}
                 subtext={`Expenses: ${formatCurrency(stats.monthExpenses)}`}
                 type="primary"
                 icon="wallet"
-                style={[styles.statGridItem, { minWidth: '100%' }]}
+                style={styles.statGridItem}
               />
             </View>
           </>

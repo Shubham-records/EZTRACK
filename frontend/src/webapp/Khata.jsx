@@ -680,14 +680,14 @@ export default function Khata({ onOpenBill }) {
         const sign = balanceSign(balance);
         if (sign > 0) {
             return {
-                amountClass: 'text-emerald-600 dark:text-emerald-400',
+                amountClass: 'text-rose-600 dark:text-rose-400',
                 label: 'You will get',
                 text: `₹${formatRupees(balance)}`,
             };
         }
         if (sign < 0) {
             return {
-                amountClass: 'text-rose-600 dark:text-rose-400',
+                amountClass: 'text-emerald-600 dark:text-emerald-400',
                 label: 'You will give',
                 text: `₹${formatRupees(absValueString(balance))}`,
             };
@@ -738,7 +738,7 @@ export default function Khata({ onOpenBill }) {
                 <div className={cardStyle} data-testid="khata-total-get-card">
                     <p className="text-xs font-bold text-zinc-500 uppercase tracking-wider">You will get</p>
                     <p
-                        className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 break-all"
+                        className="text-xl sm:text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1 break-all"
                         data-testid="khata-total-get"
                     >
                         ₹{formatRupees(totals.youWillGet)}
@@ -747,7 +747,7 @@ export default function Khata({ onOpenBill }) {
                 <div className={cardStyle} data-testid="khata-total-give-card">
                     <p className="text-xs font-bold text-zinc-500 uppercase tracking-wider">You will give</p>
                     <p
-                        className="text-xl sm:text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1 break-all"
+                        className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 break-all"
                         data-testid="khata-total-give"
                     >
                         ₹{formatRupees(totals.youWillGive)}

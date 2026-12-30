@@ -7,14 +7,14 @@ import { Calendar } from 'lucide-react';
 import ActionRequired from './ActionRequired';
 import { api } from '@/lib/api';
 
-const StatItem = ({ title, value, type = "primary", icon = "group" }) => {
+const StatItem = ({ title, value, type = "primary", icon = "group", testId }) => {
   let valueColor = "text-slate-600 dark:text-slate-300";
   if (type === "success") valueColor = "text-emerald-500 dark:text-emerald-400";
   if (type === "danger")  valueColor = "text-rose-500 dark:text-rose-400";
 
   return (
     <div className="flex flex-col py-5 px-6 min-w-[200px] flex-1 bg-surface-light dark:bg-surface-dark">
-      <h3 className={`text-4xl font-extrabold ${valueColor} mb-2 tracking-tight`}>{value}</h3>
+      <h3 className={`text-4xl font-extrabold ${valueColor} mb-2 tracking-tight`} data-testid={testId}>{value}</h3>
       <div className="flex items-center text-zinc-400 dark:text-zinc-500">
         <span className="material-symbols-outlined text-[16px] mr-2">{icon}</span>
         <span className="text-xs font-bold uppercase tracking-wider">{title}</span>
@@ -32,6 +32,8 @@ export default function Dashboard() {
     pendingBalance: 0, lowStockItems: 0, todayExpenses: 0,
     monthExpenses: 0, netProfit: 0
   });
+  // null until the first good answer.
+  const [khataGet, setKhataGet] = useState(null);
   const [revenueGrowth, setRevenueGrowth] = useState([]);
   const [sankeyData, setSankeyData] = useState(null);
   const [dateRange, setDateRange] = useState({
@@ -73,6 +75,22 @@ export default function Dashboard() {
 
     return () => clearInterval(pollInterval);
   }, []);
+
+  // Load the Khata total apart, so it cannot delay or break the dashboard.
+  useEffect(() => {
+    if (!userRole || userRole === 'STAFF') return undefined;
+    const fetchKhataTotal = async () => {
+      try {
+        const res = await api.get('/api/khata/customers?page=1&page_size=1');
+        if (res.ok && res.data?.youWillGet != null) setKhataGet(Number(res.data.youWillGet));
+      } catch (e) {
+        // Keep the last value.
+      }
+    };
+    fetchKhataTotal();
+    const pollInterval = setInterval(fetchKhataTotal, 60_000);
+    return () => clearInterval(pollInterval);
+  }, [userRole]);
 
   // ── Re-fetch Sankey whenever date range changes ────────────────────────────
   const fetchSankey = useCallback(async () => {
@@ -118,11 +136,11 @@ export default function Dashboard() {
             <StatItem title="Today Collection"  value={`₹${stats.todayCollection.toLocaleString()}`}        trendValue="Daily"   subtext="Today's Revenue" type="success" icon="account_balance_wallet" />
             <StatItem title="Month Collection"  value={`₹${stats.monthCollection.toLocaleString()}`}        trendValue="Monthly" subtext="This Month"     type="primary" icon="account_balance" />
             <StatItem title="Pending Balance"   value={`₹${stats.pendingBalance.toLocaleString()}`}         trendValue={stats.pendingBalance > 0 ? "Overdue" : "Clear"} subtext="Total Pending" type={stats.pendingBalance > 0 ? "danger" : "success"} icon="pending_actions" />
+            <StatItem title="You Will Get"      value={khataGet === null ? "—" : `₹${khataGet.toLocaleString('en-IN')}`} type={khataGet === null ? "primary" : khataGet > 0 ? "danger" : "success"} icon="menu_book" testId="dashboard-khata-get" />
             <StatItem title="Expiring Soon"     value={(stats.expiringToday || 0) + (stats.expiringThisWeek || 0)} trendValue={`${stats.expiringToday || 0} today`} subtext={`${stats.expiringThisWeek || 0} this week`} type={(stats.expiringToday || 0) > 0 ? "danger" : "primary"} icon="warning" />
             <StatItem title="Active Members"    value={stats.activeMembers}                                 trendValue="Active"  subtext="Current Users"  type="primary" icon="group" />
             <StatItem title="Low Stock Items"   value={stats.lowStockItems}                                 trendValue={String(stats.lowStockItems)} subtext={stats.lowStockItems > 0 ? "Restock" : "OK"} type={stats.lowStockItems > 0 ? "danger" : "success"} icon="inventory" />
             <StatItem title="Net Profit"        value={`₹${stats.netProfit.toLocaleString()}`}              trendValue={stats.netProfit >= 0 ? "Profit" : "Loss"}         subtext="This Month"   type={stats.netProfit >= 0 ? "success" : "danger"} icon="query_stats" />
-            <div className="bg-surface-light dark:bg-surface-dark flex-1"></div>
           </div>
         </div>
 

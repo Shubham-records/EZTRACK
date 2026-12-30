@@ -121,7 +121,7 @@ export default function KhataCustomerList({
           </Text>
           <Text
             testID="khata-total-get"
-            style={[styles.totalAmount, { color: colors.success }]}
+            style={[styles.totalAmount, { color: colors.danger }]}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
@@ -141,7 +141,7 @@ export default function KhataCustomerList({
           </Text>
           <Text
             testID="khata-total-give"
-            style={[styles.totalAmount, { color: colors.danger }]}
+            style={[styles.totalAmount, { color: colors.success }]}
             numberOfLines={1}
             adjustsFontSizeToFit
           >

@@ -100,7 +100,7 @@ export function getBalanceMeta(balance, theme) {
   if (sign > 0) {
     return {
       sign: 1,
-      color: colors.success,
+      color: colors.danger,
       label: 'You will get',
       amountText: `₹${formatRupees(balance)}`,
     };
@@ -108,7 +108,7 @@ export function getBalanceMeta(balance, theme) {
   if (sign < 0) {
     return {
       sign: -1,
-      color: colors.danger,
+      color: colors.success,
       label: 'You will give',
       amountText: `₹${formatRupees(absValueString(balance))}`,
     };

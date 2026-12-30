@@ -95,8 +95,14 @@ test('Khata customer ledger updates balance and totals across reload, then delet
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Khata', exact: true })).toBeVisible();
     await expect(page.getByTestId('khata-total-get')).toHaveText(expectedTotalText);
+    await expect(page.getByTestId('khata-total-get')).toHaveClass(/rose/);
     const reloadedRow = page.getByTestId(`khata-customer-row-${customerId}`);
     await expect(reloadedRow).toContainText('₹600');
+
+    // The dashboard shows the same total.
+    await page.getByRole('button', { name: 'Dashboard', exact: true }).first().click();
+    await expect(page.getByTestId('dashboard-khata-get')).toHaveText(expectedTotalText);
+    await page.getByRole('button', { name: 'Khata', exact: true }).click();
 
     // Open customer and delete the You got 400 entry without a reload.
     await reloadedRow.click();
