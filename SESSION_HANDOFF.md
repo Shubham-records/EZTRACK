@@ -50,8 +50,8 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - **Migration 018**: adds `Invoice.khataCustomerId` and `KhataEntry.category`, and links the unpaid bills that exist. A customer with the same name and no phone gets a new Khata customer. A downgrade and a second upgrade make double customers: do not downgrade.
 - **Web Renewal and Re-admission fix** (`99136e0`, live 01:49): API dates are dd/MM/yyyy (use `parseApiDate`), stored phones have +91. The readmission discount percent is now taken off the admission fee. Before, the code charged that percent.
 - **Mobile**: same features and fixes, and an empty Paid field blocks the save. **Not in an APK yet.** The old APK saves an empty Paid field as fully paid.
-- Phone test (Expo Go, local backend): `khata.yaml` 95 steps passed, filters passed, "You got" on a member due passed. **Not tested on the phone:** admission, renewal, re-admission and protein forms with a discount, discount payments in Finance and Pending Balances, an offline bill, the Khata bill row link.
-- For the next phone test: log in on the phone as `owner_khphone` first (local database `eztrack_khata_phone`; the plan prices are in this gym). The seed script and the password file are in the session scratchpad and can be gone; then make a new gym. `expo/.maestro/billing-discount.yaml` is not complete and is not in git.
+- Phone test (Expo Go, local backend): `khata.yaml` 95 steps passed, filters passed, "You got" on a member due passed. The other phone tests are done, see section 2e.
+- For the next phone test: log in on the phone as `owner_khphone` first (local database `eztrack_khata_phone`; the plan prices are in this gym). The seed script and the password file are in the session scratchpad and can be gone; then make a new gym.
 - **Live since 2026-12-30 02:36** (`69a3421`). The server started with the new code, so migration 018 ran. The website has the new version. Live Khata numbers are not checked in the live app: the user must look at them.
 - No backup of the live database exists from before migration 018.
 
@@ -65,10 +65,23 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 **Next steps, in order**
 1. Ask the user if the live Khata totals are correct. Look for double dues: an unpaid EZTRACK bill and an old Khata entry for the same sale. A read-only comparison was offered. Ask before you read live data.
 2. Ask the user to check "Readmission Discount (%)" in Settings.
-3. Connect the phone (unlocked). Finish the phone test in Expo Go (list above). Use Haiku. Complete `billing-discount.yaml`, then add it to git.
+3. Connect the phone (unlocked). Test the four fixes of section 2e. Use Haiku.
 4. Build the new APK and copy it to the phone. Then merge `main` into `mobile`.
 5. Open points: were any of the 8 Khatabook bills with extra money skipped at the import; the branch Phone and WhatsApp fields contain two numbers each; the user checks the live GST page, bills and signatory name.
 6. Later: daily database backups, paid Render plan, Razorpay after KYC, CI, own domain.
+
+## 2e. Phone test and mobile fixes (2026-12-30, later session)
+
+- Phone test (Expo Go, local gym KHATAPHONE, login `owner_khataphone`): admission, renewal, re-admission and protein with a discount and part payment PASS. Empty "Paid" blocks the save in all four forms. Discount payments in Finance and Pending Balances PASS. Khata filters and balance PASS. An offline bill syncs one time only.
+- **Fixed in the code, NOT tested on the phone, NOT in an APK:**
+  - Finance loads the invoice list again on each focus. Before, a new bill showed only after a pull down.
+  - Khata bill rows have an "Open bill" link. It opens the bill in Finance.
+  - A stopped save scrolls to the highest wrong field and shows the message of that field (`useScrollToField.js`).
+  - A gym with no plan shows "No plans yet. Add a plan in Settings first."
+- `expo/.maestro/billing-discount.yaml`: all bill and payment steps passed in one run (178 steps). The last step (close the window with Back) passed only in a separate short test. Run the full file one time more. Names must have letters only, and each run needs new names and phones.
+- Known limit: "Open bill" puts a new copy of the tabs on top of Khata, as the side menu does. Back returns to Khata.
+- **Next:** connect the phone, test the four fixes, run the Maestro file, build the APK, then merge `main` into `mobile`.
+- Ask the user: was the Cloudflare password change on 2026-12-30 at 15:25 done by the user?
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
 
