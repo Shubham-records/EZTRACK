@@ -57,16 +57,16 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 
 **The user will check these later (not done on 2026-12-30). Ask for the result at the start of the next session.**
 - [ ] Refresh the website on each computer that has it open.
-- [ ] Khata totals under All, Supplement and Member. The old entries must be under Supplement.
-- [ ] Double dues: the same sale in the old Khatabook data and in an unpaid EZTRACK bill shows two times. The user must tell us before a delete.
+- [x] The old Khata entries are all under Supplement (read-only check, 2026-12-31).
+- [x] Double dues: none (read-only check, 2026-12-31, see section 2f).
 - [x] "Readmission Discount (%)" is the percent to take off the admission fee (user confirmed the rule on 2026-12-30).
-- [ ] Until the new APK: type 0 in "Paid" in the mobile app when a customer pays nothing.
+- [ ] Before the update to the new APK, on each phone with a build older than 2026-12-31: type 0 in "Paid" when a customer pays nothing.
 
 **Next steps, in order**
-1. Ask the user if the live Khata totals are correct. Look for double dues: an unpaid EZTRACK bill and an old Khata entry for the same sale. A read-only comparison was offered. Ask before you read live data.
+1. Done: the live Khata check. There are no double dues.
 2. Done: the user confirmed the "Readmission Discount (%)" rule.
 3. Done: phone test of section 2e.
-4. Build the new APK and copy it to the phone. Then merge `main` into `mobile`.
+4. Done: the new APK (2026-12-31 v2) is on the phone. `main` and `mobile` are at the same commit.
 5. Open points: were any of the 8 Khatabook bills with extra money skipped at the import; the branch Phone and WhatsApp fields contain two numbers each; the user checks the live GST page, bills and signatory name.
 6. Later: daily database backups, paid Render plan, Razorpay after KYC, CI, own domain.
 
@@ -103,7 +103,7 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
   - Phone test (Expo Go, local backend, fake local photo storage): admission online, admission offline and re-admission offline PASS. Discard of a photo PASS. Renewal offline with a photo was not tested. In one run the first tap on save did nothing and the second one worked; the cause is not known (possibly the test driver and the terms switch).
   - A STAFF user cannot upload a member photo (403), so the photo row fails for that user.
 - **Khata colours and dashboard card (2026-12-31).** "You will get" is red and "You will give" is green (web and mobile). The dashboard has a "You Will Get" card for owner and manager. The user asked for no tests: only a review and a parse check were done. The new steps in `13-khata.spec.js` were not run. The mobile part is in `EZTRACK-2026-12-31-v2.apk`, not in `EZTRACK-2026-12-31.apk`.
-- **Open: double sales in the live Khata.** The user permits a read-only check. The company tunnel on this computer (`ZTNATunnelService`) does not resolve the Supabase host name, also on the home Wi-Fi. The user must turn it off, or run the query in the Supabase SQL Editor. Show the list to the user before a delete.
+- **Double sales in the live Khata: checked 2026-12-31 (read-only), none.** The live database has no bills yet, and no old entry is there twice. Some customer names are there more than once. The user confirmed that they are different people: do not merge them. The live database is reachable only when `ZTNATunnelService` is off.
 - **Next:** the user installs the new APK and checks it.
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
@@ -176,8 +176,10 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 ## 3. Next steps (in order)
 
 **Start here in the next session:**
-- a. Ask the user for the result of the new APK (2026-12-31) and of the double sale check.
-- b. The user checks the live website and the live bills and reports faults.
+- a. Ask the user for the result of the new APK (2026-12-31 v2).
+- b. The user checks the live website (Khata colours and the "You Will Get" dashboard card) and reports faults.
+- c. Run `frontend/tests/e2e/13-khata.spec.js` on a local stack. Its new dashboard steps were never run.
+- d. Rule for the user: do not make a new bill for a sale that is already in the old Khata. Use "You got" in Khata.
 
 Then:
 
