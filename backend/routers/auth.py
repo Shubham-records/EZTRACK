@@ -192,10 +192,14 @@ async def _issue_otp(
     *,
     raise_on_throttle: bool = True,
     token_scope: str = "",
+    require_delivery: bool = False,
 ) -> str | None:
     """
-    Generate, store, and send an OTP for `email`. Returns the lookup token, or
-    None when throttled within 60 seconds and `raise_on_throttle=False`.
+    Create, store, and send an OTP for `email`.
+
+    Return the lookup token. Return None when throttled within 60 seconds and
+    `raise_on_throttle` is False. When `require_delivery` is True, await email
+    delivery, delete the OTP row on failure, and raise HTTP 503.
     """
     from core.notification_utils import send_otp_email, OTP_EXPIRY_MINUTES
     from models.auth import OTPStore
@@ -232,6 +236,27 @@ async def _issue_otp(
             expiresAt=datetime.now(timezone.utc) + timedelta(minutes=OTP_EXPIRY_MINUTES),
         ))
     await db.commit()
+
+    if require_delivery:
+        import asyncio
+
+        try:
+            delivered = await asyncio.wait_for(send_otp_email(email, otp), timeout=20)
+        except Exception as exc:
+            logger.warning("OTP email delivery failed (%s)", type(exc).__name__)
+            delivered = False
+
+        if not delivered:
+            # Delete the OTP row so the user can retry without the 60 second throttle.
+            await db.execute(
+                delete(OTPStore).where(OTPStore.lookupTokenHash == otp_lookup_hash)
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The email could not be sent. Your email was not changed. Please try again later.",
+            )
+        return otp_lookup_raw
 
     # Dispatch email ONLY AFTER DB transaction has committed successfully
     if background_tasks:

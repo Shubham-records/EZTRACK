@@ -6,7 +6,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -284,7 +284,6 @@ async def change_username(
 async def request_email_change(
     body: ChangeEmailRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
     current_gym: Gym = Depends(get_current_gym),
     caller: tuple = Depends(get_caller_role),
     db: AsyncSession = Depends(get_async_db),
@@ -311,8 +310,8 @@ async def request_email_change(
     otp_token = await _issue_otp(
         db,
         body.newEmail,
-        background_tasks=background_tasks,
         token_scope=token_scope,
+        require_delivery=True,
     )
 
     log_audit(

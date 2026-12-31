@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from conftest import GymContext
 from models import AuditQueue, Branch, Gym, User
+from models.auth import OTPStore
 
 
 async def _login(client: AsyncClient, identifier: str, password: str):
@@ -407,6 +408,135 @@ async def test_change_email_flow_and_token_isolation(
         headers=gym_a.owner_headers,
     )
     assert r_lock.status_code == 400
+
+
+async def test_change_email_request_returns_503_when_delivery_returns_false(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    gym_a: GymContext,
+    monkeypatch,
+):
+    import core.notification_utils as nu
+
+    new_email = f"fail_deliver_{uuid4().hex[:6]}@example.com"
+
+    async def _fail_send_otp(to_email: str, otp: str) -> bool:
+        return False
+
+    monkeypatch.setattr(nu, "send_otp_email", _fail_send_otp)
+
+    r_fail = await client.post(
+        "/api/auth/account/change-email/request",
+        json={"currentPassword": gym_a.owner_password, "newEmail": new_email},
+        headers=gym_a.owner_headers,
+    )
+    assert r_fail.status_code == 503
+    assert (
+        r_fail.json()["detail"]
+        == "The email could not be sent. Your email was not changed. Please try again later."
+    )
+
+    otp_rows = (
+        await db_session.execute(select(OTPStore).where(OTPStore.email == new_email))
+    ).scalars().all()
+    assert otp_rows == []
+
+    gym = (await db_session.execute(select(Gym).where(Gym.id == UUID(gym_a.id)))).scalar_one()
+    assert gym.email == gym_a.owner_email
+
+    # Retry at once with a working sender to confirm the 60s throttle did not stick.
+    sent: list[tuple[str, str]] = []
+
+    async def _ok_send_otp(to_email: str, otp: str) -> bool:
+        sent.append((to_email, otp))
+        return True
+
+    monkeypatch.setattr(nu, "send_otp_email", _ok_send_otp)
+
+    r_ok = await client.post(
+        "/api/auth/account/change-email/request",
+        json={"currentPassword": gym_a.owner_password, "newEmail": new_email},
+        headers=gym_a.owner_headers,
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    assert len(sent) == 1
+    assert sent[0][0] == new_email
+
+
+async def test_change_email_request_returns_503_when_delivery_raises(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    gym_a: GymContext,
+    monkeypatch,
+):
+    import core.notification_utils as nu
+
+    new_email = f"raise_deliver_{uuid4().hex[:6]}@example.com"
+
+    async def _raise_send_otp(to_email: str, otp: str) -> bool:
+        raise RuntimeError("SMTP error")
+
+    monkeypatch.setattr(nu, "send_otp_email", _raise_send_otp)
+
+    r_fail = await client.post(
+        "/api/auth/account/change-email/request",
+        json={"currentPassword": gym_a.owner_password, "newEmail": new_email},
+        headers=gym_a.owner_headers,
+    )
+    assert r_fail.status_code == 503
+    assert (
+        r_fail.json()["detail"]
+        == "The email could not be sent. Your email was not changed. Please try again later."
+    )
+
+    otp_rows = (
+        await db_session.execute(select(OTPStore).where(OTPStore.email == new_email))
+    ).scalars().all()
+    assert otp_rows == []
+
+
+async def test_request_signup_otp_returns_200_when_delivery_returns_false(
+    client: AsyncClient,
+    monkeypatch,
+):
+    import core.notification_utils as nu
+
+    async def _fail_send_otp(to_email: str, otp: str) -> bool:
+        return False
+
+    monkeypatch.setattr(nu, "send_otp_email", _fail_send_otp)
+
+    email = f"signup_fail_{uuid4().hex[:6]}@example.com"
+    r = await client.post(
+        "/api/auth/request_signup_otp",
+        json={"identifier": email},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["otp_token"]
+
+
+async def test_signup_with_wrong_otp_token_returns_400_and_creates_no_gym(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    email = f"signup_bad_tok_{uuid4().hex[:6]}@example.com"
+    r = await client.post(
+        "/api/auth/signup",
+        json={
+            "username": f"newgym_{uuid4().hex[:6]}",
+            "password": "ValidPass1",
+            "GYMNAME": "Test Signup Gym",
+            "EMAILID": email,
+            "otp": "123456",
+            "otp_token": "wrong-otp-token",
+        },
+    )
+    assert r.status_code == 400
+
+    gym_row = (
+        await db_session.execute(select(Gym).where(Gym.email == email))
+    ).scalar_one_or_none()
+    assert gym_row is None
 
 
 # ─── Password Guess Rate Limit (429 after 5 wrong guesses) ──────────────────

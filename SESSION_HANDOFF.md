@@ -117,7 +117,10 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - Known limits: the wrong-password limit (5 in 15 minutes) counts per server worker, so about 10 tries are possible. The browser Back button does not return from an edit page to the list.
 - Mobile layout rule: Android resizes the window for the keyboard. A `KeyboardAvoidingView` with a fixed footer adds the space again and hides the fields.
 - **Live since 2026-12-31 23:20** (`218647d` on `main`, `webapp`, `mobile`). The API routes and the website code are checked live without a login. My Account is not checked with a real login: the user must open it on the website and in the APK.
-- **Open question for the user**: add a phone number for the owner account? It needs a new nullable column on `Gym`.
+- The user does not want a phone number for the owner account.
+- **OTP emails (2027-01-01)**: production sends from `onboarding@resend.dev`. Resend delivers from it only to the email of the Resend account, and refuses all others (403 in the Resend logs). My Account now shows "The email could not be sent" (503) and removes the OTP, so the user can try again at once. 415 backend tests pass.
+- **Registration stays blocked on purpose (user decision)**: signup needs the email OTP, so new users cannot register now. Signup and Reset Password still show the general "OTP sent" text, so that nobody can find out which emails exist.
+- **Warning:** a verified domain in Resend plus a new `RESEND_FROM_EMAIL` on Render opens registration to everyone. The user wants this together with Razorpay. If email is necessary before that, add a signup switch first.
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
 
