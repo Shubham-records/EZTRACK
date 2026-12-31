@@ -8,7 +8,7 @@ Last update: 2026-12-31. Read this file first in a new session. Read `CLAUDE.md`
 - Database head: `018_khata_bills` (see section 2d).
 - Backend tests: 395 passed (last full run, 2026-12-30, three new local databases `eztrack_rel_a/b/c` in parallel). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 26 of 26 passed against a local stack (2026-12-30).
-- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-31 01:31 from `32c92b6` with all mobile fixes of sections 2d, 2e and 2f, the Khata colours and the dashboard card. Copy on the phone: `Download/EZTRACK-2026-12-31-v2.apk`. The user installs it (not installed yet; the phone has the first 2026-12-31 build, 00:48). The four older EZTRACK files in `Download` are out of date.
+- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-31 23:20 from `218647d` with My Account and the new staff rules. Installed on the phone A001T as an update; it opens at the sign-in screen. Copy on the phone: `Download/EZTRACK-2026-12-31-v3.apk`. The older EZTRACK files in `Download` are out of date.
 
 ## 2. Done (this period)
 
@@ -116,6 +116,7 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - Tests: backend 411 passed, then 118 account, login and access tests passed after the last backend change. Playwright 30 of 30, then 6 of 6 after the new layout. Phone (Expo Go) PASS, `my_account.yaml` PASS.
 - Known limits: the wrong-password limit (5 in 15 minutes) counts per server worker, so about 10 tries are possible. The browser Back button does not return from an edit page to the list.
 - Mobile layout rule: Android resizes the window for the keyboard. A `KeyboardAvoidingView` with a fixed footer adds the space again and hides the fields.
+- **Live since 2026-12-31 23:20** (`218647d` on `main`, `webapp`, `mobile`). The API routes and the website code are checked live without a login. My Account is not checked with a real login: the user must open it on the website and in the APK.
 - **Open question for the user**: add a phone number for the owner account? It needs a new nullable column on `Gym`.
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
