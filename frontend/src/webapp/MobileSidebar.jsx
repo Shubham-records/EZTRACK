@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect, useRef } from 'react';
-import { Activity, ChevronDown, ChevronRight, LogOut, X } from 'lucide-react';
+import { Activity, ChevronDown, ChevronRight, LogOut, UserCircle, X } from 'lucide-react';
 import useSidebarData from './hooks/useSidebarData';
 
 export default function MobileSidebar({ isOpen, onClose, selectedPage, clickedBUTTON }) {
@@ -11,6 +11,10 @@ export default function MobileSidebar({ isOpen, onClose, selectedPage, clickedBU
 
   // Synchronize sidebar selection with selectedPage
   useEffect(() => {
+    if (selectedPage === 'MyAccount') {
+      setSelectedItem('MyAccount');
+      return;
+    }
     if (!selectedPage || !sidebarItems) return;
 
     // Find if the selectedPage matches any main item name
@@ -155,8 +159,24 @@ export default function MobileSidebar({ isOpen, onClose, selectedPage, clickedBU
           })}
         </nav>
 
-        {/* Footer / Logout */}
-        <div className="border-t border-zinc-200 dark:border-zinc-800 p-4">
+        {/* Footer / My Account / Logout */}
+        <div className="border-t border-zinc-200 dark:border-zinc-800 p-4 space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              clickedBUTTON('MyAccount');
+              onClose();
+            }}
+            aria-label="My Account"
+            className={`w-full group flex items-center px-3 py-3 text-sm font-medium rounded-lg transition-colors ${
+              selectedPage === 'MyAccount'
+                ? 'bg-primary/10 text-primary'
+                : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 hover:text-zinc-900 dark:hover:text-white'
+            }`}
+          >
+            <UserCircle className={`mr-3 h-5 w-5 transition-colors ${selectedPage === 'MyAccount' ? 'text-primary' : 'text-zinc-400 group-hover:text-primary'}`} />
+            <span>My Account</span>
+          </button>
           <button
             onClick={handleLogout}
             className="w-full group flex items-center px-3 py-3 text-sm font-medium rounded-lg text-zinc-600 dark:text-zinc-400 hover:bg-red-50 dark:hover:bg-red-900/10 hover:text-red-600 dark:hover:text-red-400 transition-colors"

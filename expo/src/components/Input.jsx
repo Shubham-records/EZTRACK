@@ -1,33 +1,40 @@
-import React, { useState } from 'react';
+import React, { useState, forwardRef } from 'react';
 import { View, Text, TextInput, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import { colors } from '../theme/colors';
 
-export default function Input({
-  label,
-  value,
-  onChangeText,
-  placeholder,
-  hint,
-  error,
-  secureTextEntry = false,
-  keyboardType = 'default',
-  autoCapitalize = 'sentences',
-  leftIcon,
-  rightIcon,
-  multiline = false,
-  numberOfLines = 1,
-  maxLength,
-  editable = true,
-  onBlur,
-  onFocus,
-  containerStyle,
-  inputStyle,
-  required = false,
-  testID,
-  errorTestID,
-}) {
+const Input = forwardRef(function Input(
+  {
+    label,
+    value,
+    onChangeText,
+    placeholder,
+    hint,
+    error,
+    secureTextEntry = false,
+    keyboardType = 'default',
+    autoCapitalize = 'sentences',
+    autoCorrect,
+    returnKeyType,
+    onSubmitEditing,
+    blurOnSubmit,
+    leftIcon,
+    rightIcon,
+    multiline = false,
+    numberOfLines = 1,
+    maxLength,
+    editable = true,
+    onBlur,
+    onFocus,
+    containerStyle,
+    inputStyle,
+    required = false,
+    testID,
+    errorTestID,
+  },
+  ref
+) {
   const { theme } = useTheme();
   const [isFocused, setIsFocused] = useState(false);
   const [isSecure, setIsSecure] = useState(secureTextEntry);
@@ -72,6 +79,7 @@ export default function Input({
         {leftIcon && <View style={styles.leftIconContainer}>{leftIcon}</View>}
 
         <TextInput
+          ref={ref}
           testID={testID}
           value={value}
           onChangeText={(text) => onChangeText?.(text)}
@@ -80,6 +88,10 @@ export default function Input({
           secureTextEntry={isSecure}
           keyboardType={keyboardType}
           autoCapitalize={autoCapitalize}
+          autoCorrect={autoCorrect}
+          returnKeyType={returnKeyType}
+          onSubmitEditing={onSubmitEditing}
+          blurOnSubmit={blurOnSubmit}
           multiline={multiline}
           numberOfLines={numberOfLines}
           maxLength={maxLength}
@@ -128,7 +140,9 @@ export default function Input({
       )}
     </View>
   );
-}
+});
+
+export default Input;
 
 const styles = StyleSheet.create({
   container: {

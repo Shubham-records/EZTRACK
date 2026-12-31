@@ -187,7 +187,14 @@ export default function MobileDrawer({
         </View>
 
         {/* User Card */}
-        <View style={[styles.userCard, { backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border }]}>
+        <TouchableOpacity
+          testID="drawer-my-account"
+          activeOpacity={0.7}
+          onPress={() => handleNavigate('MyAccount')}
+          accessibilityRole="button"
+          accessibilityLabel="Open My Account"
+          style={[styles.userCard, { backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border }]}
+        >
           <View style={styles.userAvatar}>
             <Text style={styles.avatarInitial}>
               {currentUser?.fullName?.charAt(0) || currentUser?.username?.charAt(0) || 'U'}
@@ -201,7 +208,8 @@ export default function MobileDrawer({
               {userRole || 'STAFF'}
             </Text>
           </View>
-        </View>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textDim} />
+        </TouchableOpacity>
 
         {/* Navigation List */}
         <ScrollView style={styles.navScroll} showsVerticalScrollIndicator={false}>

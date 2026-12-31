@@ -21,6 +21,8 @@ import MemberDetailScreen from '../screens/members/MemberDetailScreen';
 import KhataScreen from '../screens/khata/KhataScreen';
 import AuditLogsScreen from '../screens/audit/AuditLogsScreen';
 import SettingsScreen from '../screens/settings/SettingsScreen';
+import MyAccountScreen from '../screens/settings/MyAccountScreen';
+import MyAccountEditScreen from '../screens/settings/MyAccountEditScreen';
 import BranchDetailsSettingsScreen from '../screens/settings/BranchDetailsSettingsScreen';
 import GeneralSettingsScreen from '../screens/settings/GeneralSettingsScreen';
 import GstSettingsScreen from '../screens/settings/GstSettingsScreen';
@@ -190,6 +192,16 @@ export default function AppNavigator() {
             <Stack.Screen
               name="SyncStatus"
               component={SyncStatusScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="MyAccount"
+              component={MyAccountScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="MyAccountEdit"
+              component={MyAccountEditScreen}
               options={{ animation: 'slide_from_right' }}
             />
           </>

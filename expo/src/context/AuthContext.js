@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   api,
@@ -43,12 +43,18 @@ export const AuthProvider = ({ children }) => {
   const [gymInfo, setGymInfo] = useState({ gymName: 'EZTRACK', slogan: '' });
   const [gymLogoUrl, setGymLogoUrl] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+  const currentUserRef = useRef(currentUser);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
 
   // Load User and Gym details
   const loadUserData = useCallback(async () => {
     try {
       const token = await getAccessToken();
       if (!token) {
+        currentUserRef.current = null;
         setCurrentUser(null);
         setUserRole(null);
         setGymId(null);
@@ -80,6 +86,7 @@ export const AuthProvider = ({ children }) => {
         const resolvedIsPrimaryOwner = Boolean(
           jwtPayload && resolvedRole === 'OWNER' && !resolvedUserId
         );
+        currentUserRef.current = userRes.data;
         setCurrentUser(userRes.data);
         setUserRole(resolvedRole);
         setGymId(resolvedGymId);
@@ -97,7 +104,19 @@ export const AuthProvider = ({ children }) => {
           }
         }
         return true;
-      } else if (userRes.status === 0 && (storedMeta?.gym_id || jwtPayload?.gymId || jwtPayload?.sub)) {
+      } else if (userRes.status === 401 || userRes.status === 403) {
+        await clearAuthStorage();
+        currentUserRef.current = null;
+        setCurrentUser(null);
+        setUserRole(null);
+        setGymId(null);
+        setUserId(null);
+        setIsPrimaryOwner(false);
+        return false;
+      } else if (currentUserRef.current) {
+        // Keep the loaded session when /api/auth/me fails with a transient status.
+        return true;
+      } else if (storedMeta?.gym_id || jwtPayload?.gymId || jwtPayload?.sub) {
         // Offline startup: preserve local session from stored metadata / JWT until back online
         const resolvedRole = (storedMeta?.role || jwtPayload?.role || 'STAFF').toUpperCase();
         const resolvedGymId = storedMeta?.gym_id ?? jwtPayload?.gymId ?? jwtPayload?.sub ?? null;
@@ -105,13 +124,15 @@ export const AuthProvider = ({ children }) => {
         const resolvedIsPrimaryOwner = Boolean(
           jwtPayload && resolvedRole === 'OWNER' && !resolvedUserId
         );
-        setCurrentUser({
+        const offlineUser = {
           username: jwtPayload?.username || 'Offline Session',
           role: resolvedRole,
           gym_id: resolvedGymId,
           user_id: resolvedUserId,
           offlineSession: true,
-        });
+        };
+        currentUserRef.current = offlineUser;
+        setCurrentUser(offlineUser);
         setUserRole(resolvedRole);
         setGymId(resolvedGymId);
         if (resolvedGymId) rememberAuthScope({ gymId: resolvedGymId, userId: resolvedUserId });
@@ -119,7 +140,6 @@ export const AuthProvider = ({ children }) => {
         setIsPrimaryOwner(resolvedIsPrimaryOwner);
         return true;
       } else {
-        await clearAuthStorage();
         setCurrentUser(null);
         setUserRole(null);
         setGymId(null);
@@ -148,6 +168,7 @@ export const AuthProvider = ({ children }) => {
 
     const unsubscribe = onUnauthorized(() => {
       unregisterBackgroundSync().catch(() => {});
+      currentUserRef.current = null;
       setCurrentUser(null);
       setUserRole(null);
       setGymId(null);
@@ -206,6 +227,7 @@ export const AuthProvider = ({ children }) => {
     ]);
     await clearAuthStorage();
     unregisterBackgroundSync().catch(() => {});
+    currentUserRef.current = null;
     setCurrentUser(null);
     setUserRole(null);
     setGymId(null);

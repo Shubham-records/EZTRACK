@@ -9,7 +9,8 @@ import {
   ChevronRight,
   LogOut,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  UserCircle
 } from 'lucide-react';
 import useSidebarData from './hooks/useSidebarData';
 
@@ -22,6 +23,10 @@ export default function WebappSidebar({ selectedPage, clickedBUTTON }) {
 
   // Synchronize sidebar selection with selectedPage
   React.useEffect(() => {
+    if (selectedPage === 'MyAccount') {
+      setSelectedItem('MyAccount');
+      return;
+    }
     if (!selectedPage || !sidebarItems) return;
 
     // Find if the selectedPage matches any main item name
@@ -152,8 +157,22 @@ export default function WebappSidebar({ selectedPage, clickedBUTTON }) {
         })}
       </nav>
 
-      {/* Footer / User / Logout */}
-      <div className={`border-t border-zinc-200 dark:border-zinc-800 ${isCollapsed ? 'p-2' : 'p-4'}`}>
+      {/* Footer / My Account / Logout */}
+      <div className={`border-t border-zinc-200 dark:border-zinc-800 ${isCollapsed ? 'p-2' : 'p-4'} space-y-1`}>
+        <button
+          type="button"
+          onClick={() => clickedBUTTON('MyAccount')}
+          title={isCollapsed ? "My Account" : undefined}
+          aria-label="My Account"
+          className={`w-full group flex items-center ${isCollapsed ? 'justify-center py-3' : 'px-3 py-2.5'} text-sm font-medium rounded-md transition-colors ${
+            selectedPage === 'MyAccount'
+              ? 'bg-primary/10 text-primary'
+              : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 hover:text-zinc-900 dark:hover:text-white'
+          }`}
+        >
+          <UserCircle className={`${isCollapsed ? '' : 'mr-3'} h-5 w-5 transition-colors ${selectedPage === 'MyAccount' ? 'text-primary' : 'text-zinc-400 group-hover:text-primary'}`} />
+          {!isCollapsed && <span>My Account</span>}
+        </button>
         <button
           onClick={handleLogout}
           title={isCollapsed ? "Log Out" : undefined}

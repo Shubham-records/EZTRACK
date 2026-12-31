@@ -458,9 +458,20 @@ async def test_manager_cannot_touch_owner_role_user(client: AsyncClient, gym_a: 
 
 async def test_manager_cannot_create_delete_or_restore_staff(client: AsyncClient, gym_a: GymContext):
     h = gym_a.manager_headers
-    assert (await _mk_staff(client, h, "mgr_made")).status_code == 403
+    # Manager cannot create MANAGER or OWNER
+    assert (await _mk_staff(client, h, "mgr_made_mgr", role="MANAGER")).status_code == 403
+    assert (await _mk_staff(client, h, "mgr_made_own", role="OWNER")).status_code == 403
+
+    # Manager cannot archive self or a peer MANAGER
+    assert (await client.delete(f"/api/staff/{gym_a.manager_id}", headers=h)).status_code == 400
+    peer = await _mk_staff(client, gym_a.owner_headers, f"mgr_peer_{uuid4().hex[:5]}", role="MANAGER")
+    assert peer.status_code == 201
+    assert (await client.delete(f"/api/staff/{peer.json()['id']}", headers=h)).status_code == 403
+
+    # Manager can archive STAFF, but cannot permanently delete archived STAFF or bulk-delete
+    assert (await client.delete(f"/api/staff/{gym_a.staff_id}", headers=h)).status_code == 204
     assert (await client.delete(f"/api/staff/{gym_a.staff_id}", headers=h)).status_code == 403
-    assert (await client.post(f"/api/staff/{gym_a.inactive_staff_id}/restore", headers=h)).status_code == 403
+    assert (await client.post("/api/staff/bulk-delete", json={"ids": [gym_a.staff_id]}, headers=h)).status_code == 403
 
 
 async def test_manager_cannot_take_over_peer_manager_by_password_change(

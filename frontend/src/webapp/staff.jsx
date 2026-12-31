@@ -5,9 +5,20 @@ import {
     Check, X, FileText, Upload, Calendar, Eye, MapPin, 
     Mail, Phone, Info, Briefcase, FileDown, CheckSquare, Square, RotateCcw
 } from 'lucide-react';
-import { api } from '@/lib/api';
+import {
+    api,
+    clearSettingsCache,
+    getSessionUserId,
+    isPrimaryOwnerSession,
+} from '@/lib/api';
 import ConfirmModal from './components/ConfirmModal';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
+
+const ROLE_RANK = {
+    OWNER: 3,
+    MANAGER: 2,
+    STAFF: 1,
+};
 
 const AVAILABLE_PERMISSIONS = [
     { value: 'view_members', label: 'View Members' },
@@ -22,10 +33,11 @@ const AVAILABLE_PERMISSIONS = [
     { value: 'manage_settings', label: 'Manage Settings' }
 ];
 
-export default function StaffComponent() {
+export default function StaffComponent({ onNavigate }) {
     const { showToast } = useToast();
     const [staff, setStaff] = useState([]);
     const [branches, setBranches] = useState([]);
+    const [currentUser, setCurrentUser] = useState(null);
     const [loading, setLoading] = useState(true);
     const [isSubmitting, setIsSubmitting] = useState(false);
     
@@ -67,16 +79,39 @@ export default function StaffComponent() {
 
     useEffect(() => {
         fetchStaff();
+        const handleAccountUpdated = () => {
+            fetchCurrentUser();
+            fetchStaff();
+        };
+        window.addEventListener('ezt-account-updated', handleAccountUpdated);
+        return () => {
+            window.removeEventListener('ezt-account-updated', handleAccountUpdated);
+        };
     }, [viewMode]);
 
     useEffect(() => {
         fetchBranches();
+        fetchCurrentUser();
     }, []);
+
+    const fetchCurrentUser = async () => {
+        try {
+            const response = await api.get('/api/auth/me', { skipCache: true, cache: 'no-store' });
+            if (response.ok) {
+                setCurrentUser(response.data);
+            }
+        } catch (error) {
+            console.error("Failed to fetch current user:", error);
+        }
+    };
 
     const fetchStaff = async () => {
         setLoading(true);
         try {
-            const response = await api.get('/api/staff' + (viewMode === 'archived' ? '?archived=true' : ''));
+            const url = viewMode === 'archived'
+                ? '/api/staff?archived=true'
+                : '/api/staff?includeOwner=true';
+            const response = await api.get(url, { skipCache: true, cache: 'no-store' });
             if (response.ok) {
                 setStaff(response.data);
             }
@@ -99,7 +134,51 @@ export default function StaffComponent() {
         }
     };
 
+    const isPrimaryOwner = currentUser?.role === 'OWNER' && isPrimaryOwnerSession();
+    const currentUserId = getSessionUserId();
+
+    const isOwnRow = (member) => {
+        if (!member || !currentUser) return false;
+        if (member.isPrimaryOwner) return isPrimaryOwner;
+        if (currentUserId && member.id === currentUserId) return true;
+        return Boolean(currentUser.username && member.username === currentUser.username);
+    };
+
+    const canModifyMember = (member) => {
+        if (!currentUser || !member || member.isPrimaryOwner) return false;
+        if (isPrimaryOwner) return true;
+        const actorRank = ROLE_RANK[currentUser.role] || 0;
+        const targetRank = ROLE_RANK[member.role] || 0;
+        return actorRank > targetRank;
+    };
+
+    const canArchiveMember = (member) => {
+        if (!member || member.isPrimaryOwner || isOwnRow(member)) return false;
+        return canModifyMember(member);
+    };
+
+    const canRestoreMember = (member) => {
+        if (!member || member.isPrimaryOwner) return false;
+        return canModifyMember(member);
+    };
+
+    const canPermanentDeleteMember = (member) => {
+        if (!currentUser || currentUser.role !== 'OWNER') return false;
+        if (!member || member.isPrimaryOwner || isOwnRow(member)) return false;
+        return canModifyMember(member);
+    };
+
+    const canUseBulkDelete = currentUser?.role === 'OWNER';
+
+    const canSelectMember = (member) => {
+        if (!canUseBulkDelete || !member || member.isPrimaryOwner || isOwnRow(member)) return false;
+        return canModifyMember(member);
+    };
+
+    const canAddStaff = currentUser?.role === 'OWNER' || currentUser?.role === 'MANAGER';
+
     const openAddModal = () => {
+        if (!canAddStaff) return;
         setSelectedStaff(null);
         setActiveTab('account');
         setPhotoFile(null);
@@ -126,6 +205,7 @@ export default function StaffComponent() {
     };
 
     const openEditModal = (member) => {
+        if (!canModifyMember(member)) return;
         setSelectedStaff(member);
         setActiveTab('account');
         setPhotoFile(null);
@@ -210,10 +290,11 @@ export default function StaffComponent() {
     const handleSaveStaff = async (e) => {
         e.preventDefault();
         
-        // Legacy usernames may not satisfy the new rule; only validate when it is new or changed.
-        const usernameChanged = !selectedStaff || formData.username !== selectedStaff.username;
-        if (usernameChanged && /[@\s]/.test(formData.username)) {
-            showToast("Username cannot contain '@' or spaces.", "error");
+        const trimmedUsername = (formData.username || '').trim();
+        // Legacy usernames may not satisfy the new rule; validate only when new or changed.
+        const usernameChanged = !selectedStaff || trimmedUsername !== (selectedStaff.username || '').trim();
+        if (usernameChanged && (trimmedUsername.length < 3 || trimmedUsername.length > 50 || /[@\s]/.test(trimmedUsername))) {
+            showToast("Use 3 to 50 characters without '@' or spaces.", "error");
             return;
         }
 
@@ -225,13 +306,19 @@ export default function StaffComponent() {
         setIsSubmitting(true);
         try {
             let response;
+            const assignedRole = currentUser?.role === 'MANAGER' ? 'STAFF' : formData.role;
             // Clean payload
             const payload = {
                 ...formData,
+                role: assignedRole,
                 email: formData.email && formData.email.trim() ? formData.email.trim() : null,
             };
             if (!payload.password) delete payload.password; // don't send empty pwd on update
-            if (!usernameChanged) delete payload.username; // unchanged legacy usernames must not hit the strict validator
+            if (!usernameChanged) {
+                delete payload.username; // unchanged legacy usernames must not hit the strict validator
+            } else {
+                payload.username = trimmedUsername;
+            }
 
             if (selectedStaff) {
                 response = await api.put(`/api/staff/${selectedStaff.id}`, payload);
@@ -250,6 +337,7 @@ export default function StaffComponent() {
                     await api.uploadFile(`/api/staff/${savedUser.id}/document`, docFile);
                 }
 
+                clearSettingsCache();
                 showToast(selectedStaff ? "Staff details updated" : "Staff created successfully", "success");
                 fetchStaff();
                 closeModal();
@@ -282,6 +370,7 @@ export default function StaffComponent() {
                 try {
                     const response = await api.delete(`/api/staff/${id}`);
                     if (response.ok) {
+                        clearSettingsCache();
                         showToast(isArchived ? "Staff member permanently deleted" : "Staff member archived", "success");
                         fetchStaff();
                         setSelectedIds(prev => prev.filter(item => item !== id));
@@ -304,6 +393,7 @@ export default function StaffComponent() {
                 try {
                     const response = await api.post(`/api/staff/${id}/restore`);
                     if (response.ok) {
+                        clearSettingsCache();
                         showToast("Staff member successfully reactivated", "success");
                         fetchStaff();
                     } else {
@@ -317,6 +407,7 @@ export default function StaffComponent() {
     };
 
     const handleBulkDelete = () => {
+        if (!canUseBulkDelete || selectedIds.length === 0) return;
         const isArchived = viewMode === 'archived';
         setConfirmModal({
             isOpen: true,
@@ -328,6 +419,7 @@ export default function StaffComponent() {
                 try {
                     const response = await api.post('/api/staff/bulk-delete', { ids: selectedIds });
                     if (response.ok) {
+                        clearSettingsCache();
                         showToast(
                             isArchived 
                                 ? `Successfully permanently deleted ${selectedIds.length} selected staff members`
@@ -347,6 +439,8 @@ export default function StaffComponent() {
     };
 
     const toggleSelectRow = (id) => {
+        const member = staff.find(s => s.id === id);
+        if (!canSelectMember(member)) return;
         setSelectedIds(prev => {
             if (prev.includes(id)) {
                 return prev.filter(item => item !== id);
@@ -357,11 +451,17 @@ export default function StaffComponent() {
     };
 
     const toggleSelectAll = () => {
-        const filtered = getFilteredStaff();
-        if (selectedIds.length === filtered.length) {
+        if (!canUseBulkDelete) return;
+        const selectable = getFilteredStaff().filter(canSelectMember);
+        if (selectable.length === 0) {
+            setSelectedIds([]);
+            return;
+        }
+        const allSelected = selectable.every(s => selectedIds.includes(s.id));
+        if (allSelected) {
             setSelectedIds([]);
         } else {
-            setSelectedIds(filtered.map(s => s.id));
+            setSelectedIds(selectable.map(s => s.id));
         }
     };
 
@@ -410,22 +510,30 @@ export default function StaffComponent() {
     };
 
     const getFilteredStaff = () => {
-        return staff.filter(member => {
-            // Search query matches username, fullName, phone, or email
-            const matchesQuery = 
-                member.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                (member.fullName && member.fullName.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                (member.phone && member.phone.includes(searchQuery)) ||
-                (member.email && member.email.toLowerCase().includes(searchQuery.toLowerCase()));
+        const query = searchQuery.trim().toLowerCase();
+        return staff
+            .filter(member => {
+                // Search query matches username, fullName, phone, or email safely when null.
+                const matchesQuery = !query ||
+                    (member.username || '').toLowerCase().includes(query) ||
+                    (member.fullName || '').toLowerCase().includes(query) ||
+                    (member.phone || '').toLowerCase().includes(query) ||
+                    (member.email || '').toLowerCase().includes(query);
 
-            const matchesRole = roleFilter === 'ALL' || member.role === roleFilter;
+                const matchesRole = roleFilter === 'ALL' || member.role === roleFilter;
 
-            return matchesQuery && matchesRole;
-        });
+                return matchesQuery && matchesRole;
+            })
+            .sort((a, b) => (b.isPrimaryOwner ? 1 : 0) - (a.isPrimaryOwner ? 1 : 0));
     };
 
     const filtered = getFilteredStaff();
+    const selectableFiltered = filtered.filter(canSelectMember);
+    const allSelectableSelected =
+        selectableFiltered.length > 0 &&
+        selectableFiltered.every(s => selectedIds.includes(s.id));
     const totalStaffCount = staff.length;
+    const ownerCount = staff.filter(s => s.role === 'OWNER').length;
     const managerCount = staff.filter(s => s.role === 'MANAGER').length;
     const staffCount = staff.filter(s => s.role === 'STAFF').length;
 
@@ -439,16 +547,18 @@ export default function StaffComponent() {
                     </h1>
                     <p className="opacity-70 mt-1">Configure staff roles, access permissions, and profiles.</p>
                 </div>
-                <button
-                    onClick={openAddModal}
-                    className="flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 active:scale-[0.98] text-white px-5 py-2.5 rounded-xl font-semibold shadow-lg shadow-orange-500/20 transition-all">
-                    <Plus size={20} /> Add Staff Member
-                </button>
+                {canAddStaff && (
+                    <button
+                        onClick={openAddModal}
+                        className="flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 active:scale-[0.98] text-white px-5 py-2.5 rounded-xl font-semibold shadow-lg shadow-orange-500/20 transition-all">
+                        <Plus size={20} /> Add Staff Member
+                    </button>
+                )}
             </div>
 
             {/* Premium KPI widgets */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft" data-testid="staff-count-total">
                     <div className="w-12 h-12 rounded-xl bg-orange-500/10 text-orange-500 flex items-center justify-center font-bold text-xl">
                         {totalStaffCount}
                     </div>
@@ -457,7 +567,16 @@ export default function StaffComponent() {
                         <p className="text-2xl font-bold">{totalStaffCount} {viewMode === 'archived' ? 'Archived' : 'Active'}</p>
                     </div>
                 </div>
-                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft">
+                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft" data-testid="staff-count-owners">
+                    <div className="w-12 h-12 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center font-bold text-xl">
+                        {ownerCount}
+                    </div>
+                    <div>
+                        <h4 className="text-sm opacity-60 font-medium">{viewMode === 'archived' ? 'Archived Owners' : 'Owners'}</h4>
+                        <p className="text-2xl font-bold">{ownerCount} {viewMode === 'archived' ? 'Archived' : 'Owners'}</p>
+                    </div>
+                </div>
+                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft" data-testid="staff-count-managers">
                     <div className="w-12 h-12 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center font-bold text-xl">
                         {managerCount}
                     </div>
@@ -466,7 +585,7 @@ export default function StaffComponent() {
                         <p className="text-2xl font-bold">{managerCount} {viewMode === 'archived' ? 'Archived' : 'Admins'}</p>
                     </div>
                 </div>
-                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft">
+                <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 backdrop-blur-md flex items-center gap-4 shadow-soft" data-testid="staff-count-staff">
                     <div className="w-12 h-12 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center font-bold text-xl">
                         {staffCount}
                     </div>
@@ -537,7 +656,7 @@ export default function StaffComponent() {
                         <option value="STAFF">Staff</option>
                     </select>
 
-                    {selectedIds.length > 0 && (
+                    {canUseBulkDelete && selectedIds.length > 0 && (
                         <button
                             onClick={handleBulkDelete}
                             className="flex items-center gap-2 whitespace-nowrap shrink-0 bg-red-500/10 hover:bg-red-500/20 active:scale-95 text-red-500 px-4 py-2 rounded-xl text-sm transition-all border border-red-500/20 shadow-sm"
@@ -556,17 +675,22 @@ export default function StaffComponent() {
                     <table className="w-full text-left border-collapse min-w-[900px]">
                         <thead>
                             <tr className="bg-zinc-50 dark:bg-zinc-900/60 text-zinc-500 dark:text-zinc-400 text-xs uppercase font-semibold border-b border-zinc-200 dark:border-zinc-800">
-                                <th className="p-4 w-12 text-center">
-                                    <button 
-                                        onClick={toggleSelectAll} 
-                                        className="text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors">
-                                        {selectedIds.length === filtered.length && filtered.length > 0 ? (
-                                            <CheckSquare size={18} className="text-orange-500" />
-                                        ) : (
-                                            <Square size={18} />
+                                {canUseBulkDelete && (
+                                    <th className="p-4 w-12 text-center">
+                                        {selectableFiltered.length > 0 && (
+                                            <button 
+                                                onClick={toggleSelectAll} 
+                                                aria-label="Select all staff"
+                                                className="text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors">
+                                                {allSelectableSelected ? (
+                                                    <CheckSquare size={18} className="text-orange-500" />
+                                                ) : (
+                                                    <Square size={18} />
+                                                )}
+                                            </button>
                                         )}
-                                    </button>
-                                </th>
+                                    </th>
+                                )}
                                 <th className="p-4">Staff Member</th>
                                 <th className="p-4">Role</th>
                                 <th className="p-4">Contact Info</th>
@@ -578,20 +702,34 @@ export default function StaffComponent() {
                         <tbody className="divide-y divide-zinc-100 dark:divide-zinc-900 text-sm">
                             {filtered.map((user) => {
                                 const allowedBranches = branches.filter(b => (user.branchIds || []).includes(b.id));
+                                const rowSelectable = canSelectMember(user);
+                                const rowEditable = canModifyMember(user);
+                                const rowArchivable = canArchiveMember(user);
+                                const rowRestorable = canRestoreMember(user);
+                                const rowPermanentDeletable = canPermanentDeleteMember(user);
                                 return (
-                                    <tr key={user.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-900/10 transition-all">
+                                    <tr
+                                        key={user.id}
+                                        data-testid={user.isPrimaryOwner ? 'staff-primary-owner-row' : `staff-row-${user.username}`}
+                                        className="hover:bg-zinc-50 dark:hover:bg-zinc-900/10 transition-all"
+                                    >
                                         {/* Selection Checkbox */}
-                                        <td className="p-4 text-center">
-                                            <button 
-                                                onClick={() => toggleSelectRow(user.id)}
-                                                className="text-zinc-400 dark:text-zinc-600 hover:text-zinc-650 dark:hover:text-zinc-400 transition-colors">
-                                                {selectedIds.includes(user.id) ? (
-                                                    <CheckSquare size={18} className="text-orange-500" />
-                                                ) : (
-                                                    <Square size={18} />
+                                        {canUseBulkDelete && (
+                                            <td className="p-4 text-center">
+                                                {rowSelectable && (
+                                                    <button 
+                                                        onClick={() => toggleSelectRow(user.id)}
+                                                        aria-label={`Select ${user.username}`}
+                                                        className="text-zinc-400 dark:text-zinc-600 hover:text-zinc-650 dark:hover:text-zinc-400 transition-colors">
+                                                        {selectedIds.includes(user.id) ? (
+                                                            <CheckSquare size={18} className="text-orange-500" />
+                                                        ) : (
+                                                            <Square size={18} />
+                                                        )}
+                                                    </button>
                                                 )}
-                                            </button>
-                                        </td>
+                                            </td>
+                                        )}
                                         {/* Username, Photo and Full Name */}
                                         <td className="p-4 font-medium">
                                             <div className="flex items-center gap-3">
@@ -603,25 +741,37 @@ export default function StaffComponent() {
                                                     />
                                                 ) : (
                                                     <div className="w-10 h-10 rounded-xl bg-orange-500/10 text-orange-500 flex items-center justify-center font-bold">
-                                                        {user.fullName ? user.fullName.charAt(0).toUpperCase() : user.username.charAt(0).toUpperCase()}
+                                                        {user.fullName ? user.fullName.charAt(0).toUpperCase() : (user.username ? user.username.charAt(0).toUpperCase() : 'O')}
                                                     </div>
                                                 )}
                                                 <div>
-                                                    <p className="font-semibold leading-tight text-zinc-900 dark:text-white">{user.fullName || 'No Name Set'}</p>
+                                                    <p className="font-semibold leading-tight text-zinc-900 dark:text-white">
+                                                        {user.isPrimaryOwner ? (user.fullName || 'Primary Owner') : (user.fullName || 'No Name Set')}
+                                                    </p>
                                                     <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">@{user.username}</p>
                                                 </div>
                                             </div>
                                         </td>
                                         {/* Role Pill */}
                                         <td className="p-4">
-                                            <span className={`px-2.5 py-1 rounded-lg text-xs font-bold uppercase inline-flex items-center gap-1 ${
-                                                user.role === 'OWNER' ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20' :
-                                                user.role === 'MANAGER' ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20' :
-                                                'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700'
-                                            }`}>
-                                                <Shield size={10} />
-                                                {user.role}
-                                            </span>
+                                            {user.isPrimaryOwner ? (
+                                                <span
+                                                    data-testid="primary-owner-badge"
+                                                    className="px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20"
+                                                >
+                                                    <Shield size={10} />
+                                                    Owner
+                                                </span>
+                                            ) : (
+                                                <span className={`px-2.5 py-1 rounded-lg text-xs font-bold uppercase inline-flex items-center gap-1 ${
+                                                    user.role === 'OWNER' ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20' :
+                                                    user.role === 'MANAGER' ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20' :
+                                                    'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700'
+                                                }`}>
+                                                    <Shield size={10} />
+                                                    {user.role}
+                                                </span>
+                                            )}
                                         </td>
                                         {/* Phone/Email */}
                                         <td className="p-4">
@@ -672,39 +822,61 @@ export default function StaffComponent() {
                                         {/* Action buttons */}
                                         <td className="p-4 text-center">
                                             <div className="flex items-center justify-center gap-2">
-                                                {viewMode === 'archived' ? (
+                                                {user.isPrimaryOwner ? (
+                                                    isPrimaryOwner ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => onNavigate?.('MyAccount')}
+                                                            className="px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-xs font-semibold transition-colors cursor-pointer"
+                                                        >
+                                                            My Account
+                                                        </button>
+                                                    ) : null
+                                                ) : viewMode === 'archived' ? (
                                                     <>
-                                                        <button
-                                                            onClick={() => handleRestoreStaff(user.id, user.fullName || user.username)}
-                                                            className="p-2 hover:bg-green-500/10 text-zinc-400 hover:text-green-500 rounded-lg transition-colors"
-                                                            title="Restore staff member"
-                                                        >
-                                                            <RotateCcw size={16} />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => handleDeleteStaff(user.id, user.fullName || user.username)}
-                                                            className="p-2 hover:bg-red-500/10 text-zinc-400 hover:text-red-500 rounded-lg transition-colors"
-                                                            title="Permanently delete staff"
-                                                        >
-                                                            <Trash2 size={16} />
-                                                        </button>
+                                                        {rowRestorable && (
+                                                            <button
+                                                                onClick={() => handleRestoreStaff(user.id, user.fullName || user.username)}
+                                                                className="p-2 hover:bg-green-500/10 text-zinc-400 hover:text-green-500 rounded-lg transition-colors"
+                                                                title="Restore staff member"
+                                                                aria-label={`Restore ${user.username}`}
+                                                            >
+                                                                <RotateCcw size={16} />
+                                                            </button>
+                                                        )}
+                                                        {rowPermanentDeletable && (
+                                                            <button
+                                                                onClick={() => handleDeleteStaff(user.id, user.fullName || user.username)}
+                                                                className="p-2 hover:bg-red-500/10 text-zinc-400 hover:text-red-500 rounded-lg transition-colors"
+                                                                title="Permanently delete staff"
+                                                                aria-label={`Delete ${user.username}`}
+                                                            >
+                                                                <Trash2 size={16} />
+                                                            </button>
+                                                        )}
                                                     </>
                                                 ) : (
                                                     <>
-                                                        <button
-                                                            onClick={() => openEditModal(user)}
-                                                            className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 hover:text-zinc-900 dark:hover:text-white rounded-lg transition-colors"
-                                                            title="Edit profile"
-                                                        >
-                                                            <Pencil size={16} />
-                                                        </button>
-                                                        <button
-                                                            onClick={() => handleDeleteStaff(user.id, user.fullName || user.username)}
-                                                            className="p-2 hover:bg-red-500/10 text-zinc-400 hover:text-red-500 rounded-lg transition-colors"
-                                                            title="Deactivate staff"
-                                                        >
-                                                            <Trash2 size={16} />
-                                                        </button>
+                                                        {rowEditable && (
+                                                            <button
+                                                                onClick={() => openEditModal(user)}
+                                                                className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 hover:text-zinc-900 dark:hover:text-white rounded-lg transition-colors"
+                                                                title="Edit profile"
+                                                                aria-label={`Edit ${user.username}`}
+                                                            >
+                                                                <Pencil size={16} />
+                                                            </button>
+                                                        )}
+                                                        {rowArchivable && (
+                                                            <button
+                                                                onClick={() => handleDeleteStaff(user.id, user.fullName || user.username)}
+                                                                className="p-2 hover:bg-red-500/10 text-zinc-400 hover:text-red-500 rounded-lg transition-colors"
+                                                                title="Deactivate staff"
+                                                                aria-label={`Archive ${user.username}`}
+                                                            >
+                                                                <Trash2 size={16} />
+                                                            </button>
+                                                        )}
                                                     </>
                                                 )}
                                             </div>
@@ -714,7 +886,7 @@ export default function StaffComponent() {
                             })}
                             {filtered.length === 0 && (
                                 <tr>
-                                    <td colSpan="7" className="p-12 text-center opacity-50">
+                                    <td colSpan={canUseBulkDelete ? 7 : 6} className="p-12 text-center opacity-50">
                                         <div className="flex flex-col items-center justify-center gap-2 w-full">
                                             <Info className="text-zinc-400 dark:text-zinc-500 w-8 h-8" />
                                             <p>No staff members found matching filters.</p>
@@ -816,14 +988,14 @@ export default function StaffComponent() {
                                                 <input
                                                     required
                                                     type="text"
-                                                    disabled={!!selectedStaff}
+                                                    disabled={Boolean(selectedStaff && !canModifyMember(selectedStaff))}
                                                     value={formData.username}
                                                     onChange={e => handleInputChange('username', e.target.value)}
                                                     className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none text-sm disabled:opacity-50"
                                                     placeholder="Enter username"
                                                 />
                                                 {formData.username && /[@\s]/.test(formData.username) && (
-                                                    <p className="text-xs text-red-500 mt-1">Username cannot contain '@' or spaces.</p>
+                                                    <p className="text-xs text-red-500 mt-1">Use 3 to 50 characters without '@' or spaces.</p>
                                                 )}
                                             </div>
                                             <div>
@@ -842,13 +1014,18 @@ export default function StaffComponent() {
                                             <div>
                                                 <label className="block text-xs font-semibold uppercase opacity-60 mb-1.5">System Access Role</label>
                                                 <select
-                                                    value={formData.role}
+                                                    disabled={Boolean(selectedStaff && isOwnRow(selectedStaff)) || currentUser?.role === 'MANAGER'}
+                                                    value={formData.role === 'OWNER' ? 'OWNER' : currentUser?.role === 'MANAGER' ? 'STAFF' : formData.role}
                                                     onChange={e => handleInputChange('role', e.target.value)}
-                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:outline-none text-sm"
+                                                    className="w-full p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-850 dark:text-white focus:border-orange-500/60 focus:outline-none text-sm disabled:opacity-50"
                                                 >
                                                     <option value="STAFF">Standard Staff</option>
-                                                    <option value="MANAGER">Manager (Admin privileges)</option>
-                                                    <option value="OWNER">Co-Owner (Full control)</option>
+                                                    {currentUser?.role === 'OWNER' && (
+                                                        <option value="MANAGER">Manager (Admin privileges)</option>
+                                                    )}
+                                                    {(isPrimaryOwner || formData.role === 'OWNER') && (
+                                                        <option value="OWNER">Co-Owner (Full control)</option>
+                                                    )}
                                                 </select>
                                             </div>
                                         </div>

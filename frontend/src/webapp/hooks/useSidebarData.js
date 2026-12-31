@@ -63,11 +63,11 @@ export default function useSidebarData() {
   }, []);
 
   useEffect(() => {
-    const fetchUser = async () => {
+    const fetchUser = async (options = {}) => {
       try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         if (!token) return;
-        const res = await api.get('/api/auth/me');
+        const res = await api.get('/api/auth/me', options);
         if (res.ok) {
           setUserRole(res.data.role);
         }
@@ -76,11 +76,11 @@ export default function useSidebarData() {
       }
     };
 
-    const fetchGymDetails = async () => {
+    const fetchGymDetails = async (options) => {
       try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         if (!token) return;
-        const res = await loadBranchDetails();
+        const res = await loadBranchDetails(options);
         if (res.ok) {
           const data = res.data;
           setGymInfo({ gymName: data.gymName || 'EZTRACK', slogan: data.slogan || '' });
@@ -91,8 +91,18 @@ export default function useSidebarData() {
       }
     };
 
+    const handleAccountUpdated = () => {
+      branchRequest = null;
+      fetchUser({ skipCache: true, cache: 'no-store' });
+      fetchGymDetails({ skipCache: true, cache: 'no-store' });
+    };
+
     fetchUser();
     fetchGymDetails();
+    window.addEventListener('ezt-account-updated', handleAccountUpdated);
+    return () => {
+      window.removeEventListener('ezt-account-updated', handleAccountUpdated);
+    };
   }, [updateLogoUrl]);
 
   const handleLogoLoad = useCallback(() => {

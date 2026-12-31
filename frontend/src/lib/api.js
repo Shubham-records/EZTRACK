@@ -26,6 +26,53 @@ export const storeCsrfToken = (token) => {
     } catch (_) { /* sessionStorage unavailable — fall back to cookie */ }
 };
 
+export const parseJwtPayload = (token) => {
+    if (!token || typeof token !== 'string') return null;
+    try {
+        const part = token.split('.')[1];
+        if (!part) return null;
+        const base64 = part.replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+        return JSON.parse(atob(padded));
+    } catch (_) {
+        return null;
+    }
+};
+
+/** Store access, refresh, CSRF tokens, and token expiry from an auth response. */
+export const storeAuthTokens = (data) => {
+    if (!data || typeof window === 'undefined') return;
+    if (data.csrf_token) {
+        storeCsrfToken(data.csrf_token);
+    }
+    if (data.access_token) {
+        localStorage.setItem('ezt_access_token', data.access_token);
+        const payload = parseJwtPayload(data.access_token);
+        if (payload) {
+            localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
+        } else {
+            localStorage.removeItem('eztracker_jwt_access_control_token');
+        }
+    }
+    if (data.refresh_token) {
+        localStorage.setItem('ezt_refresh_token', data.refresh_token);
+    }
+};
+
+/** Return the userId claim from the active access token, or null for the primary owner. */
+export const getSessionUserId = () => {
+    if (typeof window === 'undefined') return null;
+    const payload = parseJwtPayload(localStorage.getItem('ezt_access_token'));
+    return payload && payload.userId ? payload.userId : null;
+};
+
+/** Return true when the active access token belongs to the primary owner (no userId claim). */
+export const isPrimaryOwnerSession = () => {
+    if (typeof window === 'undefined') return false;
+    const payload = parseJwtPayload(localStorage.getItem('ezt_access_token'));
+    return Boolean(payload && !payload.userId);
+};
+
 export const getCsrfToken = () => {
     // Prefer sessionStorage (works cross-origin); fall back to same-origin cookie.
     if (typeof window !== 'undefined') {
@@ -146,19 +193,7 @@ export const attemptRefresh = async () => {
             if (res.ok) {
                 const data = await parseResponseBody(res);
                 if (data && data.access_token) {
-                    // CSRF-FIX: Persist the new csrf_token returned by the refresh endpoint
-                    if (data.csrf_token) {
-                        storeCsrfToken(data.csrf_token);
-                    }
-                    localStorage.setItem('ezt_access_token', data.access_token);
-                    if (data.refresh_token) localStorage.setItem('ezt_refresh_token', data.refresh_token);
-                    
-                    try {
-                        const payload = JSON.parse(atob(data.access_token.split(".")[1]));
-                        localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
-                    } catch (e) {
-                        localStorage.removeItem('eztracker_jwt_access_control_token');
-                    }
+                    storeAuthTokens(data);
                     return true;
                 }
             }return false;

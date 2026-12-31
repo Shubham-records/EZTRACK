@@ -1,18 +1,18 @@
 """
 routers/staff.py
 ================
-SEC-01 / SEC-02: RBAC enforced on all staff management endpoints.
+RBAC rules for staff management endpoints:
 
-- GET /api/staff         — OWNER or MANAGER can list staff
-- POST /api/staff        — OWNER only can create staff
-- DELETE /api/staff/{id} — OWNER only
-- PUT /api/staff/{id}    — OWNER or MANAGER
+- GET /api/staff                — OWNER or MANAGER lists staff.
+- POST /api/staff               — OWNER or MANAGER creates staff of lower rank.
+- PUT /api/staff/{id}           — OWNER or MANAGER updates staff of lower rank.
+- DELETE /api/staff/{id}        — OWNER or MANAGER archives active staff of lower rank.
+                                  Only OWNER deletes archived staff permanently.
+- POST /api/staff/{id}/restore  — OWNER or MANAGER restores archived staff of lower rank.
+- POST /api/staff/bulk-delete   — OWNER only deletes or archives multiple staff.
 
-SEC-NEW-05: update_staff() now uses typed UserUpdate schema (replaces raw dict).
-            - Role is validated as Literal["OWNER","MANAGER","STAFF"]
-            - MANAGER cannot promote another user to OWNER
-P14: create_staff() now enforces GymSubscription.maxStaff.
-P12: update_staff() syncs UserBranchAccess junction table in addition to branchIds JSON.
+P14: create_staff() enforces GymSubscription.maxStaff.
+P12: update_staff() syncs UserBranchAccess junction table.
 """
 import logging
 import uuid
@@ -146,12 +146,16 @@ async def _ensure_user_identity(
 @router.get("/", response_model=List[UserResponse])
 async def get_staff(
     archived: bool = False,
+    includeOwner: bool = False,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     _rbac=Depends(require_owner_or_manager), # SEC-01: MANAGER+ only
     background_tasks: BackgroundTasks = None
 ):
-    """List all staff members for the gym."""
+    """List staff members for the gym.
+
+    When includeOwner is true and archived is false, put the primary owner first.
+    """
     if archived:
         stmt = select(User).where(
             User.gymId == current_gym.id,
@@ -161,18 +165,41 @@ async def get_staff(
         return result.scalars().all()
 
     gym_id = str(current_gym.id)
-    cached = _staff_list_cache.get(gym_id)
-    if cached is not None:
-        return cached
+    users = _staff_list_cache.get(gym_id)
+    if users is None:
+        stmt = select(User).where(
+            User.gymId == current_gym.id,
+            User.isActive == True
+        )
+        result = await db.execute(stmt)
+        users = result.scalars().all()
+        _staff_list_cache.set(gym_id, users)
 
-    stmt = select(User).where(
-        User.gymId == current_gym.id,
-        User.isActive == True
+    if not includeOwner:
+        return users
+
+    gym_row = (
+        await db.execute(
+            select(Gym).where(Gym.id == current_gym.id, Gym.isDeleted == False)
+        )
+    ).scalars().first()
+    if gym_row is None:
+        return list(users)
+
+    owner_entry = UserResponse(
+        id=gym_row.id,
+        gymId=gym_row.id,
+        username=gym_row.username,
+        email=gym_row.email,
+        role="OWNER",
+        fullName=None,
+        permissions=[],
+        branchIds=[],
+        isActive=True,
+        createdAt=gym_row.createdAt,
+        isPrimaryOwner=True,
     )
-    result = await db.execute(stmt)
-    users = result.scalars().all()
-    _staff_list_cache.set(gym_id, users)
-    return users
+    return [owner_entry, *users]
 
 
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -182,12 +209,11 @@ async def create_staff(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     caller: tuple = Depends(get_caller_role),
-    _rbac=Depends(require_owner), # SEC-01: OWNER only
+    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
-    """Create a new staff account. Only gym OWNERs can create staff.
-    P14: Enforces GymSubscription.maxStaff limit.
-    """
+    """Create a staff account of lower rank. OWNER and MANAGER can create staff."""
+    _caller_role, caller_username, _caller_user_id = caller
     _assert_staff_authz(caller, new_role=data.role or "STAFF")
     validated_branch_ids = await _validate_branch_ids(db, current_gym.id, data.branchIds)
 
@@ -248,7 +274,7 @@ async def create_staff(
     # Actually, log_audit uses db.add(), which is fully async-compatible in SQLAlchemy since it doesn't await block.
     log_audit(db, current_gym.id, "Staff", new_user.id, "CREATE",
               {"username": new_user.username, "role": new_user.role},
-              current_gym.username, background_tasks=background_tasks)
+              caller_username, background_tasks=background_tasks)
 
     await db.commit()
     invalidate_plan_limit_cache(current_gym.id, "staff")
@@ -270,12 +296,11 @@ async def update_staff(
     _rbac=Depends(require_owner_or_manager), # MANAGER+ for edits
     background_tasks: BackgroundTasks = None
 ):
-    """Update staff member details. MANAGERs and OWNERs only.
+    """Update staff member details for a user of lower rank.
 
-    SEC-NEW-05: MANAGERs cannot promote a user to OWNER — only OWNERs can.
-    This prevents privilege escalation via the update endpoint.
+    Callers cannot change their own role or assign a role equal to or higher than their own.
     """
-    caller_role, caller_username, *_ = caller
+    caller_role, caller_username, caller_user_id = caller
 
     stmt = select(User).where(
         User.id == user_id,
@@ -287,6 +312,20 @@ async def update_staff(
     
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
+
+    if data.role is not None:
+        _assert_staff_authz(caller, new_role=data.role)
+
+    if (
+        caller_user_id is not None
+        and str(user.id) == str(caller_user_id)
+        and data.role is not None
+        and data.role != (user.role or "STAFF")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot change your own role",
+        )
 
     _assert_staff_authz(
         caller,
@@ -353,6 +392,13 @@ async def update_staff(
 
     if data.password:
         user.password = get_password_hash(data.password)
+        await db.execute(
+            update(RefreshToken).where(
+                RefreshToken.userId == user.id,
+                RefreshToken.gymId == current_gym.id,
+                RefreshToken.isRevoked == False,
+            ).values(isRevoked=True)
+        )
 
     # Profile updates
     for field in [
@@ -385,12 +431,16 @@ async def delete_staff(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     caller: tuple = Depends(get_caller_role),
-    _rbac=Depends(require_owner), # OWNER only for deletions
+    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
-    """Delete a staff member. Only gym OWNERs can remove staff.
-    Soft-deletes (archives) active staff. Hard-deletes already inactive (archived) staff.
+    """Archive an active user of lower rank, or permanently delete an archived user.
+
+    OWNER and MANAGER can archive active staff of lower rank.
+    Only OWNER can permanently delete an archived user.
     """
+    caller_role, caller_username, caller_user_id = caller
+
     stmt = select(User).where(
         User.id == user_id,
         User.gymId == current_gym.id
@@ -401,9 +451,19 @@ async def delete_staff(
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
 
-    _assert_staff_authz(caller, target_role=getattr(user, "role", None) or "STAFF")
+    if caller_user_id is not None and str(user.id) == str(caller_user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot archive yourself",
+        )
 
     if not user.isActive:
+        if ROLE_RANK.get(caller_role, 0) < ROLE_RANK["OWNER"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Owner access required",
+            )
+        _assert_staff_authz(caller, target_role=getattr(user, "role", None) or "STAFF")
         # Permanently delete from DB
         await identity.release_all_for_user(db, user.id, gym_id=current_gym.id)
         await db.execute(
@@ -428,13 +488,15 @@ async def delete_staff(
         from core.audit_utils import log_audit
         log_audit(db, current_gym.id, "Staff", user.id, "HARD_DELETE",
                   {"username": user.username, "role": user.role},
-                  current_gym.username, background_tasks=background_tasks)
+                  caller_username, background_tasks=background_tasks)
                   
         await db.commit()
         await broadcast_user_role_invalidation(str(user.id), db=db)
         await broadcast_staff_invalidation(str(current_gym.id), db=db)
         logger.info("Staff '%s' (id=%s) permanently hard-deleted by OWNER from gym %s.", user.username, user.id, current_gym.id)
         return None
+
+    _assert_staff_authz(caller, target_role=getattr(user, "role", None) or "STAFF")
 
     # Soft-delete (archive) active user (keeps LoginIdentity rows reserved)
     from datetime import datetime, timezone
@@ -462,7 +524,7 @@ async def delete_staff(
     from core.audit_utils import log_audit
     log_audit(db, current_gym.id, "Staff", user.id, "DELETE",
               {"username": user.username, "role": user.role},
-              current_gym.username, background_tasks=background_tasks)
+              caller_username, background_tasks=background_tasks)
 
     await db.commit()
     await broadcast_user_role_invalidation(str(user.id), db=db)
@@ -484,9 +546,18 @@ async def bulk_delete_staff(
     _rbac=Depends(require_owner)
 ):
     """Bulk delete staff members. Hard-deletes if already archived, else soft-deletes. OWNER only."""
+    _caller_role, caller_username, caller_user_id = caller
     ids = data.ids
     if not ids:
         raise HTTPException(status_code=400, detail="No IDs provided")
+
+    if caller_user_id is not None and any(
+        str(uid).strip().lower() == str(caller_user_id).lower() for uid in ids
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot archive yourself",
+        )
 
     # Find matched staff
     stmt = select(User).where(User.id.in_(ids), User.gymId == current_gym.id)
@@ -551,7 +622,7 @@ async def bulk_delete_staff(
     from core.audit_utils import log_audit
     log_audit(db, current_gym.id, "Staff", "bulk", "DELETE",
               {"count": deleted_count, "requestedIds": len(ids)},
-              current_gym.username, background_tasks=background_tasks)
+              caller_username, background_tasks=background_tasks)
 
     await db.commit()
 
@@ -568,10 +639,11 @@ async def restore_staff(
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
     caller: tuple = Depends(get_caller_role),
-    _rbac=Depends(require_owner), # OWNER only to restore/reactivate
+    _rbac=Depends(require_owner_or_manager),
     background_tasks: BackgroundTasks = None
 ):
-    """Restore (reactivate) an archived staff member."""
+    """Restore an archived staff member of lower rank. OWNER and MANAGER can restore."""
+    _caller_role, caller_username, _caller_user_id = caller
     stmt = select(User).where(
         User.id == user_id,
         User.gymId == current_gym.id,
@@ -594,13 +666,21 @@ async def restore_staff(
     from core.audit_utils import log_audit
     log_audit(db, current_gym.id, "Staff", user.id, "RESTORE",
               {"username": user.username, "role": user.role},
-              current_gym.username, background_tasks=background_tasks)
+              caller_username, background_tasks=background_tasks)
 
     await db.commit()
     await db.refresh(user)
     await broadcast_staff_invalidation(str(current_gym.id), db=db)
-    logger.info("Staff '%s' (id=%s) restored by OWNER in gym %s.", user.username, user.id, current_gym.id)
+    logger.info("Staff '%s' (id=%s) restored by '%s' in gym %s.", user.username, user.id, caller_username, current_gym.id)
     return user
+
+
+def _assert_staff_media_authz(caller: tuple, user: User) -> None:
+    """Allow callers to edit their own media, else require higher rank."""
+    _caller_role, _caller_username, caller_user_id = caller
+    if caller_user_id is not None and str(user.id) == str(caller_user_id):
+        return
+    _assert_staff_authz(caller, target_role=user.role or "STAFF")
 
 
 @router.post("/{user_id}/photo")
@@ -609,6 +689,7 @@ async def upload_staff_photo(
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    caller: tuple = Depends(get_caller_role),
     _rbac=Depends(require_owner_or_manager)
 ):
     """Upload a profile photo for a staff member."""
@@ -621,6 +702,7 @@ async def upload_staff_photo(
     user = res.scalars().first()
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
+    _assert_staff_media_authz(caller, user)
 
     data = await file.read()
 
@@ -643,6 +725,7 @@ async def delete_staff_photo(
     user_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    caller: tuple = Depends(get_caller_role),
     _rbac=Depends(require_owner_or_manager)
 ):
     """Delete a staff member's profile photo."""
@@ -655,6 +738,7 @@ async def delete_staff_photo(
     user = res.scalars().first()
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
+    _assert_staff_media_authz(caller, user)
 
     if user.photoUrl:
         delete_image(user.photoUrl)
@@ -670,6 +754,7 @@ async def upload_staff_document(
     file: UploadFile = File(...),
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    caller: tuple = Depends(get_caller_role),
     _rbac=Depends(require_owner_or_manager)
 ):
     """Upload an authorised document (PDF/Image) for a staff member."""
@@ -682,6 +767,7 @@ async def upload_staff_document(
     user = res.scalars().first()
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
+    _assert_staff_media_authz(caller, user)
 
     data = await file.read()
 
@@ -704,6 +790,7 @@ async def delete_staff_document(
     user_id: str,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
+    caller: tuple = Depends(get_caller_role),
     _rbac=Depends(require_owner_or_manager)
 ):
     """Delete a staff member's document."""
@@ -716,6 +803,7 @@ async def delete_staff_document(
     user = res.scalars().first()
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found")
+    _assert_staff_media_authz(caller, user)
 
     if user.documentUrl:
         delete_image(user.documentUrl)

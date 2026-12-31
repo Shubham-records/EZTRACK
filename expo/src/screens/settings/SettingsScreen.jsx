@@ -164,7 +164,12 @@ export default function SettingsScreen({ navigation }) {
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <OfflineOnlineOnlyNotice />
           {/* Profile Card */}
-          <View
+          <TouchableOpacity
+            testID="settings-my-account"
+            activeOpacity={0.7}
+            onPress={() => navigation.navigate('MyAccount')}
+            accessibilityRole="button"
+            accessibilityLabel="Open My Account"
             style={[
               styles.card,
               { backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder },
@@ -189,8 +194,9 @@ export default function SettingsScreen({ navigation }) {
                   </Text>
                 </View>
               </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textDim} />
             </View>
-          </View>
+          </TouchableOpacity>
 
           {/* Gym Information */}
           <View

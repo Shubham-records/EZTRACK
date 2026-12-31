@@ -14,7 +14,7 @@ import {
   AlertTriangle
 } from "lucide-react";
 import { useToast } from "@/context/ToastContext";
-import { attemptRefresh, storeCsrfToken } from "@/lib/api";
+import { attemptRefresh, storeAuthTokens } from "@/lib/api";
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL,
@@ -549,18 +549,8 @@ export function Loginform() {
       showToast(response.data.message || "Logged in successfully", "success");
 
       if (response.status === 200) {
-        if (response.data.csrf_token) {
-          storeCsrfToken(response.data.csrf_token);
-        }
-
-        const { access_token, refresh_token } = response.data;
-        if (access_token) localStorage.setItem("ezt_access_token", access_token);
-        if (refresh_token) localStorage.setItem("ezt_refresh_token", refresh_token);
-
-        try {
-          const payload = JSON.parse(atob(access_token.split(".")[1]));
-          localStorage.setItem("eztracker_jwt_access_control_token", String((payload.exp || 0) * 1000));
-        } catch {
+        storeAuthTokens(response.data);
+        if (!localStorage.getItem("eztracker_jwt_access_control_token")) {
           localStorage.setItem("eztracker_jwt_access_control_token", "1");
         }
         router.push("/webapp");

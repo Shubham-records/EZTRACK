@@ -34,7 +34,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
 
 from routers import (
-    auth, members, staff, proteins, invoices, dashboard,
+    auth, account, members, staff, proteins, invoices, dashboard,
     settings, expenses, contacts, automation, audit, khata, migration,
     terms, branch_details, whatsapp_templates, analytics, superadmin, public, subscription,
 )
@@ -143,6 +143,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 # ─── Routers ──────────────────────────────────────────────────────────────────
 
 app.include_router(auth.router,               prefix="/api/auth",               tags=["Auth"])
+app.include_router(account.router,            prefix="/api/auth/account",       tags=["Account"])
 app.include_router(members.router,            prefix="/api/members",             tags=["Members"])
 app.include_router(staff.router,              prefix="/api/staff",               tags=["Staff"])
 app.include_router(proteins.router,           prefix="/api/proteins",            tags=["Proteins"])

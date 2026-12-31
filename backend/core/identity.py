@@ -91,11 +91,12 @@ async def release(
     db: AsyncSession,
     identifier: str | None,
     user_id: UUID | str | None = None,
+    gym_id: UUID | str | None = None,
 ) -> None:
-    """Release a single login identifier if present.
+    """Release one login identifier if present.
 
-    When user_id is given, only release it if that user owns it, so a stale value
-    can never delete another account's reservation.
+    When user_id is set, delete only the row owned by that user.
+    When user_id is None and gym_id is set, delete only the owner row for that gym.
     """
     norm = normalize(identifier)
     if not norm:
@@ -103,6 +104,13 @@ async def release(
     stmt = delete(LoginIdentity).where(LoginIdentity.identifier == norm)
     if user_id is not None:
         stmt = stmt.where(LoginIdentity.userId == user_id)
+        if gym_id is not None:
+            stmt = stmt.where(LoginIdentity.gymId == gym_id)
+    elif gym_id is not None:
+        stmt = stmt.where(
+            LoginIdentity.gymId == gym_id,
+            LoginIdentity.userId.is_(None),
+        )
     await db.execute(stmt)
 
 

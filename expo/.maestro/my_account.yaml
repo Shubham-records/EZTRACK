@@ -1,0 +1,112 @@
+appId: host.exp.exponent
+---
+- runFlow: common/open_app.yaml
+- runFlow: common/ensure_logged_out.yaml
+- runFlow:
+    when:
+      visible: "(?i).*use your saved password.*"
+    commands:
+      - tapOn: "(?i)(no, thanks|not now|dismiss|cancel)"
+- assertVisible: "Username or Email"
+- tapOn:
+    id: "login-identifier-input"
+- runFlow:
+    when:
+      visible: "(?i).*use your saved password.*"
+    commands:
+      - tapOn: "(?i)(no, thanks|not now|dismiss|cancel)"
+- eraseText: 120
+- inputText: "${OWNER_IDENTIFIER}"
+- tapOn:
+    id: "login-password-input"
+- eraseText: 120
+- inputText: "${OWNER_PASSWORD}"
+- tapOn:
+    text: "Sign In"
+    optional: true
+- tapOn:
+    id: "login-submit-btn"
+- runFlow:
+    when:
+      visible: "(?i).*use your saved password.*"
+    commands:
+      - tapOn: "(?i)(no, thanks|not now|dismiss|cancel)"
+# Repair (2026-12-31): the owner dashboard has no "Overview & Metrics" text. "Quick Actions" is the marker.
+- extendedWaitUntil:
+    visible: "Quick Actions"
+    timeout: 15000
+- tapOn: "Open Navigation Menu"
+- extendedWaitUntil:
+    visible:
+      id: "drawer-my-account"
+    timeout: 5000
+- tapOn:
+    id: "drawer-my-account"
+- extendedWaitUntil:
+    visible:
+      id: "my-account-profile-card"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "my-account-row-password"
+    timeout: 5000
+- tapOn:
+    id: "my-account-row-password"
+- extendedWaitUntil:
+    visible:
+      id: "my-account-current-password-input"
+    timeout: 10000
+- assertNotVisible:
+    id: "my-account-email-input"
+- tapOn:
+    id: "my-account-current-password-input"
+- inputText: "${WRONG_PASSWORD}"
+# Repair (2026-12-31): with the keyboard open, the password fields report inverted bounds.
+# Close the keyboard before the next field is tapped.
+- hideKeyboard
+- tapOn:
+    id: "my-account-new-password-input"
+- inputText: "${NEW_PASSWORD}"
+- tapOn:
+    id: "my-account-confirm-password-input"
+- inputText: "${NEW_PASSWORD}"
+- hideKeyboard
+- tapOn:
+    id: "my-account-password-submit-btn"
+- extendedWaitUntil:
+    visible:
+      id: "my-account-password-error"
+    timeout: 10000
+- tapOn:
+    id: "my-account-current-password-input"
+- eraseText: 120
+- inputText: "${OWNER_PASSWORD}"
+- hideKeyboard
+- tapOn:
+    id: "my-account-password-submit-btn"
+- extendedWaitUntil:
+    visible:
+      id: "my-account-row-password"
+    timeout: 10000
+- tapOn:
+    id: "my-account-row-password"
+- extendedWaitUntil:
+    visible:
+      id: "my-account-current-password-input"
+    timeout: 10000
+- tapOn:
+    id: "my-account-current-password-input"
+- inputText: "${NEW_PASSWORD}"
+- tapOn:
+    id: "my-account-new-password-input"
+- inputText: "${OWNER_PASSWORD}"
+- tapOn:
+    id: "my-account-confirm-password-input"
+- inputText: "${OWNER_PASSWORD}"
+- hideKeyboard
+- tapOn:
+    id: "my-account-password-submit-btn"
+- extendedWaitUntil:
+    visible:
+      id: "my-account-row-password"
+    timeout: 10000

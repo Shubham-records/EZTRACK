@@ -103,6 +103,7 @@ class UserResponse(UserBase):
     id: UUIDStr
     gymId: UUIDStr
     createdAt: datetime
+    isPrimaryOwner: bool = False
     # password is never returned
 
     class Config:

@@ -106,6 +106,18 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - **Double sales in the live Khata: checked 2026-12-31 (read-only), none.** The live database has no bills yet, and no old entry is there twice. Some customer names are there more than once. The user confirmed that they are different people: do not merge them. The live database is reachable only when `ZTNATunnelService` is off.
 - **Next:** the user installs the new APK and checks it.
 
+## 2g. My Account and new staff rules (2026-12-31)
+
+- **My Account (web and mobile)**: a list with Gym name, Username, Email and Password. Each row opens its own page (user request: no clutter). Web: `MyAccount.jsx`, opened from the sidebar footer. Mobile: `MyAccountScreen.jsx` and `MyAccountEditScreen.jsx`, opened from the user card in the drawer and in Settings.
+- API: `backend/routers/account.py`, prefix `/api/auth/account`. The primary owner can change all four. All other users can change only their password. An email change needs an OTP that goes to the new email. A password change stops all other sessions (an access token can live for up to 30 minutes).
+- The gym name is the account name only. The menu and the invoices show the branch name from Settings.
+- **Staff rules (from QB-project)**: the list shows the primary owner first (`GET /api/staff?includeOwner=true`; old apps do not send this and get the old list). A MANAGER can add, archive and restore STAFF. Only an OWNER can change roles, delete permanently and use bulk delete. Nobody can archive or change the role of the own account. Photo and document changes now also check the rank.
+- No migration. The database head stays `018_khata_bills`.
+- Tests: backend 411 passed, then 118 account, login and access tests passed after the last backend change. Playwright 30 of 30, then 6 of 6 after the new layout. Phone (Expo Go) PASS, `my_account.yaml` PASS.
+- Known limits: the wrong-password limit (5 in 15 minutes) counts per server worker, so about 10 tries are possible. The browser Back button does not return from an edit page to the list.
+- Mobile layout rule: Android resizes the window for the keyboard. A `KeyboardAvoidingView` with a fixed footer adds the space again and hides the fields.
+- **Open question for the user**: add a phone number for the owner account? It needs a new nullable column on `Gym`.
+
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
 
 Phone A001T (serial 00258665D009228), demo account on production. The user allows tests on it. `adb install -r` works on this phone.

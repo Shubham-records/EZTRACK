@@ -25,6 +25,7 @@ import Migration from './Migration';
 import SearchResultsPage from './SearchResults';
 import AccessBanner from './components/AccessBanner';
 import Subscription from './Subscription';
+import MyAccount from './MyAccount';
 
 const VALID_PAGES = new Set([
   "Dashboard",
@@ -42,6 +43,7 @@ const VALID_PAGES = new Set([
   "Analytics",
   "AuditLogs",
   "Subscription",
+  "MyAccount",
 ]);
 
 export default function WebappMain() {
@@ -72,11 +74,11 @@ export default function WebappMain() {
   const { showToast } = useToast();
 
   useEffect(() => {
-    const fetchMe = async () => {
+    const fetchMe = async (options = {}) => {
       try {
         const token = localStorage.getItem('eztracker_jwt_access_control_token');
         if (!token) return;
-        const res = await api.get('/api/auth/me');
+        const res = await api.get('/api/auth/me', options);
         if (res.ok) {
           setCurrentUser(res.data);
         }
@@ -84,7 +86,14 @@ export default function WebappMain() {
         console.error("Failed to fetch user in webappmain", e);
       }
     };
+    const handleAccountUpdated = () => {
+      fetchMe({ skipCache: true, cache: 'no-store' });
+    };
     fetchMe();
+    window.addEventListener('ezt-account-updated', handleAccountUpdated);
+    return () => {
+      window.removeEventListener('ezt-account-updated', handleAccountUpdated);
+    };
   }, []);
 
   useEffect(() => {
@@ -515,12 +524,13 @@ export default function WebappMain() {
           {selectedPage === "AllMember" && <TableComponent initialFilter={pageSearchFilter} highlightId={highlightId} gymmemberdata={gymmemberdata} allColumns={memberscol} onUpdateData={handleUpdateData} dataType="member" onNavigate={handlenavbarClick} />}
 
           {selectedPage === "Protein" && <TableComponent initialFilter={pageSearchFilter} highlightId={highlightId} gymmemberdata={proteinsdata} allColumns={proteins} dataType="protein" onUpdateData={handleproteinsData} />}
-          {selectedPage === "AllStaff" && <StaffComponent />}
+          {selectedPage === "AllStaff" && <StaffComponent onNavigate={handlenavbarClick} />}
           {selectedPage === "Settings" && <AdminSettings />}
           {selectedPage === "Pending" && <PendingBalances />}
           {selectedPage === "Analytics" && <Analytics />}
           {selectedPage === "AuditLogs" && <AuditLogs />}
           {selectedPage === "Subscription" && currentUser?.role === 'OWNER' && <Subscription />}
+          {selectedPage === "MyAccount" && <MyAccount />}
         </div>
       </main>
     </div>

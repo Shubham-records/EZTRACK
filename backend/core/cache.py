@@ -372,6 +372,10 @@ async def gym_settings_cache_listener():
                         logger.debug("Invalidating user_role/branch_access cache for user %s", sub_payload)
                         from core.dependencies import _invalidate_user_role_cache_local
                         _invalidate_user_role_cache_local(sub_payload)
+                    elif msg_type == 'gym':
+                        logger.debug("Invalidating gym cache for gym %s", sub_payload)
+                        from core.dependencies import invalidate_gym_cache
+                        invalidate_gym_cache(sub_payload)
                     elif msg_type == 'staff':
                         logger.debug("Invalidating staff cache for gym %s", sub_payload)
                         from routers.staff import _invalidate_staff_list_cache_local

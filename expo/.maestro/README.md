@@ -71,3 +71,4 @@ maestro test expo/.maestro/ `
   ```powershell
   maestro test expo/.maestro/logout.yaml -e OWNER_IDENTIFIER=owner_e2e -e OWNER_PASSWORD=OwnerPassword1
   ```
+- **My Account password change** (use a test account only): `maestro test expo/.maestro/my_account.yaml -e OWNER_IDENTIFIER=owner_e2e -e OWNER_PASSWORD=OwnerPassword1 -e WRONG_PASSWORD=WrongPassword1 -e NEW_PASSWORD=OwnerPassword2`

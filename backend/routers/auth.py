@@ -18,6 +18,7 @@ ARCH-10: Rate limiting via slowapi (applied via decorator).
 """
 
 import hashlib
+import hmac
 import logging
 import secrets
 import uuid
@@ -53,6 +54,13 @@ REFRESH_TOKEN_EXPIRE_HOURS = 6
 def _hash_token(raw_token: str) -> str:
     """SHA-256 hash of refresh token (we never store the raw value)."""
     return hashlib.sha256(raw_token.encode()).hexdigest()
+
+
+def _hash_otp_lookup(raw: str, scope: str = "") -> str:
+    """Hash an OTP lookup token; use HMAC when a scope is set."""
+    if not scope:
+        return hashlib.sha256(raw.encode()).hexdigest()
+    return hmac.new(scope.encode(), raw.encode(), hashlib.sha256).hexdigest()
 
 
 async def _create_refresh_token(
@@ -183,6 +191,7 @@ async def _issue_otp(
     background_tasks: BackgroundTasks = None,
     *,
     raise_on_throttle: bool = True,
+    token_scope: str = "",
 ) -> str | None:
     """
     Generate, store, and send an OTP for `email`. Returns the lookup token, or
@@ -214,7 +223,7 @@ async def _issue_otp(
         # HIGH-02: delete prior OTP/discarded rows for this email before inserting a new one
         await db.execute(delete(OTPStore).where(OTPStore.email == email, OTPStore.tokenType.in_(["otp", "otp_discarded"])))
         otp_lookup_raw = secrets.token_urlsafe(32)
-        otp_lookup_hash = hashlib.sha256(otp_lookup_raw.encode()).hexdigest()
+        otp_lookup_hash = _hash_otp_lookup(otp_lookup_raw, token_scope)
         db.add(OTPStore(
             email=email,
             otpHash=otp_hash,
@@ -844,6 +853,8 @@ async def get_me(
         "username": username,
         "gymname": current_gym.gymname,
         "email": email,
+        # The email of this account only. "email" can be the gym email for a staff user.
+        "loginEmail": current_gym.email if is_owner else user.email,
         "role": role,
         "fullName": fullName,
         "photoUrl": photoUrl,

@@ -92,13 +92,15 @@ function StaffAvatar({ uri, name, size = 44, radius = 14 }) {
     setFailed(false);
   }, [uri]);
 
-  const initials = (name || '?')
-    .split(' ')
-    .filter(Boolean)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const safeName = typeof name === 'string' && name.trim() ? name.trim() : '?';
+  const initials =
+    safeName
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => w[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || '?';
 
   if (uri && !failed) {
     return (
@@ -131,7 +133,7 @@ function StaffAvatar({ uri, name, size = 44, radius = 14 }) {
 
 export default function StaffScreen({ navigation }) {
   const { theme } = useTheme();
-  const { userRole, isPrimaryOwner } = useAuth();
+  const { userRole, isPrimaryOwner, userId, currentUser } = useAuth();
   const { showToast } = useToast();
   const { isOnline } = useSync();
 
@@ -169,17 +171,29 @@ export default function StaffScreen({ navigation }) {
   const [mediaBusy, setMediaBusy] = useState(false);
 
   const isOwner = userRole === 'OWNER';
+  const isManager = userRole === 'MANAGER';
   const callerIsPrimaryOwner = Boolean(isPrimaryOwner);
+
+  const isOwnRow = useCallback(
+    (target) => {
+      if (!target) return false;
+      if (target.isPrimaryOwner) return callerIsPrimaryOwner;
+      if (userId != null && String(target.id) === String(userId)) return true;
+      if (currentUser?.username && target.username === currentUser.username) return true;
+      return false;
+    },
+    [callerIsPrimaryOwner, currentUser?.username, userId]
+  );
 
   const canModifyTarget = useCallback(
     (target) => {
-      if (!target) return false;
+      if (!target || target.isPrimaryOwner || isOwnRow(target)) return false;
       if (callerIsPrimaryOwner) return true;
       const callerRank = ROLE_RANK[userRole] || 0;
       const targetRank = ROLE_RANK[(target.role || 'STAFF').toUpperCase()] || 0;
       return targetRank < callerRank;
     },
-    [callerIsPrimaryOwner, userRole]
+    [callerIsPrimaryOwner, isOwnRow, userRole]
   );
 
   // Match backend/routers/staff.py _assert_staff_authz:
@@ -190,6 +204,8 @@ export default function StaffScreen({ navigation }) {
     const callerRank = ROLE_RANK[userRole] || 0;
     return ALL_ROLES.filter((r) => (ROLE_RANK[r] || 0) < callerRank);
   }, [callerIsPrimaryOwner, userRole]);
+
+  const canAddStaff = (isOwner || isManager) && assignableRoles.length > 0;
 
   const ensureOnline = useCallback(async () => {
     const online = await isDeviceOnline();
@@ -210,7 +226,8 @@ export default function StaffScreen({ navigation }) {
     }
     try {
       setLoading(true);
-      const endpoint = viewMode === 'archived' ? '/api/staff?archived=true' : '/api/staff';
+      const endpoint =
+        viewMode === 'archived' ? '/api/staff?archived=true' : '/api/staff?includeOwner=true';
       const res = await api.get(endpoint, { skipOfflineQueue: true });
       if (res.status === 403) {
         setForbidden(true);
@@ -258,10 +275,10 @@ export default function StaffScreen({ navigation }) {
 
   const filteredStaff = useMemo(() => {
     return staffList.filter((s) => {
-      const name = (s.fullName || s.name || s.username || '').toLowerCase();
-      const user = (s.username || '').toLowerCase();
-      const phone = (s.phone || '').toLowerCase();
-      const email = (s.email || '').toLowerCase();
+      const name = String(s.fullName || s.name || s.username || '').toLowerCase();
+      const user = String(s.username || '').toLowerCase();
+      const phone = String(s.phone || '').toLowerCase();
+      const email = String(s.email || '').toLowerCase();
       const term = searchTerm.toLowerCase().trim();
       const matchesSearch =
         !term || name.includes(term) || user.includes(term) || phone.includes(term) || email.includes(term);
@@ -273,7 +290,10 @@ export default function StaffScreen({ navigation }) {
     });
   }, [staffList, searchTerm, roleFilter]);
 
-  const totalStaffCount = staffList.length;
+  const totalStaffCount = useMemo(
+    () => staffList.filter((s) => !s.isPrimaryOwner).length,
+    [staffList]
+  );
   const managerCount = useMemo(
     () => staffList.filter((s) => (s.role || '').toUpperCase() === 'MANAGER').length,
     [staffList]
@@ -617,8 +637,21 @@ export default function StaffScreen({ navigation }) {
   };
 
   const handleUpdateStaff = async () => {
-    if (!editingStaff) return;
+    if (!editingStaff || editingStaff.isPrimaryOwner) return;
     if (!(await ensureOnline())) return;
+
+    const cleanUsername = form.username.trim();
+    const usernameChanged = cleanUsername !== (editingStaff.username || '').trim();
+    if (
+      usernameChanged &&
+      (!cleanUsername ||
+        cleanUsername.length < 3 ||
+        cleanUsername.length > 50 ||
+        /[@\s]/.test(cleanUsername))
+    ) {
+      showToast('Username must be 3 to 50 characters, with no @ and no spaces.', 'error');
+      return;
+    }
 
     if (form.password) {
       const pwdErr = validateStaffPassword(form.password);
@@ -642,7 +675,10 @@ export default function StaffScreen({ navigation }) {
         documentNumber: form.documentNumber.trim(),
         branchIds: form.branchIds,
       };
-      if (assignableRoles.includes(form.role)) {
+      if (usernameChanged) {
+        payload.username = cleanUsername;
+      }
+      if (assignableRoles.includes(form.role) && !isOwnRow(editingStaff)) {
         payload.role = form.role;
       }
       if (form.password) {
@@ -863,10 +899,14 @@ export default function StaffScreen({ navigation }) {
   };
 
   const renderStaffItem = ({ item }) => {
-    const name = item.fullName || item.name || item.username || 'Staff';
+    const name =
+      item.fullName ||
+      item.name ||
+      (item.isPrimaryOwner ? 'Primary Owner' : item.username) ||
+      'Staff';
     const isArchived = item.isActive === false || viewMode === 'archived';
     const itemBranches = getBranchNames(item.branchIds);
-    const isSelected = selectedIds.includes(item.id);
+    const isSelected = !item.isPrimaryOwner && selectedIds.includes(item.id);
     const canModify = canModifyTarget(item);
 
     return (
@@ -889,7 +929,7 @@ export default function StaffScreen({ navigation }) {
         ]}
       >
         <View style={styles.cardHeader}>
-          {selectMode && isOwner ? (
+          {selectMode && isOwner && !item.isPrimaryOwner ? (
             <TouchableOpacity
               testID={`staff-select-${item.username}`}
               disabled={!canModify}
@@ -904,7 +944,10 @@ export default function StaffScreen({ navigation }) {
             </TouchableOpacity>
           ) : null}
 
-          <StaffAvatar uri={item.photoUrl} name={name} />
+          <StaffAvatar
+            uri={item.photoUrl}
+            name={item.fullName || item.name || item.username || 'Owner'}
+          />
 
           <View style={styles.infoCol}>
             <Text style={[styles.name, { color: theme.colors.text }]} numberOfLines={1}>
@@ -953,6 +996,20 @@ export default function StaffScreen({ navigation }) {
           </Text>
 
           <View style={styles.actionsRow}>
+            {item.isPrimaryOwner && callerIsPrimaryOwner ? (
+              <TouchableOpacity
+                testID="staff-my-account-btn"
+                onPress={() => navigation.navigate('MyAccount')}
+                style={[styles.myAccountRowBtn, { backgroundColor: colors.primaryMuted }]}
+                accessibilityLabel="Open My Account"
+              >
+                <Ionicons name="person-circle-outline" size={15} color={colors.primary} />
+                <Text style={[styles.myAccountRowText, { color: colors.primary }]}>
+                  My Account
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
             {item.phone ? (
               <TouchableOpacity
                 onPress={() => handleCall(item.phone)}
@@ -1285,7 +1342,7 @@ export default function StaffScreen({ navigation }) {
                 })}
               </ScrollView>
 
-              {isOwner && filteredStaff.length > 0 && (
+              {isOwner && filteredStaff.some(canModifyTarget) && (
                 <TouchableOpacity
                   testID="staff-select-mode-btn"
                   onPress={() => {
@@ -1346,7 +1403,9 @@ export default function StaffScreen({ navigation }) {
 
           <FlatList
             data={filteredStaff}
-            keyExtractor={(item, index) => item.id?.toString() || index.toString()}
+            keyExtractor={(item, index) =>
+              `${item.isPrimaryOwner ? 'owner' : 'staff'}-${item.id ?? index}`
+            }
             renderItem={renderStaffItem}
             ListHeaderComponent={renderKpiHeader}
             contentContainerStyle={styles.listContent}
@@ -1366,8 +1425,8 @@ export default function StaffScreen({ navigation }) {
                     {viewMode === 'archived' ? 'No archived staff' : 'No staff found'}
                   </Text>
                   <Text style={[styles.emptySubtitle, { color: theme.colors.textDim }]}>
-                    {viewMode === 'active' && isOwner
-                      ? 'Tap + to onboard a team member'
+                    {viewMode === 'active' && canAddStaff
+                      ? 'Tap + to add a team member'
                       : 'No matching staff members'}
                   </Text>
                 </View>
@@ -1383,7 +1442,10 @@ export default function StaffScreen({ navigation }) {
           <Modal
             visible={!!selectedStaff}
             onClose={() => setSelectedStaff(null)}
-            title={selectedStaff?.fullName || selectedStaff?.username}
+            title={
+              selectedStaff?.fullName ||
+              (selectedStaff?.isPrimaryOwner ? 'Primary Owner' : selectedStaff?.username)
+            }
             subtitle={selectedStaff?.role || 'Staff Member'}
           >
             {selectedStaff && (
@@ -1391,13 +1453,14 @@ export default function StaffScreen({ navigation }) {
                 <View style={styles.detailAvatarWrap}>
                   <StaffAvatar
                     uri={selectedStaff.photoUrl}
-                    name={selectedStaff.fullName || selectedStaff.username}
+                    name={selectedStaff.fullName || selectedStaff.username || 'Owner'}
                     size={68}
                     radius={20}
                   />
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.name, { color: theme.colors.text }]}>
-                      {selectedStaff.fullName || 'No Name Set'}
+                      {selectedStaff.fullName ||
+                        (selectedStaff.isPrimaryOwner ? 'Primary Owner' : 'No Name Set')}
                     </Text>
                     <Text style={[styles.username, { color: theme.colors.textDim }]}>
                       @{selectedStaff.username}
@@ -1525,6 +1588,21 @@ export default function StaffScreen({ navigation }) {
                   </View>
                 )}
 
+                {selectedStaff.isPrimaryOwner && callerIsPrimaryOwner && (
+                  <View style={styles.managementActions}>
+                    <Button
+                      testID="staff-detail-my-account-btn"
+                      title="My Account"
+                      variant="primary"
+                      icon={<Ionicons name="person-circle-outline" size={18} color="#fff" />}
+                      onPress={() => {
+                        setSelectedStaff(null);
+                        navigation.navigate('MyAccount');
+                      }}
+                    />
+                  </View>
+                )}
+
                 {viewMode === 'active' && canModifyTarget(selectedStaff) && (
                   <View style={styles.managementActions}>
                     <Button
@@ -1546,19 +1624,17 @@ export default function StaffScreen({ navigation }) {
                         setSelectedStaff(null);
                       }}
                     />
-                    {isOwner && (
-                      <Button
-                        testID="staff-archive-btn"
-                        title="Archive Staff"
-                        variant="danger"
-                        icon={<Ionicons name="archive-outline" size={16} color="#fff" />}
-                        onPress={() => handleArchiveOrDelete(selectedStaff)}
-                      />
-                    )}
+                    <Button
+                      testID="staff-archive-btn"
+                      title="Archive Staff"
+                      variant="danger"
+                      icon={<Ionicons name="archive-outline" size={16} color="#fff" />}
+                      onPress={() => handleArchiveOrDelete(selectedStaff)}
+                    />
                   </View>
                 )}
 
-                {viewMode === 'archived' && isOwner && canModifyTarget(selectedStaff) && (
+                {viewMode === 'archived' && canModifyTarget(selectedStaff) && (
                   <View style={styles.managementActions}>
                     <Button
                       testID="staff-restore-btn"
@@ -1567,20 +1643,22 @@ export default function StaffScreen({ navigation }) {
                       icon={<Ionicons name="refresh-outline" size={16} color="#fff" />}
                       onPress={() => handleRestoreStaff(selectedStaff)}
                     />
-                    <Button
-                      testID="staff-delete-perm-btn"
-                      title="Delete Permanently"
-                      variant="danger"
-                      icon={<Ionicons name="trash-outline" size={16} color="#fff" />}
-                      onPress={() => handleArchiveOrDelete(selectedStaff)}
-                    />
+                    {isOwner && (
+                      <Button
+                        testID="staff-delete-perm-btn"
+                        title="Delete Permanently"
+                        variant="danger"
+                        icon={<Ionicons name="trash-outline" size={16} color="#fff" />}
+                        onPress={() => handleArchiveOrDelete(selectedStaff)}
+                      />
+                    )}
                   </View>
                 )}
               </View>
             )}
           </Modal>
 
-          {/* Add Staff Modal (OWNER only) */}
+          {/* Add Staff Modal (OWNER and MANAGER) */}
           <Modal
             visible={isAddModalOpen}
             onClose={() => setIsAddModalOpen(false)}
@@ -1599,7 +1677,11 @@ export default function StaffScreen({ navigation }) {
               )
             }
             title="Add Staff Member"
-            subtitle="Onboard a new staff member, manager, or co-owner"
+            subtitle={
+              isOwner
+                ? 'Add a new staff member, manager, or co-owner'
+                : 'Add a new staff member'
+            }
           >
             <View style={styles.modalForm}>
               <PhotoPicker
@@ -1791,6 +1873,18 @@ export default function StaffScreen({ navigation }) {
                 />
 
                 <Input
+                  testID="edit-staff-username-input"
+                  label="Username (Login ID)"
+                  placeholder="e.g. alex_staff"
+                  autoCapitalize="none"
+                  value={form.username}
+                  onChangeText={(t) =>
+                    setForm((p) => ({ ...p, username: t.replace(/[@\s]/g, '') }))
+                  }
+                  required
+                />
+
+                <Input
                   testID="edit-staff-fullname-input"
                   label="Full Name"
                   placeholder="Full name"
@@ -1970,7 +2064,7 @@ export default function StaffScreen({ navigation }) {
             )}
           </Modal>
 
-          {isOwner && (
+          {canAddStaff && (
             <TouchableOpacity
               testID="staff-add-btn"
               onPress={openAddModal}
@@ -2205,6 +2299,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 6,
+  },
+  myAccountRowBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    marginLeft: 6,
+  },
+  myAccountRowText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   emptyContainer: {
     alignItems: 'center',
