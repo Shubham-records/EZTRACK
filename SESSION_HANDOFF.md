@@ -1,14 +1,16 @@
 # EZTRACK session handoff
 
-Last update: 2027-01-01. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
+Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
 
 ## 1. Current state
 
-- All work up to 2026-12-29 is on `main`. The website has the section 2c changes (checked live). The mobile changes are in the 2026-12-29 APK. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
-- Database head: `020_whatsapp_billing_templates` (see section 2h).
-- Backend tests: 517 passed (last full run, 2027-01-02). Earlier run: 395 passed (2026-12-30, three new local databases `eztrack_rel_a/b/c` in parallel). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
-- Web Playwright suite (`frontend/tests/e2e/`): 43 of 43 passed against a local stack (2027-01-01).
-- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2027-01-02 01:06 from `1ce0e44` (backend settings, WhatsApp image and text). Server address and signature checked. Not installed on a phone yet. Before it: 2026-12-31 from `218647d`, on the phone A001T as `Download/EZTRACK-2026-12-31-v3.apk`. The older EZTRACK files in `Download` are out of date.
+- **Start with section 2h (WhatsApp) and section 3 (next steps).**
+- `main`, `webapp` and `mobile` have the same code (`1452148`). This handoff update is a later commit on `webapp` only.
+- Live: website on Cloudflare Pages (`https://eztrack.pages.dev`), API on Render (`https://eztrack.onrender.com`). Both had the newest code on 2027-01-02 01:42. Nobody signed in to the live site to check it.
+- Database head: `020_whatsapp_billing_templates`. It is live.
+- Backend tests: 517 of 517 passed (2027-01-02, three new local databases in parallel, about 18 minutes). Set `ALLOWED_ORIGINS=http://localhost:3000` for the run. If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again.
+- Web Playwright suite (`frontend/tests/e2e/`): specs 01 to 19, 43 of 43 passed (2027-01-01). Spec 20 (bill image), 5 of 5 passed (2027-01-02). After the bill image change, only specs 09, 11, 20 and the manual share test of 18 ran on the final code.
+- **Latest APK:** `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2027-01-02 01:06 from `1ce0e44`. Server address and signature checked. **Not installed or opened on a phone yet.** Older APK: 2026-12-31 from `218647d`, on the phone A001T.
 
 ## 2. Done (this period)
 
@@ -122,41 +124,74 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - **Registration stays blocked on purpose (user decision)**: signup needs the email OTP, so new users cannot register now. Signup and Reset Password still show the general "OTP sent" text, so that nobody can find out which emails exist.
 - **Warning:** a verified domain in Resend plus a new `RESEND_FROM_EMAIL` on Render opens registration to everyone. The user wants this together with Razorpay. If email is necessary before that, add a signup switch first.
 
-## 2h. WhatsApp through Fast2SMS, and settings defaults (2027-01-01)
+## 2h. WhatsApp through Fast2SMS, and settings defaults (2027-01-01 and 2027-01-02)
 
-Plan: `FAST2SMS_WHATSAPP_PLAN.md`. Each gym owner connects their own Fast2SMS account in Settings > WhatsApp. Only the superadmin writes templates.
+Plan: `FAST2SMS_WHATSAPP_PLAN.md` (flows, edge cases, releases). It replaces the Meta Tech Provider route, which is paused. The user wants to apply for it in about April or May 2027, so the credit fields stay in the code.
 
-- **Release 1a (this release):** migration `019_whatsapp_provider` (new tables, 3 rates, 6 template drafts), encrypted API key in the database, superadmin WhatsApp page, owner connection, template verification, test message, delivery reports. Automatic messages are NOT built (Release 2 and 3).
-- **Settings defaults:** `backend/core/gym_settings_defaults.py` is the only list. Web and mobile have no own defaults. Read a setting with `effective_setting`.
-- **Rule from the user:** day values, limits and the invoice start number are 1 or more. Fees, discount and GST percent can be 0. PUT gives 422 for other values. An emptied field keeps the saved value.
-- Bill pages wait for the settings and do not guess a fee, discount or expiry day.
-- **Tests before the push:** backend 505 tests (504 passed in the full run; one CORS test failed because the run used a wrong `ALLOWED_ORIGINS`, and passed with `http://localhost:3000`). Playwright 41 of 41. `next build` passed.
-- **Mobile part:** `expo/` changes are for the `mobile` branch. They need the new backend to be live first. They are not in an APK.
-- **Production database caution:** it uses the Supabase transaction pooler (port 6543). Never use a session `SET` or `set_session(readonly=True)`. It leaked a read-only mode to live connections on 2027-01-01 and was reset. Use `BEGIN; SET TRANSACTION READ ONLY; ...; ROLLBACK`.
-- RMG gym: alert days and grace days are 7 and 7 (changed in production with permission).
+### Status
 
-**Message templates (second release, 2027-01-02):**
-- Migration `020_whatsapp_billing_templates`. The superadmin list has 7 templates: Admission, Re-Admission, Renewal, Protein (image header), Plan Expiry Alert, Plan expiry, Plan Expiry Grace. Test message, Bill and Bill without image are removed.
-- The owner page has one "Message Templates" section with filters and pages. The owner template editor is removed on the web.
-- Manual share uses the newest published superadmin text, whatever the approval status is. Without a published text, it uses the saved text of the gym. Only automatic sends need approval.
-- Receipt number fix: a bill response returns the bill that was just made, also when its date is earlier than an older bill (`_attach_latest_invoice`, `just_billed`).
-- The server fills `{gymPhone}` from the default branch. Until the new APK is installed, do not use `{daysLeft}`, `{expiryDate}` or `{receiptNumber}` in the billing texts.
+| Part | Status |
+|---|---|
+| Release 1a: connection, encrypted API key, superadmin templates, verification, test message, delivery reports | Live (`94e736b`) |
+| Settings defaults only in the backend, minimum value 1 | Live (`94e736b`), mobile in `1ce0e44` |
+| Seven superadmin templates, one "Message Templates" section for the owner, manual share with these texts | Live (`1bdcc0b`) |
+| Mobile: backend settings, new share texts, no PDF on WhatsApp, 8 s start limit | Pushed (`1ce0e44`), in the new APK, APK not installed |
+| Web bill on WhatsApp as image + text | Live (`1452148`) |
+| Release 1b: proof with the real RMG account | **Not started. It waits for the user** |
+| Release 2: automatic bills | Not built |
+| Release 3: automatic plan alerts | Not built. It needs the paid Render plan |
+| Release 4: superadmin WhatsApp for subscription alerts | Not built. It needs a second number and account |
 
-**User rule for WhatsApp messages (2027-01-02):** bills and payment reminders go as image + text. Plan expiry alerts go as text only. A PDF is never sent on WhatsApp. It is only for invoice download. The web makes a PNG from the bill PDF (`frontend/src/webapp/utils/billImage.js`, `pdfjs-dist` 5.5, loaded on click). A phone browser shares the image and text. A computer copies the image, opens WhatsApp Web with the text, and the user presses Ctrl+V. Time limit 20 s, then text only. Test: spec 20 (5 of 5). Not tested: real phone browser, Safari, real WhatsApp paste. Do not upgrade pdfjs-dist to 5.6.83 - 6.2.107 (npm audit GHSA-hq66-cqwq-w95j).
+### Decisions by the user
 
-**Mobile release (2027-01-02, pushed, in the APK of 2027-01-02):**
-- Settings have no own defaults (`expo/src/services/gymSettings.js`, 8 s limit, saved copy). Bills stop with a message when there are no settings at all.
-- The template editor is removed. The share text fills the same 14 variables as the web.
-- WhatsApp never gets a PDF. If the image fails, the chat opens with the text only and a toast shows.
-- App start: with a server that does not answer, the app opens with the saved session (limit 8 s for each request). Late answers cannot restore an old session.
-- Phone check (Expo Go, local backend): login, supplement sale, gender picker, invoice detail, start with a silent server, recovery and logout passed. The start took between 8 and 13 s (exact time not measured).
-- Not tested on a phone: the WhatsApp buttons (Expo Go has no image module) and the block of a supplement sale without settings. Check one bill and one reminder on the new APK.
+- Each gym owner connects their own Fast2SMS account in Settings > WhatsApp. The account that exists now belongs to the gym RMG. The superadmin gets a separate one later.
+- Only the superadmin writes templates. The owner only sends them for verification. There is no owner editor.
+- The list has 7 templates: Admission, Re-Admission, Renewal, Protein, Plan Expiry Alert, Plan expiry, Plan Expiry Grace. Test message, Bill and Bill without image are removed.
+- Manual share uses the published superadmin text, whatever the approval status is. Only automatic sends need approval. Without a published text, the saved text of the gym is used.
+- **Message form:** bills = image + text. Payment reminders (pending balance) = image + text on mobile, because the image shows the amount. Plan expiry alerts = text only. A PDF is never sent on WhatsApp. It is only for invoice download. (The web payment reminder is text only, as before.)
+- Three plan alerts: before, on the day, grace. The interval is 3 days and read-only. An alert on or after the due date is not sent: the expiry message replaces it. Time: 10:00 in the gym time zone. Language: English.
+- RMG has 7 alert days and 7 grace days (changed in production with permission).
+- The API key is only in the encrypted database table. The user enters it. Never put it in `.env`, chat, files or logs.
+- Day values, limits and the invoice start number are 1 or more. Fees, discount and GST percent can be 0. PUT gives 422 for other values.
+- The backend is the only owner of settings defaults (`backend/core/gym_settings_defaults.py`, read with `effective_setting`). Web and mobile have no copies. Bills wait for the settings and do not guess.
+- Test each template one time only (small balance), and only to the permitted numbers. The numbers are not in the repo: ask the user.
+- Tests must be quick: do each step once, and do not repeat similar steps.
 
-**Next for WhatsApp (Release 1b):** publish the templates in superadmin. The owner enters the API key in live Settings > WhatsApp. Send the templates for verification, then test each one time only (small balance). Error 999 means that Fast2SMS needs one recharge of Rs 100 or more.
+### How it works now
 
-**Open decisions for the user:**
-- GST: bills save the tax as 0 on web and mobile, also when GST is on (not new). Add on top, show as included, or leave?
-- New products get their own low-stock limit of 5, so the gym limit applies only to products with an empty limit.
+- **Templates:** migration `020`. Manual texts: `backend/services/whatsapp/manual_templates.py`. The server fills `{gymPhone}` from the default branch. Without a phone, it removes that sentence.
+- **Web bill share:** `frontend/src/webapp/utils/billImage.js` makes a PNG from the bill PDF (`pdfjs-dist` 5.5, loaded on click). `whatsappShare.js` and `useBillShare.js` do the share. A phone browser shares the image and text. A computer copies the image, opens WhatsApp Web with the text, and the user presses Ctrl+V. After 20 s without an image, only the text goes. Do not upgrade `pdfjs-dist` to 5.6.83 - 6.2.107 (npm audit GHSA-hq66-cqwq-w95j).
+- **Mobile share:** the native module makes the image. If it fails, the chat opens with the text only and a toast shows.
+- **Mobile settings:** `expo/src/services/gymSettings.js` (8 s limit, saved copy). Without any settings, bills stop with a message.
+- **Mobile start:** with a server that does not answer, the app opens with the saved session. Late answers cannot restore an old session.
+- **Receipt number fix:** a bill response returns the bill that was just made, also when its date is earlier than an older bill (`_attach_latest_invoice`, `just_billed`).
+
+### Not tested
+
+- A real Fast2SMS connection, verification, send and delivery report.
+- The WhatsApp buttons in the new APK (Expo Go has no image module), and the block of a supplement sale without settings.
+- Web bill image: real paste in WhatsApp Web, real phone browser, Safari, a bill with terms, and a bill with more than one page.
+- Phone check in Expo Go passed: login, supplement sale, gender picker, invoice detail, start with a silent server (8 to 13 s), recovery, logout.
+
+### Cautions
+
+- **Production database:** it uses the Supabase transaction pooler (port 6543). Never use a session `SET` or `set_session(readonly=True)`. It leaked a read-only mode to live connections on 2027-01-01 and was reset. Use `BEGIN; SET TRANSACTION READ ONLY; ...; ROLLBACK`. Change production data only when the user says so for that change.
+- Do not use `{daysLeft}`, `{expiryDate}` or `{receiptNumber}` in the four billing texts until all phones that send bills have the new APK. The old APK cannot fill them.
+- Fast2SMS error 999 means that the account needs one recharge of Rs 100 or more. The user does the recharge.
+- WhatsApp can class the friendly billing texts as Marketing (about Rs 0.95 in place of Rs 0.25).
+
+### Open decisions for the user
+
+1. GST: bills save the tax as 0 on web and mobile, also when GST is on (not new). Add it on top, show it as included, or leave it?
+2. New products get their own low-stock limit of 5, so the gym limit applies only to products with an empty limit. Suggestion: a new product uses the gym limit.
+3. The PDF download button in the window after a bill: it stays now. The user can ask to have it only on the Invoices page.
+
+### Known small faults (not fixed)
+
+- `backend/routers/automation.py`: the overdue bulk reminder uses the Plan Expiry Grace text ("membership ended") for unpaid bills. No screen calls it. Correct it before a button uses it.
+- `{gymPhone}` always uses the default branch.
+- `AddMemberModal.jsx`: the manual period map does not have `Quaterly` and `HalfYearly`.
+- Mobile: the member search for a renewal needs the server. Dashboard and list requests have no time limit.
 
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
 
@@ -227,13 +262,25 @@ Phone A001T (serial 00258665D009228), demo account on production. The user allow
 
 ## 3. Next steps (in order)
 
-**Start here in the next session:**
-- a. Ask the user for the result of the new APK (2026-12-31 v2).
-- b. The user checks the live website (Khata colours and the "You Will Get" dashboard card) and reports faults.
-- c. Run `frontend/tests/e2e/13-khata.spec.js` on a local stack. Its new dashboard steps were never run.
-- d. Rule for the user: do not make a new bill for a sale that is already in the old Khata. Use "You got" in Khata.
+**Next goal: finish Release 1b (proof with the real RMG account), then build Release 2 (automatic bills).**
 
-Then:
+**Start here in the next session:**
+
+Ask the user for the result of these steps. Only the user can do steps 1 to 4:
+1. Superadmin > WhatsApp: check and publish the seven templates. All seven were unpublished on 2027-01-02 00:40.
+2. Install the new APK (the user did not answer yet if we install it over USB). Check the WhatsApp button on one bill and on one payment reminder: image and text show together.
+3. Live web on a computer: open one bill, tap WhatsApp, and press Ctrl+V in the chat. The image must appear.
+4. Fast2SMS: make an API key (WhatsApp and Webhooks: full access, Wallet: view). Sign in as RMG, open Settings > WhatsApp, enter the key, and send the templates for verification.
+
+Then we do:
+5. After the approval, send each template one time to a permitted number. Answer the open items marked **[T]** in the plan: webhook ID and secret, `amount_debited`, image upload, and template category.
+6. Build Release 2 (plan section 9): the Manual / Automatic switch, automatic bill image + text, and the send status in the bill window on web and mobile.
+7. Build Release 3: three plan alerts and opt-out. Move Render to the paid plan first.
+8. Build Release 4: superadmin connection and subscription alerts.
+
+**Older checks that are still open:** the user checks the Khata colours and the "You Will Get" dashboard card on the live website. Do not make a new bill for a sale that is already in the old Khata: use "You got" in Khata.
+
+Older plan (after WhatsApp, or when the user asks):
 
 1. **User check of the latest APK** (phone): WhatsApp opens with image + message, round icons on the invoice screen, Subscription in the side menu, receipt number starts with `EZT-`.
 2. **User setup** (by the user, in the live gym): address, phone and signatory name in Settings > Branch Details (logo and signature are done). Terms for all four bill types in Settings > Terms (the user says that the terms are saved).
@@ -244,7 +291,6 @@ Then:
    - Razorpay after the user's PAN/KYC is done. It goes in the checkout step that now returns "Online payment is coming soon".
    - Render paid plan (the free plan sleeps; the first login after idle can pass the 30 s limit).
    - Daily database backups.
-7. **WhatsApp through Fast2SMS (planned 2027-01-01, no code yet)**: read `FAST2SMS_WHATSAPP_PLAN.md`. It replaces the Meta Solution Partner route, which is on hold. Next: Release 1a (section 9). The API key goes in the database, never in `.env`.
 
 ## 4. Things to know
 
@@ -255,5 +301,5 @@ Then:
   - In Git Bash, set `MSYS_NO_PATHCONV=1` before `adb` commands with `/sdcard` paths.
 - **Phone tests**: wrap every adb call in `timeout 30`. The phone locks during long runs; ask the user to keep it unlocked. Phone tests on the installed APK use production; the user must log in by hand.
 - **Production web checks**: `frontend/tests/prod/billing-pdf.mjs` runs on production with a saved login session (the user logs in once with `frontend/tests/prod/save-login.mjs`). Keep the session file outside the repo.
-- **Agent roles**: agy codes (read/edit only, no shell), Haiku tests, Sonnet reviews, Opus plans and does the final check. agy does not test (each shell command needs approval).
+- **Agent roles** (on 2027-01-01 the user asked for Sonnet in place of agy, for that session only): agy codes (read/edit only, no shell), Haiku tests, Sonnet reviews, Opus plans and does the final check. agy does not test (each shell command needs approval).
 - **Untracked local files** (user's own, do not commit): `.claude/settings.local.json`, `VPS_DOCKER_BENCHMARK_REPORT.md`, `backend/scratch/`.
