@@ -39,6 +39,7 @@ router = APIRouter()
 # BN-8: Per-endpoint LRU cache — keyed by "{gym_id}:{endpoint}:{date_from}:{date_to}"
 # Shared invalidation with dashboard so mutations clear both caches.
 from core.cache import LRUTTLCache, get_async_gym_settings
+from core.gym_settings_defaults import effective_setting
 _analytics_cache: LRUTTLCache = LRUTTLCache(maxsize=500, ttl=120)
 
 
@@ -114,8 +115,8 @@ async def analytics_members(
 
     # Retrieve gym settings for expiry alert and grace periods
     settings = await get_async_gym_settings(gym_id, db)
-    expiry_range = settings.expiryRange if settings and settings.expiryRange is not None else 30
-    grace_days = settings.postExpiryGraceDays if settings and settings.postExpiryGraceDays is not None else 30
+    expiry_range = effective_setting(settings, "expiryRange")
+    grace_days = effective_setting(settings, "postExpiryGraceDays")
 
     # MED-27: use calendar month arithmetic (not 28-day approximation)
     # to compute the six_months_ago anchor. 28d×5=140d ≈ 4.6 months, which
@@ -679,13 +680,15 @@ async def analytics_protein(
     t = total_res.first()
 
     # ── Low stock ────────────────────────────────────────────────────────────
+    settings = await get_async_gym_settings(gym_id, db)
+    default_threshold = effective_setting(settings, "lowStockThreshold")
     low_stock_res = await db.execute(
         select(ProteinStock.id, ProteinStock.ProductName, ProteinStock.Brand,
                ProteinStock.Flavour, ProteinStock.Quantity, ProteinStock.StockThreshold)
         .where(
             ProteinStock.gymId == gym_id,
             ProteinStock.isDeleted == False,
-            ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, 5),
+            ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold),
         )
     )
     low_stock_rows = low_stock_res.all()
@@ -700,7 +703,7 @@ async def analytics_protein(
                 "id": str(r.id),
                 "name": f"{r.ProductName or r.Brand or 'Unknown'}{' - ' + r.Flavour if r.Flavour else ''}",
                 "quantity": r.Quantity,
-                "threshold": r.StockThreshold or 5,
+                "threshold": r.StockThreshold or default_threshold,
             }
             for r in low_stock_rows
         ],

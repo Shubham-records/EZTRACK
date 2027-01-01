@@ -12,7 +12,7 @@ from sqlalchemy import func
 from sqlalchemy.sql.elements import BinaryExpression
 
 
-def low_stock_predicate(default_threshold: int = 5):
+def low_stock_predicate(default_threshold: int):
     """Return a SQLAlchemy clause: Quantity < COALESCE(StockThreshold, default_threshold)."""
     from models import ProteinStock
     return ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold)

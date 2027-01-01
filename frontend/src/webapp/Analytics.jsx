@@ -276,14 +276,14 @@ export default function Analytics() {
                         <AlertTriangle size={24} className="text-amber-500 shrink-0" />
                         <div>
                             <div className="text-2xl font-extrabold text-amber-500">{m.expiringIn7Days}</div>
-                            <div className="text-xs text-zinc-400 uppercase tracking-wider">Plan Expiry Alert ({m.expiryAlertDays || 30} Days)</div>
+                            <div className="text-xs text-zinc-400 uppercase tracking-wider">Plan Expiry Alert{m.expiryAlertDays ? ` (${m.expiryAlertDays} Days)` : ''}</div>
                         </div>
                     </div>
                     <div className={`${cardStyle} flex items-center gap-4`}>
                         <Clock size={24} className="text-blue-500 shrink-0" />
                         <div>
                             <div className="text-2xl font-extrabold text-blue-500">{m.expiringIn30Days}</div>
-                            <div className="text-xs text-zinc-400 uppercase tracking-wider">Plan Expiry Grace ({m.expiryGraceDays || 30} Days)</div>
+                            <div className="text-xs text-zinc-400 uppercase tracking-wider">Plan Expiry Grace{m.expiryGraceDays ? ` (${m.expiryGraceDays} Days)` : ''}</div>
                         </div>
                     </div>
                 </div>

@@ -18,6 +18,8 @@ from core.cache import LRUTTLCache
 from models.platform import PlatformSetting
 
 PLATFORM_SETTING_TTL_SECONDS = 30
+# Rows with this prefix are job claims of the WhatsApp worker, not settings.
+WHATSAPP_JOB_KEY_PREFIX = "whatsapp_job_"
 
 PLATFORM_SETTING_DEFAULTS: dict[str, Any] = {
     "trial_days": 7,
@@ -39,6 +41,9 @@ PLATFORM_SETTING_DEFAULTS: dict[str, Any] = {
         "authentication": 1,
         "service": 1,
         "creditPricePaise": 50,
+    },
+    "whatsapp_sending": {
+        "stopped": False,
     },
 }
 
@@ -79,6 +84,8 @@ async def get_all_settings(db: AsyncSession) -> dict[str, Any]:
     result = copy.deepcopy(PLATFORM_SETTING_DEFAULTS)
     rows = (await db.execute(select(PlatformSetting))).scalars().all()
     for row in rows:
+        if row.key.startswith(WHATSAPP_JOB_KEY_PREFIX):
+            continue
         val = copy.deepcopy(row.value)
         result[row.key] = val
         _platform_settings_cache.set(row.key, {"value": copy.deepcopy(val)})

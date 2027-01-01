@@ -84,9 +84,12 @@ export async function loadPricingAndSettings() {
       apiClient.get('/api/settings/pricing/pt-matrix'),
     ]);
 
-    const pricingMatrix = pricingRes.ok ? (pricingRes.data || {}) : {};
+    // Without the settings and the prices, a bill would use guessed amounts.
+    if (!pricingRes.ok || !settingsRes.ok || !settingsRes.data) return {};
+
+    const pricingMatrix = pricingRes.data || {};
     const ptPricingMatrix = ptRes.ok ? (ptRes.data || {}) : {};
-    const settings = settingsRes.ok ? (settingsRes.data || {}) : {};
+    const settings = settingsRes.data;
     if (settings.dateFormat) settings.dateFormat = settings.dateFormat.replace(/D/g, 'd').replace(/Y/g, 'y');
 
     return {
@@ -101,6 +104,17 @@ export async function loadPricingAndSettings() {
     return {};
   }
 }
+
+/** Give the gym settings. If they are missing, load them one more time. Throw if that fails. */
+export async function requireGymSettings(current) {
+  if (current && Object.keys(current).length > 0) return current;
+  const { api: apiClient } = await import('@/lib/api');
+  const res = await apiClient.get('/api/settings', { skipCache: true });
+  if (res.ok && res.data) return res.data;
+  throw new Error(SETTINGS_LOAD_ERROR);
+}
+
+export const SETTINGS_LOAD_ERROR = 'Could not load the gym settings. Try again.';
 
 // ── Pricing calculators ────────────────────────────────────────────────────────
 export function computeBasePrice(formData, pricingMatrix) {

@@ -1,3 +1,4 @@
+from core.gym_settings_defaults import GYM_SETTINGS_DEFAULTS as _D
 from schemas.base import AppBaseModel as BaseModel, UUIDStr
 from typing import Optional
 from datetime import datetime
@@ -5,41 +6,41 @@ from datetime import datetime
 
 class GymSettingsBase(BaseModel):
     # General
-    currency: Optional[str] = "INR"
-    dateFormat: Optional[str] = "DD/MM/YYYY"
-    timezone: Optional[str] = "Asia/Kolkata"
-    financialYearStart: Optional[str] = "April"
+    currency: Optional[str] = _D["currency"]
+    dateFormat: Optional[str] = _D["dateFormat"]
+    timezone: Optional[str] = _D["timezone"]
+    financialYearStart: Optional[str] = _D["financialYearStart"]
     
     # GST
-    enableGST: Optional[bool] = False
-    memberGSTPercent: Optional[float] = 18.0
-    proteinGSTPercent: Optional[float] = 18.0
-    gstin: Optional[str] = None
-    showGSTBreakup: Optional[bool] = True
-    hsnService: Optional[str] = "99979"
-    hsnGoods: Optional[str] = "21069099"
+    enableGST: Optional[bool] = _D["enableGST"]
+    memberGSTPercent: Optional[float] = _D["memberGSTPercent"]
+    proteinGSTPercent: Optional[float] = _D["proteinGSTPercent"]
+    gstin: Optional[str] = _D["gstin"]
+    showGSTBreakup: Optional[bool] = _D["showGSTBreakup"]
+    hsnService: Optional[str] = _D["hsnService"]
+    hsnGoods: Optional[str] = _D["hsnGoods"]
     
     # Billing
-    invoicePrefix: Optional[str] = "EZT-"
-    receiptPrefix: Optional[str] = "RCP-"
-    invoiceStartNumber: Optional[int] = 1
-    showLogoOnInvoice: Optional[bool] = True
+    invoicePrefix: Optional[str] = _D["invoicePrefix"]
+    receiptPrefix: Optional[str] = _D["receiptPrefix"]
+    invoiceStartNumber: Optional[int] = _D["invoiceStartNumber"]
+    showLogoOnInvoice: Optional[bool] = _D["showLogoOnInvoice"]
     
     # Stock
-    lowStockThreshold: Optional[int] = 5
-    reorderPoint: Optional[int] = 10
-    expiryWarningDays: Optional[int] = 30
-    expiryRange: Optional[int] = 30 # New field
-    postExpiryGraceDays: Optional[int] = 30 # Grace period for expiry alerts
-    admissionExpiryDays: Optional[int] = 365 # Admission expiry
-    readmissionDiscount: Optional[int] = 50 # Readmission discount %
-    admissionFee: Optional[float] = 0.0
-    reAdmissionFee: Optional[float] = 0.0
-    enablePersonalTraining: Optional[bool] = False
+    lowStockThreshold: Optional[int] = _D["lowStockThreshold"]
+    reorderPoint: Optional[int] = _D["reorderPoint"]
+    expiryWarningDays: Optional[int] = _D["expiryWarningDays"]
+    expiryRange: Optional[int] = _D["expiryRange"]
+    postExpiryGraceDays: Optional[int] = _D["postExpiryGraceDays"] # Grace period for expiry alerts
+    admissionExpiryDays: Optional[int] = _D["admissionExpiryDays"] # Admission expiry
+    readmissionDiscount: Optional[int] = _D["readmissionDiscount"] # Readmission discount %
+    admissionFee: Optional[float] = _D["admissionFee"]
+    reAdmissionFee: Optional[float] = _D["reAdmissionFee"]
+    enablePersonalTraining: Optional[bool] = _D["enablePersonalTraining"]
     
     # Notifications
-    enableWhatsAppReminders: Optional[bool] = True
-    reminderDaysBefore: Optional[int] = 3
+    enableWhatsAppReminders: Optional[bool] = _D["enableWhatsAppReminders"]
+    reminderDaysBefore: Optional[int] = _D["reminderDaysBefore"]
 
 
 class GymSettingsCreate(GymSettingsBase):

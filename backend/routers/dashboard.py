@@ -29,6 +29,7 @@ from sqlalchemy import func, text
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, get_branch_filter
 from core.cache import get_async_gym_settings, LRUTTLCache
+from core.gym_settings_defaults import effective_setting
 from models import (
     Gym, Member, Invoice, ProteinStock, ProteinLot, Expense
 )
@@ -121,9 +122,9 @@ async def _compute_stats(gym_id: str, db: AsyncSession, branch_filter: list | No
     week_end    = today + timedelta(days=7)
 
     # MED-S-14: pre-load threshold from in-process cache (TTL hit) to avoid a
-    # per-row correlated subquery inside the protein_cte. Falls back to 5.
+    # per-row correlated subquery inside the protein_cte.
     _gs = await get_async_gym_settings(gym_id, db)
-    _low_stock_threshold = int(getattr(_gs, "lowStockThreshold", None) or 5)
+    _low_stock_threshold = effective_setting(_gs, "lowStockThreshold")
 
     # ── 1. Member stats CTE ───────────────────────────────────────────────────
     _member_base = select(
@@ -342,9 +343,9 @@ async def get_dashboard_alerts(
     alerts   = []
     settings = await get_async_gym_settings(current_gym.id, db)
 
-    default_stock_threshold = settings.lowStockThreshold if settings else 0
-    expiry_range  = (settings.expiryRange or 0) if settings else 0
-    grace_period  = (settings.postExpiryGraceDays or 30) if settings else 30
+    default_stock_threshold = effective_setting(settings, "lowStockThreshold")
+    expiry_range  = effective_setting(settings, "expiryRange")
+    grace_period  = effective_setting(settings, "postExpiryGraceDays")
 
     # 1. Member expiry alerts — filtered by branch for MANAGER callers
     grace_cutoff = today - timedelta(days=grace_period)
@@ -387,6 +388,7 @@ async def get_dashboard_alerts(
         ProteinStock.StockThreshold,
     ).where(
         ProteinStock.gymId == current_gym.id,
+        ProteinStock.isDeleted == False,
         low_stock_predicate(default_stock_threshold),
     )
     res_low_stock = await db.execute(stmt_low_stock)
@@ -493,8 +495,8 @@ async def get_dashboard_stock_alerts(
 
 
     settings = await get_async_gym_settings(current_gym.id, db)
-    default_threshold   = int(getattr(settings, "lowStockThreshold", None) or 5)
-    expiry_warning_days = int(getattr(settings, "expiryWarningDays", None) or 30)
+    default_threshold   = effective_setting(settings, "lowStockThreshold")
+    expiry_warning_days = effective_setting(settings, "expiryWarningDays")
 
     today      = datetime.now().date()
     expiry_end = today + timedelta(days=expiry_warning_days)

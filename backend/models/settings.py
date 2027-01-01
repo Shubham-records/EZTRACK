@@ -11,6 +11,7 @@ from sqlalchemy.orm import relationship, validates
 from sqlalchemy.ext.hybrid import hybrid_property
 from datetime import date
 from core.database import Base
+from core.gym_settings_defaults import GYM_SETTINGS_DEFAULTS as _D
 
 MONEY = Numeric(12, 2)
 
@@ -21,43 +22,43 @@ class GymSettings(Base):
     gymId = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False, unique=True)
 
     # General
-    currency           = Column(String, default="INR")
-    dateFormat         = Column(String, default="DD/MM/YYYY")
-    timezone           = Column(String, default="Asia/Kolkata")
-    financialYearStart = Column(String, default="April")
+    currency           = Column(String, default=_D["currency"])
+    dateFormat         = Column(String, default=_D["dateFormat"])
+    timezone           = Column(String, default=_D["timezone"])
+    financialYearStart = Column(String, default=_D["financialYearStart"])
 
     # GST
-    enableGST        = Column(Boolean, default=False)
-    memberGSTPercent = Column(Numeric(5, 2), default=18.0)    # percentage, not currency
-    proteinGSTPercent = Column(Numeric(5, 2), default=18.0)
+    enableGST        = Column(Boolean, default=_D["enableGST"])
+    memberGSTPercent = Column(Numeric(5, 2), default=_D["memberGSTPercent"])    # percentage, not currency
+    proteinGSTPercent = Column(Numeric(5, 2), default=_D["proteinGSTPercent"])
     gstin            = Column(String, nullable=True)
-    showGSTBreakup   = Column(Boolean, default=True)
-    hsnService       = Column(String, default="99979")
-    hsnGoods         = Column(String, default="21069099")
+    showGSTBreakup   = Column(Boolean, default=_D["showGSTBreakup"])
+    hsnService       = Column(String, default=_D["hsnService"])
+    hsnGoods         = Column(String, default=_D["hsnGoods"])
 
     # Billing
-    invoicePrefix      = Column(String, default="EZT-")
-    receiptPrefix      = Column(String, default="RCP-")
-    invoiceStartNumber = Column(Integer, default=1)
-    showLogoOnInvoice  = Column(Boolean, default=True)
+    invoicePrefix      = Column(String, default=_D["invoicePrefix"])
+    receiptPrefix      = Column(String, default=_D["receiptPrefix"])
+    invoiceStartNumber = Column(Integer, default=_D["invoiceStartNumber"])
+    showLogoOnInvoice  = Column(Boolean, default=_D["showLogoOnInvoice"])
 
     # Stock
-    lowStockThreshold   = Column(Integer, default=5)
-    reorderPoint        = Column(Integer, default=10)
-    expiryWarningDays   = Column(Integer, default=30)
-    expiryRange         = Column(Integer, default=30)
-    postExpiryGraceDays = Column(Integer, default=30)
-    admissionExpiryDays = Column(Integer, default=365)
-    readmissionDiscount = Column(Integer, default=50)
-    admissionFee        = Column(MONEY, default=0.0)   # ARCH-03
-    reAdmissionFee      = Column(MONEY, default=0.0)
+    lowStockThreshold   = Column(Integer, default=_D["lowStockThreshold"])
+    reorderPoint        = Column(Integer, default=_D["reorderPoint"])
+    expiryWarningDays   = Column(Integer, default=_D["expiryWarningDays"])
+    expiryRange         = Column(Integer, default=_D["expiryRange"])
+    postExpiryGraceDays = Column(Integer, default=_D["postExpiryGraceDays"])
+    admissionExpiryDays = Column(Integer, default=_D["admissionExpiryDays"])
+    readmissionDiscount = Column(Integer, default=_D["readmissionDiscount"])
+    admissionFee        = Column(MONEY, default=_D["admissionFee"])   # ARCH-03
+    reAdmissionFee      = Column(MONEY, default=_D["reAdmissionFee"])
 
     # Personal Training
-    enablePersonalTraining = Column(Boolean, default=False)
+    enablePersonalTraining = Column(Boolean, default=_D["enablePersonalTraining"])
 
     # Notifications
-    enableWhatsAppReminders = Column(Boolean, default=True)
-    reminderDaysBefore      = Column(Integer, default=3)
+    enableWhatsAppReminders = Column(Boolean, default=_D["enableWhatsAppReminders"])
+    reminderDaysBefore      = Column(Integer, default=_D["reminderDaysBefore"])
 
     createdAt = Column(DateTime(timezone=True), default=func.now())
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())

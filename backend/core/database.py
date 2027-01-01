@@ -33,6 +33,7 @@ async_engine = create_async_engine(
     max_overflow=max_overflow,
     pool_recycle=300,       # PB-02: 300 instead of 3600
     pool_pre_ping=True,
+    hide_parameters=True,   # Keep phones and secrets out of SQL error logs.
     connect_args={
         "server_settings": {
             "statement_timeout": "30000"  # 30s DB side

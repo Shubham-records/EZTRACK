@@ -243,7 +243,7 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
     doc.text(`Date: ${invoiceDate}`, pageWidth - 14, headerY + 12 * FS, { align: 'right' });
 
     if (invoiceData.id) {
-        const receiptNo = (gymSettings?.invoicePrefix || 'EZT-') + String(invoiceData.id).slice(0, 8).toUpperCase();
+        const receiptNo = (gymSettings?.invoicePrefix ?? '') + String(invoiceData.id).slice(0, 8).toUpperCase();
         doc.text(`Receipt: ${receiptNo}`, pageWidth - 14, headerY + 17 * FS, { align: 'right' });
     }
 
@@ -521,8 +521,10 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
         segments.push({ text: `Discount: -${formatMoney(discount)}`, bold: false, color: [0, 0, 0] });
     }
     if ((gymSettings?.enableGST && tax > 0) || tax > 0) {
+        // Print no percent if the saved rate is unknown or 0.
+        const rate = Number(gymSettings?.memberGSTPercent);
         segments.push({
-            text: `GST (${sanitize(gymSettings?.memberGSTPercent || 18)}%): ${formatMoney(tax)}`,
+            text: `${rate > 0 ? `GST (${rate}%)` : 'GST'}: ${formatMoney(tax)}`,
             bold: false,
             color: [0, 0, 0],
         });

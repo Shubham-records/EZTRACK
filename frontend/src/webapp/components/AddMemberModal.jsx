@@ -3,6 +3,7 @@ import { X, Save, Camera } from 'lucide-react';
 import { useToast } from "@/context/ToastContext";
 import { getAuthHeaders, api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
+import SettingsLoadError from './SettingsLoadError';
 
 const inputClass = "w-full px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white text-sm focus:ring-2 focus:ring-primary outline-none transition-all";
 const labelClass = "text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider";
@@ -39,21 +40,31 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
     const [plans, setPlans] = useState([]);
     const [pricingMatrix, setPricingMatrix] = useState({});
     const [admissionExpiryDays, setAdmissionExpiryDays] = useState(null);
+    const [settingsFailed, setSettingsFailed] = useState(false);
+    const [loadAttempt, setLoadAttempt] = useState(0);
 
+    // A separate effect: Try again must not change the client number or other fields.
     useEffect(() => {
         if (!isOpen) return;
 
-        // Fetch settings
         const fetchSettings = async () => {
+            setSettingsFailed(false);
             try {
-                const res = await api.get('/api/settings');
-                if (res.ok && res.data && res.data.admissionExpiryDays !== undefined) {
-                    setAdmissionExpiryDays(parseInt(res.data.admissionExpiryDays, 10));
-                }
+                const res = await api.get('/api/settings', { skipCache: loadAttempt > 0 });
+                const days = res.ok ? parseInt(res.data?.admissionExpiryDays, 10) : NaN;
+                if (Number.isNaN(days)) setSettingsFailed(true);
+                else setAdmissionExpiryDays(days);
             } catch (e) {
                 console.error("Failed to fetch settings", e);
+                setSettingsFailed(true);
             }
         };
+
+        fetchSettings();
+    }, [isOpen, loadAttempt]);
+
+    useEffect(() => {
+        if (!isOpen) return;
 
         // Fetch plans
         const fetchPlans = async () => {
@@ -82,12 +93,12 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
 
         fetchPlans();
         fetchClientNumber();
-        fetchSettings();
     }, [isOpen]);
 
     // Auto-calculate NextDuedate and MembershipExpiryDate (Admission Expiry) from PlanPeriod
     useEffect(() => {
-        if (formData.PlanPeriod && formData.DateOfJoining && admissionExpiryDays !== null) {
+        // A Daily plan has no admission expiry, so it does not wait for the settings.
+        if (formData.PlanPeriod && formData.DateOfJoining && (admissionExpiryDays !== null || formData.PlanPeriod === 'Daily')) {
             const periodMap = {
                 'Monthly': 1, 'Quarterly': 3, 'Half Yearly': 6, 'Yearly': 12,
                 '1 Month': 1, '3 Months': 3, '6 Months': 6, '12 Months': 12,
@@ -130,8 +141,14 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
         setFormData({ ...formData, [e.target.name]: e.target.value });
     };
 
+    // A plan needs the saved expiry days, unless it is Daily or the user typed both dates.
+    const waitsForSettings = admissionExpiryDays === null
+        && Boolean(formData.PlanPeriod) && formData.PlanPeriod !== 'Daily'
+        && !(formData.NextDuedate && formData.MembershipExpiryDate);
+
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (waitsForSettings) return;
         setLoading(true);
         try {
             const response = await api.post('/api/members', formData);
@@ -177,6 +194,13 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                 </div>
 
                 <form autoComplete="off" onSubmit={handleSubmit} className="p-6 space-y-6">
+                    {settingsFailed && admissionExpiryDays === null && (
+                        <SettingsLoadError
+                            message="Could not load the gym settings. You cannot save a member with a plan until they load."
+                            onRetry={() => setLoadAttempt(n => n + 1)}
+                        />
+                    )}
+
                     {/* Personal Information */}
                     <div>
                         <h3 className="text-sm font-semibold text-primary uppercase tracking-wider mb-3 border-b border-zinc-100 dark:border-zinc-800 pb-2">Personal Information</h3>
@@ -305,7 +329,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
                         <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium transition-colors">
                             Cancel
                         </button>
-                        <button type="submit" disabled={loading} className="px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-white font-medium flex items-center gap-2 transition-colors disabled:opacity-50">
+                        <button type="submit" disabled={loading || waitsForSettings} className="px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-white font-medium flex items-center gap-2 transition-colors disabled:opacity-50">
                             {loading ? 'Saving...' : <><Save size={18} /> Save Member</>}
                         </button>
                     </div>

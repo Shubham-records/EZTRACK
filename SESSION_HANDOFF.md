@@ -1,11 +1,11 @@
 # EZTRACK session handoff
 
-Last update: 2026-12-31. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
+Last update: 2027-01-01. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
 
 ## 1. Current state
 
 - All work up to 2026-12-29 is on `main`. The website has the section 2c changes (checked live). The mobile changes are in the 2026-12-29 APK. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
-- Database head: `018_khata_bills` (see section 2d).
+- Database head: `019_whatsapp_provider` (see section 2h).
 - Backend tests: 395 passed (last full run, 2026-12-30, three new local databases `eztrack_rel_a/b/c` in parallel). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 26 of 26 passed against a local stack (2026-12-30).
 - Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-31 23:20 from `218647d` with My Account and the new staff rules. Installed on the phone A001T as an update; it opens at the sign-in screen. Copy on the phone: `Download/EZTRACK-2026-12-31-v3.apk`. The older EZTRACK files in `Download` are out of date.
@@ -122,6 +122,25 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 - **Registration stays blocked on purpose (user decision)**: signup needs the email OTP, so new users cannot register now. Signup and Reset Password still show the general "OTP sent" text, so that nobody can find out which emails exist.
 - **Warning:** a verified domain in Resend plus a new `RESEND_FROM_EMAIL` on Render opens registration to everyone. The user wants this together with Razorpay. If email is necessary before that, add a signup switch first.
 
+## 2h. WhatsApp through Fast2SMS, and settings defaults (2027-01-01)
+
+Plan: `FAST2SMS_WHATSAPP_PLAN.md`. Each gym owner connects their own Fast2SMS account in Settings > WhatsApp. Only the superadmin writes templates.
+
+- **Release 1a (this release):** migration `019_whatsapp_provider` (new tables, 3 rates, 6 template drafts), encrypted API key in the database, superadmin WhatsApp page, owner connection, template verification, test message, delivery reports. Automatic messages are NOT built (Release 2 and 3).
+- **Settings defaults:** `backend/core/gym_settings_defaults.py` is the only list. Web and mobile have no own defaults. Read a setting with `effective_setting`.
+- **Rule from the user:** day values, limits and the invoice start number are 1 or more. Fees, discount and GST percent can be 0. PUT gives 422 for other values. An emptied field keeps the saved value.
+- Bill pages wait for the settings and do not guess a fee, discount or expiry day.
+- **Tests before the push:** backend 505 tests (504 passed in the full run; one CORS test failed because the run used a wrong `ALLOWED_ORIGINS`, and passed with `http://localhost:3000`). Playwright 41 of 41. `next build` passed.
+- **Mobile part:** `expo/` changes are for the `mobile` branch. They need the new backend to be live first. They are not in an APK.
+- **Production database caution:** it uses the Supabase transaction pooler (port 6543). Never use a session `SET` or `set_session(readonly=True)`. It leaked a read-only mode to live connections on 2027-01-01 and was reset. Use `BEGIN; SET TRANSACTION READ ONLY; ...; ROLLBACK`.
+- RMG gym: alert days and grace days are 7 and 7 (changed in production with permission).
+
+**Next for WhatsApp (Release 1b):** publish the templates in superadmin. The owner enters the API key in live Settings > WhatsApp. Send the templates for verification, then test each one time only (small balance). Error 999 means that Fast2SMS needs one recharge of Rs 100 or more.
+
+**Open decisions for the user:**
+- GST: bills save the tax as 0 on web and mobile, also when GST is on (not new). Add on top, show as included, or leave?
+- New products get their own low-stock limit of 5, so the gym limit applies only to products with an empty limit.
+
 ## 2a. Open work (2026-12-16, committed on `webapp`, not pushed)
 
 Phone A001T (serial 00258665D009228), demo account on production. The user allows tests on it. `adb install -r` works on this phone.
@@ -208,7 +227,7 @@ Then:
    - Razorpay after the user's PAN/KYC is done. It goes in the checkout step that now returns "Online payment is coming soon".
    - Render paid plan (the free plan sleeps; the first login after idle can pass the 30 s limit).
    - Daily database backups.
-7. **Phase 3 (on hold)**: WhatsApp credits and automatic sending through a Meta Solution Partner.
+7. **WhatsApp through Fast2SMS (planned 2027-01-01, no code yet)**: read `FAST2SMS_WHATSAPP_PLAN.md`. It replaces the Meta Solution Partner route, which is on hold. Next: Release 1a (section 9). The API key goes in the database, never in `.env`.
 
 ## 4. Things to know
 

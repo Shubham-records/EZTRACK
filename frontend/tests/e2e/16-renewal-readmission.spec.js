@@ -221,7 +221,10 @@ test('a saved re-admission discount of 0% stays 0 and the fee is not below 0', a
   await page.getByRole('button', { name: 'General', exact: true }).click();
   await expect(page.locator('input[name="readmissionDiscount"]')).toHaveValue('0');
 
-  await putSettings(request, { admissionFee: 600, readmissionDiscount: 150, admissionExpiryDays: 365 });
+  // A discount above 100 is not permitted. A discount of 100 makes the fee 0.
+  const tooHigh = await request.put(`${API_URL}/api/settings`, { headers: auth, data: { ...settingsBefore, readmissionDiscount: 150 } });
+  expect(tooHigh.status(), 'discount of 150').toBe(422);
+  await putSettings(request, { admissionFee: 600, readmissionDiscount: 100, admissionExpiryDays: 365 });
   // The app keeps the settings in the session storage. Remove them to read the new discount.
   await page.evaluate(() => Object.keys(sessionStorage)
     .filter((key) => key.startsWith('ezt_cache_'))

@@ -14,10 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from datetime import datetime
+from datetime import date, datetime
 
 from models import Member, GymSubscription, Gym
 from core.format_utils import parse_date, format_date, safe_orm_to_dict
+from core.gym_settings_defaults import GYM_SETTINGS_DEFAULTS
 from core.aadhaar_crypto import encrypt_aadhaar, hash_aadhaar, decrypt_aadhaar, mask_aadhaar, AadhaarDecryptionError
 from services.invoice_service import create_membership_invoice
 
@@ -294,7 +295,7 @@ async def process_renew_member(
 
 
 
-def calculate_member_status(member: Member, admission_expiry_days: int = 365) -> dict:
+def calculate_member_status(member: Member, admission_expiry_days: int = GYM_SETTINGS_DEFAULTS["admissionExpiryDays"]) -> dict:
     today = datetime.now().date()
     status_data = {
         "computed_status":      member.status_computed or "Inactive",  # SW-08: prefer stored column
@@ -319,7 +320,10 @@ def calculate_member_status(member: Member, admission_expiry_days: int = 365) ->
 
         status_data["is_expired"] = (status_data["computed_status"] == "Expired")
 
-        admission_expiry_date = due_date + timedelta(days=admission_expiry_days)
+        # A very large saved value must not fail the request after a bill is saved.
+        admission_expiry_date = due_date + timedelta(
+            days=min(admission_expiry_days, (date.max - due_date).days)
+        )
         status_data["admission_expiry_date"] = format_date(admission_expiry_date)
         status_data["is_admission_expired"] = today > admission_expiry_date
 
@@ -329,7 +333,7 @@ def calculate_member_status(member: Member, admission_expiry_days: int = 365) ->
 
     return status_data
 
-def map_member_response(member: Member, admission_expiry_days: int = 365, decrypt: bool = True, resolve_image: bool = True, mask_aadhaar_value: bool = True):
+def map_member_response(member: Member, admission_expiry_days: int = GYM_SETTINGS_DEFAULTS["admissionExpiryDays"], decrypt: bool = True, resolve_image: bool = True, mask_aadhaar_value: bool = True):
     """
     Map a Member ORM object to a response dict.
 

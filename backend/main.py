@@ -29,6 +29,9 @@ Environment variables required:
 import os
 import logging
 from fastapi import FastAPI, Request, Depends
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
@@ -37,6 +40,7 @@ from routers import (
     auth, account, members, staff, proteins, invoices, dashboard,
     settings, expenses, contacts, automation, audit, khata, migration,
     terms, branch_details, whatsapp_templates, analytics, superadmin, public, subscription,
+    whatsapp, superadmin_whatsapp, whatsapp_webhook,
 )
 from core.dependencies import require_owner, get_current_gym
 from core.lifespan import lifespan
@@ -120,6 +124,19 @@ app.add_middleware(
     expose_headers=["Idempotent-Replay"],
 )
 
+# ─── Validation errors ──────────────────────────────────────────────────────
+# The default 422 answer repeats the request body. Do not repeat an API key.
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    if not request.url.path.startswith("/api/whatsapp"):
+        return await request_validation_exception_handler(request, exc)
+    errors = [
+        {"type": e.get("type"), "loc": e.get("loc"), "msg": e.get("msg")}
+        for e in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content=jsonable_encoder({"detail": errors}))
+
+
 # ─── Global 500 Handler (CORS-safe) ─────────────────────────────────────────
 
 @app.exception_handler(Exception)
@@ -163,6 +180,9 @@ app.include_router(dashboard.jobs_router,     prefix="/api/jobs",               
 app.include_router(analytics.router,          prefix="/api/analytics",           tags=["Analytics"])
 app.include_router(subscription.router,       prefix="/api/subscription",        tags=["Subscription"])
 app.include_router(superadmin.router,         prefix="/api/superadmin",          tags=["Superadmin"])
+app.include_router(superadmin_whatsapp.router, prefix="/api/superadmin/whatsapp", tags=["Superadmin WhatsApp"])
+app.include_router(whatsapp.router,           prefix="/api/whatsapp",            tags=["WhatsApp"])
+app.include_router(whatsapp_webhook.router,   prefix="/api/public/whatsapp",     tags=["WhatsApp Webhook"])
 app.include_router(public.router,             prefix="/api/public",              tags=["Public"])
 
 # ─── Health ───────────────────────────────────────────────────────────────────

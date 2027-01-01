@@ -5,6 +5,7 @@ import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
+import SettingsLoadError from './components/SettingsLoadError';
 import { BillDiscountSummary, toMoney, usePaidFollow, PaidError } from './components/DiscountFields';
 import {
   loadPricingAndSettings,
@@ -34,9 +35,10 @@ export default function Renewal() {
   const [ptPricingMatrix, setPtPricingMatrix] = useState({});
   const [ptPlans, setPtPlans] = useState([]);
   const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
-  const [dateFormat, setDateFormat] = useState('dd/MM/yyyy');
   const [gymSettings, setGymSettings] = useState(null);
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  // 'loading', 'ready' or 'error'. No bill until the settings and prices load.
+  const [settingsState, setSettingsState] = useState('loading');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [termsPoints, setTermsPoints] = useState([]);
   const [successModalData, setSuccessModalData] = useState(null);
   const paidFollow = usePaidFollow();
@@ -52,10 +54,9 @@ export default function Renewal() {
       if (settings) {
         setGymSettings(settings);
         if (settings.enablePersonalTraining) setEnablePersonalTraining(true);
-        if (settings.dateFormat) setDateFormat(settings.dateFormat);
       }
-      // A lookup before this point can give a total of 0. The load also ends when it fails.
-      setSettingsLoaded(true);
+      // A lookup before this point can give a total of 0.
+      setSettingsState(settings ? 'ready' : 'error');
 
       try {
         const resTerms = await api.get('/api/terms?appliesTo=Renewal');
@@ -65,7 +66,7 @@ export default function Renewal() {
       }
     };
     init();
-  }, []);
+  }, [loadAttempt]);
 
   useEffect(() => {
     const { total } = computeTotal({ ...formData, extraAmount: 0 }, pricingMatrix, ptPricingMatrix, { applyAdmissionFee: false });
@@ -322,6 +323,7 @@ export default function Renewal() {
 
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
+    if (settingsState !== 'ready') return;
     const inv = await submitRenewal(e);
     if (inv) {
       showToast('Renewal saved successfully!', 'success');
@@ -338,10 +340,10 @@ export default function Renewal() {
 
   return (
     <div className="relative bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
-      {loading && (
+      {(loading || settingsState === 'loading') && (
         <div className="absolute inset-0 bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm z-[999] flex flex-col items-center justify-center rounded-xl">
           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary mb-3"></div>
-          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Processing renewal...</span>
+          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">{loading ? 'Processing renewal...' : 'Loading gym settings...'}</span>
         </div>
       )}
       <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
@@ -352,6 +354,10 @@ export default function Renewal() {
             <span className="text-sm font-bold text-zinc-700 dark:text-zinc-300">{formData.Name || 'Search User'}</span>
           </div>
         </div>
+
+        {settingsState === 'error' && (
+          <SettingsLoadError onRetry={() => { setSettingsState('loading'); setLoadAttempt(n => n + 1); }} />
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="col-span-1 md:col-span-2">
@@ -364,14 +370,14 @@ export default function Renewal() {
                 onBlur={() => fetchClientData({ fromBlur: true })}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); fetchClientData(); } }}
                 placeholder="Enter Client ID and press Tab or Enter"
-                disabled={!settingsLoaded}
+                disabled={settingsState !== 'ready'}
                 className={inputStyle}
                 maxLength="10"
               />
               <button
                 type="button"
                 onClick={() => fetchClientData()}
-                disabled={!settingsLoaded}
+                disabled={settingsState !== 'ready'}
                 className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:bg-teal-700 transition-colors whitespace-nowrap"
               >
                 Search
@@ -428,7 +434,7 @@ export default function Renewal() {
               <label className={labelStyle}>Last Expiry Date</label>
               <input
                 type="text"
-                value={formData.LastExpiryDate ? format(parseISO(formData.LastExpiryDate), dateFormat) : ''}
+                value={formData.LastExpiryDate && gymSettings ? format(parseISO(formData.LastExpiryDate), gymSettings.dateFormat) : ''}
                 readOnly
                 className={`${inputStyle} bg-zinc-50 dark:bg-zinc-900 cursor-not-allowed`}
               />
@@ -441,7 +447,7 @@ export default function Renewal() {
               <label className={labelStyle}>Admission Expiry</label>
               <input
                 type="text"
-                value={formData.MembershipExpiryDate ? format(parseISO(formData.MembershipExpiryDate), dateFormat) : ''}
+                value={formData.MembershipExpiryDate && gymSettings ? format(parseISO(formData.MembershipExpiryDate), gymSettings.dateFormat) : ''}
                 readOnly
                 className={`${inputStyle} bg-zinc-50 dark:bg-zinc-900 cursor-not-allowed`}
               />
@@ -576,7 +582,7 @@ export default function Renewal() {
         <div className="mt-4">
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || settingsState !== 'ready'}
             aria-label="Confirm"
             data-testid="billing-confirm-btn"
             className="w-full bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50"

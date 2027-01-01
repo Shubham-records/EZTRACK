@@ -14,6 +14,8 @@ from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
 from core.format_utils import parse_date, format_date, safe_orm_to_dict
 from core.cache import get_async_gym_settings
+from core.gym_settings_defaults import effective_setting
+from core.queries import low_stock_predicate
 from models import Gym, ProteinStock, GymSettings, ProteinLot
 from schemas.protein import ProteinCreate, ProteinUpdate, ProteinInlineUpdate, BulkProteinCreate, ProteinResponse, BulkDeleteRequest, ProteinLotCreate, ProteinLotUpdate
 from sqlalchemy.sql import func
@@ -93,7 +95,13 @@ def recalculate_computed_fields(protein):
 
 
 
-def map_protein_response(p: ProteinStock, low_stock_threshold: int = 5, resolve_image: bool = True):
+async def _gym_low_stock_threshold(gym_id, db: AsyncSession) -> int:
+    """The low stock limit of the gym, for a product that has no own limit."""
+    settings = await get_async_gym_settings(gym_id, db)
+    return effective_setting(settings, "lowStockThreshold")
+
+
+def map_protein_response(p: ProteinStock, low_stock_threshold: int, resolve_image: bool = True):
     """SEC-VULN-12: Uses explicit allowlist instead of __dict__.copy()
     to prevent leaking new model columns to API responses."""
     _PROTEIN_ALLOWED_FIELDS = {
@@ -173,7 +181,7 @@ async def get_proteins(
     """Get proteins with server-side pagination. STAFF can read to support protein billing."""
     # Get gym settings for default threshold
     settings = await get_async_gym_settings(current_gym.id, db)
-    default_threshold = settings.lowStockThreshold if settings and getattr(settings, 'lowStockThreshold', None) is not None else 5
+    default_threshold = effective_setting(settings, "lowStockThreshold")
     
     query = select(ProteinStock).where(
         ProteinStock.gymId == current_gym.id,
@@ -199,7 +207,7 @@ async def get_proteins(
         )
     
     if low_stock_only:
-        query = query.where(ProteinStock.Quantity < ProteinStock.StockThreshold)
+        query = query.where(low_stock_predicate(default_threshold))
 
     if qty_five_or_less:
         query = query.where(ProteinStock.Quantity <= 5)
@@ -229,7 +237,7 @@ async def get_proteins(
             )
         )
     if low_stock_only:
-        count_query = count_query.where(ProteinStock.Quantity < ProteinStock.StockThreshold)
+        count_query = count_query.where(low_stock_predicate(default_threshold))
     if qty_five_or_less:
         count_query = count_query.where(ProteinStock.Quantity <= 5)
     if expiring_soon:
@@ -302,7 +310,7 @@ async def get_low_stock_proteins(
 ):
     """Get proteins below stock threshold."""
     settings = await get_async_gym_settings(current_gym.id, db)
-    default_threshold = settings.lowStockThreshold if settings and getattr(settings, 'lowStockThreshold', None) is not None else 5
+    default_threshold = effective_setting(settings, "lowStockThreshold")
     
     from sqlalchemy import func
     
@@ -337,7 +345,7 @@ async def get_protein_summary(
     Now runs a single SQL GROUP aggregate — O(1) from application perspective.
     """
     settings = await get_async_gym_settings(current_gym.id, db)
-    default_threshold = settings.lowStockThreshold if settings and getattr(settings, 'lowStockThreshold', None) is not None else 5
+    default_threshold = effective_setting(settings, "lowStockThreshold")
 
     # Single SQL aggregate — no Python iteration over rows
     from sqlalchemy import case, func
@@ -410,7 +418,7 @@ async def get_protein(
     if not protein:
         raise HTTPException(status_code=404, detail="Protein not found")
     
-    return map_protein_response(protein)
+    return map_protein_response(protein, await _gym_low_stock_threshold(current_gym.id, db))
 
 
 @router.post("", response_model=ProteinResponse, status_code=status.HTTP_201_CREATED)
@@ -449,7 +457,7 @@ async def create_protein(
     await db.commit()
     await db.refresh(protein)
 
-    return map_protein_response(protein)
+    return map_protein_response(protein, await _gym_low_stock_threshold(current_gym.id, db))
 
 
 @router.post("/bulk-create", status_code=202)
@@ -670,7 +678,7 @@ async def update_protein(
     await _apply_protein_update(protein, update_data, current_gym, db, background_tasks=background_tasks)
     await db.commit()
     await db.refresh(protein)
-    return map_protein_response(protein)
+    return map_protein_response(protein, await _gym_low_stock_threshold(current_gym.id, db))
 
 
 

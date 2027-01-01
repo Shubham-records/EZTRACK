@@ -12,6 +12,7 @@ import {
 import ImportDataModal from './components/ImportDataModal';
 import ConfirmModal from './components/ConfirmModal';
 import { generateInvoicePDF } from './utils/generateInvoicePDF';
+import { requireGymSettings, SETTINGS_LOAD_ERROR } from './utils/formHelpers';
 import {
     shareViaWhatsApp,
     renderTemplate,
@@ -462,12 +463,13 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                         onClick={async () => {
                             try {
                                 const invoicePayload = await buildReDownloadPayload();
-                                const doc = generateInvoicePDF(invoicePayload, invBranchDetails, gymSettings, termsPoints);
+                                const pdfSettings = await requireGymSettings(gymSettings);
+                                const doc = generateInvoicePDF(invoicePayload, invBranchDetails, pdfSettings, termsPoints);
                                 doc.save(`Invoice_${invoice.customerName || member?.Name || 'Customer'}_${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`);
                                 showToast('Invoice PDF downloaded!', 'success');
                             } catch (err) {
                                 console.error(err);
-                                showToast('Failed to generate PDF', 'error');
+                                showToast(err.message === SETTINGS_LOAD_ERROR ? err.message : 'Failed to generate PDF', 'error');
                             }
                         }}
                         className="flex-1 flex items-center justify-center gap-2 py-2.5 border-2 border-primary text-primary font-bold rounded-xl hover:bg-primary/5 transition-colors text-sm"
@@ -480,7 +482,8 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                             if (!phone) { showToast('No phone number found for this customer', 'error'); return; }
                             try {
                                 const invoicePayload = await buildReDownloadPayload(phone);
-                                const doc = generateInvoicePDF(invoicePayload, invBranchDetails, gymSettings, termsPoints);
+                                const pdfSettings = await requireGymSettings(gymSettings);
+                                const doc = generateInvoicePDF(invoicePayload, invBranchDetails, pdfSettings, termsPoints);
                                 const pdfBlob = doc.output('blob');
 
                                 let renderedMsg = '';
@@ -505,7 +508,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                                 showToast('Opening WhatsApp...', 'success');
                             } catch (err) {
                                 console.error(err);
-                                showToast('Failed to share via WhatsApp', 'error');
+                                showToast(err.message === SETTINGS_LOAD_ERROR ? err.message : 'Failed to share via WhatsApp', 'error');
                             }
                         }}
                         className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-colors text-sm"

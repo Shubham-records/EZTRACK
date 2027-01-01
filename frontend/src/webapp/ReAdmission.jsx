@@ -5,6 +5,7 @@ import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
+import SettingsLoadError from './components/SettingsLoadError';
 import { BillDiscountSummary, toMoney, usePaidFollow, PaidError } from './components/DiscountFields';
 import {
   validateContactFields, loadPricingAndSettings,
@@ -34,15 +35,11 @@ export default function ReAdmission() {
   const [plans, setPlans] = useState([]);
   const [pricingMatrix, setPricingMatrix] = useState({});
   const [applyAdmissionFee, setApplyAdmissionFee] = useState(true);
-  const [gymSettings, setGymSettings] = useState({
-    admissionFee: 0,
-    reAdmissionFee: 0,
-    readmissionDiscount: 50,
-    admissionExpiryDays: 365
-  });
+  const [gymSettings, setGymSettings] = useState(null);
   const [isAdmissionActive, setIsAdmissionActive] = useState(false);
-  // A lookup before the settings load uses a fee of 0.
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  // 'loading', 'ready' or 'error'. No bill until the settings and prices load.
+  const [settingsState, setSettingsState] = useState('loading');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [ptPricingMatrix, setPtPricingMatrix] = useState({});
   const [ptPlans, setPtPlans] = useState([]);
   const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
@@ -59,19 +56,13 @@ export default function ReAdmission() {
       if (ptpm) setPtPricingMatrix(ptpm);
       if (ptList) setPtPlans(ptList);
       if (settings) {
-        const discount = parseFloat(settings.readmissionDiscount);
-        const s = {
-          admissionFee: parseFloat(settings.admissionFee) || 0,
-          reAdmissionFee: parseFloat(settings.reAdmissionFee) || 0,
-          readmissionDiscount: Number.isNaN(discount) ? 50 : discount,
-          admissionExpiryDays: parseInt(settings.admissionExpiryDays) || 365
-        };
-        setGymSettings(s);
+        // The bill and the invoice PDF use these values. Do not add defaults.
+        setGymSettings(settings);
         // Do not change the fee of a member that is on the form.
-        setFormData(prev => (prev.MembershipReceiptnumber ? prev : { ...prev, admissionPrice: s.reAdmissionFee }));
+        setFormData(prev => (prev.MembershipReceiptnumber ? prev : { ...prev, admissionPrice: settings.reAdmissionFee }));
         if (settings.enablePersonalTraining) setEnablePersonalTraining(true);
       }
-      setSettingsLoaded(true);
+      setSettingsState(settings ? 'ready' : 'error');
 
       try {
         const resTerms = await api.get('/api/terms?appliesTo=Re-Admission');
@@ -79,7 +70,7 @@ export default function ReAdmission() {
       } catch (e) { console.error('Failed to load terms', e); }
     };
     init();
-  }, []);
+  }, [loadAttempt]);
 
   useEffect(() => {
     const { total } = computeTotal({ ...formData, extraAmount: 0 }, pricingMatrix, ptPricingMatrix, { applyAdmissionFee });
@@ -116,7 +107,7 @@ export default function ReAdmission() {
             PlanPeriod: '', PlanType: '', computed_status: '', MembershipExpiryDate: '', LastPaymentDate: '',
             NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', Aadhaar: '', Remark: '', Mobile: '',
             agreeTerms: false,
-            admissionPrice: gymSettings?.reAdmissionFee || 0, extraAmount: 0,
+            admissionPrice: gymSettings.reAdmissionFee, extraAmount: 0,
             paymentMode: 'CASH', paidAmount: null,
             ptPlanType: '', ptAmount: 0
           });
@@ -208,7 +199,8 @@ export default function ReAdmission() {
         PlanPeriod: '', PlanType: '', computed_status: '', MembershipExpiryDate: '', LastPaymentDate: '',
         NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', Aadhaar: '', Remark: '', Mobile: '',
         agreeTerms: false,
-        admissionPrice: gymSettings?.reAdmissionFee || 0, extraAmount: 0,
+        // Empty until the settings load.
+        admissionPrice: gymSettings?.reAdmissionFee ?? '', extraAmount: 0,
         paymentMode: 'CASH', paidAmount: null,
         ptPlanType: '', ptAmount: 0
       });
@@ -294,7 +286,7 @@ export default function ReAdmission() {
       PlanPeriod: '', PlanType: '', computed_status: '', MembershipExpiryDate: '', LastPaymentDate: '',
       NextDuedate: '', LastPaymentAmount: '', RenewalReceiptNumber: '', Aadhaar: '', Remark: '', Mobile: '',
       agreeTerms: false,
-      admissionPrice: gymSettings?.reAdmissionFee || 0, extraAmount: 0,
+      admissionPrice: gymSettings.reAdmissionFee, extraAmount: 0,
       paymentMode: 'CASH', paidAmount: null,
       ptPlanType: '', ptAmount: 0
     });
@@ -345,6 +337,7 @@ export default function ReAdmission() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (settingsState !== 'ready') return;
     const inv = await submitReAdmission(e);
     if (inv) {
       showToast('Re-Admission saved successfully!', 'success');
@@ -361,10 +354,10 @@ export default function ReAdmission() {
 
   return (
     <div className="relative bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
-      {loading && (
+      {(loading || settingsState === 'loading') && (
         <div className="absolute inset-0 bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm z-[999] flex flex-col items-center justify-center rounded-xl">
           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary mb-3"></div>
-          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Saving re-admission...</span>
+          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">{loading ? 'Saving re-admission...' : 'Loading gym settings...'}</span>
         </div>
       )}
       <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
@@ -375,6 +368,10 @@ export default function ReAdmission() {
             <span className="text-xl font-bold text-primary">{formData.MembershipReceiptnumber || '-'}</span>
           </div>
         </div>
+
+        {settingsState === 'error' && (
+          <SettingsLoadError onRetry={() => { setSettingsState('loading'); setLoadAttempt(n => n + 1); }} />
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="col-span-1 md:col-span-2">
@@ -387,14 +384,14 @@ export default function ReAdmission() {
                 onBlur={() => fetchClientData({ fromBlur: true })}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); fetchClientData(); } }}
                 placeholder="Enter Client ID and press Tab or Enter"
-                disabled={!settingsLoaded}
+                disabled={settingsState !== 'ready'}
                 className={inputStyle}
                 maxLength="10"
               />
               <button
                 type="button"
                 onClick={() => fetchClientData()}
-                disabled={!settingsLoaded}
+                disabled={settingsState !== 'ready'}
                 className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:bg-teal-700 transition-colors whitespace-nowrap"
               >
                 Search
@@ -629,7 +626,7 @@ export default function ReAdmission() {
         <div className="mt-4">
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || settingsState !== 'ready'}
             aria-label="Confirm"
             data-testid="billing-confirm-btn"
             className="w-full bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50"

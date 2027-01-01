@@ -186,6 +186,9 @@ async def lifespan(app: FastAPI):
         member_status_refresh_task = asyncio.create_task(_periodic_member_status_refresh())
         # Trial lifecycle: mark expired trials for purge and remove past-grace trial gyms
         trial_lifecycle_task = asyncio.create_task(_periodic_trial_lifecycle())
+        # WhatsApp message worker and periodic template/status sync
+        from services.whatsapp.worker import whatsapp_worker_loop
+        whatsapp_worker_task = asyncio.create_task(whatsapp_worker_loop())
     else:
         logger.warning(
             "ARCH-WARN: Running on Vercel — pg_notify LISTEN/NOTIFY is disabled. "
@@ -202,6 +205,7 @@ async def lifespan(app: FastAPI):
         idempotency_cleanup_task = None
         member_status_refresh_task = None
         trial_lifecycle_task = None
+        whatsapp_worker_task = None
     
     # BN-BULK-FIX: Orphan-claim stale running jobs from a previous crashed worker.
     try:
@@ -269,3 +273,5 @@ async def lifespan(app: FastAPI):
         member_status_refresh_task.cancel()
     if trial_lifecycle_task:
         trial_lifecycle_task.cancel()
+    if whatsapp_worker_task:
+        whatsapp_worker_task.cancel()

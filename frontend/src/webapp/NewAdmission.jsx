@@ -5,6 +5,7 @@ import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
+import SettingsLoadError from './components/SettingsLoadError';
 import { BillDiscountSummary, toMoney, usePaidFollow, PaidError } from './components/DiscountFields';
 import {
   validateContactFields, loadPricingAndSettings,
@@ -119,6 +120,9 @@ export default function NewAdmission() {
   const [ptPlans, setPtPlans] = useState([]);
   const [enablePersonalTraining, setEnablePersonalTraining] = useState(false);
   const [gymSettings, setGymSettings] = useState(null);
+  // 'loading', 'ready' or 'error'. No bill until the settings and prices load.
+  const [settingsState, setSettingsState] = useState('loading');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [termsPoints, setTermsPoints] = useState([]);
   const [countryCode, setCountryCode] = useState('+91');
   const [successModalData, setSuccessModalData] = useState(null);
@@ -134,9 +138,10 @@ export default function NewAdmission() {
       if (ptList) setPtPlans(ptList);
       if (settings) {
         setGymSettings(settings);
-        if (settings.admissionFee) setFormData(prev => ({ ...prev, admissionPrice: settings.admissionFee }));
+        setFormData(prev => ({ ...prev, admissionPrice: settings.admissionFee }));
         if (settings.enablePersonalTraining) setEnablePersonalTraining(true);
       }
+      setSettingsState(settings ? 'ready' : 'error');
 
       try {
         const resTerms = await api.get('/api/terms?appliesTo=Admission');
@@ -152,7 +157,7 @@ export default function NewAdmission() {
       } catch (e) { console.error('Failed to load branch details', e); }
     };
     init();
-  }, []);
+  }, [loadAttempt]);
 
   useEffect(() => {
     const { total } = computeTotal({ ...formData, extraAmount: 0 }, pricingMatrix, ptPricingMatrix, { applyAdmissionFee });
@@ -336,7 +341,7 @@ export default function NewAdmission() {
       Remark: '',
       Mobile: null,
       agreeTerms: true,
-      admissionPrice: gymSettings?.admissionFee || 0,
+      admissionPrice: gymSettings.admissionFee,
       extraAmount: 0,
       paymentMode: 'CASH',
       paidAmount: null,
@@ -408,6 +413,7 @@ export default function NewAdmission() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (settingsState !== 'ready') return;
     try {
       setLoading(true);
       const dupRes = await api.post('/api/members/search-duplicates', { Name: formData.Name, Mobile: toStrOrNull(formData.Mobile), Whatsapp: toStrOrNull(formData.Whatsapp), Aadhaar: toStrOrNull(formData.Aadhaar) });
@@ -428,10 +434,10 @@ export default function NewAdmission() {
 
   return (
     <div className="relative bg-surface-light dark:bg-surface-dark p-8 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm mx-auto">
-      {loading && (
+      {(loading || settingsState === 'loading') && (
         <div className="absolute inset-0 bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm z-[999] flex flex-col items-center justify-center rounded-xl">
           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary mb-3"></div>
-          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Saving admission...</span>
+          <span className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">{loading ? 'Saving admission...' : 'Loading gym settings...'}</span>
         </div>
       )}
       <form autoComplete="off" onSubmit={handleSubmit} className="space-y-6">
@@ -442,6 +448,10 @@ export default function NewAdmission() {
             <span className="text-xl font-bold text-primary">{clientNumber}</span>
           </div>
         </div>
+
+        {settingsState === 'error' && (
+          <SettingsLoadError onRetry={() => { setSettingsState('loading'); setLoadAttempt(n => n + 1); }} />
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="col-span-1 md:col-span-2 flex flex-col sm:flex-row gap-6 items-start">
@@ -663,7 +673,7 @@ export default function NewAdmission() {
         <div className="mt-4">
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || settingsState !== 'ready'}
             aria-label="Confirm"
             data-testid="billing-confirm-btn"
             className="w-full bg-primary hover:bg-teal-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-primary/20 transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50"

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from types import SimpleNamespace
 from typing import List
 
 from core.database import get_async_db
@@ -8,12 +9,73 @@ from core.dependencies import get_current_gym, require_owner_or_manager
 from models import Gym, GymSettings, MemberPricing, ProteinPricing, PTPricing
 from schemas.settings import GymSettingsCreate, GymSettingsUpdate, GymSettingsResponse, BulkPricingMatrixRequest, BulkProteinPricingRequest, BulkPTPricingRequest
 from core.cache import invalidate_gym_settings
+from core.gym_settings_defaults import GYM_SETTINGS_DEFAULTS, MIN_ONE_FIELDS, effective_setting
 from core.rate_limit import rate_limit
 
 router = APIRouter()
 
 
 # ============ GYM SETTINGS ============
+
+def _with_defaults(settings: GymSettings) -> SimpleNamespace:
+    """Copy a saved row for the response, with the values that the app uses.
+
+    The copy is separate from the ORM object. A commit cannot save the defaults.
+    """
+    values = {c.name: getattr(settings, c.name) for c in GymSettings.__table__.columns}
+    for key in GYM_SETTINGS_DEFAULTS:
+        values[key] = effective_setting(settings, key)
+    return SimpleNamespace(**values)
+
+
+# Field names for the error messages. They match the labels of the settings screens.
+_FIELD_LABELS = {
+    "expiryRange": "Plan Expiry Alert",
+    "postExpiryGraceDays": "Plan Expiry Grace",
+    "admissionExpiryDays": "Admission Expiry",
+    "expiryWarningDays": "Expiry Warning",
+    "reminderDaysBefore": "Reminder Days Before Expiry",
+    "lowStockThreshold": "Low Stock Threshold",
+    "reorderPoint": "Reorder Point",
+    "invoiceStartNumber": "Starting Invoice Number",
+    "admissionFee": "Admission Fee",
+    "reAdmissionFee": "Re-Admission Fee",
+    "readmissionDiscount": "Readmission Discount",
+    "memberGSTPercent": "Member GST %",
+    "proteinGSTPercent": "Protein GST %",
+}
+
+# Fields that accept 0, with the largest permitted value.
+_ZERO_OK_MAXIMUMS = {
+    "admissionFee": 9999999999.99,  # Numeric(12, 2) column
+    "reAdmissionFee": 9999999999.99,
+    "readmissionDiscount": 100,
+    "memberGSTPercent": 100,
+    "proteinGSTPercent": 100,
+}
+
+
+def _check_ranges(update_data: dict) -> None:
+    """Reject a number that is out of range. A null passes: it keeps the stored value."""
+    for key, value in update_data.items():
+        if value is None:
+            continue
+        message = None
+        if key in MIN_ONE_FIELDS:
+            if value < 1:
+                message = "must be 1 or more."
+        elif key in _ZERO_OK_MAXIMUMS:
+            # A NaN fails each comparison, so it does not pass here.
+            if value < 0:
+                message = "must be 0 or more."
+            elif not value <= _ZERO_OK_MAXIMUMS[key]:
+                message = f"must be from 0 to {_ZERO_OK_MAXIMUMS[key]}."
+        if message:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"{_FIELD_LABELS[key]} {message}",
+            )
+
 
 @router.get("", response_model=GymSettingsResponse)
 @router.get("/", response_model=GymSettingsResponse)
@@ -37,7 +99,6 @@ async def get_settings(
         defaults = GymSettingsBase().model_dump()
         now = datetime.now(timezone.utc)
         # Construct a minimal response-compatible object
-        from types import SimpleNamespace
         fake = SimpleNamespace(
             id=str(uuid.uuid4()),
             gymId=str(current_gym.id),
@@ -47,7 +108,7 @@ async def get_settings(
         )
         return fake
 
-    return settings
+    return _with_defaults(settings)
 
 
 @router.put("", response_model=GymSettingsResponse)
@@ -61,6 +122,9 @@ async def update_settings(
     _rbac=Depends(require_owner_or_manager)
 ):
     """Update gym settings."""
+    update_data = data.model_dump(exclude_unset=True)
+    _check_ranges(update_data)  # before any change to the database
+
     stmt = select(GymSettings).where(GymSettings.gymId == current_gym.id)
     res = await db.execute(stmt)
     settings = res.scalars().first()
@@ -69,9 +133,11 @@ async def update_settings(
         settings = GymSettings(gymId=current_gym.id)
         db.add(settings)
     
-    # Update only provided fields
-    update_data = data.model_dump(exclude_unset=True)
+    # Update only the fields in the request.
+    # A null keeps the stored value, unless the default of the field is also null.
     for key, value in update_data.items():
+        if value is None and GYM_SETTINGS_DEFAULTS[key] is not None:
+            continue
         setattr(settings, key, value)
     
     gym_id = current_gym.id
@@ -79,7 +145,7 @@ async def update_settings(
     await db.commit()
     await db.refresh(settings)
     await invalidate_gym_settings(gym_id, db=db)
-    return settings
+    return _with_defaults(settings)
 
 
 

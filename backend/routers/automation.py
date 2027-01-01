@@ -10,6 +10,8 @@ from core.dependencies import get_current_gym, require_owner_or_manager
 from core.platform_settings import get_setting
 from core.rate_limit import rate_limit
 from core.queries import low_stock_predicate, invoice_overdue_filters
+from core.cache import get_async_gym_settings
+from core.gym_settings_defaults import effective_setting
 from models import Gym, Member, ProteinStock, Invoice, WhatsAppTemplate
 
 router = APIRouter()
@@ -71,10 +73,12 @@ async def get_low_stock_items(
     _rbac=Depends(require_owner_or_manager)
 ):
     """Get products with low stock."""
+    settings = await get_async_gym_settings(current_gym.id, db)
+    default_threshold = effective_setting(settings, "lowStockThreshold")
     stmt = select(ProteinStock).where(
         ProteinStock.gymId == current_gym.id,
         ProteinStock.isDeleted == False,
-        low_stock_predicate(),
+        low_stock_predicate(default_threshold),
     ).order_by(ProteinStock.Quantity.asc())
     
     res = await db.execute(stmt)
@@ -87,7 +91,7 @@ async def get_low_stock_items(
             "productName":  p.ProductName,
             "brand":        p.Brand,
             "currentStock": p.Quantity or 0,
-            "threshold":    p.StockThreshold or 5,
+            "threshold":    p.StockThreshold or default_threshold,
             "sellingPrice": p.SellingPrice or p.LandingPrice,
         })
     return low_stock
@@ -151,10 +155,11 @@ async def get_smart_suggestions(
             "action":  "view_expiring",
         })
 
+    settings = await get_async_gym_settings(current_gym.id, db)
     stmt2 = select(func.count(ProteinStock.id)).where(
         ProteinStock.gymId == current_gym.id,
         ProteinStock.isDeleted == False,
-        low_stock_predicate(),
+        low_stock_predicate(effective_setting(settings, "lowStockThreshold")),
     )
     res2 = await db.execute(stmt2)
     low_stock_count = res2.scalar() or 0

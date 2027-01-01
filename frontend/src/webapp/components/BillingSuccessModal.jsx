@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { CheckCircle, Download, MessageCircle, Loader2 } from 'lucide-react';
 import { useToast } from '@/context/ToastContext';
 import { generateInvoicePDF } from '../utils/generateInvoicePDF';
+import { requireGymSettings, SETTINGS_LOAD_ERROR } from '../utils/formHelpers';
 import {
   shareViaWhatsApp,
   renderTemplate,
@@ -20,7 +21,7 @@ export default function BillingSuccessModal({
   invoicePayload,
   branchDetails = null,
   fetchBranchDetails = null,
-  gymSettings = {},
+  gymSettings = null,
   termsPoints = [],
   phone = '',
   templateType = 'Admission',
@@ -47,7 +48,10 @@ export default function BillingSuccessModal({
     return (await fetcher()) || {};
   };
 
+  const errorText = (err, fallback) => (err?.message === SETTINGS_LOAD_ERROR ? err.message : fallback);
+
   const buildPdf = async () => {
+    const pdfSettings = await requireGymSettings(gymSettings);
     const resolvedBranch = await resolveBranchDetails();
     let payloadForPdf = invoicePayload;
     if (!payloadForPdf.memberPhotoBase64 && payloadForPdf.memberId && payloadForPdf.hasImage !== false) {
@@ -59,7 +63,7 @@ export default function BillingSuccessModal({
     const doc = generateInvoicePDF(
       payloadForPdf,
       resolvedBranch,
-      gymSettings || {},
+      pdfSettings,
       termsPoints || []
     );
     return { pdfBlob: doc.output('blob'), resolvedBranch };
@@ -85,7 +89,7 @@ export default function BillingSuccessModal({
       downloadPdfBlob(pdfBlob);
     } catch (err) {
       console.error('PDF generation failed', err);
-      showToast('Failed to generate PDF', 'error');
+      showToast(errorText(err, 'Failed to generate PDF'), 'error');
     } finally {
       setDownloading(false);
     }
@@ -114,7 +118,7 @@ export default function BillingSuccessModal({
       await shareViaWhatsApp(phone, pdfBlob, invoicePayload, renderedMsg);
     } catch (err) {
       console.error(err);
-      showToast('Failed to generate PDF for sharing', 'error');
+      showToast(errorText(err, 'Failed to generate PDF for sharing'), 'error');
     } finally {
       setSharing(false);
     }

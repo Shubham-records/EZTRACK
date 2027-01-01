@@ -11,6 +11,7 @@ from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, get_caller_role, get_bill_creator, invalidate_member_branch_cache
 from core.format_utils import parse_date, format_date, safe_orm_to_dict, normalize_phone
 from core.cache import get_async_gym_settings, LRUTTLCache, broadcast_member_mutation
+from core.gym_settings_defaults import effective_setting
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar, AadhaarDecryptionError
 from models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
 from schemas.member import MemberCreate, MemberResponse, MemberUpdate, DuplicateSearchRequest, BulkDuplicateCheckRequest
@@ -148,7 +149,7 @@ async def get_members(
     page_size = max(1, min(page_size, 500))
     # FIX: use cache.py (10-min TTL) instead of raw DB query for GymSettings
     settings = await get_async_gym_settings(current_gym.id, db)
-    admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
+    admission_expiry_days = effective_setting(settings, "admissionExpiryDays")
 
     # SEC-02: STAFF with no branch assignments have no data access
     if branch_filter is not None and len(branch_filter) == 0:
@@ -337,7 +338,7 @@ async def export_members(
     offset = (page - 1) * page_size
 
     settings = await get_async_gym_settings(current_gym.id, db)
-    admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
+    admission_expiry_days = effective_setting(settings, "admissionExpiryDays")
 
     base_where = (Member.gymId == current_gym.id, Member.isDeleted == False)
 
@@ -745,7 +746,9 @@ async def re_admission(
     await db.refresh(member)
     await _attach_latest_invoice(db, current_gym.id, member)
     # MED-04: Fernet decrypt + boto3 signing are CPU/IO-bound — run in thread pool
-    response_data = await asyncio.to_thread(map_member_response, member, 365, True, True, caller_info[0] != "OWNER")
+    settings = await get_async_gym_settings(current_gym.id, db)
+    admission_expiry_days = effective_setting(settings, "admissionExpiryDays")
+    response_data = await asyncio.to_thread(map_member_response, member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
     return {
         "message": "Re-instate member successfully",
         "id": member.id,
@@ -792,7 +795,9 @@ async def renew_member(
     await broadcast_member_mutation(str(current_gym.id), db)
     await db.refresh(member)
     await _attach_latest_invoice(db, current_gym.id, member)
-    response_data = await asyncio.to_thread(map_member_response, member, 365, True, True, caller_info[0] != "OWNER")
+    settings = await get_async_gym_settings(current_gym.id, db)
+    admission_expiry_days = effective_setting(settings, "admissionExpiryDays")
+    response_data = await asyncio.to_thread(map_member_response, member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
     return {
         "message": "Renewal successful",
         "id": member.id,
@@ -837,7 +842,9 @@ async def create_member(
     await broadcast_member_mutation(str(current_gym.id), db)
     await _attach_latest_invoice(db, current_gym.id, new_member)
 
-    response_data = await asyncio.to_thread(map_member_response, new_member, 365, True, True, caller_info[0] != "OWNER")
+    settings = await get_async_gym_settings(current_gym.id, db)
+    admission_expiry_days = effective_setting(settings, "admissionExpiryDays")
+    response_data = await asyncio.to_thread(map_member_response, new_member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
     return {
         "message": "New admission added successfully",
         "id": new_member.id,
@@ -870,7 +877,9 @@ async def update_member(
     invalidate_member_branch_cache(str(member.id))
     await broadcast_member_mutation(str(current_gym.id), db)
     await _attach_latest_invoice(db, current_gym.id, member)
-    return await asyncio.to_thread(map_member_response, member, 365, True, True, caller_info[0] != "OWNER")
+    settings = await get_async_gym_settings(current_gym.id, db)
+    admission_expiry_days = effective_setting(settings, "admissionExpiryDays")
+    return await asyncio.to_thread(map_member_response, member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
 
 
 
@@ -1009,7 +1018,7 @@ async def get_member_by_client_number(
 
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)
-    admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
+    admission_expiry_days = effective_setting(settings, "admissionExpiryDays")
     await _attach_latest_invoice(db, current_gym.id, member)
     return await asyncio.to_thread(map_member_response, member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
 
@@ -1039,7 +1048,7 @@ async def get_member_by_id(
 
     # FIX: use cache (10-min TTL)
     settings = await get_async_gym_settings(current_gym.id, db)
-    admission_expiry_days = settings.admissionExpiryDays if settings and settings.admissionExpiryDays else 365
+    admission_expiry_days = effective_setting(settings, "admissionExpiryDays")
     await _attach_latest_invoice(db, current_gym.id, member)
     return await asyncio.to_thread(map_member_response, member, admission_expiry_days, True, True, caller_info[0] != "OWNER")
 

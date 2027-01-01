@@ -117,6 +117,10 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         if path in CSRF_EXEMPT_PATHS or f"{path}/" in CSRF_EXEMPT_PATHS:
             return await call_next(request)
 
+        # Public Fast2SMS webhook verifies a per-connection secret header.
+        if path.startswith("/api/public/whatsapp/fast2sms/"):
+            return await call_next(request)
+
         # Superadmin endpoints never use cookies; require a non-empty Bearer token
         # on state-changing paths and skip cookie-based CSRF validation.
         if path == "/api/superadmin" or path.startswith("/api/superadmin/"):

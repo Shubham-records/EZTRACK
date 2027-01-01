@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     DB_POOL_THRESHOLD: int = 60
     SUPERADMIN_USERNAME: str | None = None
     SUPERADMIN_PASSWORD_HASH: str | None = None
+    WHATSAPP_PROVIDER_MODE: str | None = None
+    # Old ENCRYPTION_KEY. Set it only during a key change.
+    ENCRYPTION_KEY_PREVIOUS: str | None = None
+    PUBLIC_API_URL: str | None = None
 
     @field_validator("ENCRYPTION_KEY")
     @classmethod
