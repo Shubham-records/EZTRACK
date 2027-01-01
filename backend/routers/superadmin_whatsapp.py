@@ -36,7 +36,15 @@ router = APIRouter()
 
 
 class StandardTemplateCreateRequest(BaseModel):
-    use: Literal["TEST", "BILL", "BILL_TEXT", "PLAN_BEFORE", "PLAN_EXPIRY", "PLAN_GRACE"]
+    use: Literal[
+        "ADMISSION",
+        "RE_ADMISSION",
+        "RENEWAL",
+        "PROTEIN",
+        "PLAN_BEFORE",
+        "PLAN_EXPIRY",
+        "PLAN_GRACE",
+    ]
     language: str = Field(default="en", min_length=2, max_length=16)
     category: Literal["UTILITY", "MARKETING"] = "UTILITY"
     body: str = Field(..., min_length=1, max_length=2000)
@@ -128,15 +136,16 @@ async def list_standard_templates(
     _sa: SuperAdmin = Depends(require_superadmin),
     db: AsyncSession = Depends(get_async_db),
 ):
-    """List all standard WhatsApp templates ordered by use and newest version."""
+    """List standard templates of active uses, in use order, newest version first."""
     rows = (
         await db.execute(
-            select(WhatsAppStandardTemplate).order_by(
-                WhatsAppStandardTemplate.use.asc(),
-                WhatsAppStandardTemplate.version.desc(),
-            )
+            select(WhatsAppStandardTemplate)
+            .where(WhatsAppStandardTemplate.use.in_(TEMPLATE_USES))
+            .order_by(WhatsAppStandardTemplate.version.desc())
         )
     ).scalars().all()
+    # The sort is stable, so the newest version stays first in each use.
+    rows = sorted(rows, key=lambda t: TEMPLATE_USES.index(t.use))
     return [_serialize_std_template(t) for t in rows]
 
 
@@ -399,7 +408,14 @@ async def list_whatsapp_gyms(
             WhatsAppApiTemplate.connectionId.label("conn_id"),
             func.count(WhatsAppApiTemplate.id).label("cnt"),
         )
-        .where(WhatsAppApiTemplate.status == "APPROVED")
+        .join(
+            WhatsAppStandardTemplate,
+            WhatsAppStandardTemplate.id == WhatsAppApiTemplate.standardTemplateId,
+        )
+        .where(
+            WhatsAppApiTemplate.status == "APPROVED",
+            WhatsAppStandardTemplate.use.in_(TEMPLATE_USES),
+        )
         .group_by(WhatsAppApiTemplate.connectionId)
         .subquery()
     )

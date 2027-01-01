@@ -13,23 +13,6 @@ const inputStyle = "w-full bg-white dark:bg-zinc-800 border border-zinc-200 dark
 const labelStyle = "block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1";
 const cardStyle = "bg-surface-light dark:bg-surface-dark p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm";
 
-const WA_TEMPLATE_TYPES = [
-    'Admission',
-    'Re-Admission',
-    'Renewal',
-    'Protein',
-    'Membership Expiring',
-    'Membership Expired',
-];
-const EXPIRY_TEMPLATE_TYPES = new Set(['Membership Expiring', 'Membership Expired']);
-const BILLING_PLACEHOLDERS = [
-    '{customerName}', '{gymName}', '{total}', '{paidAmount}', '{balance}',
-    '{planType}', '{planPeriod}', '{date}', '{paymentMode}', '{branchName}',
-];
-const EXPIRY_PLACEHOLDERS = [
-    '{customerName}', '{gymName}', '{daysLeft}', '{expiryDate}', '{planType}',
-];
-
 export default function AdminSettings() {
     const { showToast } = useToast();
     const [activeTab, setActiveTab] = useState('general');
@@ -38,7 +21,6 @@ export default function AdminSettings() {
     const [ptPricingLoading, setPtPricingLoading] = useState(true);
     const [termsLoading, setTermsLoading] = useState(true);
     const [branchesLoading, setBranchesLoading] = useState(true);
-    const [waTemplatesLoading, setWaTemplatesLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [confirmModal, setConfirmModal] = useState({ isOpen: false, action: null, title: '', message: '' });
     const [isAddPlanModalOpen, setIsAddPlanModalOpen] = useState(false);
@@ -55,8 +37,6 @@ export default function AdminSettings() {
     const termsReqRef = useRef(0);
     const gymDetailsReqRef = useRef(0);
     const branchesReqRef = useRef(0);
-    const waTemplatesReqRef = useRef(0);
-    const templateDirtyRef = useRef(false);
 
     const [settings, setSettings] = useState({});
     const [initialSettings, setInitialSettings] = useState(null);
@@ -101,14 +81,6 @@ export default function AdminSettings() {
     const [savingBranch, setSavingBranch] = useState(false);
 
 
-    // WhatsApp Templates
-    const [waTemplates, setWaTemplates] = useState([]);
-    const [waTemplatesError, setWaTemplatesError] = useState('');
-    const [activeTemplateType, setActiveTemplateType] = useState('Admission');
-    const [editingTemplate, setEditingTemplate] = useState('');
-    const [savingTemplate, setSavingTemplate] = useState(false);
-    const [templatePreview, setTemplatePreview] = useState('');
-
     const tabs = [
         { id: 'gymDetails', label: 'Branch Details', icon: Building2 },
         { id: 'general', label: 'General', icon: Settings },
@@ -129,7 +101,6 @@ export default function AdminSettings() {
         fetchTerms();
         fetchGymDetails();
         fetchBranches();
-        fetchWaTemplates();
         return () => {
             isMountedRef.current = false;
         };
@@ -528,76 +499,6 @@ export default function AdminSettings() {
         }
     };
 
-    // ---- WhatsApp Templates ----
-    const fetchWaTemplates = async () => {
-        const reqId = ++waTemplatesReqRef.current;
-        setWaTemplatesError('');
-        try {
-            const res = await api.get('/api/whatsapp-templates');
-            if (!isMountedRef.current || waTemplatesReqRef.current !== reqId) return;
-            if (!res.ok) {
-                setWaTemplatesError(api.extractErrorMessage(res.data, 'Could not load WhatsApp templates.'));
-                return;
-            }
-            const data = res.data;
-            setWaTemplates(data);
-            if (!templateDirtyRef.current) {
-                const active = data.find(t => t.templateType === activeTemplateType);
-                if (active) setEditingTemplate(active.messageTemplate);
-            }
-        } catch (e) {
-            if (!isMountedRef.current || waTemplatesReqRef.current !== reqId) return;
-            setWaTemplatesError('Could not load WhatsApp templates.');
-        } finally {
-            if (isMountedRef.current && waTemplatesReqRef.current === reqId) {
-                setWaTemplatesLoading(false);
-            }
-        }
-    };
-
-    useEffect(() => {
-        if (templateDirtyRef.current) return;
-        const active = waTemplates.find(t => t.templateType === activeTemplateType);
-        setEditingTemplate(active ? active.messageTemplate : '');
-    }, [activeTemplateType, waTemplates]);
-
-    // Live preview
-    useEffect(() => {
-        const gymName = gymDetails.gymName || 'Your Gym';
-        let rendered = editingTemplate
-            .replace(/{customerName}/g, 'John Doe')
-            .replace(/{gymName}/g, gymName)
-            .replace(/{total}/g, '3,000')
-            .replace(/{paidAmount}/g, '3,000')
-            .replace(/{balance}/g, '0')
-            .replace(/{planType}/g, 'Strength')
-            .replace(/{planPeriod}/g, 'Monthly')
-            .replace(/{date}/g, new Date().toLocaleDateString())
-            .replace(/{paymentMode}/g, 'CASH')
-            .replace(/{branchName}/g, 'Main Branch')
-            .replace(/{daysLeft}/g, '3')
-            .replace(/{expiryDate}/g, '28/02/2026');
-        setTemplatePreview(rendered);
-    }, [editingTemplate, gymDetails.gymName]);
-
-    const handleSaveTemplate = async () => {
-        setSavingTemplate(true);
-        try {
-            const res = await api.put(`/api/whatsapp-templates/${encodeURIComponent(activeTemplateType)}`, { messageTemplate: editingTemplate });
-            if (res.ok) {
-                templateDirtyRef.current = false;
-                showToast('Template saved successfully', 'success');
-                fetchWaTemplates();
-            } else {
-                showToast(api.extractErrorMessage(res.data, 'Failed to save template'), 'error');
-            }
-        } catch (e) {
-            showToast(e.message || 'Failed to save template', 'error');
-        } finally {
-            setSavingTemplate(false);
-        }
-    };
-
     const handleChange = (e) => {
         const { name, value, type, checked } = e.target;
         settingsDirtyRef.current = true;
@@ -839,8 +740,7 @@ export default function AdminSettings() {
         (activeTab === 'pricing' && Boolean(pricingError)) ||
         (activeTab === 'ptPricing' && Boolean(ptPricingError)) ||
         (activeTab === 'gymDetails' && Boolean(branchesError)) ||
-        (activeTab === 'terms' && Boolean(termsError)) ||
-        (activeTab === 'whatsapp' && Boolean(waTemplatesError));
+        (activeTab === 'terms' && Boolean(termsError));
 
     const hasChanges = () => {
         const settingsChanged = !settingsError && initialSettings !== null && JSON.stringify(settings) !== JSON.stringify(initialSettings);
@@ -872,11 +772,6 @@ export default function AdminSettings() {
         setBranchesLoading(true);
         fetchBranches();
     };
-    const retryWaTemplates = () => {
-        setWaTemplatesLoading(true);
-        fetchWaTemplates();
-    };
-
     const renderTabError = (message, onRetry) => (
         <div role="alert" className={`${cardStyle} flex flex-wrap items-center justify-between gap-3`}>
             <div className="flex items-center gap-2.5 text-rose-600 dark:text-rose-400 text-sm">
@@ -1768,84 +1663,8 @@ export default function AdminSettings() {
                 )
             )}
 
-            {/* WhatsApp Templates Tab */}
-            {activeTab === 'whatsapp' && (
-                <div className="space-y-6">
-                    <WhatsAppConnection />
-                    {waTemplatesLoading ? (
-                        <div className="flex items-center justify-center h-48">
-                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-                        </div>
-                    ) : waTemplatesError ? (
-                        renderTabError(waTemplatesError, retryWaTemplates)
-                    ) : (
-                    <div className={cardStyle}>
-                        <h2 className="text-lg font-bold text-zinc-900 dark:text-white mb-4">WhatsApp Message Templates</h2>
-                    <p className="text-sm text-zinc-500 mb-6">Customize the greeting message sent with invoice PDFs for each billing type.</p>
-
-                    {/* Template Type Selector */}
-                    <div className="flex gap-2 mb-6 flex-wrap">
-                        {WA_TEMPLATE_TYPES.map(type => (
-                            <button
-                                key={type}
-                                onClick={() => { templateDirtyRef.current = false; setActiveTemplateType(type); }}
-                                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${activeTemplateType === type
-                                    ? 'bg-primary text-white shadow-md'
-                                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700'}`}
-                            >
-                                {type}
-                            </button>
-                        ))}
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                        {/* Editor */}
-                        <div>
-                            <label className={labelStyle}>Message Template</label>
-                            <textarea
-                                value={editingTemplate}
-                                onChange={(e) => { templateDirtyRef.current = true; setEditingTemplate(e.target.value); }}
-                                rows={6}
-                                className={inputStyle + ' resize-none font-mono'}
-                                placeholder="Type your WhatsApp message template here..."
-                            />
-                            <div className="mt-3">
-                                <p className="text-xs font-bold text-zinc-500 uppercase tracking-wider mb-2">Available Placeholders (click to insert):</p>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {(EXPIRY_TEMPLATE_TYPES.has(activeTemplateType) ? EXPIRY_PLACEHOLDERS : BILLING_PLACEHOLDERS).map(ph => (
-                                        <button
-                                            key={ph}
-                                            type="button"
-                                            onClick={() => { templateDirtyRef.current = true; setEditingTemplate(prev => prev + ' ' + ph); }}
-                                            className="px-2 py-1 text-[11px] font-mono bg-primary/10 text-primary rounded-md hover:bg-primary/20 transition-colors cursor-pointer"
-                                        >
-                                            {ph}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Live Preview */}
-                        <div>
-                            <label className={labelStyle}>Live Preview</label>
-                            <div className="bg-[#DCF8C6] dark:bg-[#005C4B] rounded-xl p-4 min-h-[160px] text-sm text-zinc-900 dark:text-white whitespace-pre-wrap shadow-inner">
-                                {templatePreview || <span className="text-zinc-400 italic">Preview will appear here...</span>}
-                            </div>
-                            <p className="text-xs text-zinc-400 mt-2">This is how the message will appear in WhatsApp (with actual customer data).</p>
-                        </div>
-                    </div>
-
-                        <div className="flex justify-end mt-6">
-                            <button onClick={handleSaveTemplate} disabled={savingTemplate} className="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg text-white bg-primary hover:bg-teal-700 shadow-md transition-all disabled:opacity-50">
-                                <Save size={16} />
-                                {savingTemplate ? 'Saving...' : 'Save Template'}
-                            </button>
-                        </div>
-                    </div>
-                    )}
-                </div>
-            )}
+            {/* WhatsApp Tab */}
+            {activeTab === 'whatsapp' && <WhatsAppConnection />}
 
             <ConfirmModal
                 isOpen={confirmModal.isOpen}

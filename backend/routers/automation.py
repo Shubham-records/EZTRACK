@@ -13,6 +13,8 @@ from core.queries import low_stock_predicate, invoice_overdue_filters
 from core.cache import get_async_gym_settings
 from core.gym_settings_defaults import effective_setting
 from models import Gym, Member, ProteinStock, Invoice, WhatsAppTemplate
+from services.whatsapp.manual_templates import get_published_texts
+from services.whatsapp.template_rules import ALLOWED_VARIABLES
 
 router = APIRouter()
 
@@ -193,6 +195,8 @@ async def get_smart_suggestions(
 def _render_reminder_template(template_text: str, placeholders: dict[str, str]) -> str:
     """Substitute supported reminder placeholders without failing on literal braces."""
     rendered = template_text
+    # A superadmin text can use more variables than a reminder has. Leave those empty.
+    placeholders = {**dict.fromkeys(ALLOWED_VARIABLES, ""), **placeholders}
     for key, value in placeholders.items():
         rendered = rendered.replace("{" + key + "}", str(value))
     return rendered
@@ -220,6 +224,10 @@ async def generate_bulk_whatsapp_links(
 
     active_template: str | None = None
     if template_type is not None:
+        # A published superadmin text wins. The old gym switch does not apply to it.
+        active_template = (await get_published_texts(db, current_gym.id)).get(template_type)
+
+    if template_type is not None and active_template is None:
         tpl_stmt = select(WhatsAppTemplate).where(
             WhatsAppTemplate.gymId == current_gym.id,
             WhatsAppTemplate.templateType == template_type,
@@ -262,6 +270,9 @@ async def generate_bulk_whatsapp_links(
                             "daysLeft": str(days_left),
                             "expiryDate": expiry_str,
                             "planType": m.PlanType or "",
+                            "planPeriod": m.PlanPeriod or "",
+                            "branchName": current_gym.gymname or "",
+                            "date": today.strftime("%d/%m/%Y"),
                         },
                     )
                 else:
@@ -314,6 +325,12 @@ async def generate_bulk_whatsapp_links(
                             "daysLeft": str(days_left_val),
                             "expiryDate": expiry_str,
                             "planType": plan_type,
+                            "planPeriod": (p.member.PlanPeriod if p.member else "") or "",
+                            "branchName": current_gym.gymname or "",
+                            "date": today.strftime("%d/%m/%Y"),
+                            "total": f"{p.total or 0:.2f}",
+                            "paidAmount": f"{p.paidAmount or 0:.2f}",
+                            "balance": f"{remaining:.2f}",
                         },
                     )
                 else:

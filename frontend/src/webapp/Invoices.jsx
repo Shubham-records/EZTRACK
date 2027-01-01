@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import ImportDataModal from './components/ImportDataModal';
 import ConfirmModal from './components/ConfirmModal';
-import { generateInvoicePDF } from './utils/generateInvoicePDF';
+import { generateInvoicePDF, invoiceReceiptNumber } from './utils/generateInvoicePDF';
 import { requireGymSettings, SETTINGS_LOAD_ERROR } from './utils/formHelpers';
 import {
     shareViaWhatsApp,
@@ -454,7 +454,6 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                                 nextDueDate: member?.NextDuedate,
                                 renewalReceiptNumber: member?.RenewalReceiptNumber,
                                 memberPhotoBase64,
-                                date: invoice.invoiceDate ? new Date(invoice.invoiceDate).toLocaleDateString() : new Date().toLocaleDateString(),
                             };
                         };
                         return (
@@ -498,7 +497,11 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                                     const templateType = typeToTemplateMap[invType] || 'Admission';
                                     const template = await fetchWhatsAppTemplate(templateType);
                                     if (template) {
-                                        renderedMsg = renderTemplate(template, invoicePayload);
+                                        renderedMsg = renderTemplate(template, {
+                                            ...invoicePayload,
+                                            receiptNumber: invoiceReceiptNumber(invoicePayload, pdfSettings),
+                                            gymPhone: invBranchDetails?.phone || invBranchDetails?.whatsapp || '',
+                                        });
                                     }
                                 } catch (tempErr) {
                                     console.warn('Failed to fetch template, using fallback message', tempErr);

@@ -31,7 +31,7 @@ from services.whatsapp.provider import (
     get_provider,
 )
 from services.whatsapp.sample_image import create_sample_bill_png
-from services.whatsapp.template_rules import build_meta_components
+from services.whatsapp.template_rules import TEMPLATE_USES, build_meta_components
 
 logger = logging.getLogger(__name__)
 
@@ -385,11 +385,14 @@ async def disconnect_gym_whatsapp(db: AsyncSession, gym_id: UUID) -> None:
 
 
 async def get_newest_published_templates(db: AsyncSession) -> list[WhatsAppStandardTemplate]:
-    """Return the newest published standard template for each use."""
+    """Return the newest published template for each active use, in use order."""
     rows = (
         await db.execute(
             select(WhatsAppStandardTemplate)
-            .where(WhatsAppStandardTemplate.isPublished == True)
+            .where(
+                WhatsAppStandardTemplate.isPublished == True,
+                WhatsAppStandardTemplate.use.in_(TEMPLATE_USES),
+            )
             .order_by(
                 WhatsAppStandardTemplate.use.asc(),
                 WhatsAppStandardTemplate.version.desc(),
@@ -401,7 +404,7 @@ async def get_newest_published_templates(db: AsyncSession) -> list[WhatsAppStand
     for tpl in rows:
         if tpl.use not in newest_by_use:
             newest_by_use[tpl.use] = tpl
-    return list(newest_by_use.values())
+    return [newest_by_use[use] for use in TEMPLATE_USES if use in newest_by_use]
 
 
 async def submit_templates_for_connection(
@@ -667,6 +670,7 @@ async def queue_test_message(
             select(WhatsAppStandardTemplate).where(
                 WhatsAppStandardTemplate.id == standard_template_id,
                 WhatsAppStandardTemplate.isPublished == True,
+                WhatsAppStandardTemplate.use.in_(TEMPLATE_USES),
             )
         )
     ).scalars().first()

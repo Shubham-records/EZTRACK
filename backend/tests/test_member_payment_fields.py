@@ -5,6 +5,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from conftest import GymContext, make_csrf_headers, set_rls_gym
@@ -91,6 +92,58 @@ async def test_member_admission_and_renewal_populate_payment_fields(
     detail_after = detail_after_resp.json()
     assert detail_after["LastPaymentAmount"] == 2000
     assert detail_after["LastPaymentDate"] == today_str
+
+
+async def test_backdated_renewal_returns_its_own_invoice(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    """The bill receipt uses latestInvoiceId, so it must be the bill that was just made."""
+    today = date.today()
+    headers = make_csrf_headers(gym_a.owner_token)
+    bill = {
+        "Name": "Backdated Renewal Member",
+        "PlanType": "Gym",
+        "PlanPeriod": "1 Month",
+        "NextDuedate": (today + timedelta(days=30)).strftime("%d/%m/%Y"),
+        "paymentMode": "CASH",
+    }
+    created = await client.post(
+        "/api/members/",
+        headers=headers,
+        json={
+            **bill,
+            "Mobile": "+919876543212",
+            "DateOfJoining": today.strftime("%d/%m/%Y"),
+            "LastPaymentAmount": 1500,
+            "LastPaymentDate": today.strftime("%d/%m/%Y"),
+            "paidAmount": 1500,
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    renewed = await client.post(
+        "/api/members/renewal",
+        headers=headers,
+        json={
+            **bill,
+            "MembershipReceiptnumber": created.json()["MembershipReceiptnumber"],
+            "LastPaymentAmount": 2000,
+            "LastPaymentDate": (today - timedelta(days=1)).strftime("%d/%m/%Y"),
+            "paidAmount": 2000,
+        },
+    )
+    assert renewed.status_code == 200, renewed.text
+
+    await set_rls_gym(db_session, gym_a.id)
+    renewal_id = (
+        await db_session.execute(
+            select(Invoice.id).where(
+                Invoice.memberId == UUID(created.json()["id"]), Invoice.total == 2000
+            )
+        )
+    ).scalar_one()
+    assert renewed.json()["latestInvoiceId"] == str(renewal_id)
+    assert renewed.json()["LastPaymentAmount"] == 2000
 
 
 async def test_member_detail_excludes_soft_deleted_invoices(

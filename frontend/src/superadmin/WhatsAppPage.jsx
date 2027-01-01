@@ -16,9 +16,10 @@ import {
 import { saFetch } from "./saApi";
 
 const USE_META = [
-  { use: "TEST", label: "Test message", defaultHeaderType: "NONE" },
-  { use: "BILL", label: "Bill", defaultHeaderType: "IMAGE" },
-  { use: "BILL_TEXT", label: "Bill without image", defaultHeaderType: "NONE" },
+  { use: "ADMISSION", label: "Admission", defaultHeaderType: "IMAGE" },
+  { use: "RE_ADMISSION", label: "Re-Admission", defaultHeaderType: "IMAGE" },
+  { use: "RENEWAL", label: "Renewal", defaultHeaderType: "IMAGE" },
+  { use: "PROTEIN", label: "Protein", defaultHeaderType: "IMAGE" },
   { use: "PLAN_BEFORE", label: "Plan Expiry Alert", defaultHeaderType: "NONE" },
   { use: "PLAN_EXPIRY", label: "Plan expiry", defaultHeaderType: "NONE" },
   { use: "PLAN_GRACE", label: "Plan Expiry Grace", defaultHeaderType: "NONE" },
@@ -34,6 +35,11 @@ const ALLOWED_VARIABLES = [
   "expiryDate",
   "daysLeft",
   "gymPhone",
+  "planType",
+  "planPeriod",
+  "date",
+  "paymentMode",
+  "branchName",
 ];
 
 const VAR_RE = /\{([A-Za-z0-9_]+)\}/g;
@@ -1128,6 +1134,12 @@ export default function WhatsAppPage() {
                 </select>
               </label>
             </div>
+
+            {editor.category === "UTILITY" && (
+              <p className="text-xs text-zinc-500" data-testid="sa-wa-editor-category-note">
+                WhatsApp can change the category to Marketing. A marketing message costs more.
+              </p>
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="space-y-3">

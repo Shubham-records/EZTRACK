@@ -103,8 +103,7 @@ const CACHED_GET_URLS = [
     '/api/settings/pricing/member-matrix',
     '/api/settings/pricing/pt-matrix',
     '/api/terms',
-    '/api/branch-details?include_logo=true',
-    '/api/whatsapp-templates'
+    '/api/branch-details?include_logo=true'
 ];
 
 const CACHE_TTL_MS = 20 * 60 * 1000;

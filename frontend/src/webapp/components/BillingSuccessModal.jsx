@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import { CheckCircle, Download, MessageCircle, Loader2 } from 'lucide-react';
 import { useToast } from '@/context/ToastContext';
-import { generateInvoicePDF } from '../utils/generateInvoicePDF';
+import { generateInvoicePDF, invoiceReceiptNumber } from '../utils/generateInvoicePDF';
 import { requireGymSettings, SETTINGS_LOAD_ERROR } from '../utils/formHelpers';
 import {
   shareViaWhatsApp,
@@ -66,7 +66,7 @@ export default function BillingSuccessModal({
       pdfSettings,
       termsPoints || []
     );
-    return { pdfBlob: doc.output('blob'), resolvedBranch };
+    return { pdfBlob: doc.output('blob'), resolvedBranch, pdfSettings };
   };
 
   const downloadPdfBlob = (pdfBlob) => {
@@ -99,7 +99,7 @@ export default function BillingSuccessModal({
     if (isBusy) return;
     setSharing(true);
     try {
-      const { pdfBlob, resolvedBranch } = await buildPdf();
+      const { pdfBlob, resolvedBranch, pdfSettings } = await buildPdf();
       downloadPdfBlob(pdfBlob);
 
       if (!phone) {
@@ -114,6 +114,9 @@ export default function BillingSuccessModal({
           resolvedBranch.gymName ||
           localStorage.getItem('eztracker_jwt_gymName_control_token') ||
           '',
+        receiptNumber: invoiceReceiptNumber(invoicePayload, pdfSettings),
+        gymPhone: resolvedBranch.phone || resolvedBranch.whatsapp || '',
+        branchName: invoicePayload.branchName || resolvedBranch.gymName || '',
       });
       await shareViaWhatsApp(phone, pdfBlob, invoicePayload, renderedMsg);
     } catch (err) {

@@ -47,8 +47,14 @@ function htmlToPlainText(html) {
     return text.trim();
 }
 
+// The receipt number on the PDF. The WhatsApp message uses the same number.
+export function invoiceReceiptNumber(invoiceData, gymSettings) {
+    if (!invoiceData?.id) return '';
+    return (gymSettings?.invoicePrefix ?? '') + String(invoiceData.id).slice(0, 8).toUpperCase();
+}
+
 // Format ISO or DD/MM/YYYY dates for display.
-function formatDisplayDate(rawDate) {
+export function formatDisplayDate(rawDate) {
     if (!rawDate) return '';
     const str = String(rawDate).trim();
     if (!str) return '';
@@ -243,7 +249,7 @@ export function generateInvoicePDF(invoiceData, branchDetails = {}, gymSettings 
     doc.text(`Date: ${invoiceDate}`, pageWidth - 14, headerY + 12 * FS, { align: 'right' });
 
     if (invoiceData.id) {
-        const receiptNo = (gymSettings?.invoicePrefix ?? '') + String(invoiceData.id).slice(0, 8).toUpperCase();
+        const receiptNo = invoiceReceiptNumber(invoiceData, gymSettings);
         doc.text(`Receipt: ${receiptNo}`, pageWidth - 14, headerY + 17 * FS, { align: 'right' });
     }
 

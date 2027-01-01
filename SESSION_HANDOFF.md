@@ -5,9 +5,9 @@ Last update: 2027-01-01. Read this file first in a new session. Read `CLAUDE.md`
 ## 1. Current state
 
 - All work up to 2026-12-29 is on `main`. The website has the section 2c changes (checked live). The mobile changes are in the 2026-12-29 APK. Web: Cloudflare Pages (`https://eztrack.pages.dev`). API: Render (`https://eztrack.onrender.com`).
-- Database head: `019_whatsapp_provider` (see section 2h).
-- Backend tests: 395 passed (last full run, 2026-12-30, three new local databases `eztrack_rel_a/b/c` in parallel). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
-- Web Playwright suite (`frontend/tests/e2e/`): 26 of 26 passed against a local stack (2026-12-30).
+- Database head: `020_whatsapp_billing_templates` (see section 2h).
+- Backend tests: 517 passed (last full run, 2027-01-02). Earlier run: 395 passed (2026-12-30, three new local databases `eztrack_rel_a/b/c` in parallel). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
+- Web Playwright suite (`frontend/tests/e2e/`): 43 of 43 passed against a local stack (2027-01-01).
 - Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-31 23:20 from `218647d` with My Account and the new staff rules. Installed on the phone A001T as an update; it opens at the sign-in screen. Copy on the phone: `Download/EZTRACK-2026-12-31-v3.apk`. The older EZTRACK files in `Download` are out of date.
 
 ## 2. Done (this period)
@@ -134,6 +134,15 @@ Plan: `FAST2SMS_WHATSAPP_PLAN.md`. Each gym owner connects their own Fast2SMS ac
 - **Mobile part:** `expo/` changes are for the `mobile` branch. They need the new backend to be live first. They are not in an APK.
 - **Production database caution:** it uses the Supabase transaction pooler (port 6543). Never use a session `SET` or `set_session(readonly=True)`. It leaked a read-only mode to live connections on 2027-01-01 and was reset. Use `BEGIN; SET TRANSACTION READ ONLY; ...; ROLLBACK`.
 - RMG gym: alert days and grace days are 7 and 7 (changed in production with permission).
+
+**Message templates (second release, 2027-01-02):**
+- Migration `020_whatsapp_billing_templates`. The superadmin list has 7 templates: Admission, Re-Admission, Renewal, Protein (image header), Plan Expiry Alert, Plan expiry, Plan Expiry Grace. Test message, Bill and Bill without image are removed.
+- The owner page has one "Message Templates" section with filters and pages. The owner template editor is removed on the web.
+- Manual share uses the newest published superadmin text, whatever the approval status is. Without a published text, it uses the saved text of the gym. Only automatic sends need approval.
+- Receipt number fix: a bill response returns the bill that was just made, also when its date is earlier than an older bill (`_attach_latest_invoice`, `just_billed`).
+- The server fills `{gymPhone}` from the default branch. Until the new APK is installed, do not use `{daysLeft}`, `{expiryDate}` or `{receiptNumber}` in the billing texts.
+
+**User rule for WhatsApp messages (2027-01-02):** bills and payment reminders go as image + text. Plan expiry alerts go as text only. A PDF is never sent on WhatsApp. It is only for invoice download. The web still shares a PDF: change it to an image in the next web release (on a computer, copy the image and the user pastes it).
 
 **Next for WhatsApp (Release 1b):** publish the templates in superadmin. The owner enters the API key in live Settings > WhatsApp. Send the templates for verification, then test each one time only (small balance). Error 999 means that Fast2SMS needs one recharge of Rs 100 or more.
 

@@ -411,10 +411,41 @@ async def send_test_message(
     }
 
 
-def _serialize_message(msg: WhatsAppMessage, mask: bool = True) -> dict[str, Any]:
+async def _message_templates(
+    db: AsyncSession, msgs: list[WhatsAppMessage]
+) -> dict[UUID, tuple[str, str]]:
+    """Map apiTemplateId to (use, name). Retired uses are included for old messages."""
+    ids = {m.apiTemplateId for m in msgs if m.apiTemplateId is not None}
+    if not ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                WhatsAppApiTemplate.id,
+                WhatsAppStandardTemplate.use,
+                WhatsAppStandardTemplate.name,
+            )
+            .join(
+                WhatsAppStandardTemplate,
+                WhatsAppStandardTemplate.id == WhatsAppApiTemplate.standardTemplateId,
+            )
+            .where(WhatsAppApiTemplate.id.in_(ids))
+        )
+    ).all()
+    return {row.id: (row.use, row.name) for row in rows}
+
+
+def _serialize_message(
+    msg: WhatsAppMessage,
+    templates: dict[UUID, tuple[str, str]],
+    mask: bool = True,
+) -> dict[str, Any]:
+    use, name = templates.get(msg.apiTemplateId, (None, None))
     return {
         "id": str(msg.id),
         "kind": msg.kind,
+        "templateUse": use,
+        "templateName": name,
         "phone": mask_phone(msg.phone) if mask else msg.phone,
         "status": msg.status,
         "errorCode": msg.errorCode,
@@ -464,8 +495,9 @@ async def list_messages(
         )
     ).scalars().all()
 
+    templates = await _message_templates(db, rows)
     return {
-        "items": [_serialize_message(m, mask=True) for m in rows],
+        "items": [_serialize_message(m, templates, mask=True) for m in rows],
         "total": total,
         "page": page,
         "limit": limit,
@@ -497,4 +529,4 @@ async def get_message(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Message not found.",
         )
-    return _serialize_message(msg, mask=True)
+    return _serialize_message(msg, await _message_templates(db, [msg]), mask=True)

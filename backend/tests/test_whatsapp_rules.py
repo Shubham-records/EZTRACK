@@ -80,7 +80,7 @@ def test_template_checks_and_components():
         "Hi {customerName}, get a special offer at {gymName}.",
         {"customerName": "Ana", "gymName": "Core Gym"},
         category="UTILITY",
-        name="ez_test_v1",
+        name="ez_admission_v1",
     )
     assert not res_warn.errors
     assert res_warn.warnings
@@ -190,7 +190,7 @@ async def test_fast2sms_mock_transport_calls_and_headers():
         if request.url.path == "/dev/whatsapp/v26.0/999888/message_templates" and request.method == "GET":
             return httpx.Response(
                 200,
-                json={"data": [{"id": "tpl_90", "name": "ez_test_v1", "status": "APPROVED", "category": "UTILITY"}]},
+                json={"data": [{"id": "tpl_90", "name": "ez_admission_v1", "status": "APPROVED", "category": "UTILITY"}]},
             )
         if request.url.path == "/dev/whatsapp/v26.0/123456/messages":
             return httpx.Response(
@@ -227,7 +227,7 @@ async def test_fast2sms_mock_transport_calls_and_headers():
         media_id = await p.upload_media("123456", b"pngdata", "bill.png")
         assert media_id == "mid_42"
 
-        created = await p.create_template("999888", "ez_test_v1", "en", "UTILITY", [])
+        created = await p.create_template("999888", "ez_admission_v1", "en", "UTILITY", [])
         assert created.provider_template_id == "tpl_90"
 
         listed = await p.list_templates("999888")
@@ -236,7 +236,7 @@ async def test_fast2sms_mock_transport_calls_and_headers():
         send_res = await p.send_template_message(
             "123456",
             "+919876543210",
-            "ez_test_v1",
+            "ez_admission_v1",
             "en",
             [],
             duplicate_key="dupe-uuid-1",

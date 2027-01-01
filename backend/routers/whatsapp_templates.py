@@ -9,6 +9,7 @@ from core.database import get_async_db  # RD-01: removed unused sync get_db
 from core.dependencies import get_current_gym, require_owner_or_manager
 from core.rate_limit import rate_limit
 from models import Gym, WhatsAppTemplate
+from services.whatsapp.manual_templates import get_published_texts
 from schemas.whatsapp import (
     WhatsAppTemplateCreate,
     WhatsAppTemplateUpdate,
@@ -118,12 +119,13 @@ async def get_all_templates(
     stmt = select(WhatsAppTemplate).where(WhatsAppTemplate.gymId == current_gym.id)
     res = await db.execute(stmt)
     templates = res.scalars().all()
+    published = await get_published_texts(db, current_gym.id)
 
     return [
         {
             "id": str(t.id),
             "templateType": t.templateType,
-            "messageTemplate": t.messageTemplate,
+            "messageTemplate": published.get(t.templateType, t.messageTemplate),
             "isActive": t.isActive,
         }
         for t in templates
@@ -149,10 +151,11 @@ async def get_template_by_type(
     if not template:
         raise HTTPException(status_code=404, detail=f"Template for '{template_type}' not found")
 
+    published = await get_published_texts(db, current_gym.id)
     return {
         "id": str(template.id),
         "templateType": template.templateType,
-        "messageTemplate": template.messageTemplate,
+        "messageTemplate": published.get(template.templateType, template.messageTemplate),
         "isActive": template.isActive,
     }
 
@@ -168,6 +171,12 @@ async def update_template(
     """Create or update a template for a specific type."""
     if template_type not in VALID_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid type. Must be one of: {VALID_TYPES}")
+
+    if template_type in await get_published_texts(db, current_gym.id):
+        raise HTTPException(
+            status_code=409,
+            detail="The EZTRACK administrator writes this template. You cannot change it here.",
+        )
 
     stmt = select(WhatsAppTemplate).where(
         WhatsAppTemplate.gymId == current_gym.id,

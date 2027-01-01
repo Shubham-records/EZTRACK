@@ -82,7 +82,7 @@ async def _create_and_publish(
     client: AsyncClient,
     sa_headers: dict[str, str],
     *,
-    use: str = "TEST",
+    use: str = "ADMISSION",
     body: str = "Hello {customerName}, test from {gymName}.",
     samples: dict | None = None,
     header_type: str = "NONE",
@@ -225,7 +225,7 @@ async def test_second_gym_same_number_409_and_waba_change_clears_templates(
     assert (
         await db_session.execute(select(WhatsAppApiTemplate))
     ).scalars().all() == []
-    assert tpl["name"] == "ez_test_v1"
+    assert tpl["name"] == "ez_admission_v1"
 
 
 async def test_rbac_staff_manager_owner_and_tenant_isolation(
@@ -300,7 +300,7 @@ async def test_version_flow_and_unpublished_hidden_from_owners(
     r_draft = await client.post(
         "/api/superadmin/whatsapp/templates",
         json={
-            "use": "TEST",
+            "use": "ADMISSION",
             "body": "Hello {customerName}, draft at {gymName}.",
             "samples": {"customerName": "Ana", "gymName": "Core"},
         },
@@ -308,7 +308,7 @@ async def test_version_flow_and_unpublished_hidden_from_owners(
     )
     assert r_draft.status_code == 201
     v1_id = r_draft.json()["id"]
-    assert r_draft.json()["name"] == "ez_test_v1"
+    assert r_draft.json()["name"] == "ez_admission_v1"
 
     r_owner_before = await client.get("/api/whatsapp/templates", headers=gym_a.owner_headers)
     assert r_owner_before.status_code == 200
@@ -327,20 +327,20 @@ async def test_version_flow_and_unpublished_hidden_from_owners(
         headers=gym_a.owner_headers,
     )
     await client.post("/api/whatsapp/templates/submit", headers=gym_a.owner_headers)
-    FakeProvider.set_template_status("waba_fake_1", "ez_test_v1", "APPROVED")
+    FakeProvider.set_template_status("waba_fake_1", "ez_admission_v1", "APPROVED")
     await client.post("/api/whatsapp/templates/refresh", headers=gym_a.owner_headers)
 
     # Create v2 (unpublished) -> edit -> delete works before publish, then create v2 & publish
     r_v2_tmp = await client.post(
         "/api/superadmin/whatsapp/templates",
-        json={"use": "TEST", "body": "Hi {customerName}, temporary at {gymName}.", "samples": {"customerName": "A", "gymName": "G"}},
+        json={"use": "ADMISSION", "body": "Hi {customerName}, temporary at {gymName}.", "samples": {"customerName": "A", "gymName": "G"}},
         headers=sa_headers,
     )
-    assert r_v2_tmp.json()["name"] == "ez_test_v2"
+    assert r_v2_tmp.json()["name"] == "ez_admission_v2"
     assert (await client.patch(f"/api/superadmin/whatsapp/templates/{r_v2_tmp.json()['id']}", json={"body": "Hi {customerName}, updated v2 at {gymName}."}, headers=sa_headers)).status_code == 200
     assert (await client.delete(f"/api/superadmin/whatsapp/templates/{r_v2_tmp.json()['id']}", headers=sa_headers)).status_code == 200
 
-    v2 = await _create_and_publish(client, sa_headers, use="TEST", body="Hi {customerName}, v2 from {gymName}.")
+    v2 = await _create_and_publish(client, sa_headers, use="ADMISSION", body="Hi {customerName}, v2 from {gymName}.")
     assert v2["version"] >= 2
 
     # Owner now sees newest published (v2) with NOT_SENT, newVersionAvailable=True, approvedVersion=1
@@ -358,11 +358,11 @@ async def test_submit_with_one_failure_and_name_already_exists(
     gym_a: GymContext,
     sa_headers: dict[str, str],
 ):
-    await _create_and_publish(client, sa_headers, use="TEST", body="Hello {customerName}, from {gymName}.")
+    await _create_and_publish(client, sa_headers, use="ADMISSION", body="Hello {customerName}, from {gymName}.")
     await _create_and_publish(
         client,
         sa_headers,
-        use="BILL",
+        use="RENEWAL",
         body="Hi {customerName}, bill {receiptNumber} from {gymName}.",
         samples={"customerName": "Ana", "receiptNumber": "EZT-1", "gymName": "Core"},
         header_type="IMAGE",
@@ -454,11 +454,11 @@ async def test_worker_skip_locked_duplicate_key_stale_retry_stop_and_isolation(
     test_engine,
 ):
     session_factory = _make_session_factory(test_engine)
-    tpl_test = await _create_and_publish(client, sa_headers, use="TEST")
+    tpl_test = await _create_and_publish(client, sa_headers, use="ADMISSION")
     tpl_bill = await _create_and_publish(
         client,
         sa_headers,
-        use="BILL",
+        use="RENEWAL",
         body="Hi {customerName}, bill {receiptNumber} from {gymName}.",
         samples={"customerName": "Ana", "receiptNumber": "EZT-1", "gymName": "Core"},
         header_type="IMAGE",
@@ -834,7 +834,7 @@ async def test_superadmin_rates_and_validate_endpoint(
     assert r_get.json()[0]["cost"] == 0.3
 
 
-async def _connected_test_message(client, gym, sa_headers, *, use="TEST", header_type="NONE"):
+async def _connected_test_message(client, gym, sa_headers, *, use="ADMISSION", header_type="NONE"):
     """Connect the gym, approve one template and queue one test message."""
     tpl = await _create_and_publish(client, sa_headers, use=use, header_type=header_type)
     r = await client.put(
@@ -897,7 +897,7 @@ async def test_image_retry_sends_the_same_request(
 ):
     factory = _make_session_factory(test_engine)
     msg_id = await _connected_test_message(
-        client, gym_a, sa_headers, use="BILL", header_type="IMAGE"
+        client, gym_a, sa_headers, use="RENEWAL", header_type="IMAGE"
     )
     FakeProvider.queue_failure(
         "send_template_message", ProviderError("TIMEOUT", "Timed out", ProviderErrorKind.TEMPORARY)

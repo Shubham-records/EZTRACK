@@ -21,12 +21,17 @@ const labelStyle =
   "block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1";
 
 const USE_LABELS = {
-  TEST: "Test message",
-  BILL: "Bill",
-  BILL_TEXT: "Bill without image",
+  ADMISSION: "Admission",
+  RE_ADMISSION: "Re-Admission",
+  RENEWAL: "Renewal",
+  PROTEIN: "Protein",
   PLAN_BEFORE: "Plan Expiry Alert",
   PLAN_EXPIRY: "Plan expiry",
   PLAN_GRACE: "Plan Expiry Grace",
+  // Retired uses. Only old messages have them.
+  TEST: "Test message",
+  BILL: "Bill",
+  BILL_TEXT: "Bill without image",
 };
 
 const TEMPLATE_STATUS_META = {
@@ -35,11 +40,11 @@ const TEMPLATE_STATUS_META = {
     cls: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
   },
   PENDING: {
-    label: "In review",
+    label: "Pending",
     cls: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
   },
   APPROVED: {
-    label: "Verified",
+    label: "Approved",
     cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300",
   },
   REJECTED: {
@@ -59,6 +64,29 @@ const TEMPLATE_STATUS_META = {
     cls: "bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300",
   },
 };
+
+const TEMPLATES_PER_PAGE = 5;
+const TEMPLATE_FILTERS = [
+  { id: "all", label: "All", match: () => true, emptyText: "No templates." },
+  {
+    id: "approved",
+    label: "Approved",
+    match: (t) => t.status === "APPROVED",
+    emptyText: "No approved templates.",
+  },
+  {
+    id: "pending",
+    label: "Pending",
+    match: (t) => t.status === "PENDING",
+    emptyText: "No pending templates.",
+  },
+  {
+    id: "not-approved",
+    label: "Not approved",
+    match: (t) => t.status !== "APPROVED" && t.status !== "PENDING",
+    emptyText: "All templates are approved or pending.",
+  },
+];
 
 // A browser without this CSS property must use a password field to hide the key.
 const CAN_MASK_TEXT =
@@ -176,6 +204,8 @@ export default function WhatsAppConnection() {
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submittingTemplates, setSubmittingTemplates] = useState(false);
   const [refreshingTemplates, setRefreshingTemplates] = useState(false);
+  const [templateFilter, setTemplateFilter] = useState("all");
+  const [templatePage, setTemplatePage] = useState(1);
 
   // Test send state
   const [testTemplateId, setTestTemplateId] = useState("");
@@ -307,7 +337,7 @@ export default function WhatsAppConnection() {
     [templates]
   );
 
-  // Default test template selection to TEST if verified, else first verified
+  // The default test template is the first approved one.
   useEffect(() => {
     if (verifiedTemplates.length === 0) {
       setTestTemplateId("");
@@ -315,12 +345,25 @@ export default function WhatsAppConnection() {
     }
     const stillValid = verifiedTemplates.some((t) => t.id === testTemplateId);
     if (!stillValid) {
-      const testTpl = verifiedTemplates.find((t) => t.use === "TEST");
-      setTestTemplateId((testTpl || verifiedTemplates[0]).id);
+      setTestTemplateId(verifiedTemplates[0].id);
     }
   }, [verifiedTemplates, testTemplateId]);
 
-  // Refresh every 60s while any template is In review, gym is writable, and user can manage.
+  const activeFilter = TEMPLATE_FILTERS.find((f) => f.id === templateFilter);
+  const filteredTemplates = templates.filter(activeFilter.match);
+  const pageCount = Math.max(1, Math.ceil(filteredTemplates.length / TEMPLATES_PER_PAGE));
+  const currentPage = Math.min(templatePage, pageCount);
+  const pageTemplates = filteredTemplates.slice(
+    (currentPage - 1) * TEMPLATES_PER_PAGE,
+    currentPage * TEMPLATES_PER_PAGE
+  );
+
+  // After a refresh, go to the last page if the current page no longer exists.
+  useEffect(() => {
+    if (templatePage > pageCount) setTemplatePage(pageCount);
+  }, [templatePage, pageCount]);
+
+  // Refresh every 60s while any template is Pending, gym is writable, and user can manage.
   const hasInReview =
     Boolean(connection?.connected) && templates.some((t) => t.status === "PENDING");
 
@@ -1015,7 +1058,7 @@ export default function WhatsAppConnection() {
           <div className="flex items-center gap-2">
             <MessageSquare size={18} className="text-primary" />
             <h2 className="text-lg font-bold text-zinc-900 dark:text-white">
-              Approved Message Templates
+              Message Templates
             </h2>
           </div>
           {isConnected && templates.length > 0 && (
@@ -1045,6 +1088,9 @@ export default function WhatsAppConnection() {
             </div>
           )}
         </div>
+        <p className="-mt-2 mb-4 text-xs text-zinc-500" data-testid="wa-manual-share-note">
+          The manual share uses these texts now. Automatic messages need WhatsApp approval.
+        </p>
 
         {templatesError && (
           <div
@@ -1075,7 +1121,33 @@ export default function WhatsAppConnection() {
           </p>
         ) : templates.length > 0 ? (
           <div className="space-y-3">
-            {templates.map((tpl) => {
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Filter templates">
+              {TEMPLATE_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  data-testid={`wa-tpl-filter-${f.id}`}
+                  aria-pressed={templateFilter === f.id}
+                  onClick={() => {
+                    setTemplateFilter(f.id);
+                    setTemplatePage(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    templateFilter === f.id
+                      ? "bg-primary text-white shadow-sm"
+                      : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                  }`}
+                >
+                  {f.label} ({templates.filter(f.match).length})
+                </button>
+              ))}
+            </div>
+            {filteredTemplates.length === 0 && (
+              <p className="text-sm text-zinc-500" data-testid="wa-tpl-filter-empty">
+                {activeFilter.emptyText}
+              </p>
+            )}
+            {pageTemplates.map((tpl) => {
               const statusMeta = TEMPLATE_STATUS_META[tpl.status] || TEMPLATE_STATUS_META.NOT_SENT;
               return (
                 <div
@@ -1125,6 +1197,31 @@ export default function WhatsAppConnection() {
                 </div>
               );
             })}
+            {pageCount > 1 && (
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  data-testid="wa-tpl-prev"
+                  disabled={currentPage <= 1}
+                  onClick={() => setTemplatePage(currentPage - 1)}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-50 disabled:cursor-default"
+                >
+                  Previous
+                </button>
+                <span className="text-xs text-zinc-500" data-testid="wa-tpl-page">
+                  Page {currentPage} of {pageCount}
+                </span>
+                <button
+                  type="button"
+                  data-testid="wa-tpl-next"
+                  disabled={currentPage >= pageCount}
+                  onClick={() => setTemplatePage(currentPage + 1)}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-50 disabled:cursor-default"
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </div>
         ) : null}
 
@@ -1291,7 +1388,7 @@ export default function WhatsAppConnection() {
                       {formatDateTime(m.createdAt)}
                     </td>
                     <td className="p-2.5 font-medium text-zinc-900 dark:text-white">
-                      {USE_LABELS[m.kind] || m.kind}
+                      {USE_LABELS[m.templateUse] || m.templateUse || m.templateName || "Test message"}
                     </td>
                     <td className="p-2.5 font-mono text-xs">{m.phone}</td>
                     <td className="p-2.5 font-semibold" data-testid={`wa-msg-status-${m.id}`}>

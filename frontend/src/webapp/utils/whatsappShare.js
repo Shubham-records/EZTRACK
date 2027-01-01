@@ -1,4 +1,5 @@
 import { api } from '@/lib/api';
+import { formatDisplayDate } from './generateInvoicePDF';
 
 /**
  * Capitalize the first letter of each word in a string (title case).
@@ -83,8 +84,29 @@ export async function shareViaWhatsApp(phoneNumber, pdfBlob, invoiceData, templa
     }, 800);
 }
 
+// Whole days from today to a date. Gives '' without a date and 0 for a past date.
+function daysUntil(rawDate) {
+    const match = formatDisplayDate(rawDate).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (!match) return '';
+    const today = new Date();
+    const end = Date.UTC(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
+    const start = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    return String(Math.max(0, Math.round((end - start) / 86400000)));
+}
+
+// At most 2 decimals. A value that is not a number stays as it is.
+const roundAmount = (value) =>
+    Number.isFinite(Number(value)) ? Math.round(Number(value) * 100) / 100 : value;
+
+// Today in the local time zone as dd/MM/yyyy.
+function todayText() {
+    const d = new Date();
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+}
+
 /**
  * Render a template string by replacing placeholders with actual data.
+ * A placeholder without a value becomes an empty text.
  *
  * @param {string} template    — Template with {placeholders}
  * @param {Object} data        — Data to fill placeholders
@@ -92,17 +114,30 @@ export async function shareViaWhatsApp(phoneNumber, pdfBlob, invoiceData, templa
  */
 export function renderTemplate(template, data) {
     if (!template) return '';
-    return template
-        .replace(/{customerName}/g, data.customerName || data.memberName || 'Valued Customer')
-        .replace(/{gymName}/g, toTitleCase(data.gymName) || '')
-        .replace(/{total}/g, data.total != null ? String(data.total) : '0')
-        .replace(/{paidAmount}/g, data.paidAmount != null ? String(data.paidAmount) : String(data.total || '0'))
-        .replace(/{balance}/g, data.balance != null ? String(data.balance) : '0')
-        .replace(/{planType}/g, data.planType || data.PlanType || '')
-        .replace(/{planPeriod}/g, data.planPeriod || data.PlanPeriod || '')
-        .replace(/{date}/g, data.date || new Date().toLocaleDateString())
-        .replace(/{paymentMode}/g, data.paymentMode || 'CASH')
-        .replace(/{branchName}/g, data.branchName || '');
+    // The plan ends on the next due date, as in the reminders. MembershipExpiryDate is the
+    // end date of the admission fee, so it is only the last choice.
+    const expiry = data.nextDueDate || data.NextDuedate || data.expiryDate || data.MembershipExpiryDate;
+    const total = data.total ?? 0;
+    const paidAmount = data.paidAmount ?? total;
+    const values = {
+        customerName: data.customerName || data.memberName || 'Valued Customer',
+        gymName: toTitleCase(data.gymName),
+        receiptNumber: data.receiptNumber,
+        total,
+        paidAmount,
+        balance: roundAmount(data.balance ?? Math.max(0, (Number(total) || 0) - (Number(paidAmount) || 0))),
+        expiryDate: formatDisplayDate(expiry),
+        daysLeft: daysUntil(expiry),
+        gymPhone: data.gymPhone,
+        planType: data.planType || data.PlanType,
+        planPeriod: data.planPeriod || data.PlanPeriod,
+        date: data.date || formatDisplayDate(data.invoiceDate) || todayText(),
+        paymentMode: data.paymentMode || 'CASH',
+        branchName: data.branchName,
+    };
+    return template.replace(/\{(\w+)\}/g, (_, name) =>
+        Object.prototype.hasOwnProperty.call(values, name) ? String(values[name] ?? '') : ''
+    );
 }
 
 /**
@@ -113,7 +148,7 @@ export function renderTemplate(template, data) {
  */
 export async function fetchWhatsAppTemplate(templateType) {
     try {
-        const res = await api.get(`/api/whatsapp-templates/${templateType}`);
+        const res = await api.get(`/api/whatsapp-templates/${encodeURIComponent(templateType)}`);
         if (res.ok) {
             return res.data.messageTemplate || '';
         }

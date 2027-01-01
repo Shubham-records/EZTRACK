@@ -4,14 +4,18 @@ from dataclasses import dataclass
 import re
 from typing import Any, Optional
 
+# Active uses, in the order that the lists show them.
 TEMPLATE_USES = (
-    "TEST",
-    "BILL",
-    "BILL_TEXT",
+    "ADMISSION",
+    "RE_ADMISSION",
+    "RENEWAL",
+    "PROTEIN",
     "PLAN_BEFORE",
     "PLAN_EXPIRY",
     "PLAN_GRACE",
 )
+# Old uses. Old rows stay in the database, but no list shows them.
+RETIRED_TEMPLATE_USES = ("TEST", "BILL", "BILL_TEXT")
 CATEGORIES = ("UTILITY", "MARKETING")
 HEADER_TYPES = ("NONE", "IMAGE")
 
@@ -25,6 +29,11 @@ ALLOWED_VARIABLES = frozenset({
     "expiryDate",
     "daysLeft",
     "gymPhone",
+    "planType",
+    "planPeriod",
+    "date",
+    "paymentMode",
+    "branchName",
 })
 
 _VAR_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")

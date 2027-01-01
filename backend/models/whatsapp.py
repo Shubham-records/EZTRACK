@@ -66,7 +66,9 @@ class WhatsAppStandardTemplate(Base):
     __table_args__ = (
         Index("uq_wa_std_tpl_use_version", "use", "version", unique=True),
         CheckConstraint(
-            "use IN ('TEST', 'BILL', 'BILL_TEXT', 'PLAN_BEFORE', 'PLAN_EXPIRY', 'PLAN_GRACE')",
+            # TEST, BILL and BILL_TEXT are retired. Old rows can still have them.
+            "use IN ('ADMISSION', 'RE_ADMISSION', 'RENEWAL', 'PROTEIN', "
+            "'PLAN_BEFORE', 'PLAN_EXPIRY', 'PLAN_GRACE', 'TEST', 'BILL', 'BILL_TEXT')",
             name="ck_wa_std_tpl_use",
         ),
         CheckConstraint(
