@@ -3,28 +3,20 @@ import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import { api, getAccessToken, attemptRefresh, buildFullUrl } from './api';
 import { saveFinanceCache, loadFinanceCache } from './financeCache';
+import { loadGymSettings, invoicePrefixOf, SETTINGS_NEEDED_TEXT } from './gymSettings';
 
 const CACHE_KEYS = {
-  SETTINGS: 'pdf_gym_settings',
   TERMS: 'pdf_terms_points',
   branch: (branchId) => `pdf_branch_${branchId || 'default'}`,
 };
 
 const PDF_FETCH_TIMEOUT_MS = 5000;
 
-const DEFAULT_PDF_SETTINGS = {
-  invoicePrefix: 'EZT-',
-  showLogoOnInvoice: true,
-  enableGST: false,
-  memberGSTPercent: 18,
-  gstin: '',
-};
-
 const DEFAULT_BRANCH_DETAILS = {
   gymName: 'EZTRACK Gym',
 };
 
-function formatDisplayDate(rawDate) {
+export function formatDisplayDate(rawDate) {
   if (!rawDate) return '';
   const str = String(rawDate).trim();
   if (!str) return '';
@@ -327,30 +319,15 @@ export async function fetchBranchDetailsForInvoice(branchId = null, { gymId = nu
  * caching both per gym for offline use.
  */
 export async function fetchInvoicePdfContext({ branchId = null, gymId = null } = {}) {
-  const [branchDetails, settingsRes, termsRes] = await Promise.all([
+  const [branchDetails, saved, termsRes] = await Promise.all([
     fetchBranchDetailsForInvoice(branchId, { gymId }).catch(() => ({ ...DEFAULT_BRANCH_DETAILS })),
-    api
-      .get('/api/settings', { skipOfflineQueue: true, timeoutMs: PDF_FETCH_TIMEOUT_MS })
-      .catch(() => ({ ok: false, data: null })),
+    loadGymSettings({ gymId, timeoutMs: PDF_FETCH_TIMEOUT_MS }),
     api
       .get('/api/terms', { skipOfflineQueue: true, timeoutMs: PDF_FETCH_TIMEOUT_MS })
       .catch(() => ({ ok: false, data: null })),
   ]);
 
-  let gymSettings = { ...DEFAULT_PDF_SETTINGS };
-  if (settingsRes?.ok && settingsRes.data && typeof settingsRes.data === 'object') {
-    gymSettings = { ...DEFAULT_PDF_SETTINGS, ...settingsRes.data };
-    try {
-      await saveFinanceCache(CACHE_KEYS.SETTINGS, gymSettings, gymId);
-    } catch (_) {}
-  } else {
-    try {
-      const cachedSettings = await loadFinanceCache(CACHE_KEYS.SETTINGS, gymId);
-      if (cachedSettings?.data && typeof cachedSettings.data === 'object') {
-        gymSettings = { ...DEFAULT_PDF_SETTINGS, ...cachedSettings.data };
-      }
-    } catch (_) {}
-  }
+  const gymSettings = saved.settings || {};
 
   let termsPoints = [];
   if (termsRes?.ok && Array.isArray(termsRes.data)) {
@@ -370,6 +347,14 @@ export async function fetchInvoicePdfContext({ branchId = null, gymId = null } =
   return { branchDetails, gymSettings, termsPoints };
 }
 
+/** The receipt number that the PDF prints. '' when it is not known. */
+export function invoiceReceiptNumber(invoiceData, gymSettings) {
+  const id = invoiceData?.id || invoiceData?.invoiceId;
+  if (!id) return invoiceData?.receiptNumber || '';
+  const prefix = invoicePrefixOf(gymSettings);
+  return prefix === null ? '' : `${prefix}${String(id).slice(0, 8).toUpperCase()}`;
+}
+
 export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = {}, termsPoints = [], fallbackGymName = 'EZTRACK Gym') {
   const gymName = toTitleCase(branchDetails.gymName || invoiceData.gymName || fallbackGymName || 'EZTRACK Gym');
   const addressParts = [
@@ -387,9 +372,16 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
 
   // Receipt number from the invoice id, the same number the Invoices page shows.
   const invoiceIdForReceipt = invoiceData.id || invoiceData.invoiceId;
-  const receiptNo = invoiceIdForReceipt
-    ? `${gymSettings?.invoicePrefix || 'EZT-'}${String(invoiceIdForReceipt).slice(0, 8).toUpperCase()}`
-    : invoiceData.receiptNumber || '';
+  const invoicePrefix = invoicePrefixOf(gymSettings);
+  // Do not make a receipt number that differs from the Invoices page.
+  if (invoiceIdForReceipt && invoicePrefix === null) {
+    throw new Error(
+      Object.keys(gymSettings || {}).length > 0
+        ? 'Set the Invoice Prefix in Settings > Billing. Then try again.'
+        : SETTINGS_NEEDED_TEXT
+    );
+  }
+  const receiptNo = invoiceReceiptNumber(invoiceData, gymSettings);
 
   const customerName = invoiceData.customerName || invoiceData.memberName || invoiceData.Name || '';
   const clientNum = invoiceData.clientNumber ?? invoiceData.MembershipReceiptnumber;
@@ -591,9 +583,11 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
   if (discount > 0) {
     summarySegments.push({ text: `Discount: -${formatMoney(discount)}`, className: '' });
   }
-  if ((gymSettings?.enableGST && tax > 0) || tax > 0) {
+  if (tax > 0) {
+    // Print no percent when the rate is not known.
+    const gstRate = parseFloat(gymSettings?.memberGSTPercent);
     summarySegments.push({
-      text: `GST (${gymSettings?.memberGSTPercent || 18}%): ${formatMoney(tax)}`,
+      text: `GST${gstRate > 0 ? ` (${gstRate}%)` : ''}: ${formatMoney(tax)}`,
       className: '',
     });
   }

@@ -9,7 +9,14 @@ import Input from '../../components/Input';
 import Button from '../../components/Button';
 import AccessDenied from '../../components/AccessDenied';
 import {
-  DEFAULT_SETTINGS,
+  SettingsLoadError,
+  toFieldBool,
+  keptTextOrOmit,
+  numberErrors,
+  savedMessage,
+  toFieldText,
+  intOrOmit,
+  floatOrOmit,
   SettingsSubHeader,
   OfflineOnlineOnlyNotice,
   SettingSwitchRow,
@@ -17,16 +24,13 @@ import {
   syncSettingsCache,
 } from './settingsShared';
 
-const pickFields = (src = {}) => ({
-  invoicePrefix: src.invoicePrefix ?? DEFAULT_SETTINGS.invoicePrefix,
-  receiptPrefix: src.receiptPrefix ?? DEFAULT_SETTINGS.receiptPrefix,
-  invoiceStartNumber: String(src.invoiceStartNumber ?? DEFAULT_SETTINGS.invoiceStartNumber),
-  admissionFee: String(src.admissionFee ?? DEFAULT_SETTINGS.admissionFee),
-  reAdmissionFee: String(src.reAdmissionFee ?? DEFAULT_SETTINGS.reAdmissionFee),
-  showLogoOnInvoice:
-    src.showLogoOnInvoice !== undefined
-      ? Boolean(src.showLogoOnInvoice)
-      : DEFAULT_SETTINGS.showLogoOnInvoice,
+const pickFields = (src) => ({
+  invoicePrefix: toFieldText(src.invoicePrefix),
+  receiptPrefix: toFieldText(src.receiptPrefix),
+  invoiceStartNumber: toFieldText(src.invoiceStartNumber),
+  admissionFee: toFieldText(src.admissionFee),
+  reAdmissionFee: toFieldText(src.reAdmissionFee),
+  showLogoOnInvoice: toFieldBool(src.showLogoOnInvoice),
 });
 
 export default function BillingSettingsScreen({ navigation }) {
@@ -36,8 +40,8 @@ export default function BillingSettingsScreen({ navigation }) {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState(() => pickFields(DEFAULT_SETTINGS));
-  const [initialForm, setInitialForm] = useState(() => pickFields(DEFAULT_SETTINGS));
+  const [form, setForm] = useState(null);
+  const [initialForm, setInitialForm] = useState(null);
   const [errors, setErrors] = useState({});
 
   const fetchSettings = useCallback(async () => {
@@ -75,37 +79,33 @@ export default function BillingSettingsScreen({ navigation }) {
   }, [fetchSettings]);
 
   const isDirty = useMemo(
-    () => JSON.stringify(form) !== JSON.stringify(initialForm),
+    () => form !== null && JSON.stringify(form) !== JSON.stringify(initialForm),
     [form, initialForm]
   );
 
   const handleSave = async () => {
     if (!(await ensureOnlineOrToast(showToast))) return;
 
-    const admFee = parseFloat(form.admissionFee);
-    const reAdmFee = parseFloat(form.reAdmissionFee);
-    const startNum = parseInt(form.invoiceStartNumber, 10);
-    const nextErrors = {};
-    if (form.admissionFee !== '' && (Number.isNaN(admFee) || admFee < 0)) {
-      nextErrors.admissionFee = 'Admission fee must be 0 or greater';
-    }
-    if (form.reAdmissionFee !== '' && (Number.isNaN(reAdmFee) || reAdmFee < 0)) {
-      nextErrors.reAdmissionFee = 'Re-Admission fee must be 0 or greater';
-    }
-    if (form.invoiceStartNumber !== '' && (Number.isNaN(startNum) || startNum < 0)) {
-      nextErrors.invoiceStartNumber = 'Starting invoice number must be 0 or greater';
-    }
+    const nextErrors = numberErrors([
+      ['invoiceStartNumber', 'Starting Invoice Number', form.invoiceStartNumber, 'min1'],
+      ['admissionFee', 'Admission Fee', form.admissionFee, 'zero'],
+      ['reAdmissionFee', 'Re-Admission Fee', form.reAdmissionFee, 'zero'],
+    ]);
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
+    const firstError = Object.values(nextErrors)[0];
+    if (firstError) {
+      showToast(firstError, 'error');
+      return;
+    }
 
     setSaving(true);
     try {
       const payload = {
-        invoicePrefix: form.invoicePrefix,
-        receiptPrefix: form.receiptPrefix,
-        invoiceStartNumber: Number.isNaN(startNum) ? 1 : startNum,
-        admissionFee: Number.isNaN(admFee) ? 0 : admFee,
-        reAdmissionFee: Number.isNaN(reAdmFee) ? 0 : reAdmFee,
+        invoicePrefix: keptTextOrOmit(form.invoicePrefix),
+        receiptPrefix: keptTextOrOmit(form.receiptPrefix),
+        invoiceStartNumber: intOrOmit(form.invoiceStartNumber),
+        admissionFee: floatOrOmit(form.admissionFee),
+        reAdmissionFee: floatOrOmit(form.reAdmissionFee),
         showLogoOnInvoice: form.showLogoOnInvoice,
       };
       const res = await api.put('/api/settings', payload, { skipOfflineQueue: true });
@@ -114,7 +114,10 @@ export default function BillingSettingsScreen({ navigation }) {
         const next = pickFields(res.data);
         setForm(next);
         setInitialForm(next);
-        showToast('Billing & invoice settings saved successfully', 'success');
+        showToast(
+          savedMessage('Billing & invoice settings saved successfully', [[form.invoiceStartNumber, initialForm.invoiceStartNumber], [form.admissionFee, initialForm.admissionFee], [form.reAdmissionFee, initialForm.reAdmissionFee], [form.invoicePrefix, initialForm.invoicePrefix], [form.receiptPrefix, initialForm.receiptPrefix]]),
+          'success'
+        );
       } else {
         showToast(api.extractErrorMessage(res.data, 'Failed to save billing settings'), 'error');
       }
@@ -150,6 +153,10 @@ export default function BillingSettingsScreen({ navigation }) {
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
+        </View>
+      ) : !form ? (
+        <View style={styles.center}>
+          <SettingsLoadError onRetry={fetchSettings} />
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">

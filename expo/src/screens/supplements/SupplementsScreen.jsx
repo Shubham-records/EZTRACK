@@ -16,6 +16,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSync } from '../../context/SyncContext';
+import { useGymSettings, lowStockLimit } from '../../services/gymSettings';
 import { api } from '../../services/api';
 import {
   loadProductsCache,
@@ -155,6 +156,7 @@ export default function SupplementsScreen({ navigation }) {
   const { userRole, gymId } = useAuth();
   const { showToast } = useToast();
   const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
+  const gymSettings = useGymSettings(gymId, lastSyncedAt);
 
   const [supplements, setSupplements] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -831,7 +833,8 @@ export default function SupplementsScreen({ navigation }) {
     const isSelected = !item._isPendingSync && selectedIds.includes(itemId);
     const pendingSold = pendingStockDeductions[itemId] || 0;
     const effectiveQty = Math.max(0, (Number(item.Quantity) || 0) - pendingSold);
-    const isLowStock = effectiveQty <= 5;
+    const lowLimit = lowStockLimit(item, gymSettings);
+    const isLowStock = lowLimit !== null && effectiveQty <= lowLimit;
     const isOutOfStock = effectiveQty <= 0;
     const weightDisplay = item.Weight
       ? /^\d+(\.\d+)?$/.test(String(item.Weight))

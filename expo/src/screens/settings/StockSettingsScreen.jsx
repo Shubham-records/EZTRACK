@@ -9,16 +9,20 @@ import Input from '../../components/Input';
 import Button from '../../components/Button';
 import AccessDenied from '../../components/AccessDenied';
 import {
-  DEFAULT_SETTINGS,
+  SettingsLoadError,
+  savedMessage,
+  numberErrors,
+  toFieldText,
+  intOrOmit,
   SettingsSubHeader,
   OfflineOnlineOnlyNotice,
   ensureOnlineOrToast,
   syncSettingsCache,
 } from './settingsShared';
 
-const pickFields = (src = {}) => ({
-  lowStockThreshold: String(src.lowStockThreshold ?? DEFAULT_SETTINGS.lowStockThreshold),
-  expiryWarningDays: String(src.expiryWarningDays ?? DEFAULT_SETTINGS.expiryWarningDays),
+const pickFields = (src) => ({
+  lowStockThreshold: toFieldText(src.lowStockThreshold),
+  expiryWarningDays: toFieldText(src.expiryWarningDays),
 });
 
 export default function StockSettingsScreen({ navigation }) {
@@ -28,8 +32,9 @@ export default function StockSettingsScreen({ navigation }) {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState(() => pickFields(DEFAULT_SETTINGS));
-  const [initialForm, setInitialForm] = useState(() => pickFields(DEFAULT_SETTINGS));
+  const [form, setForm] = useState(null);
+  const [initialForm, setInitialForm] = useState(null);
+  const [errors, setErrors] = useState({});
 
   const fetchSettings = useCallback(async () => {
     if (userRole === 'STAFF') {
@@ -66,18 +71,29 @@ export default function StockSettingsScreen({ navigation }) {
   }, [fetchSettings]);
 
   const isDirty = useMemo(
-    () => JSON.stringify(form) !== JSON.stringify(initialForm),
+    () => form !== null && JSON.stringify(form) !== JSON.stringify(initialForm),
     [form, initialForm]
   );
 
   const handleSave = async () => {
     if (!(await ensureOnlineOrToast(showToast))) return;
 
+    const nextErrors = numberErrors([
+      ['lowStockThreshold', 'Low Stock Threshold', form.lowStockThreshold, 'min1'],
+      ['expiryWarningDays', 'Expiry Warning', form.expiryWarningDays, 'min1'],
+    ]);
+    setErrors(nextErrors);
+    const firstError = Object.values(nextErrors)[0];
+    if (firstError) {
+      showToast(firstError, 'error');
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
-        lowStockThreshold: parseInt(form.lowStockThreshold, 10) || 0,
-        expiryWarningDays: parseInt(form.expiryWarningDays, 10) || 0,
+        lowStockThreshold: intOrOmit(form.lowStockThreshold),
+        expiryWarningDays: intOrOmit(form.expiryWarningDays),
       };
       const res = await api.put('/api/settings', payload, { skipOfflineQueue: true });
       if (res.ok && res.data) {
@@ -85,7 +101,10 @@ export default function StockSettingsScreen({ navigation }) {
         const next = pickFields(res.data);
         setForm(next);
         setInitialForm(next);
-        showToast('Stock settings saved successfully', 'success');
+        showToast(
+          savedMessage('Stock settings saved successfully', [[form.lowStockThreshold, initialForm.lowStockThreshold], [form.expiryWarningDays, initialForm.expiryWarningDays]]),
+          'success'
+        );
       } else {
         showToast(api.extractErrorMessage(res.data, 'Failed to save stock settings'), 'error');
       }
@@ -122,6 +141,10 @@ export default function StockSettingsScreen({ navigation }) {
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
+      ) : !form ? (
+        <View style={styles.center}>
+          <SettingsLoadError onRetry={fetchSettings} />
+        </View>
       ) : (
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <OfflineOnlineOnlyNotice />
@@ -134,7 +157,11 @@ export default function StockSettingsScreen({ navigation }) {
               label="Low Stock Threshold"
               keyboardType="numeric"
               value={form.lowStockThreshold}
-              onChangeText={(t) => setForm((p) => ({ ...p, lowStockThreshold: t.replace(/[^0-9]/g, '') }))}
+              onChangeText={(t) => {
+                setForm((p) => ({ ...p, lowStockThreshold: t.replace(/[^0-9]/g, '') }));
+                setErrors((e) => ({ ...e, lowStockThreshold: undefined }));
+              }}
+              error={errors.lowStockThreshold}
               hint="Alert when quantity falls below this"
             />
 
@@ -143,7 +170,11 @@ export default function StockSettingsScreen({ navigation }) {
               label="Expiry Warning (Days)"
               keyboardType="numeric"
               value={form.expiryWarningDays}
-              onChangeText={(t) => setForm((p) => ({ ...p, expiryWarningDays: t.replace(/[^0-9]/g, '') }))}
+              onChangeText={(t) => {
+                setForm((p) => ({ ...p, expiryWarningDays: t.replace(/[^0-9]/g, '') }));
+                setErrors((e) => ({ ...e, expiryWarningDays: undefined }));
+              }}
+              error={errors.expiryWarningDays}
               hint="Highlight products expiring within"
               containerStyle={{ marginBottom: 0 }}
             />

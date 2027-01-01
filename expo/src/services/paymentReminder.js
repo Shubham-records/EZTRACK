@@ -62,6 +62,7 @@ export async function sendPaymentReminder(balanceId, { gymId = null } = {}) {
       height: 560,
     },
     'Payment_Reminder.pdf'
-  );
-  await sendInvoiceOnWhatsApp({ phone: reminder.phone, pdfUri, message: reminder.message });
+  ).catch(() => null);
+  // Without the image, only the text goes. The result tells the screen.
+  return sendInvoiceOnWhatsApp({ phone: reminder.phone, pdfUri, message: reminder.message });
 }

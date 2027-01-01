@@ -260,8 +260,8 @@ export default function AnalyticsScreen({ navigation }) {
           <ColumnChart data={m.monthlyGrowth || []} labelKey="month" series={[{ key: 'members', label: 'New Members', color: CHART_COLORS[0] }]} />
         </ChartCard>
         <View style={styles.kpiRow}>
-          <KpiCard label={`Plan Expiry Alert (${m.expiryAlertDays || 30} Days)`} value={num(m.expiringIn7Days)} color={colors.warning} testID="analytics-members-expiry-alert" />
-          <KpiCard label={`Plan Expiry Grace (${m.expiryGraceDays || 30} Days)`} value={num(m.expiringIn30Days)} color={colors.info} testID="analytics-members-expiry-grace" />
+          <KpiCard label={`Plan Expiry Alert${m.expiryAlertDays ? ` (${m.expiryAlertDays} Days)` : ''}`} value={num(m.expiringIn7Days)} color={colors.warning} testID="analytics-members-expiry-alert" />
+          <KpiCard label={`Plan Expiry Grace${m.expiryGraceDays ? ` (${m.expiryGraceDays} Days)` : ''}`} value={num(m.expiringIn30Days)} color={colors.info} testID="analytics-members-expiry-grace" />
         </View>
       </View>
     );

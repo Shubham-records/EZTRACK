@@ -12,7 +12,7 @@ import {
   logoutRequest,
   extractErrorMessage,
 } from '../services/api';
-import { rememberAuthScope, getStoredAuthScope } from '../services/httpClient';
+import { rememberAuthScope, getStoredAuthScope, setBackendReachable } from '../services/httpClient';
 import {
   registerBackgroundSync,
   unregisterBackgroundSync,
@@ -32,6 +32,27 @@ const decodeJwtPayload = (token) => {
   }
 };
 
+// The longest wait for the server when the app starts.
+const START_LIMIT_MS = 8000;
+
+// A request that passes the limit gives status 0, as with no network. The request itself goes on,
+// so that a late 401 still ends the session. `onLate` gets a late answer from the server.
+const limitRequests = (requests, limitMs, onLate) => {
+  let timer;
+  const limit = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), limitMs);
+  });
+  return Promise.all(
+    requests.map(async (request) => {
+      const res = await Promise.race([request, limit]);
+      if (res) return res;
+      setBackendReachable(false);
+      request.then((late) => late?.status > 0 && onLate(), () => {});
+      return { ok: false, status: 0, data: null };
+    })
+  ).finally(() => clearTimeout(timer));
+};
+
 const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
@@ -44,15 +65,20 @@ export const AuthProvider = ({ children }) => {
   const [gymLogoUrl, setGymLogoUrl] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const currentUserRef = useRef(currentUser);
+  // Logout, login and a 401 start a new session. An older load must then write nothing.
+  const sessionRef = useRef(0);
 
   useEffect(() => {
     currentUserRef.current = currentUser;
   }, [currentUser]);
 
-  // Load User and Gym details
-  const loadUserData = useCallback(async () => {
+  // Load User and Gym details. `limitMs` is set only at app start.
+  const loadUserData = useCallback(async ({ limitMs } = {}) => {
+    const session = sessionRef.current;
+    const isStale = () => session !== sessionRef.current;
     try {
       const token = await getAccessToken();
+      if (isStale()) return false;
       if (!token) {
         currentUserRef.current = null;
         setCurrentUser(null);
@@ -69,14 +95,26 @@ export const AuthProvider = ({ children }) => {
         const rawMeta = await AsyncStorage.getItem(STORAGE_KEYS.USER_DATA);
         if (rawMeta) storedMeta = JSON.parse(rawMeta);
       } catch (_) {}
+      if (isStale()) return false;
 
       const jwtPayload = decodeJwtPayload(token);
 
       // Fetch user profile and branch info
-      const [userRes, branchRes] = await Promise.all([
+      const requests = [
         api.get('/api/auth/me'),
         api.get('/api/branch-details?include_logo=true'),
-      ]);
+      ];
+      // A late answer loads the user data again, one time.
+      let reloaded = false;
+      const reloadOnce = () => {
+        if (reloaded || isStale()) return;
+        reloaded = true;
+        loadUserData();
+      };
+      const [userRes, branchRes] = await (limitMs
+        ? limitRequests(requests, limitMs, reloadOnce)
+        : Promise.all(requests));
+      if (isStale()) return false;
 
       if (userRes.ok && userRes.data) {
         const resolvedRole = (userRes.data.role || storedMeta?.role || jwtPayload?.role || 'STAFF').toUpperCase();
@@ -106,6 +144,7 @@ export const AuthProvider = ({ children }) => {
         return true;
       } else if (userRes.status === 401 || userRes.status === 403) {
         await clearAuthStorage();
+        if (isStale()) return false;
         currentUserRef.current = null;
         setCurrentUser(null);
         setUserRole(null);
@@ -158,7 +197,7 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const initialize = async () => {
       await initBaseUrl();
-      await loadUserData();
+      await loadUserData({ limitMs: START_LIMIT_MS });
       const scope = await getStoredAuthScope();
       if (scope) {
         registerBackgroundSync().catch(() => {});
@@ -167,6 +206,7 @@ export const AuthProvider = ({ children }) => {
     initialize();
 
     const unsubscribe = onUnauthorized(() => {
+      sessionRef.current += 1;
       unregisterBackgroundSync().catch(() => {});
       currentUserRef.current = null;
       setCurrentUser(null);
@@ -182,6 +222,7 @@ export const AuthProvider = ({ children }) => {
 
   // Unified login (username or email)
   const login = async (identifier, password) => {
+    sessionRef.current += 1;
     // Stop after 30 s so a bad connection does not keep the screen waiting.
     const res = await api.post('/api/auth/login', {
       identifier: identifier.trim(),
@@ -221,6 +262,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
+    sessionRef.current += 1;
     const [token, refreshToken] = await Promise.all([
       getAccessToken(),
       getRefreshToken(),

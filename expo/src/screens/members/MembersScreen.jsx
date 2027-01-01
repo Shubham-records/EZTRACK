@@ -34,6 +34,13 @@ import {
   computeNextDueDate,
   computeExpiryDate,
 } from '../../services/pricing';
+import {
+  billSettings,
+  settingsBlockText,
+  SETTINGS_LOADING_TEXT,
+  PRICES_FAILED_TEXT,
+} from '../../services/gymSettings';
+import SettingsNeeded from '../../components/SettingsNeeded';
 import { persistUploadFile, deleteLocalUploadFile } from '../../services/uploadQueue';
 import { OUTBOX_STATUS } from '../../services/outbox';
 import Header from '../../components/Header';
@@ -212,7 +219,9 @@ export default function MembersScreen({ navigation }) {
   const [formErrors, setFormErrors] = useState({});
   const [showingCached, setShowingCached] = useState(false);
   const [memberMatrix, setMemberMatrix] = useState({});
-  const [admissionExpiryDays, setAdmissionExpiryDays] = useState(365);
+  // Gym settings for the add form. `settings` stays null until they are known.
+  const [billConfig, setBillConfig] = useState({ loaded: false, fromCache: false, settings: null });
+  const admissionExpiryDays = billConfig.settings?.admissionExpiryDays ?? null;
   const receiptTouchedRef = useRef(false);
 
   const isAddDirty = useMemo(() => {
@@ -261,32 +270,32 @@ export default function MembersScreen({ navigation }) {
     receiptTouchedRef.current = false;
   };
 
+  const loadAddConfig = useCallback(
+    () =>
+      loadPricingContext({ gymId })
+        .then((ctx) => {
+          if (ctx?.memberMatrix) setMemberMatrix(ctx.memberMatrix);
+          setBillConfig({
+            loaded: true,
+            fromCache: Boolean(ctx?.settingsFromCache),
+            pricesFailed: Boolean(ctx?.memberMatrixFailed),
+            settings: billSettings(ctx?.settings),
+          });
+        })
+        .catch(() => setBillConfig((prev) => ({ ...prev, loaded: true }))),
+    [gymId]
+  );
+
   // Load pricing context + next client number whenever Add modal opens (or on mount for filter options)
   useEffect(() => {
-    loadPricingContext({ gymId })
-      .then((ctx) => {
-        if (ctx?.memberMatrix) setMemberMatrix(ctx.memberMatrix);
-        if (ctx?.settings?.admissionExpiryDays !== undefined) {
-          const parsed = parseInt(ctx.settings.admissionExpiryDays, 10);
-          if (!Number.isNaN(parsed)) setAdmissionExpiryDays(parsed);
-        }
-      })
-      .catch(() => {});
-  }, [gymId]);
+    loadAddConfig();
+  }, [loadAddConfig]);
 
   useEffect(() => {
     if (!isAddModalOpen) return;
     receiptTouchedRef.current = false;
 
-    loadPricingContext({ gymId })
-      .then((ctx) => {
-        if (ctx?.memberMatrix) setMemberMatrix(ctx.memberMatrix);
-        if (ctx?.settings?.admissionExpiryDays !== undefined) {
-          const parsed = parseInt(ctx.settings.admissionExpiryDays, 10);
-          if (!Number.isNaN(parsed)) setAdmissionExpiryDays(parsed);
-        }
-      })
-      .catch(() => {});
+    loadAddConfig();
 
     api
       .get('/api/members/generate-client-number')
@@ -740,10 +749,24 @@ export default function MembersScreen({ navigation }) {
     return errs;
   };
 
+  // The expiry date is necessary only for a plan that is not Daily, when the field is empty.
+  const addBlockText = settingsBlockText(
+    billConfig.settings,
+    billConfig.fromCache,
+    !newMember.PlanPeriod || newMember.PlanPeriod === 'Daily' || newMember.MembershipExpiryDate
+      ? []
+      : ['admissionExpiryDays']
+  );
+
   const handleCreateMember = async () => {
     const errs = validateAddMember();
     if (Object.keys(errs).length > 0) {
       setFormErrors(errs);
+      return;
+    }
+    const blockText = billConfig.loaded ? addBlockText : SETTINGS_LOADING_TEXT;
+    if (blockText) {
+      showToast(blockText, 'error');
       return;
     }
     setFormErrors({});
@@ -1534,6 +1557,16 @@ export default function MembersScreen({ navigation }) {
                   />
                 </View>
               </View>
+
+              <SettingsNeeded
+                testID="member-settings-error"
+                message={
+                  billConfig.loaded
+                    ? addBlockText || (billConfig.pricesFailed ? PRICES_FAILED_TEXT : '')
+                    : ''
+                }
+                onRetry={loadAddConfig}
+              />
 
               <View style={styles.twoCol}>
                 <View style={{ flex: 1, marginRight: 8 }}>

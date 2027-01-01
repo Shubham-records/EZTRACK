@@ -1,11 +1,15 @@
 import { Linking, Alert, Platform } from 'react-native';
+import { format } from 'date-fns';
 import * as FileSystem from 'expo-file-system/legacy';
 import EztrackWhatsApp from '../../modules/eztrack-whatsapp';
 import { api } from './api';
 import { saveWhatsAppTemplateCache, loadWhatsAppTemplateCache } from './financeCache';
-import { fetchBranchDetailsForInvoice, shareInvoicePdf } from './invoicePdf';
+import { fetchBranchDetailsForInvoice, formatDisplayDate } from './invoicePdf';
 
 export { fetchBranchDetailsForInvoice };
+
+export const NO_IMAGE_TEXT =
+  'The bill image was not added. Only the text is in WhatsApp. Press Send there.';
 
 function toTitleCase(str) {
   if (!str) return str;
@@ -20,9 +24,10 @@ export function formatPhoneForWhatsApp(phone) {
 }
 
 /** Build the default WhatsApp greeting message when no server/cached template is available. */
-export function buildFallbackMessage(invoiceData = {}) {
+export function buildFallbackMessage(invoiceData = {}, { withImage = true } = {}) {
   const gymName = toTitleCase(invoiceData.gymName || 'EZTRACK Gym');
-  return `Hi ${invoiceData.customerName || 'there'}! 🙏 Thank you for choosing ${gymName}. Please find your invoice attached. Stay fit! 💪`;
+  const attached = withImage ? ' Please find your invoice attached.' : '';
+  return `Hi ${invoiceData.customerName || 'there'}! 🙏 Thank you for choosing ${gymName}.${attached} Stay fit! 💪`;
 }
 
 /** Add the discount and the additional amount of a bill to the message. */
@@ -42,28 +47,53 @@ export function appendBillExtras(message, invoiceData = {}) {
   return lines.length ? `${message}\n\n${lines.join('\n')}` : message;
 }
 
+// Whole days from today to a date. Gives '' without a date and 0 for a past date.
+function daysUntil(rawDate) {
+  const match = formatDisplayDate(rawDate).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!match) return '';
+  const today = new Date();
+  const end = Date.UTC(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
+  const start = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  return String(Math.max(0, Math.round((end - start) / 86400000)));
+}
+
+// At most 2 decimals. A value that is not a number stays as it is.
+const roundAmount = (value) =>
+  Number.isFinite(Number(value)) ? Math.round(Number(value) * 100) / 100 : value;
+
 /**
- * Render a WhatsApp template string by replacing supported placeholders with invoice/member values.
+ * Render a WhatsApp template string by replacing placeholders with invoice/member values.
+ * A placeholder without a value becomes an empty text.
  * Mirrors frontend/src/webapp/utils/whatsappShare.js renderTemplate.
  */
 export function renderTemplate(template, data = {}) {
   if (!template) return '';
-  return String(template)
-    .replace(/{customerName}/g, data.customerName || data.memberName || 'Valued Customer')
-    .replace(/{gymName}/g, toTitleCase(data.gymName) || '')
-    .replace(/{total}/g, data.total != null ? String(data.total) : '0')
-    .replace(
-      /{paidAmount}/g,
-      data.paidAmount != null ? String(data.paidAmount) : String(data.total ?? '0')
-    )
-    .replace(/{balance}/g, data.balance != null ? String(data.balance) : '0')
-    .replace(/{planType}/g, data.planType || data.PlanType || '')
-    .replace(/{planPeriod}/g, data.planPeriod || data.PlanPeriod || '')
-    .replace(/{date}/g, data.date || new Date().toLocaleDateString('en-IN'))
-    .replace(/{paymentMode}/g, data.paymentMode || 'CASH')
-    .replace(/{branchName}/g, data.branchName || '')
-    .replace(/{expiryDate}/g, data.expiryDate || data.MembershipExpiryDate || '')
-    .replace(/{receiptNumber}/g, data.receiptNumber || data.MembershipReceiptnumber || '');
+  // The plan ends on the next due date. MembershipExpiryDate is the end date of the admission fee.
+  const expiry = data.nextDueDate || data.NextDuedate || data.expiryDate || data.MembershipExpiryDate;
+  const total = data.total ?? 0;
+  const paidAmount = data.paidAmount ?? total;
+  const values = {
+    customerName: data.customerName || data.memberName || 'Valued Customer',
+    gymName: toTitleCase(data.gymName),
+    receiptNumber: data.receiptNumber,
+    total,
+    paidAmount,
+    balance: roundAmount(
+      data.balance ?? Math.max(0, (Number(total) || 0) - (Number(paidAmount) || 0))
+    ),
+    expiryDate: formatDisplayDate(expiry),
+    daysLeft: daysUntil(expiry),
+    gymPhone: data.gymPhone,
+    planType: data.planType || data.PlanType,
+    planPeriod: data.planPeriod || data.PlanPeriod,
+    date: data.date || formatDisplayDate(data.invoiceDate) || format(new Date(), 'dd/MM/yyyy'),
+    paymentMode: data.paymentMode || 'CASH',
+    branchName: data.branchName,
+  };
+  // A replacement function keeps a $ in a value as it is.
+  return String(template).replace(/\{(\w+)\}/g, (_, name) =>
+    Object.prototype.hasOwnProperty.call(values, name) ? String(values[name] ?? '') : ''
+  );
 }
 
 /**
@@ -104,51 +134,6 @@ export async function openWhatsAppChat(phoneNumber, message) {
   }
 }
 
-/**
- * Share an invoice via WhatsApp (opening wa.me chat with rendered message) and/or
- * sharing the generated PDF file via expo-sharing.
- */
-export async function shareViaWhatsApp(
-  phoneNumber,
-  pdfUri,
-  invoiceData = {},
-  templateMessage = '',
-  options = {}
-) {
-  const message = templateMessage || buildFallbackMessage(invoiceData);
-  const mode = options.mode || 'auto'; // 'auto' | 'chat' | 'pdf' | 'both'
-
-  if (mode === 'pdf') {
-    if (!pdfUri) throw new Error('PDF URI is required to share file');
-    await shareInvoicePdf(pdfUri, { dialogTitle: options.dialogTitle || 'Share Invoice PDF' });
-    return;
-  }
-
-  if (mode === 'chat') {
-    await openWhatsAppChat(phoneNumber, message);
-    return;
-  }
-
-  if (mode === 'both') {
-    if (pdfUri) {
-      await shareInvoicePdf(pdfUri, { dialogTitle: options.dialogTitle || 'Share Invoice PDF' });
-    }
-    if (phoneNumber) {
-      await openWhatsAppChat(phoneNumber, message);
-    }
-    return;
-  }
-
-  // 'auto': open WhatsApp chat with message when phone is provided; share PDF when only PDF or requested
-  if (phoneNumber) {
-    await openWhatsAppChat(phoneNumber, message);
-  } else if (pdfUri) {
-    await shareInvoicePdf(pdfUri, { dialogTitle: options.dialogTitle || 'Share Invoice PDF' });
-  } else {
-    throw new Error('No phone number or PDF provided for WhatsApp sharing');
-  }
-}
-
 const WHATSAPP_PKG = 'com.whatsapp';
 const WHATSAPP_BUSINESS_PKG = 'com.whatsapp.w4b';
 
@@ -179,18 +164,15 @@ const IMAGE_WIDTH = 1600;
 
 /**
  * Send a bill or a reminder on WhatsApp as a PNG image with the message as its caption.
- * The image is made from the PDF. Open the customer's chat when the phone number is known.
- * If the native module is missing or fails, use the system share sheet with the PDF.
+ * The image is made from the PDF. The PDF itself is never sent.
+ * Without the image, open the customer's chat with the text only.
+ * Returns { imageAdded } or { cancelled: true }. The user must still press Send in WhatsApp.
  */
 export async function sendInvoiceOnWhatsApp({ phone, pdfUri, message, invoiceData = {} } = {}) {
-  const text = appendBillExtras(message || buildFallbackMessage(invoiceData), invoiceData);
-  if (!pdfUri) {
-    if (!phone) throw new Error('No phone number or bill to send on WhatsApp');
-    await openWhatsAppChat(phone, text);
-    return;
-  }
+  const textFor = (withImage) =>
+    appendBillExtras(message || buildFallbackMessage(invoiceData, { withImage }), invoiceData);
 
-  if (Platform.OS === 'android' && EztrackWhatsApp?.sendImage) {
+  if (pdfUri && Platform.OS === 'android' && EztrackWhatsApp?.sendImage) {
     const [hasWa, hasWaBiz] = await Promise.all([
       isAppInstalled(WHATSAPP_PKG),
       isAppInstalled(WHATSAPP_BUSINESS_PKG),
@@ -198,7 +180,7 @@ export async function sendInvoiceOnWhatsApp({ phone, pdfUri, message, invoiceDat
     let packageName = null;
     if (hasWa && hasWaBiz) {
       packageName = await chooseWhatsAppApp();
-      if (!packageName) return;
+      if (!packageName) return { cancelled: true };
     } else if (hasWa) {
       packageName = WHATSAPP_PKG;
     } else if (hasWaBiz) {
@@ -210,16 +192,20 @@ export async function sendInvoiceOnWhatsApp({ phone, pdfUri, message, invoiceDat
         const contentUri = await FileSystem.getContentUriAsync(pngUri);
         await EztrackWhatsApp.sendImage(
           contentUri,
-          text,
+          textFor(true),
           formatPhoneForWhatsApp(phone) || null,
           packageName
         );
-        return;
+        return { imageAdded: true };
       } catch (_) {
-        // Fall through to the share sheet.
+        // Open the chat with the text only.
       }
     }
   }
 
-  await shareInvoicePdf(pdfUri, { dialogTitle: 'Send on WhatsApp' });
+  if (!formatPhoneForWhatsApp(phone)) {
+    throw new Error('No phone number. Add a phone number and try again.');
+  }
+  await openWhatsAppChat(phone, textFor(false));
+  return { imageAdded: false };
 }

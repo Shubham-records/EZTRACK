@@ -21,7 +21,8 @@ import AccessDenied from '../../components/AccessDenied';
 import { colors } from '../../theme/colors';
 import {
   PERIODS,
-  DEFAULT_SETTINGS,
+  SettingsLoadError,
+  toFieldBool,
   SettingsSubHeader,
   OfflineOnlineOnlyNotice,
   SettingSwitchRow,
@@ -66,9 +67,10 @@ export default function PtPricingSettingsScreen({ navigation }) {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
-  const [enablePT, setEnablePT] = useState(DEFAULT_SETTINGS.enablePersonalTraining);
-  const [initialEnablePT, setInitialEnablePT] = useState(DEFAULT_SETTINGS.enablePersonalTraining);
+  const [enablePT, setEnablePT] = useState(null);
+  const [initialEnablePT, setInitialEnablePT] = useState(null);
 
   const [matrix, setMatrix] = useState({});
   const [initialMatrix, setInitialMatrix] = useState({});
@@ -77,6 +79,24 @@ export default function PtPricingSettingsScreen({ navigation }) {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newPlanName, setNewPlanName] = useState('');
   const [planNameError, setPlanNameError] = useState('');
+
+  const applySettings = useCallback(
+    async (settingsRes) => {
+      let data = null;
+      if (settingsRes.ok && settingsRes.data) {
+        await syncSettingsCache(settingsRes.data, gymId);
+        data = settingsRes.data;
+      } else {
+        const cached = await loadBillingCache(BILLING_CACHE_KEYS.GYM_SETTINGS, gymId);
+        data = cached?.data || null;
+      }
+      if (!data) return;
+      const val = toFieldBool(data.enablePersonalTraining);
+      setEnablePT(val);
+      setInitialEnablePT(val);
+    },
+    [gymId]
+  );
 
   const fetchData = useCallback(async () => {
     if (userRole === 'STAFF') {
@@ -90,19 +110,7 @@ export default function PtPricingSettingsScreen({ navigation }) {
         api.get('/api/settings/pricing/pt-matrix', { skipOfflineQueue: true }),
       ]);
 
-      if (settingsRes.ok && settingsRes.data) {
-        await syncSettingsCache(settingsRes.data, gymId);
-        const val = Boolean(settingsRes.data.enablePersonalTraining);
-        setEnablePT(val);
-        setInitialEnablePT(val);
-      } else {
-        const cachedSettings = await loadBillingCache(BILLING_CACHE_KEYS.GYM_SETTINGS, gymId);
-        if (cachedSettings?.data) {
-          const val = Boolean(cachedSettings.data.enablePersonalTraining);
-          setEnablePT(val);
-          setInitialEnablePT(val);
-        }
-      }
+      await applySettings(settingsRes);
 
       if (ptRes.ok && ptRes.data && typeof ptRes.data === 'object') {
         await syncPtMatrixCache(ptRes.data, gymId);
@@ -126,11 +134,27 @@ export default function PtPricingSettingsScreen({ navigation }) {
     } finally {
       setLoading(false);
     }
-  }, [gymId, showToast, userRole]);
+  }, [applySettings, gymId, showToast, userRole]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  // Try again keeps unsaved matrix edits. Without edits, it loads the matrix too.
+  const handleRetry = useCallback(async () => {
+    if (JSON.stringify(matrix) === JSON.stringify(initialMatrix)) {
+      await fetchData();
+      return;
+    }
+    setRetrying(true);
+    try {
+      await applySettings(await api.get('/api/settings', { skipOfflineQueue: true }));
+    } catch (_) {
+      showToast('Failed to load settings', 'error');
+    } finally {
+      setRetrying(false);
+    }
+  }, [applySettings, fetchData, initialMatrix, matrix, showToast]);
 
   const isDirty = useMemo(
     () => enablePT !== initialEnablePT || JSON.stringify(matrix) !== JSON.stringify(initialMatrix),
@@ -241,7 +265,9 @@ export default function PtPricingSettingsScreen({ navigation }) {
         );
         if (res.ok && res.data) {
           await syncSettingsCache(res.data, gymId);
-          setInitialEnablePT(Boolean(res.data.enablePersonalTraining));
+          const saved = toFieldBool(res.data.enablePersonalTraining);
+          setEnablePT(saved);
+          setInitialEnablePT(saved);
         } else {
           ok = false;
           showToast(api.extractErrorMessage(res.data, 'Failed to save PT setting'), 'error');
@@ -331,12 +357,15 @@ export default function PtPricingSettingsScreen({ navigation }) {
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <OfflineOnlineOnlyNotice />
 
+          {enablePT === null && <SettingsLoadError onRetry={handleRetry} retrying={retrying} />}
+
           <SettingSwitchRow
             testID="settings-pt-enable-switch"
             label="Enable Personal Training"
             description="When enabled, billing forms will show an option to add personal training"
             value={enablePT}
             onValueChange={setEnablePT}
+            disabled={enablePT === null}
           />
 
           {planNames.length === 0 ? (
@@ -398,7 +427,7 @@ export default function PtPricingSettingsScreen({ navigation }) {
             testID="settings-pt-pricing-save-btn"
             title={saving ? 'Saving...' : 'Save Changes'}
             loading={saving}
-            disabled={!isDirty}
+            disabled={!isDirty || enablePT === null}
             onPress={handleSave}
           />
         </ScrollView>

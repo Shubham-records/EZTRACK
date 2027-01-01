@@ -11,37 +11,59 @@ import {
 } from '../../services/api';
 import { BILLING_CACHE_KEYS, saveBillingCache } from '../../services/billingCache';
 import { colors } from '../../theme/colors';
+import Button from '../../components/Button';
 
 export const PERIODS = ['Daily', 'Monthly', 'Quaterly', 'HalfYearly', 'Yearly'];
 export const BILLING_TYPES = ['Admission', 'Re-Admission', 'Renewal', 'Protein'];
 
-export const DEFAULT_SETTINGS = {
-  currency: 'INR',
-  dateFormat: 'DD/MM/YYYY',
-  timezone: 'Asia/Kolkata',
-  financialYearStart: 'April',
-  enableGST: false,
-  memberGSTPercent: 18,
-  proteinGSTPercent: 18,
-  gstin: '',
-  showGSTBreakup: true,
-  hsnService: '99979',
-  hsnGoods: '21069099',
-  invoicePrefix: 'EZT-',
-  receiptPrefix: 'RCP-',
-  invoiceStartNumber: 1,
-  showLogoOnInvoice: true,
-  lowStockThreshold: 5,
-  expiryWarningDays: 30,
-  enableWhatsAppReminders: true,
-  reminderDaysBefore: 3,
-  expiryRange: 30,
-  postExpiryGraceDays: 30,
-  admissionExpiryDays: 365,
-  readmissionDiscount: 50,
-  admissionFee: 0,
-  reAdmissionFee: 0,
-  enablePersonalTraining: false,
+// The backend owns the setting defaults. Do not add defaults here.
+export const toFieldText = (value) => (value === null || value === undefined ? '' : String(value));
+
+// A missing boolean stays undefined, so that Save does not send it.
+export const toFieldBool = (value) =>
+  value === null || value === undefined ? undefined : Boolean(value);
+
+// A blank text that the user did not change is not sent. It can be a value that did not load.
+export const textOrOmit = (value, initialValue) =>
+  value === '' && initialValue === '' ? undefined : value;
+
+// A blank text is not sent. The saved value stays.
+export const keptTextOrOmit = (value) => (String(value ?? '').trim() === '' ? undefined : value);
+
+// Each field is [value now, value at load]. Tell the user when a field that they emptied was not saved.
+export const savedMessage = (successText, fields) =>
+  fields.some(([now, before]) => String(now ?? '').trim() === '' && String(before ?? '') !== '')
+    ? `${successText}. Some empty fields kept their saved value.`
+    : successText;
+
+// Rules are [key, label, text, type]. The types are 'min1', 'zero' and 'percent'.
+// An empty field has no error. It keeps the saved value.
+export const numberErrors = (rules) => {
+  const errors = {};
+  rules.forEach(([key, label, text, type]) => {
+    const trimmed = String(text ?? '').trim();
+    if (trimmed === '') return;
+    const n = Number(trimmed);
+    if (type === 'min1') {
+      if (!(Number.isInteger(n) && n >= 1)) errors[key] = `${label} must be 1 or more.`;
+    } else if (type === 'percent') {
+      if (!(n >= 0 && n <= 100)) errors[key] = `${label} must be 0 to 100.`;
+    } else if (!(Number.isFinite(n) && n >= 0)) {
+      errors[key] = `${label} must be 0 or more.`;
+    }
+  });
+  return errors;
+};
+
+// An empty or invalid number gives undefined. JSON drops the key, so the backend keeps its value.
+export const intOrOmit = (text) => {
+  const n = parseInt(text, 10);
+  return Number.isNaN(n) ? undefined : n;
+};
+
+export const floatOrOmit = (text) => {
+  const n = parseFloat(text);
+  return Number.isNaN(n) ? undefined : n;
 };
 
 export async function ensureOnlineOrToast(showToast, message) {
@@ -99,17 +121,6 @@ export async function syncBranchDetailsCache(branchData, gymId) {
   return await saveBillingCache(BILLING_CACHE_KEYS.BRANCH_DETAILS, branchData, gymId);
 }
 
-export async function syncWhatsappTemplatesCache(templatesList, gymId) {
-  if (!Array.isArray(templatesList)) return false;
-  await saveBillingCache('whatsapp_templates', templatesList, gymId);
-  await Promise.all(
-    templatesList
-      .filter((t) => t?.templateType)
-      .map((t) => saveBillingCache(`whatsapp_template_${t.templateType}`, t, gymId))
-  );
-  return true;
-}
-
 export function OfflineOnlineOnlyNotice({ message, testID = 'settings-offline-banner' }) {
   const { isOnline, isBackendUnreachable, probeReachability } = useSync();
 
@@ -140,6 +151,20 @@ export function OfflineOnlineOnlyNotice({ message, testID = 'settings-offline-ba
       <Text style={[styles.offlineText, { color: colors.warning }]}>
         {message || defaultText}
       </Text>
+    </View>
+  );
+}
+
+export function SettingsLoadError({ onRetry, retrying = false }) {
+  const { theme } = useTheme();
+
+  return (
+    <View testID="settings-load-error" style={styles.loadError}>
+      <Ionicons name="alert-circle-outline" size={36} color={colors.warning} />
+      <Text style={[styles.loadErrorText, { color: theme.colors.text }]}>
+        Settings did not load. Check your connection.
+      </Text>
+      <Button testID="settings-load-retry" title="Try again" loading={retrying} onPress={onRetry} />
     </View>
   );
 }
@@ -220,7 +245,7 @@ export function SettingSwitchRow({
         testID={testID}
         value={Boolean(value)}
         onValueChange={onValueChange}
-        disabled={disabled}
+        disabled={disabled || value === undefined || value === null}
         thumbColor={value ? colors.primary : '#f4f3f4'}
         trackColor={{ false: '#767577', true: `${colors.primary}50` }}
       />
@@ -229,6 +254,16 @@ export function SettingSwitchRow({
 }
 
 const styles = StyleSheet.create({
+  loadError: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 12,
+  },
+  loadErrorText: {
+    fontSize: 14,
+    textAlign: 'center',
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',

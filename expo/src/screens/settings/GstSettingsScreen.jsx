@@ -9,7 +9,14 @@ import Input from '../../components/Input';
 import Button from '../../components/Button';
 import AccessDenied from '../../components/AccessDenied';
 import {
-  DEFAULT_SETTINGS,
+  SettingsLoadError,
+  toFieldBool,
+  textOrOmit,
+  keptTextOrOmit,
+  numberErrors,
+  savedMessage,
+  toFieldText,
+  floatOrOmit,
   SettingsSubHeader,
   OfflineOnlineOnlyNotice,
   SettingSwitchRow,
@@ -17,14 +24,14 @@ import {
   syncSettingsCache,
 } from './settingsShared';
 
-const pickFields = (src = {}) => ({
-  enableGST: Boolean(src.enableGST ?? DEFAULT_SETTINGS.enableGST),
-  memberGSTPercent: String(src.memberGSTPercent ?? DEFAULT_SETTINGS.memberGSTPercent),
-  proteinGSTPercent: String(src.proteinGSTPercent ?? DEFAULT_SETTINGS.proteinGSTPercent),
-  gstin: src.gstin || '',
-  showGSTBreakup: src.showGSTBreakup !== undefined ? Boolean(src.showGSTBreakup) : DEFAULT_SETTINGS.showGSTBreakup,
-  hsnService: src.hsnService ?? DEFAULT_SETTINGS.hsnService,
-  hsnGoods: src.hsnGoods ?? DEFAULT_SETTINGS.hsnGoods,
+const pickFields = (src) => ({
+  enableGST: toFieldBool(src.enableGST),
+  memberGSTPercent: toFieldText(src.memberGSTPercent),
+  proteinGSTPercent: toFieldText(src.proteinGSTPercent),
+  gstin: toFieldText(src.gstin),
+  showGSTBreakup: toFieldBool(src.showGSTBreakup),
+  hsnService: toFieldText(src.hsnService),
+  hsnGoods: toFieldText(src.hsnGoods),
 });
 
 export default function GstSettingsScreen({ navigation }) {
@@ -34,8 +41,9 @@ export default function GstSettingsScreen({ navigation }) {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState(() => pickFields(DEFAULT_SETTINGS));
-  const [initialForm, setInitialForm] = useState(() => pickFields(DEFAULT_SETTINGS));
+  const [form, setForm] = useState(null);
+  const [initialForm, setInitialForm] = useState(null);
+  const [errors, setErrors] = useState({});
 
   const fetchSettings = useCallback(async () => {
     if (userRole === 'STAFF') {
@@ -72,23 +80,34 @@ export default function GstSettingsScreen({ navigation }) {
   }, [fetchSettings]);
 
   const isDirty = useMemo(
-    () => JSON.stringify(form) !== JSON.stringify(initialForm),
+    () => form !== null && JSON.stringify(form) !== JSON.stringify(initialForm),
     [form, initialForm]
   );
 
   const handleSave = async () => {
     if (!(await ensureOnlineOrToast(showToast))) return;
 
+    const nextErrors = numberErrors([
+      ['memberGSTPercent', 'Member GST %', form.memberGSTPercent, 'percent'],
+      ['proteinGSTPercent', 'Protein GST %', form.proteinGSTPercent, 'percent'],
+    ]);
+    setErrors(nextErrors);
+    const firstError = Object.values(nextErrors)[0];
+    if (firstError) {
+      showToast(firstError, 'error');
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
         enableGST: form.enableGST,
-        memberGSTPercent: parseFloat(form.memberGSTPercent) || 0,
-        proteinGSTPercent: parseFloat(form.proteinGSTPercent) || 0,
-        gstin: form.gstin.trim(),
+        memberGSTPercent: floatOrOmit(form.memberGSTPercent),
+        proteinGSTPercent: floatOrOmit(form.proteinGSTPercent),
+        gstin: textOrOmit(form.gstin.trim(), initialForm.gstin),
         showGSTBreakup: form.showGSTBreakup,
-        hsnService: form.hsnService.trim(),
-        hsnGoods: form.hsnGoods.trim(),
+        hsnService: keptTextOrOmit(form.hsnService.trim()),
+        hsnGoods: keptTextOrOmit(form.hsnGoods.trim()),
       };
       const res = await api.put('/api/settings', payload, { skipOfflineQueue: true });
       if (res.ok && res.data) {
@@ -96,7 +115,10 @@ export default function GstSettingsScreen({ navigation }) {
         const next = pickFields(res.data);
         setForm(next);
         setInitialForm(next);
-        showToast('GST & tax settings saved successfully', 'success');
+        showToast(
+          savedMessage('GST & tax settings saved successfully', [[form.memberGSTPercent, initialForm.memberGSTPercent], [form.proteinGSTPercent, initialForm.proteinGSTPercent], [form.hsnService, initialForm.hsnService], [form.hsnGoods, initialForm.hsnGoods]]),
+          'success'
+        );
       } else {
         showToast(api.extractErrorMessage(res.data, 'Failed to save GST settings'), 'error');
       }
@@ -133,6 +155,10 @@ export default function GstSettingsScreen({ navigation }) {
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
+      ) : !form ? (
+        <View style={styles.center}>
+          <SettingsLoadError onRetry={fetchSettings} />
+        </View>
       ) : (
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <OfflineOnlineOnlyNotice />
@@ -152,7 +178,11 @@ export default function GstSettingsScreen({ navigation }) {
                   label="Member GST %"
                   keyboardType="decimal-pad"
                   value={form.memberGSTPercent}
-                  onChangeText={(t) => setForm((p) => ({ ...p, memberGSTPercent: t }))}
+                  onChangeText={(t) => {
+                    setForm((p) => ({ ...p, memberGSTPercent: t }));
+                    setErrors((e) => ({ ...e, memberGSTPercent: undefined }));
+                  }}
+                  error={errors.memberGSTPercent}
                 />
 
                 <Input
@@ -160,7 +190,11 @@ export default function GstSettingsScreen({ navigation }) {
                   label="Protein GST %"
                   keyboardType="decimal-pad"
                   value={form.proteinGSTPercent}
-                  onChangeText={(t) => setForm((p) => ({ ...p, proteinGSTPercent: t }))}
+                  onChangeText={(t) => {
+                    setForm((p) => ({ ...p, proteinGSTPercent: t }));
+                    setErrors((e) => ({ ...e, proteinGSTPercent: undefined }));
+                  }}
+                  error={errors.proteinGSTPercent}
                 />
 
                 <Input

@@ -35,6 +35,13 @@ import {
   paidMissingError,
   parseApiDate,
 } from '../../services/pricing';
+import {
+  billSettings,
+  settingsBlockText,
+  SETTINGS_LOADING_TEXT,
+  PRICES_FAILED_TEXT,
+} from '../../services/gymSettings';
+import SettingsNeeded from '../../components/SettingsNeeded';
 import MoneySummary from '../../components/MoneySummary';
 import Input from '../../components/Input';
 import PhotoPicker from '../../components/PhotoPicker';
@@ -122,27 +129,30 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
   const [isAdmissionActive, setIsAdmissionActive] = useState(false);
   const [showingSavedConfig, setShowingSavedConfig] = useState(false);
   const [memberMatrixFailed, setMemberMatrixFailed] = useState(false);
-  // A lookup before the settings load uses a fee of 0.
+  // A lookup waits until the settings load.
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [termsPoints, setTermsPoints] = useState([]);
-  const [gymSettings, setGymSettings] = useState({
-    admissionFee: 0,
-    reAdmissionFee: 0,
-    readmissionDiscount: 50,
-    admissionExpiryDays: 365,
-  });
+  // Null until the gym settings are known.
+  const [gymSettings, setGymSettings] = useState(null);
+  const [settingsFromCache, setSettingsFromCache] = useState(false);
+  const [discountNeeded, setDiscountNeeded] = useState(false);
+  const [reloadCount, setReloadCount] = useState(0);
 
   // Load pricing matrices, settings, and terms on mount (with billingCache offline fallback)
   useEffect(() => {
     let cancelled = false;
     const loadConfig = async () => {
       try {
-        const [{ memberMatrix, ptMatrix, settings, fromCache, memberMatrixFailed: matrixFailed }, terms] =
-          await Promise.all([
-            loadPricingContext({ gymId }),
-            loadTermsFor('Re-Admission', { gymId }),
-          ]);
+        // The terms do not hold up the lookup.
+        loadTermsFor('Re-Admission', { gymId })
+          .then((terms) => {
+            if (!cancelled) setTermsPoints(Array.isArray(terms) ? terms : []);
+          })
+          .catch(() => {});
+        const pricingCtx = await loadPricingContext({ gymId });
         if (cancelled) return;
+        const { memberMatrix, ptMatrix, settings, fromCache, memberMatrixFailed: matrixFailed } =
+          pricingCtx;
 
         setPricingMatrix(memberMatrix || {});
         setPlans(getPlanTypes(memberMatrix));
@@ -150,24 +160,17 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
         setPtPlans(getPtPlans(ptMatrix));
         setShowingSavedConfig(Boolean(fromCache));
         setMemberMatrixFailed(Boolean(matrixFailed));
-        setTermsPoints(Array.isArray(terms) ? terms : []);
 
-        if (settings && Object.keys(settings).length > 0) {
-          const discount = parseFloat(settings.readmissionDiscount);
-          const sv = {
-            admissionFee: parseFloat(settings.admissionFee) || 0,
-            reAdmissionFee: parseFloat(settings.reAdmissionFee) || 0,
-            readmissionDiscount: Number.isNaN(discount) ? 50 : discount,
-            admissionExpiryDays: Number.isNaN(parseInt(settings.admissionExpiryDays, 10))
-              ? 365
-              : parseInt(settings.admissionExpiryDays, 10),
-          };
-          setGymSettings(sv);
+        const sv = billSettings(settings);
+        setGymSettings(sv);
+        setSettingsFromCache(Boolean(pricingCtx.settingsFromCache));
+        setDiscountNeeded(false);
+        if (sv) {
           // Do not change the fee of a member that is on the form.
           setFormData((prev) =>
             prev.MembershipReceiptnumber ? prev : { ...prev, admissionPrice: String(sv.reAdmissionFee) }
           );
-          if (settings.enablePersonalTraining) {
+          if (sv.enablePersonalTraining) {
             setEnablePersonalTraining(true);
           }
         }
@@ -179,7 +182,20 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
     return () => {
       cancelled = true;
     };
-  }, [gymId]);
+  }, [gymId, reloadCount]);
+
+  const retrySettings = () => {
+    setSettingsLoaded(false);
+    setReloadCount((n) => n + 1);
+  };
+
+  // A Daily plan has no admission expiry date.
+  const billBlockText = (period) =>
+    settingsBlockText(
+      gymSettings,
+      settingsFromCache,
+      period === 'Daily' ? [] : ['admissionExpiryDays']
+    );
 
   const computeBasePrice = useCallback(
     (planType, planPeriod) => getPlanPrice(pricingMatrix, planType, planPeriod),
@@ -228,7 +244,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
       formData.DateOfReJoin,
       formData.PlanPeriod,
       0,
-      gymSettings.admissionExpiryDays
+      gymSettings?.admissionExpiryDays
     );
     setFormData((prev) => ({
       ...prev,
@@ -236,10 +252,29 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
       NextDuedate: nextDue,
     }));
     // NextDuedate: a lookup puts the old date of the member in the form. Calculate it again.
-  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.NextDuedate, gymSettings.admissionExpiryDays]);
+  }, [formData.PlanPeriod, formData.DateOfReJoin, formData.NextDuedate, gymSettings?.admissionExpiryDays]);
 
   const fetchClientData = async () => {
     if (!settingsLoaded) return;
+    // Remove the last client and their amounts, so that Confirm cannot bill them.
+    setFormData((prev) => ({
+      ...EMPTY_FORM(),
+      paymentMode: prev.paymentMode,
+      agreeTerms: prev.agreeTerms,
+      admissionPrice: String(gymSettings?.reAdmissionFee || 0),
+    }));
+    setPhoto(null);
+    setExistingImageUrl(null);
+    setIsAdmissionActive(false);
+    setFieldErrors({});
+    setPaidError('');
+    // The lookup needs the expiry days to know if the admission is still active.
+    const lookupBlock = settingsBlockText(gymSettings, settingsFromCache, ['admissionExpiryDays']);
+    if (lookupBlock) {
+      showToast(lookupBlock, 'error');
+      return;
+    }
+    setDiscountNeeded(false);
     const cleanNum = clientNumber.trim();
     if (!cleanNum || isNaN(Number(cleanNum))) {
       showToast('Enter a valid numeric Client ID', 'error');
@@ -263,7 +298,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
         if (res.status === 404) {
           setFormData({
             ...EMPTY_FORM(),
-            admissionPrice: String(gymSettings.reAdmissionFee || 0),
+            admissionPrice: String(gymSettings?.reAdmissionFee || 0),
           });
           setIsAdmissionActive(false);
           setFieldErrors({});
@@ -275,17 +310,24 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
       }
 
       const data = res.data;
-      showToast('Client found', 'success');
       setFieldErrors({});
-      setPhoto(null);
-      setExistingImageUrl(data.imageUrl || null);
-
       let admissionActive = false;
       let computedAdmissionPrice = gymSettings.reAdmissionFee;
       const joinDate = parseApiDate(data.DateOfJoining);
       if (joinDate) {
         const daysSinceJoining = Math.floor((new Date() - joinDate) / (1000 * 60 * 60 * 24));
         if (daysSinceJoining <= gymSettings.admissionExpiryDays) {
+          // The discount has no effect on an admission fee of 0.
+          const discountBlock = settingsBlockText(
+            gymSettings,
+            settingsFromCache,
+            gymSettings.admissionFee > 0 ? ['readmissionDiscount'] : []
+          );
+          if (discountBlock) {
+            setDiscountNeeded(true);
+            showToast(discountBlock, 'error');
+            return;
+          }
           admissionActive = true;
           computedAdmissionPrice = Math.max(
             0,
@@ -294,6 +336,9 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
         }
       }
 
+      setPhoto(null);
+      setExistingImageUrl(data.imageUrl || null);
+      showToast('Client found', 'success');
       setIsAdmissionActive(admissionActive);
       setFormData((prev) => {
         const next = {
@@ -335,9 +380,9 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
     setFieldErrors({});
     setFormData({
       ...EMPTY_FORM(),
-      admissionPrice: String(gymSettings.reAdmissionFee || 0),
+      admissionPrice: String(gymSettings?.reAdmissionFee || 0),
     });
-  }, [gymSettings.reAdmissionFee]);
+  }, [gymSettings?.reAdmissionFee]);
 
   const handlePlanChange = (plan) => {
     const nextPeriods = getPlanPeriods(pricingMatrix, plan);
@@ -353,6 +398,12 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
   };
 
   const handleSubmit = async () => {
+    const blockText = settingsLoaded ? billBlockText(formData.PlanPeriod) : SETTINGS_LOADING_TEXT;
+    if (blockText) {
+      showToast(blockText, 'error');
+      return;
+    }
+
     const showFirstError = (errs) => {
       if (scrollToFirstError) {
         scrollToFirstError(errs, (_key, message) => {
@@ -632,6 +683,19 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
         </Text>
       )}
 
+      <SettingsNeeded
+        testID="readmission-settings-error"
+        message={
+          !settingsLoaded
+            ? ''
+            : discountNeeded
+              ? settingsBlockText(gymSettings, settingsFromCache, ['readmissionDiscount'])
+              : billBlockText(formData.PlanPeriod) ||
+                (memberMatrixFailed ? PRICES_FAILED_TEXT : '')
+        }
+        onRetry={retrySettings}
+      />
+
       {/* Search by Client ID */}
       <View ref={registerField?.('clientNumber')} collapsable={false} style={styles.searchRow}>
         <View style={{ flex: 1, marginRight: 8 }}>
@@ -646,7 +710,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
               if (!t.trim() && formData.Name) {
                 setFormData({
                   ...EMPTY_FORM(),
-                  admissionPrice: String(gymSettings.reAdmissionFee || 0),
+                  admissionPrice: String(gymSettings?.reAdmissionFee || 0),
                 });
                 setIsAdmissionActive(false);
                 setFieldErrors({});
@@ -828,7 +892,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
             </Text>
             {isAdmissionActive && (
               <Text style={{ color: colors.success, fontSize: 11, fontWeight: '600', marginTop: 2 }}>
-                Active: ₹{gymSettings.admissionFee} − {gymSettings.readmissionDiscount}%
+                Active: ₹{gymSettings?.admissionFee} − {gymSettings?.readmissionDiscount ?? 0}%
               </Text>
             )}
           </View>

@@ -9,7 +9,12 @@ import Input from '../../components/Input';
 import Button from '../../components/Button';
 import AccessDenied from '../../components/AccessDenied';
 import {
-  DEFAULT_SETTINGS,
+  SettingsLoadError,
+  toFieldBool,
+  savedMessage,
+  numberErrors,
+  toFieldText,
+  intOrOmit,
   SettingsSubHeader,
   OfflineOnlineOnlyNotice,
   SettingSwitchRow,
@@ -17,12 +22,9 @@ import {
   syncSettingsCache,
 } from './settingsShared';
 
-const pickFields = (src = {}) => ({
-  enableWhatsAppReminders:
-    src.enableWhatsAppReminders !== undefined
-      ? Boolean(src.enableWhatsAppReminders)
-      : DEFAULT_SETTINGS.enableWhatsAppReminders,
-  reminderDaysBefore: String(src.reminderDaysBefore ?? DEFAULT_SETTINGS.reminderDaysBefore),
+const pickFields = (src) => ({
+  enableWhatsAppReminders: toFieldBool(src.enableWhatsAppReminders),
+  reminderDaysBefore: toFieldText(src.reminderDaysBefore),
 });
 
 export default function NotificationSettingsScreen({ navigation }) {
@@ -32,8 +34,9 @@ export default function NotificationSettingsScreen({ navigation }) {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState(() => pickFields(DEFAULT_SETTINGS));
-  const [initialForm, setInitialForm] = useState(() => pickFields(DEFAULT_SETTINGS));
+  const [form, setForm] = useState(null);
+  const [initialForm, setInitialForm] = useState(null);
+  const [errors, setErrors] = useState({});
 
   const fetchSettings = useCallback(async () => {
     if (userRole === 'STAFF') {
@@ -70,18 +73,28 @@ export default function NotificationSettingsScreen({ navigation }) {
   }, [fetchSettings]);
 
   const isDirty = useMemo(
-    () => JSON.stringify(form) !== JSON.stringify(initialForm),
+    () => form !== null && JSON.stringify(form) !== JSON.stringify(initialForm),
     [form, initialForm]
   );
 
   const handleSave = async () => {
     if (!(await ensureOnlineOrToast(showToast))) return;
 
+    const nextErrors = numberErrors([
+      ['reminderDaysBefore', 'Reminder Days Before Expiry', form.reminderDaysBefore, 'min1'],
+    ]);
+    setErrors(nextErrors);
+    const firstError = Object.values(nextErrors)[0];
+    if (firstError) {
+      showToast(firstError, 'error');
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
         enableWhatsAppReminders: form.enableWhatsAppReminders,
-        reminderDaysBefore: parseInt(form.reminderDaysBefore, 10) || 0,
+        reminderDaysBefore: intOrOmit(form.reminderDaysBefore),
       };
       const res = await api.put('/api/settings', payload, { skipOfflineQueue: true });
       if (res.ok && res.data) {
@@ -89,7 +102,10 @@ export default function NotificationSettingsScreen({ navigation }) {
         const next = pickFields(res.data);
         setForm(next);
         setInitialForm(next);
-        showToast('Notification settings saved successfully', 'success');
+        showToast(
+          savedMessage('Notification settings saved successfully', [[form.reminderDaysBefore, initialForm.reminderDaysBefore]]),
+          'success'
+        );
       } else {
         showToast(api.extractErrorMessage(res.data, 'Failed to save notification settings'), 'error');
       }
@@ -126,6 +142,10 @@ export default function NotificationSettingsScreen({ navigation }) {
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
+      ) : !form ? (
+        <View style={styles.center}>
+          <SettingsLoadError onRetry={fetchSettings} />
+        </View>
       ) : (
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <OfflineOnlineOnlyNotice />
@@ -145,7 +165,11 @@ export default function NotificationSettingsScreen({ navigation }) {
                 label="Reminder Days Before Expiry"
                 keyboardType="numeric"
                 value={form.reminderDaysBefore}
-                onChangeText={(t) => setForm((p) => ({ ...p, reminderDaysBefore: t.replace(/[^0-9]/g, '') }))}
+                onChangeText={(t) => {
+                  setForm((p) => ({ ...p, reminderDaysBefore: t.replace(/[^0-9]/g, '') }));
+                  setErrors((e) => ({ ...e, reminderDaysBefore: undefined }));
+                }}
+                error={errors.reminderDaysBefore}
                 hint="Show reminder button this many days before expiry"
                 containerStyle={{ marginBottom: 0 }}
               />

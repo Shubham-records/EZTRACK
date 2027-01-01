@@ -1,6 +1,7 @@
 import { addMonths, addYears, addDays, subDays, format, parse } from 'date-fns';
 import { api } from './api';
 import { BILLING_CACHE_KEYS, saveBillingCache, loadBillingCache } from './billingCache';
+import { loadGymSettings, getWithLimit } from './gymSettings';
 
 const parseYmdDate = (value) => {
   if (!value) return null;
@@ -41,19 +42,23 @@ const normalizeSettings = (raw) => {
 export async function loadPricingContext({ gymId = null } = {}) {
   let memberMatrix = {};
   let ptMatrix = {};
-  let settings = {};
   let fromCache = false;
   let memberMatrixFailed = false;
 
-  const [memberRes, ptRes, settingsRes] = await Promise.all([
-    api.get('/api/settings/pricing/member-matrix').catch(() => ({ ok: false, data: null })),
-    api.get('/api/settings/pricing/pt-matrix').catch(() => ({ ok: false, data: null })),
-    api.get('/api/settings').catch(() => ({ ok: false, data: null })),
+  const [memberRes, ptRes, saved] = await Promise.all([
+    getWithLimit('/api/settings/pricing/member-matrix', {
+      gymId,
+      save: (data, gym) => saveBillingCache(BILLING_CACHE_KEYS.MEMBER_MATRIX, data, gym),
+    }),
+    getWithLimit('/api/settings/pricing/pt-matrix', {
+      gymId,
+      save: (data, gym) => saveBillingCache(BILLING_CACHE_KEYS.PT_MATRIX, data, gym),
+    }),
+    loadGymSettings({ gymId }),
   ]);
 
   if (memberRes?.ok && memberRes.data && typeof memberRes.data === 'object') {
     memberMatrix = memberRes.data;
-    saveBillingCache(BILLING_CACHE_KEYS.MEMBER_MATRIX, memberMatrix, gymId);
   } else {
     const cached = await loadBillingCache(BILLING_CACHE_KEYS.MEMBER_MATRIX, gymId);
     if (cached?.data && typeof cached.data === 'object') {
@@ -66,7 +71,6 @@ export async function loadPricingContext({ gymId = null } = {}) {
 
   if (ptRes?.ok && ptRes.data && typeof ptRes.data === 'object') {
     ptMatrix = ptRes.data;
-    saveBillingCache(BILLING_CACHE_KEYS.PT_MATRIX, ptMatrix, gymId);
   } else {
     const cached = await loadBillingCache(BILLING_CACHE_KEYS.PT_MATRIX, gymId);
     if (cached?.data && typeof cached.data === 'object') {
@@ -75,18 +79,17 @@ export async function loadPricingContext({ gymId = null } = {}) {
     }
   }
 
-  if (settingsRes?.ok && settingsRes.data && typeof settingsRes.data === 'object') {
-    settings = normalizeSettings(settingsRes.data);
-    saveBillingCache(BILLING_CACHE_KEYS.GYM_SETTINGS, settingsRes.data, gymId);
-  } else {
-    const cached = await loadBillingCache(BILLING_CACHE_KEYS.GYM_SETTINGS, gymId);
-    if (cached?.data && typeof cached.data === 'object') {
-      settings = normalizeSettings(cached.data);
-      fromCache = true;
-    }
-  }
+  const settings = normalizeSettings(saved.settings);
+  if (saved.fromCache) fromCache = true;
 
-  return { memberMatrix, ptMatrix, settings, fromCache, memberMatrixFailed };
+  return {
+    memberMatrix,
+    ptMatrix,
+    settings,
+    settingsFromCache: saved.fromCache,
+    fromCache,
+    memberMatrixFailed,
+  };
 }
 
 /**
@@ -234,13 +237,13 @@ export function computeNextDueDate(startDate, planPeriod, extraDays = 0) {
 
 /**
  * Exact port of web NewAdmission / Renewal MembershipExpiryDate (Admission Expiry Date) calculation.
- * Returns '' for Daily plans.
+ * Returns '' for Daily plans, and when the number of days is not known.
  */
 export function computeExpiryDate(
   startDate,
   planPeriod,
   extraDays = 0,
-  admissionExpiryDays = 365
+  admissionExpiryDays
 ) {
   let rawStart = startDate;
   let explicitNextDue = null;
@@ -253,7 +256,7 @@ export function computeExpiryDate(
     explicitNextDue = startDate.nextDueDate || null;
     period = startDate.planPeriod;
     rawExtra = startDate.extraDays ?? 0;
-    rawAdmDays = startDate.admissionExpiryDays ?? 365;
+    rawAdmDays = startDate.admissionExpiryDays;
   }
 
   if (!period || period === 'Daily') return '';
@@ -262,8 +265,8 @@ export function computeExpiryDate(
   const parsedNext = parseYmdDate(nextDueStr);
   if (!parsedNext) return '';
 
-  const parsedDays = parseInt(rawAdmDays, 10);
-  const days = Number.isNaN(parsedDays) ? 365 : parsedDays;
+  const days = parseInt(rawAdmDays, 10);
+  if (!(days >= 1)) return '';
   return format(addDays(parsedNext, days), 'yyyy-MM-dd');
 }
 

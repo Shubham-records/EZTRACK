@@ -18,6 +18,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSync } from '../../context/SyncContext';
+import { useGymSettings, lowStockLimit } from '../../services/gymSettings';
 import { api } from '../../services/api';
 import {
   getCachedProductById,
@@ -139,6 +140,7 @@ export default function SupplementDetailScreen({ navigation, route }) {
   const { gymId } = useAuth();
   const { showToast } = useToast();
   const { items: outboxItems, lastSyncedAt, isOnline } = useSync();
+  const gymSettings = useGymSettings(gymId, lastSyncedAt);
 
   const initialProtein = route?.params?.protein || null;
   const proteinId = route?.params?.proteinId || initialProtein?.id || initialProtein?._id;
@@ -1033,7 +1035,7 @@ export default function SupplementDetailScreen({ navigation, route }) {
                           <Badge label="ARCHIVED" type="danger" size="sm" />
                         ) : (product.Quantity || 0) <= 0 ? (
                           <Badge label="Out of Stock" type="danger" size="sm" />
-                        ) : (product.Quantity || 0) <= 5 ? (
+                        ) : (product.Quantity || 0) <= (lowStockLimit(product, gymSettings) ?? 0) ? (
                           <Badge label={`Low: ${product.Quantity}`} type="warning" size="sm" />
                         ) : (
                           <Badge label={`Stock: ${product.Quantity}`} type="success" size="sm" />

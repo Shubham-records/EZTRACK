@@ -32,7 +32,6 @@ import BillingSettingsScreen from '../screens/settings/BillingSettingsScreen';
 import StockSettingsScreen from '../screens/settings/StockSettingsScreen';
 import NotificationSettingsScreen from '../screens/settings/NotificationSettingsScreen';
 import TermsSettingsScreen from '../screens/settings/TermsSettingsScreen';
-import WhatsappTemplatesSettingsScreen from '../screens/settings/WhatsappTemplatesSettingsScreen';
 import SubscriptionScreen from '../screens/settings/SubscriptionScreen';
 
 const Stack = createNativeStackNavigator();
@@ -149,11 +148,6 @@ export default function AppNavigator() {
                 <Stack.Screen
                   name="SettingsTerms"
                   component={TermsSettingsScreen}
-                  options={{ animation: 'slide_from_right' }}
-                />
-                <Stack.Screen
-                  name="SettingsWhatsappTemplates"
-                  component={WhatsappTemplatesSettingsScreen}
                   options={{ animation: 'slide_from_right' }}
                 />
                 <Stack.Screen

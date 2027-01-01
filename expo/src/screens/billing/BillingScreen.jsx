@@ -40,6 +40,13 @@ import {
   paidOverTotalError,
   paidMissingError,
 } from '../../services/pricing';
+import {
+  billSettings,
+  settingsBlockText,
+  SETTINGS_LOADING_TEXT,
+  PRICES_FAILED_TEXT,
+} from '../../services/gymSettings';
+import SettingsNeeded from '../../components/SettingsNeeded';
 import MoneySummary from '../../components/MoneySummary';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
@@ -191,12 +198,11 @@ export default function BillingScreen({ navigation, route }) {
   // Shared pricing / settings / terms / branch state
   const [memberMatrix, setMemberMatrix] = useState({});
   const [ptMatrix, setPtMatrix] = useState({});
-  const [gymSettings, setGymSettings] = useState({
-    admissionFee: 0,
-    reAdmissionFee: 0,
-    admissionExpiryDays: 365,
-    enablePersonalTraining: false,
-  });
+  // Null until the gym settings are known.
+  const [gymSettings, setGymSettings] = useState(null);
+  const [settingsFromCache, setSettingsFromCache] = useState(false);
+  const feeLoadedRef = useRef(false);
+  const feeTypedRef = useRef(false);
   const [pricingFromCache, setPricingFromCache] = useState(false);
   const [memberMatrixFailed, setMemberMatrixFailed] = useState(false);
   const [pricingLoaded, setPricingLoaded] = useState(false);
@@ -278,42 +284,41 @@ export default function BillingScreen({ navigation, route }) {
   }, []);
 
   const loadSharedBillingConfig = useCallback(async () => {
+    // The terms and the phone code do not hold up the bill forms.
+    const showTerms = (type, setTerms) =>
+      loadTermsFor(type, { gymId })
+        .then((terms) => setTerms(Array.isArray(terms) ? terms : []))
+        .catch(() => {});
+    showTerms('Admission', setAdmissionTerms);
+    showTerms('Renewal', setRenewalTerms);
+    showTerms('Protein', setProteinTerms);
+    loadBranchPhoneCode({ gymId })
+      .then((code) => setCountryCode(code || '+91'))
+      .catch(() => {});
+
     try {
-      const [pricingCtx, admTerms, renTerms, proTerms, phoneCode] = await Promise.all([
-        loadPricingContext({ gymId }),
-        loadTermsFor('Admission', { gymId }),
-        loadTermsFor('Renewal', { gymId }),
-        loadTermsFor('Protein', { gymId }),
-        loadBranchPhoneCode({ gymId }),
-      ]);
+      const pricingCtx = await loadPricingContext({ gymId });
 
       setMemberMatrix(pricingCtx.memberMatrix || {});
       setPtMatrix(pricingCtx.ptMatrix || {});
       setPricingFromCache(Boolean(pricingCtx.fromCache));
       setMemberMatrixFailed(Boolean(pricingCtx.memberMatrixFailed));
-      setAdmissionTerms(Array.isArray(admTerms) ? admTerms : []);
-      setRenewalTerms(Array.isArray(renTerms) ? renTerms : []);
-      setProteinTerms(Array.isArray(proTerms) ? proTerms : []);
-      setCountryCode(phoneCode || '+91');
 
-      const s = pricingCtx.settings || {};
-      const admFee = parseFloat(s.admissionFee) || 0;
-      const admExpiryDays = Number.isNaN(parseInt(s.admissionExpiryDays, 10))
-        ? 365
-        : parseInt(s.admissionExpiryDays, 10);
+      const s = billSettings(pricingCtx.settings);
+      setGymSettings(s);
+      setSettingsFromCache(Boolean(pricingCtx.settingsFromCache));
 
-      setGymSettings({
-        admissionFee: admFee,
-        reAdmissionFee: parseFloat(s.reAdmissionFee) || 0,
-        admissionExpiryDays: admExpiryDays,
-        enablePersonalTraining: Boolean(s.enablePersonalTraining),
-      });
-
-      setAdmissionForm((prev) => ({
-        ...prev,
-        admissionPrice:
-          !prev.Name && prev.admissionPrice === '0' ? String(admFee) : prev.admissionPrice,
-      }));
+      if (s) {
+        const firstLoad = !feeLoadedRef.current && !feeTypedRef.current;
+        feeLoadedRef.current = true;
+        setAdmissionForm((prev) => ({
+          ...prev,
+          admissionPrice:
+            firstLoad || (!prev.Name && prev.admissionPrice === '0')
+              ? String(s.admissionFee)
+              : prev.admissionPrice,
+        }));
+      }
     } catch (_) {}
     // A failed load must not block the forms.
     setPricingLoaded(true);
@@ -420,7 +425,7 @@ export default function BillingScreen({ navigation, route }) {
       admissionForm.DateOfJoining,
       admissionForm.PlanPeriod,
       0,
-      gymSettings.admissionExpiryDays
+      gymSettings?.admissionExpiryDays
     );
     setAdmissionForm((prev) => ({
       ...prev,
@@ -430,7 +435,7 @@ export default function BillingScreen({ navigation, route }) {
   }, [
     admissionForm.PlanPeriod,
     admissionForm.DateOfJoining,
-    gymSettings.admissionExpiryDays,
+    gymSettings?.admissionExpiryDays,
   ]);
 
   // ── Renewal Auto-Calculations ────────────────────────────────────────────────
@@ -473,7 +478,7 @@ export default function BillingScreen({ navigation, route }) {
       renewalForm.DateOfRenewal,
       renewalForm.PlanPeriod,
       0,
-      gymSettings.admissionExpiryDays
+      gymSettings?.admissionExpiryDays
     );
     setRenewalForm((prev) => ({
       ...prev,
@@ -483,8 +488,16 @@ export default function BillingScreen({ navigation, route }) {
   }, [
     renewalForm.PlanPeriod,
     renewalForm.DateOfRenewal,
-    gymSettings.admissionExpiryDays,
+    gymSettings?.admissionExpiryDays,
   ]);
+
+  // A Daily plan has no admission expiry date.
+  const billBlockText = (period) =>
+    settingsBlockText(
+      gymSettings,
+      settingsFromCache,
+      period === 'Daily' ? [] : ['admissionExpiryDays']
+    );
 
   // ── Supplement POS Calculations ──────────────────────────────────────────────
   const pendingStockDeductions = useMemo(
@@ -627,10 +640,10 @@ export default function BillingScreen({ navigation, route }) {
   const resetAdmissionForm = useCallback(() => {
     setApplyAdmissionFee(true);
     setAdmissionPhoto(null);
-    setAdmissionForm(createEmptyAdmissionForm(gymSettings.admissionFee, null));
+    setAdmissionForm(createEmptyAdmissionForm(gymSettings?.admissionFee, null));
     setAdmissionErrors({});
     fetchClientNumber();
-  }, [gymSettings.admissionFee, fetchClientNumber]);
+  }, [gymSettings?.admissionFee, fetchClientNumber]);
 
   const resetRenewalForm = useCallback(() => {
     setSelectedRenewalMember(null);
@@ -728,7 +741,7 @@ export default function BillingScreen({ navigation, route }) {
           }
           setApplyAdmissionFee(true);
           setAdmissionPhoto(null);
-          setAdmissionForm(createEmptyAdmissionForm(gymSettings.admissionFee, null));
+          setAdmissionForm(createEmptyAdmissionForm(gymSettings?.admissionFee, null));
           setAdmissionErrors({});
         } else {
           if (res.photoQueued) {
@@ -831,6 +844,13 @@ export default function BillingScreen({ navigation, route }) {
   };
 
   const handleSubmitAdmission = async () => {
+    const blockText = pricingLoaded
+      ? billBlockText(admissionForm.PlanPeriod)
+      : SETTINGS_LOADING_TEXT;
+    if (blockText) {
+      showToast(blockText, 'error');
+      return;
+    }
     if (!validateAdmission()) return;
 
     setSubmitting(true);
@@ -950,6 +970,11 @@ export default function BillingScreen({ navigation, route }) {
     // Without the prices, the plan check gives a wrong message.
     if (!pricingLoaded) {
       showToast('Plan prices are not loaded yet. Try again in a moment.', 'error');
+      return;
+    }
+    const blockText = billBlockText(renewalForm.PlanPeriod);
+    if (blockText) {
+      showToast(blockText, 'error');
       return;
     }
     const errs = {};
@@ -1203,6 +1228,14 @@ export default function BillingScreen({ navigation, route }) {
   };
 
   const handleSubmitSupplementSale = async () => {
+    // The bill PDF needs the settings. The cart and the form stay.
+    const blockText = pricingLoaded
+      ? settingsBlockText(gymSettings, settingsFromCache)
+      : SETTINGS_LOADING_TEXT;
+    if (blockText) {
+      showToast(blockText, 'error');
+      return;
+    }
     const errs = {};
     if (cartItems.length === 0) errs.product = 'Please add at least one product';
     const custName = supplementForm.customerName.trim();
@@ -1552,6 +1585,17 @@ export default function BillingScreen({ navigation, route }) {
                 </Text>
               )}
 
+              <SettingsNeeded
+                testID="admission-settings-error"
+                message={
+                  pricingLoaded
+                    ? billBlockText(admissionForm.PlanPeriod) ||
+                      (memberMatrixFailed ? PRICES_FAILED_TEXT : '')
+                    : ''
+                }
+                onRetry={loadSharedBillingConfig}
+              />
+
               <PhotoPicker
                 testID="admission-photo-picker"
                 label=""
@@ -1885,7 +1929,10 @@ export default function BillingScreen({ navigation, route }) {
                     keyboardType="numeric"
                     editable={applyAdmissionFee}
                     value={admissionForm.admissionPrice}
-                    onChangeText={(t) => setAdmissionForm((p) => ({ ...p, admissionPrice: t }))}
+                    onChangeText={(t) => {
+                      feeTypedRef.current = true;
+                      setAdmissionForm((p) => ({ ...p, admissionPrice: t }));
+                    }}
                     containerStyle={{ flex: 1 }}
                   />
                 </View>
@@ -2153,6 +2200,17 @@ export default function BillingScreen({ navigation, route }) {
                   Offline - showing saved pricing & terms
                 </Text>
               )}
+
+              <SettingsNeeded
+                testID="renewal-settings-error"
+                message={
+                  pricingLoaded
+                    ? billBlockText(renewalForm.PlanPeriod) ||
+                      (memberMatrixFailed ? PRICES_FAILED_TEXT : '')
+                    : ''
+                }
+                onRetry={loadSharedBillingConfig}
+              />
 
               {!selectedRenewalMember ? (
                 <>
@@ -2661,6 +2719,12 @@ export default function BillingScreen({ navigation, route }) {
               <Text style={[styles.cardSubtitle, { color: theme.colors.textDim }]}>
                 Sell protein supplements and products
               </Text>
+
+              <SettingsNeeded
+                testID="supplement-settings-error"
+                message={pricingLoaded ? settingsBlockText(gymSettings, settingsFromCache) : ''}
+                onRetry={loadSharedBillingConfig}
+              />
 
               {showingCache && (
                 <Text

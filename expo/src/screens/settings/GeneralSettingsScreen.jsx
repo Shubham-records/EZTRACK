@@ -10,7 +10,14 @@ import SelectField from '../../components/SelectField';
 import Button from '../../components/Button';
 import AccessDenied from '../../components/AccessDenied';
 import {
-  DEFAULT_SETTINGS,
+  SettingsLoadError,
+  toFieldBool,
+  keptTextOrOmit,
+  numberErrors,
+  savedMessage,
+  toFieldText,
+  intOrOmit,
+  floatOrOmit,
   SettingsSubHeader,
   OfflineOnlineOnlyNotice,
   SettingSwitchRow,
@@ -40,23 +47,20 @@ const FY_START_OPTIONS = [
   { label: 'January', value: 'January' },
 ];
 
-const pickFields = (src = {}) => ({
-  currency: src.currency || DEFAULT_SETTINGS.currency,
-  dateFormat: src.dateFormat || DEFAULT_SETTINGS.dateFormat,
-  timezone: src.timezone || DEFAULT_SETTINGS.timezone,
-  financialYearStart: src.financialYearStart || DEFAULT_SETTINGS.financialYearStart,
-  expiryRange: String(src.expiryRange ?? DEFAULT_SETTINGS.expiryRange),
-  postExpiryGraceDays: String(src.postExpiryGraceDays ?? DEFAULT_SETTINGS.postExpiryGraceDays),
-  admissionExpiryDays: String(src.admissionExpiryDays ?? DEFAULT_SETTINGS.admissionExpiryDays),
-  readmissionDiscount: String(src.readmissionDiscount ?? DEFAULT_SETTINGS.readmissionDiscount),
-  invoicePrefix: src.invoicePrefix ?? DEFAULT_SETTINGS.invoicePrefix,
-  receiptPrefix: src.receiptPrefix ?? DEFAULT_SETTINGS.receiptPrefix,
-  invoiceStartNumber: String(src.invoiceStartNumber ?? DEFAULT_SETTINGS.invoiceStartNumber),
-  admissionFee: String(src.admissionFee ?? DEFAULT_SETTINGS.admissionFee),
-  showLogoOnInvoice:
-    src.showLogoOnInvoice !== undefined
-      ? Boolean(src.showLogoOnInvoice)
-      : DEFAULT_SETTINGS.showLogoOnInvoice,
+const pickFields = (src) => ({
+  currency: toFieldText(src.currency),
+  dateFormat: toFieldText(src.dateFormat),
+  timezone: toFieldText(src.timezone),
+  financialYearStart: toFieldText(src.financialYearStart),
+  expiryRange: toFieldText(src.expiryRange),
+  postExpiryGraceDays: toFieldText(src.postExpiryGraceDays),
+  admissionExpiryDays: toFieldText(src.admissionExpiryDays),
+  readmissionDiscount: toFieldText(src.readmissionDiscount),
+  invoicePrefix: toFieldText(src.invoicePrefix),
+  receiptPrefix: toFieldText(src.receiptPrefix),
+  invoiceStartNumber: toFieldText(src.invoiceStartNumber),
+  admissionFee: toFieldText(src.admissionFee),
+  showLogoOnInvoice: toFieldBool(src.showLogoOnInvoice),
 });
 
 export default function GeneralSettingsScreen({ navigation }) {
@@ -66,8 +70,8 @@ export default function GeneralSettingsScreen({ navigation }) {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState(() => pickFields(DEFAULT_SETTINGS));
-  const [initialForm, setInitialForm] = useState(() => pickFields(DEFAULT_SETTINGS));
+  const [form, setForm] = useState(null);
+  const [initialForm, setInitialForm] = useState(null);
   const [errors, setErrors] = useState({});
 
   const fetchSettings = useCallback(async () => {
@@ -105,40 +109,43 @@ export default function GeneralSettingsScreen({ navigation }) {
   }, [fetchSettings]);
 
   const isDirty = useMemo(
-    () => JSON.stringify(form) !== JSON.stringify(initialForm),
+    () => form !== null && JSON.stringify(form) !== JSON.stringify(initialForm),
     [form, initialForm]
   );
 
   const handleSave = async () => {
     if (!(await ensureOnlineOrToast(showToast))) return;
 
-    const admFee = parseFloat(form.admissionFee);
-    const startNum = parseInt(form.invoiceStartNumber, 10);
-    const nextErrors = {};
-    if (form.admissionFee !== '' && (Number.isNaN(admFee) || admFee < 0)) {
-      nextErrors.admissionFee = 'Admission fee must be 0 or greater';
-    }
-    if (form.invoiceStartNumber !== '' && (Number.isNaN(startNum) || startNum < 0)) {
-      nextErrors.invoiceStartNumber = 'Starting invoice number must be 0 or greater';
-    }
+    const nextErrors = numberErrors([
+      ['expiryRange', 'Plan Expiry Alert', form.expiryRange, 'min1'],
+      ['postExpiryGraceDays', 'Plan Expiry Grace', form.postExpiryGraceDays, 'min1'],
+      ['admissionExpiryDays', 'Admission Expiry', form.admissionExpiryDays, 'min1'],
+      ['readmissionDiscount', 'Readmission Discount', form.readmissionDiscount, 'percent'],
+      ['invoiceStartNumber', 'Starting Invoice Number', form.invoiceStartNumber, 'min1'],
+      ['admissionFee', 'Admission Fee', form.admissionFee, 'zero'],
+    ]);
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
+    const firstError = Object.values(nextErrors)[0];
+    if (firstError) {
+      showToast(firstError, 'error');
+      return;
+    }
 
     setSaving(true);
     try {
       const payload = {
-        currency: form.currency,
-        dateFormat: form.dateFormat,
-        timezone: form.timezone,
-        financialYearStart: form.financialYearStart,
-        expiryRange: parseInt(form.expiryRange, 10) || 0,
-        postExpiryGraceDays: parseInt(form.postExpiryGraceDays, 10) || 0,
-        admissionExpiryDays: parseInt(form.admissionExpiryDays, 10) || 0,
-        readmissionDiscount: parseInt(form.readmissionDiscount, 10) || 0,
-        invoicePrefix: form.invoicePrefix,
-        receiptPrefix: form.receiptPrefix,
-        invoiceStartNumber: Number.isNaN(startNum) ? 1 : startNum,
-        admissionFee: Number.isNaN(admFee) ? 0 : admFee,
+        currency: form.currency || undefined,
+        dateFormat: form.dateFormat || undefined,
+        timezone: form.timezone || undefined,
+        financialYearStart: form.financialYearStart || undefined,
+        expiryRange: intOrOmit(form.expiryRange),
+        postExpiryGraceDays: intOrOmit(form.postExpiryGraceDays),
+        admissionExpiryDays: intOrOmit(form.admissionExpiryDays),
+        readmissionDiscount: intOrOmit(form.readmissionDiscount),
+        invoicePrefix: keptTextOrOmit(form.invoicePrefix),
+        receiptPrefix: keptTextOrOmit(form.receiptPrefix),
+        invoiceStartNumber: intOrOmit(form.invoiceStartNumber),
+        admissionFee: floatOrOmit(form.admissionFee),
         showLogoOnInvoice: form.showLogoOnInvoice,
       };
       const res = await api.put('/api/settings', payload, { skipOfflineQueue: true });
@@ -147,7 +154,10 @@ export default function GeneralSettingsScreen({ navigation }) {
         const next = pickFields(res.data);
         setForm(next);
         setInitialForm(next);
-        showToast('General settings saved successfully', 'success');
+        showToast(
+          savedMessage('General settings saved successfully', [[form.expiryRange, initialForm.expiryRange], [form.postExpiryGraceDays, initialForm.postExpiryGraceDays], [form.admissionExpiryDays, initialForm.admissionExpiryDays], [form.readmissionDiscount, initialForm.readmissionDiscount], [form.invoiceStartNumber, initialForm.invoiceStartNumber], [form.admissionFee, initialForm.admissionFee], [form.invoicePrefix, initialForm.invoicePrefix], [form.receiptPrefix, initialForm.receiptPrefix]]),
+          'success'
+        );
       } else {
         showToast(api.extractErrorMessage(res.data, 'Failed to save general settings'), 'error');
       }
@@ -183,6 +193,10 @@ export default function GeneralSettingsScreen({ navigation }) {
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
+        </View>
+      ) : !form ? (
+        <View style={styles.center}>
+          <SettingsLoadError onRetry={fetchSettings} />
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
@@ -233,7 +247,11 @@ export default function GeneralSettingsScreen({ navigation }) {
               label="Plan Expiry Alert (Days before Due Date)"
               keyboardType="numeric"
               value={form.expiryRange}
-              onChangeText={(t) => setForm((p) => ({ ...p, expiryRange: t.replace(/[^0-9]/g, '') }))}
+              onChangeText={(t) => {
+                setForm((p) => ({ ...p, expiryRange: t.replace(/[^0-9]/g, '') }));
+                setErrors((e) => ({ ...e, expiryRange: undefined }));
+              }}
+              error={errors.expiryRange}
               hint='Days to consider members as "Expiring Soon"'
             />
 
@@ -242,7 +260,11 @@ export default function GeneralSettingsScreen({ navigation }) {
               label="Plan Expiry Grace (Days after Due Date)"
               keyboardType="numeric"
               value={form.postExpiryGraceDays}
-              onChangeText={(t) => setForm((p) => ({ ...p, postExpiryGraceDays: t.replace(/[^0-9]/g, '') }))}
+              onChangeText={(t) => {
+                setForm((p) => ({ ...p, postExpiryGraceDays: t.replace(/[^0-9]/g, '') }));
+                setErrors((e) => ({ ...e, postExpiryGraceDays: undefined }));
+              }}
+              error={errors.postExpiryGraceDays}
               hint='Days after expiry to keep in "Expiring Soon"'
             />
 
@@ -251,7 +273,11 @@ export default function GeneralSettingsScreen({ navigation }) {
               label="Admission Expiry (Days after Due Date)"
               keyboardType="numeric"
               value={form.admissionExpiryDays}
-              onChangeText={(t) => setForm((p) => ({ ...p, admissionExpiryDays: t.replace(/[^0-9]/g, '') }))}
+              onChangeText={(t) => {
+                setForm((p) => ({ ...p, admissionExpiryDays: t.replace(/[^0-9]/g, '') }));
+                setErrors((e) => ({ ...e, admissionExpiryDays: undefined }));
+              }}
+              error={errors.admissionExpiryDays}
               hint="Days until admission is revoked"
             />
 
@@ -260,7 +286,11 @@ export default function GeneralSettingsScreen({ navigation }) {
               label="Readmission Discount (%)"
               keyboardType="numeric"
               value={form.readmissionDiscount}
-              onChangeText={(t) => setForm((p) => ({ ...p, readmissionDiscount: t.replace(/[^0-9]/g, '') }))}
+              onChangeText={(t) => {
+                setForm((p) => ({ ...p, readmissionDiscount: t.replace(/[^0-9]/g, '') }));
+                setErrors((e) => ({ ...e, readmissionDiscount: undefined }));
+              }}
+              error={errors.readmissionDiscount}
               hint="Discount for returning members"
               containerStyle={{ marginBottom: 0 }}
             />

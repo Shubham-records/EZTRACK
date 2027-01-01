@@ -16,25 +16,17 @@ import { api } from '../services/api';
 import {
   fetchInvoicePdfContext,
   generateInvoicePdf,
+  invoiceReceiptNumber,
   shareInvoicePdf,
 } from '../services/invoicePdf';
 import {
   fetchWhatsAppTemplate,
   renderTemplate,
-  shareViaWhatsApp,
   sendInvoiceOnWhatsApp,
+  NO_IMAGE_TEXT,
 } from '../services/whatsappShare';
 import Button from './Button';
 import { colors } from '../theme/colors';
-
-function formatTemplateDate(rawDate) {
-  if (!rawDate) return new Date().toLocaleDateString('en-IN');
-  const parsed = new Date(rawDate);
-  if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toLocaleDateString('en-IN');
-  }
-  return String(rawDate);
-}
 
 export default function BillingSuccessModal({
   visible,
@@ -88,7 +80,8 @@ export default function BillingSuccessModal({
     return { ...base, invoiceId: base.invoiceId || invoiceId || undefined };
   };
 
-  const buildPdfAndContext = async () => {
+  // With pdfOptional, a PDF failure gives pdfUri null, so that the text can still go.
+  const buildPdfAndContext = async ({ pdfOptional = false } = {}) => {
     const resolvedInvoice = await resolveInvoiceData();
     const ctx = await fetchInvoicePdfContext({
       branchId: resolvedInvoice.branchId || null,
@@ -101,7 +94,7 @@ export default function BillingSuccessModal({
         : Array.isArray(termsPoints)
           ? termsPoints
           : [];
-    const pdfUri = await generateInvoicePdf(resolvedInvoice, {
+    const pdf = generateInvoicePdf(resolvedInvoice, {
       member,
       branchDetails: ctx.branchDetails,
       gymSettings: ctx.gymSettings,
@@ -109,6 +102,7 @@ export default function BillingSuccessModal({
       gymId,
       gymName: gymInfo?.gymName,
     });
+    const pdfUri = await (pdfOptional ? pdf.catch(() => null) : pdf);
     return { pdfUri, ctx, resolvedInvoice };
   };
 
@@ -131,7 +125,7 @@ export default function BillingSuccessModal({
     if (isBusy || !invoicePayload) return;
     setSharing(true);
     try {
-      const { pdfUri, ctx, resolvedInvoice } = await buildPdfAndContext();
+      const { pdfUri, ctx, resolvedInvoice } = await buildPdfAndContext({ pdfOptional: true });
       const targetPhone =
         phone ||
         member?.Whatsapp ||
@@ -175,20 +169,22 @@ export default function BillingSuccessModal({
           resolvedInvoice.MembershipExpiryDate ||
           member?.MembershipExpiryDate ||
           '',
-        receiptNumber:
-          resolvedInvoice.receiptNumber ||
-          resolvedInvoice.clientNumber ||
-          member?.MembershipReceiptnumber ||
-          '',
-        date: formatTemplateDate(resolvedInvoice.invoiceDate),
       };
-      const renderedMsg = template ? renderTemplate(template, templatePayload) : '';
-      await sendInvoiceOnWhatsApp({
+      const renderedMsg = template
+        ? renderTemplate(template, {
+            ...templatePayload,
+            nextDueDate: resolvedInvoice.nextDueDate || member?.NextDuedate,
+            receiptNumber: invoiceReceiptNumber(resolvedInvoice, ctx.gymSettings),
+            gymPhone: ctx.branchDetails?.phone || ctx.branchDetails?.whatsapp || '',
+          })
+        : '';
+      const result = await sendInvoiceOnWhatsApp({
         phone: targetPhone,
         pdfUri,
         message: renderedMsg,
         invoiceData: templatePayload,
       });
+      if (result.imageAdded === false) showToast(NO_IMAGE_TEXT, 'warning', 8000);
     } catch (err) {
       showToast(err?.message || 'Failed to share via WhatsApp', 'error');
     } finally {

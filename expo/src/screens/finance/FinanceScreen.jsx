@@ -39,13 +39,15 @@ import {
 import {
   fetchInvoicePdfContext,
   generateInvoicePdf,
+  invoiceReceiptNumber,
   shareInvoicePdf,
 } from '../../services/invoicePdf';
+import { useGymSettings, invoicePrefixOf } from '../../services/gymSettings';
 import {
   fetchWhatsAppTemplate,
   renderTemplate,
-  shareViaWhatsApp,
   sendInvoiceOnWhatsApp,
+  NO_IMAGE_TEXT,
 } from '../../services/whatsappShare';
 import Header from '../../components/Header';
 import Input from '../../components/Input';
@@ -274,6 +276,8 @@ export default function FinanceScreen({ navigation, route }) {
   const [paymentHistory, setPaymentHistory] = useState([]);
   const [loadingPaymentHistory, setLoadingPaymentHistory] = useState(false);
   const [pdfContext, setPdfContext] = useState(null);
+  const gymSettings = useGymSettings(gymId, lastSyncedAt);
+  const listPrefix = invoicePrefixOf(pdfContext?.gymSettings) ?? invoicePrefixOf(gymSettings);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [pdfError, setPdfError] = useState(null);
   const [sharingWhatsApp, setSharingWhatsApp] = useState(false);
@@ -833,7 +837,7 @@ export default function FinanceScreen({ navigation, route }) {
 
       if (invoiceSearch.trim()) {
         const query = invoiceSearch.trim().toLowerCase();
-        const prefix = (pdfContext?.gymSettings?.invoicePrefix || 'EZT-').toLowerCase();
+        const prefix = (listPrefix || '').toLowerCase();
         const withoutHash = query.startsWith('#') ? query.slice(1) : query;
         const idQuery = withoutHash.startsWith(prefix)
           ? withoutHash.slice(prefix.length)
@@ -865,7 +869,7 @@ export default function FinanceScreen({ navigation, route }) {
     invoiceDateFrom,
     invoiceDateTo,
     invoiceSearch,
-    pdfContext?.gymSettings?.invoicePrefix,
+    listPrefix,
   ]);
 
   const invoiceCounts = useMemo(() => {
@@ -1111,7 +1115,7 @@ export default function FinanceScreen({ navigation, route }) {
   };
 
   const ensurePdfContext = async (branchId = null) => {
-    if (pdfContext && !branchId) return pdfContext;
+    if (!branchId && invoicePrefixOf(pdfContext?.gymSettings) !== null) return pdfContext;
     const ctx = await fetchInvoicePdfContext({ branchId, gymId });
     if (!branchId) setPdfContext(ctx);
     return ctx;
@@ -1161,7 +1165,8 @@ export default function FinanceScreen({ navigation, route }) {
 
     setSharingWhatsApp(true);
     try {
-      // Without the member there is no number, and WhatsApp shows its contact list.
+      // Without a number, WhatsApp shows its contact list for the image.
+      // Without a number and without the image, an error shows.
       const member = invoiceMember || (await invoiceMemberRequest.current);
       const phone = member?.Whatsapp || member?.Mobile || selectedInvoice.customerPhone;
       const ctx = await ensurePdfContext(selectedInvoice.branchId || null);
@@ -1202,11 +1207,14 @@ export default function FinanceScreen({ navigation, route }) {
         renewalReceiptNumber: member?.RenewalReceiptNumber,
         receiptNumber:
           selectedInvoice.receiptNumber || member?.MembershipReceiptnumber || '',
-        date: selectedInvoice.invoiceDate
-          ? new Date(selectedInvoice.invoiceDate).toLocaleDateString('en-IN')
-          : new Date().toLocaleDateString('en-IN'),
       };
-      const renderedMsg = template ? renderTemplate(template, invoicePayload) : '';
+      const renderedMsg = template
+        ? renderTemplate(template, {
+            ...invoicePayload,
+            receiptNumber: invoiceReceiptNumber(invoicePayload, ctx.gymSettings),
+            gymPhone: ctx.branchDetails?.phone || ctx.branchDetails?.whatsapp || '',
+          })
+        : '';
       const pdfUri = await generateInvoicePdf(invoicePayload, {
         member,
         branchDetails: ctx.branchDetails,
@@ -1214,10 +1222,11 @@ export default function FinanceScreen({ navigation, route }) {
         termsPoints: ctx.termsPoints,
         gymId,
         gymName: gymInfo?.gymName,
-      });
+      }).catch(() => null);
 
-      // Send the bill image and the message on WhatsApp.
-      await sendInvoiceOnWhatsApp({ phone, pdfUri, message: renderedMsg, invoiceData: invoicePayload });
+      // Put the bill image and the message in WhatsApp. Without the image, only the text.
+      const result = await sendInvoiceOnWhatsApp({ phone, pdfUri, message: renderedMsg, invoiceData: invoicePayload });
+      if (result.imageAdded === false) showToast(NO_IMAGE_TEXT, 'warning', 8000);
     } catch (err) {
       showToast(err?.message || 'Failed to share via WhatsApp', 'error');
     } finally {
@@ -1722,7 +1731,7 @@ export default function FinanceScreen({ navigation, route }) {
     const paid = Number(item.paidAmount) || 0;
     const itemId = String(item.id || item._id);
     const shortId = itemId.slice(0, 8).toUpperCase();
-    const invoicePrefix = pdfContext?.gymSettings?.invoicePrefix || 'EZT-';
+    const invoicePrefix = listPrefix || '';
     const displayNum = item._isPendingSync
       ? 'Pending sync'
       : item.receiptNumber

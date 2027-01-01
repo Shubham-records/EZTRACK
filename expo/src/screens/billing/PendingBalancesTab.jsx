@@ -324,7 +324,14 @@ export default function PendingBalancesTab() {
     if (remindingId) return;
     setRemindingId(balance.id);
     try {
-      await sendPaymentReminder(balance.id, { gymId });
+      const result = await sendPaymentReminder(balance.id, { gymId });
+      if (result.imageAdded === false) {
+        showToast(
+          'The reminder image was not added. Only the text is in WhatsApp. Press Send there.',
+          'warning',
+          8000
+        );
+      }
     } catch (err) {
       showToast(err?.message || 'Failed to send the reminder', 'error');
     } finally {

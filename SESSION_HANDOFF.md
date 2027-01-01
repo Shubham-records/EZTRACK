@@ -144,6 +144,14 @@ Plan: `FAST2SMS_WHATSAPP_PLAN.md`. Each gym owner connects their own Fast2SMS ac
 
 **User rule for WhatsApp messages (2027-01-02):** bills and payment reminders go as image + text. Plan expiry alerts go as text only. A PDF is never sent on WhatsApp. It is only for invoice download. The web still shares a PDF: change it to an image in the next web release (on a computer, copy the image and the user pastes it).
 
+**Mobile release (2027-01-02, pushed, NOT in an APK yet):**
+- Settings have no own defaults (`expo/src/services/gymSettings.js`, 8 s limit, saved copy). Bills stop with a message when there are no settings at all.
+- The template editor is removed. The share text fills the same 14 variables as the web.
+- WhatsApp never gets a PDF. If the image fails, the chat opens with the text only and a toast shows.
+- App start: with a server that does not answer, the app opens with the saved session (limit 8 s for each request). Late answers cannot restore an old session.
+- Phone check (Expo Go, local backend): login, supplement sale, gender picker, invoice detail, start with a silent server, recovery and logout passed. The start took between 8 and 13 s (exact time not measured).
+- Not tested on a phone: the WhatsApp buttons (Expo Go has no image module) and the block of a supplement sale without settings. Check one bill and one reminder on the new APK.
+
 **Next for WhatsApp (Release 1b):** publish the templates in superadmin. The owner enters the API key in live Settings > WhatsApp. Send the templates for verification, then test each one time only (small balance). Error 999 means that Fast2SMS needs one recharge of Rs 100 or more.
 
 **Open decisions for the user:**

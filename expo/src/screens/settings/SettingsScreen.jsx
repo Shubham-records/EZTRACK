@@ -79,13 +79,6 @@ const ADMIN_SECTIONS = [
     subtitle: 'Manage billing & invoice terms',
     icon: 'list-outline',
   },
-  {
-    route: 'SettingsWhatsappTemplates',
-    testID: 'settings-nav-whatsapp',
-    title: 'WhatsApp Templates',
-    subtitle: 'Message templates & live preview',
-    icon: 'logo-whatsapp',
-  },
 ];
 
 const SUBSCRIPTION_SECTION = {
@@ -235,7 +228,7 @@ export default function SettingsScreen({ navigation }) {
               Gym & Billing Configuration
             </Text>
             <Text style={[styles.sectionDesc, { color: theme.colors.textDim }]}>
-              Configure branches, pricing matrices, taxes, terms, and WhatsApp templates
+              Set up branches, prices, taxes and terms
             </Text>
 
             {sections.map((sec, idx) => (
