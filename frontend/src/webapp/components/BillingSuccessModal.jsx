@@ -2,15 +2,16 @@
 import React, { useState } from 'react';
 import { CheckCircle, Download, MessageCircle, Loader2 } from 'lucide-react';
 import { useToast } from '@/context/ToastContext';
+import ShareNotice from './ShareNotice';
 import { generateInvoicePDF, invoiceReceiptNumber } from '../utils/generateInvoicePDF';
 import { requireGymSettings, SETTINGS_LOAD_ERROR } from '../utils/formHelpers';
 import {
-  shareViaWhatsApp,
   renderTemplate,
   fetchWhatsAppTemplate,
   fetchBranchDetailsForInvoice,
   fetchMemberPhotoDataUrl,
 } from '../utils/whatsappShare';
+import { useBillShare } from '../utils/useBillShare';
 
 /**
  * Reusable post-billing modal allowing PDF download, WhatsApp sharing, or finishing.
@@ -30,7 +31,7 @@ export default function BillingSuccessModal({
 }) {
   const { showToast } = useToast();
   const [downloading, setDownloading] = useState(false);
-  const [sharing, setSharing] = useState(false);
+  const whatsApp = useBillShare(isOpen ? invoicePayload : null);
 
   if (!isOpen || !invoicePayload) return null;
 
@@ -38,6 +39,7 @@ export default function BillingSuccessModal({
   const rawAmount = amount !== null && amount !== undefined ? amount : invoicePayload.total;
   const numericAmount = parseFloat(rawAmount);
   const formattedAmount = Number.isFinite(numericAmount) ? numericAmount.toLocaleString() : '0';
+  const { sharing } = whatsApp;
   const isBusy = downloading || sharing;
 
   const resolveBranchDetails = async () => {
@@ -95,36 +97,34 @@ export default function BillingSuccessModal({
     }
   };
 
-  const handleWhatsApp = async () => {
+  const prepareShare = async () => {
+    const { pdfBlob, resolvedBranch, pdfSettings } = await buildPdf();
+    const template = await fetchWhatsAppTemplate(templateType);
+    const message = renderTemplate(template, {
+      ...invoicePayload,
+      gymName:
+        resolvedBranch.gymName ||
+        localStorage.getItem('eztracker_jwt_gymName_control_token') ||
+        '',
+      receiptNumber: invoiceReceiptNumber(invoicePayload, pdfSettings),
+      gymPhone: resolvedBranch.phone || resolvedBranch.whatsapp || '',
+      branchName: invoicePayload.branchName || resolvedBranch.gymName || '',
+    });
+    return { pdfBlob, invoiceData: invoicePayload, message };
+  };
+
+  const shareFailed = (err) => {
+    console.error(err);
+    showToast(errorText(err, 'Failed to prepare the bill for WhatsApp'), 'error');
+  };
+
+  const handleWhatsApp = () => {
     if (isBusy) return;
-    setSharing(true);
-    try {
-      const { pdfBlob, resolvedBranch, pdfSettings } = await buildPdf();
-      downloadPdfBlob(pdfBlob);
-
-      if (!phone) {
-        showToast('No phone number found for WhatsApp sharing', 'error');
-        return;
-      }
-
-      const template = await fetchWhatsAppTemplate(templateType);
-      const renderedMsg = renderTemplate(template, {
-        ...invoicePayload,
-        gymName:
-          resolvedBranch.gymName ||
-          localStorage.getItem('eztracker_jwt_gymName_control_token') ||
-          '',
-        receiptNumber: invoiceReceiptNumber(invoicePayload, pdfSettings),
-        gymPhone: resolvedBranch.phone || resolvedBranch.whatsapp || '',
-        branchName: invoicePayload.branchName || resolvedBranch.gymName || '',
-      });
-      await shareViaWhatsApp(phone, pdfBlob, invoicePayload, renderedMsg);
-    } catch (err) {
-      console.error(err);
-      showToast(errorText(err, 'Failed to generate PDF for sharing'), 'error');
-    } finally {
-      setSharing(false);
+    if (!phone) {
+      showToast('No phone number found for WhatsApp sharing', 'error');
+      return;
     }
+    whatsApp.share(phone, prepareShare, shareFailed);
   };
 
   return (
@@ -169,6 +169,11 @@ export default function BillingSuccessModal({
               {sharing ? 'Generating...' : 'WhatsApp'}
             </button>
           </div>
+          <ShareNotice
+            result={whatsApp.result}
+            onAction={() => whatsApp.runAction(shareFailed)}
+            className="mt-4 text-left"
+          />
         </div>
 
         <div className="px-6 py-4 bg-zinc-50 dark:bg-zinc-800/50 border-t border-zinc-100 dark:border-zinc-800 rounded-b-2xl">

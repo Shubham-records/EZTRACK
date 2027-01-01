@@ -3,6 +3,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { api, getAuthHeaders } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import {
+    Loader2,
     FileText, Search, Trash2, FileSpreadsheet, X,
     ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
     User, Phone, CreditCard, CheckCircle, Clock, AlertCircle,
@@ -11,10 +12,11 @@ import {
 } from 'lucide-react';
 import ImportDataModal from './components/ImportDataModal';
 import ConfirmModal from './components/ConfirmModal';
+import ShareNotice from './components/ShareNotice';
+import { useBillShare } from './utils/useBillShare';
 import { generateInvoicePDF, invoiceReceiptNumber } from './utils/generateInvoicePDF';
 import { requireGymSettings, SETTINGS_LOAD_ERROR } from './utils/formHelpers';
 import {
-    shareViaWhatsApp,
     renderTemplate,
     fetchWhatsAppTemplate,
     fetchBranchDetailsForInvoice,
@@ -63,7 +65,14 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
     const [payMode, setPayMode] = useState('CASH');
     const [payDiscount, setPayDiscount] = useState('');
     const [isPaying, setIsPaying] = useState(false);
+    const whatsApp = useBillShare(invoice?.id ?? null);
+    const { sharing } = whatsApp;
     const [invBranchDetails, setInvBranchDetails] = useState(branchDetails || {});
+
+    const shareFailed = (err) => {
+        console.error(err);
+        showToast(err.message === SETTINGS_LOAD_ERROR ? err.message : 'Failed to share via WhatsApp', 'error');
+    };
 
     useEffect(() => {
         const fetchSpecificBranch = async () => {
@@ -414,6 +423,12 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
 
                 </div>
 
+                <ShareNotice
+                    result={whatsApp.result}
+                    onAction={() => whatsApp.runAction(shareFailed)}
+                    className="mx-6 mb-3 flex-shrink-0"
+                />
+
                 {/* Footer */}
                 <div className="px-6 py-4 border-t border-zinc-100 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 flex gap-3 flex-shrink-0 flex-wrap">
                     {(() => {
@@ -479,7 +494,7 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                         onClick={async () => {
                             const phone = member?.Whatsapp || member?.Mobile || invoice.customerPhone;
                             if (!phone) { showToast('No phone number found for this customer', 'error'); return; }
-                            try {
+                            const prepareShare = async () => {
                                 const invoicePayload = await buildReDownloadPayload(phone);
                                 const pdfSettings = await requireGymSettings(gymSettings);
                                 const doc = generateInvoicePDF(invoicePayload, invBranchDetails, pdfSettings, termsPoints);
@@ -507,16 +522,15 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                                     console.warn('Failed to fetch template, using fallback message', tempErr);
                                 }
 
-                                await shareViaWhatsApp(phone, pdfBlob, invoicePayload, renderedMsg);
-                                showToast('Opening WhatsApp...', 'success');
-                            } catch (err) {
-                                console.error(err);
-                                showToast(err.message === SETTINGS_LOAD_ERROR ? err.message : 'Failed to share via WhatsApp', 'error');
-                            }
+                                return { pdfBlob, invoiceData: invoicePayload, message: renderedMsg };
+                            };
+                            whatsApp.share(phone, prepareShare, shareFailed);
                         }}
-                        className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-colors text-sm"
+                        disabled={sharing}
+                        data-testid="invoice-whatsapp-btn"
+                        className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-colors text-sm disabled:opacity-50"
                     >
-                        <Send size={16} /> Share via WhatsApp
+                        {sharing ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} Share via WhatsApp
                     </button>
                     {invoice.memberId && onNavigateToMember && (
                         <button

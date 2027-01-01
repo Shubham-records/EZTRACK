@@ -1,5 +1,6 @@
 import { api } from '@/lib/api';
 import { formatDisplayDate } from './generateInvoicePDF';
+import { pdfToPngBlob } from './billImage';
 
 /**
  * Capitalize the first letter of each word in a string (title case).
@@ -25,63 +26,107 @@ function buildAmountLines(data, message) {
     return lines ? `\n${lines}` : '';
 }
 
+const COPIED_NOTICE = 'The bill image is copied. Press Ctrl+V in the chat to add it.';
+const COPIED_PHONE_NOTICE = 'The bill image is copied. Long-press the message box in the chat and select Paste to add it.';
+const DOWNLOADED_NOTICE = 'The bill image is downloaded. Attach it in the WhatsApp chat.';
+const NO_IMAGE_NOTICE = 'The bill image could not be made. The WhatsApp message has the text only.';
+const READY_NOTICE = 'The bill image is ready. Select Share bill.';
+const BLOCKED_NOTICE = 'Select Open WhatsApp.';
+// A browser can keep a clipboard write open, for example for a permission question.
+const COPY_LIMIT_MS = 5000;
+
 /**
- * Share invoice via WhatsApp with customizable template messages.
- * Mobile: Uses navigator.share() to attach PDF directly.
- * Desktop: Downloads PDF + opens WhatsApp Web with greeting message.
+ * Share a bill on WhatsApp as an image and a text. A PDF never goes to WhatsApp.
+ * Phone: navigator.share() with the PNG and the text.
+ * Computer: copies the PNG to the clipboard and opens WhatsApp Web with the text.
  *
- * @param {string} phoneNumber     — Customer phone/WhatsApp number
- * @param {Blob}   pdfBlob         — Generated invoice PDF blob
- * @param {Object} invoiceData     — Invoice data for template rendering
- * @param {string} templateMessage — Pre-rendered WhatsApp template (already has placeholders replaced)
+ * Call this directly in the click, before any await. The browser permits the clipboard
+ * write only at that moment.
+ *
+ * @param {string}   phoneNumber — Customer phone/WhatsApp number
+ * @param {Function} prepare     — async () => ({ pdfBlob, invoiceData, message })
+ * @param {AbortSignal} [signal] — aborted when the user closes the bill. Then nothing more occurs.
+ * @returns {Promise<null|{notice: string, actionLabel?: string, action?: Function}>}
+ *          The text to show to the user. action() gives the next result in the same form.
+ *          The errors of prepare() go to the caller.
  */
-export async function shareViaWhatsApp(phoneNumber, pdfBlob, invoiceData, templateMessage) {
-    if (!phoneNumber) {
-        console.warn("No phone number provided for WhatsApp sharing");
-        return;
-    }
+export async function shareViaWhatsApp(phoneNumber, prepare, signal = new AbortController().signal) {
+    const onPhone = isMobileDevice();
+    const canShareImage = onPhone && canShareFiles();
+    const prepared = prepare();
+    const image = untilCancelled(prepared.then(({ pdfBlob }) => pdfToPngBlob(pdfBlob, signal)), signal);
+    image.catch(() => {}); // Each user of the image handles the error.
+    // The copy must start in the click. The new tab opens only after the copy is complete,
+    // because the browser refuses a copy from a window without focus.
+    const copied = canShareImage ? null : copyImage(image);
 
-    const formattedPhone = formatPhoneForWhatsApp(phoneNumber);
-    const customerName = invoiceData.customerName || invoiceData.memberName || 'Customer';
-    const dateStr = new Date().toLocaleDateString().replace(/\//g, '-');
-    const fileName = `Invoice_${customerName.replace(/\s+/g, '_')}_${dateStr}.pdf`;
-
+    const { invoiceData, message: templateMessage } = await prepared;
+    if (signal.aborted) return null;
     // Use the template message if provided, otherwise fall back to simple greeting
     const baseMessage = templateMessage || buildFallbackMessage(invoiceData);
     const message = baseMessage + buildAmountLines(invoiceData, baseMessage);
+    const phone = formatPhoneForWhatsApp(phoneNumber);
+    const url = onPhone
+        ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
+        : `https://web.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(message)}`;
 
-    // Try mobile sharing with file attachment first
-    if (isMobileDevice() && pdfBlob && navigator.canShare) {
+    let png;
+    try {
+        png = await image;
+    } catch (err) {
+        if (signal.aborted) return null;
+        console.error('Bill image failed', err);
+        return openChat(url, NO_IMAGE_NOTICE);
+    }
+
+    const customerName = invoiceData.customerName || invoiceData.memberName || 'Customer';
+    const dateStr = new Date().toLocaleDateString().replace(/\//g, '-');
+    const fileName = `Invoice_${customerName.replace(/\s+/g, '_')}_${dateStr}.png`;
+    if (signal.aborted) return null;
+    const byClipboard = async (copy) => {
+        const ok = await Promise.race([
+            copy,
+            new Promise((resolve) => setTimeout(resolve, COPY_LIMIT_MS, false)),
+        ]);
+        if (signal.aborted) return null;
+        if (!ok) downloadFile(png, fileName);
+        const notice = !ok ? DOWNLOADED_NOTICE : onPhone ? COPIED_PHONE_NOTICE : COPIED_NOTICE;
+        return openChat(url, notice);
+    };
+
+    if (!canShareImage) return byClipboard(copied);
+
+    const shareData = { text: message, files: [new File([png], fileName, { type: 'image/png' })] };
+    // true: shared. false: the user cancelled.
+    const share = async () => {
         try {
-            const file = new File([pdfBlob], fileName, { type: 'application/pdf' });
-            const shareData = {
-                text: message,
-                files: [file],
-            };
-
-            if (navigator.canShare(shareData)) {
-                await navigator.share(shareData);
-                return; // Successfully shared via mobile share sheet
-            }
+            await navigator.share(shareData);
+            return true;
         } catch (err) {
-            if (err.name !== 'AbortError') {
-                console.warn('Mobile share failed, falling back to desktop method', err);
-            } else {
-                return; // User cancelled the share
-            }
+            if (err.name === 'AbortError') return false;
+            throw err;
         }
+    };
+    try {
+        await share();
+        return null;
+    } catch (err) {
+        if (signal.aborted) return null;
+        // The image took too long and the click is too old. A new click shares it.
+        if (err.name === 'NotAllowedError') {
+            const ready = {
+                notice: READY_NOTICE,
+                actionLabel: 'Share bill',
+                action: () => share().then(
+                    (shared) => (shared ? null : ready),
+                    () => byClipboard(copyImage(Promise.resolve(png)))
+                ),
+            };
+            return ready;
+        }
+        console.warn('Share of the bill image failed', err);
+        return byClipboard(copyImage(Promise.resolve(png)));
     }
-
-    // Desktop fallback: Download PDF + open WhatsApp Web
-    if (pdfBlob) {
-        downloadPDF(pdfBlob, fileName);
-    }
-
-    // Open WhatsApp Web with pre-filled message after a short delay
-    setTimeout(() => {
-        const whatsappUrl = `https://web.whatsapp.com/send?phone=${formattedPhone}&text=${encodeURIComponent(message)}`;
-        window.open(whatsappUrl, '_blank');
-    }, 800);
 }
 
 // Whole days from today to a date. Gives '' without a date and 0 for a past date.
@@ -256,10 +301,59 @@ function formatPhoneForWhatsApp(phone) {
 }
 
 function isMobileDevice() {
-    return /Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+    return /Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
+        // An iPad can give the user agent of a Mac.
+        || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 }
 
-function downloadPDF(blob, fileName) {
+function canShareFiles() {
+    try {
+        const probe = new File([''], 'bill.png', { type: 'image/png' });
+        return Boolean(navigator.share && navigator.canShare?.({ files: [probe] }));
+    } catch (_) {
+        return false;
+    }
+}
+
+// Rejects as soon as the signal aborts. This also stops a clipboard write that waits for the image.
+function untilCancelled(promise, signal) {
+    return new Promise((resolve, reject) => {
+        const cancel = () => reject(new DOMException('The share was cancelled', 'AbortError'));
+        if (signal.aborted) cancel();
+        else signal.addEventListener('abort', cancel, { once: true });
+        promise.then(resolve, reject);
+    });
+}
+
+// Resolves to true when the PNG is on the clipboard.
+function copyImage(image) {
+    try {
+        return navigator.clipboard
+            .write([new ClipboardItem({ 'image/png': image })])
+            .then(() => true, () => false);
+    } catch (_) {
+        return Promise.resolve(false);
+    }
+}
+
+// Opens the chat. When the popup blocker stops the new tab, gives a button for a new click.
+function openChat(url, notice) {
+    const open = () => {
+        const tab = window.open(url, '_blank');
+        if (tab) tab.opener = null;
+        return Boolean(tab);
+    };
+    if (open()) return { notice };
+    const blocked = {
+        notice: `${notice} ${BLOCKED_NOTICE}`,
+        actionLabel: 'Open WhatsApp',
+        // The chat is open: keep the instruction and remove the button.
+        action: () => (open() ? { notice } : blocked),
+    };
+    return blocked;
+}
+
+function downloadFile(blob, fileName) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -272,5 +366,5 @@ function downloadPDF(blob, fileName) {
 
 function buildFallbackMessage(invoiceData) {
     const gymName = toTitleCase(localStorage.getItem('eztracker_jwt_gymName_control_token') || 'EZTRACK Gym');
-    return `Hi ${invoiceData.customerName || 'there'}! 🙏 Thank you for choosing ${gymName}. Please find your invoice attached. Stay fit! 💪`;
+    return `Hi ${invoiceData.customerName || 'there'}! 🙏 Thank you for choosing ${gymName}. Stay fit! 💪`;
 }

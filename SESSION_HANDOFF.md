@@ -8,7 +8,7 @@ Last update: 2027-01-01. Read this file first in a new session. Read `CLAUDE.md`
 - Database head: `020_whatsapp_billing_templates` (see section 2h).
 - Backend tests: 517 passed (last full run, 2027-01-02). Earlier run: 395 passed (2026-12-30, three new local databases `eztrack_rel_a/b/c` in parallel). If many tests fail with a missing column, the local `eztrack_test` schema is old: drop its `public` schema and run again (`create_all` does not add new columns).
 - Web Playwright suite (`frontend/tests/e2e/`): 43 of 43 passed against a local stack (2027-01-01).
-- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2026-12-31 23:20 from `218647d` with My Account and the new staff rules. Installed on the phone A001T as an update; it opens at the sign-in screen. Copy on the phone: `Download/EZTRACK-2026-12-31-v3.apk`. The older EZTRACK files in `Download` are out of date.
+- Latest Android APK: `expo/android/app/build/outputs/apk/release/eztrack.apk` (arm64 + armv7, about 45 MB, production API, release key). Built 2027-01-02 01:06 from `1ce0e44` (backend settings, WhatsApp image and text). Server address and signature checked. Not installed on a phone yet. Before it: 2026-12-31 from `218647d`, on the phone A001T as `Download/EZTRACK-2026-12-31-v3.apk`. The older EZTRACK files in `Download` are out of date.
 
 ## 2. Done (this period)
 
@@ -142,9 +142,9 @@ Plan: `FAST2SMS_WHATSAPP_PLAN.md`. Each gym owner connects their own Fast2SMS ac
 - Receipt number fix: a bill response returns the bill that was just made, also when its date is earlier than an older bill (`_attach_latest_invoice`, `just_billed`).
 - The server fills `{gymPhone}` from the default branch. Until the new APK is installed, do not use `{daysLeft}`, `{expiryDate}` or `{receiptNumber}` in the billing texts.
 
-**User rule for WhatsApp messages (2027-01-02):** bills and payment reminders go as image + text. Plan expiry alerts go as text only. A PDF is never sent on WhatsApp. It is only for invoice download. The web still shares a PDF: change it to an image in the next web release (on a computer, copy the image and the user pastes it).
+**User rule for WhatsApp messages (2027-01-02):** bills and payment reminders go as image + text. Plan expiry alerts go as text only. A PDF is never sent on WhatsApp. It is only for invoice download. The web makes a PNG from the bill PDF (`frontend/src/webapp/utils/billImage.js`, `pdfjs-dist` 5.5, loaded on click). A phone browser shares the image and text. A computer copies the image, opens WhatsApp Web with the text, and the user presses Ctrl+V. Time limit 20 s, then text only. Test: spec 20 (5 of 5). Not tested: real phone browser, Safari, real WhatsApp paste. Do not upgrade pdfjs-dist to 5.6.83 - 6.2.107 (npm audit GHSA-hq66-cqwq-w95j).
 
-**Mobile release (2027-01-02, pushed, NOT in an APK yet):**
+**Mobile release (2027-01-02, pushed, in the APK of 2027-01-02):**
 - Settings have no own defaults (`expo/src/services/gymSettings.js`, 8 s limit, saved copy). Bills stop with a message when there are no settings at all.
 - The template editor is removed. The share text fills the same 14 variables as the web.
 - WhatsApp never gets a PDF. If the image fails, the chat opens with the text only and a toast shows.
