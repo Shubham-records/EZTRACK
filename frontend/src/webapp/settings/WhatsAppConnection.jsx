@@ -34,6 +34,42 @@ const USE_LABELS = {
   BILL_TEXT: "Bill without image",
 };
 
+// Labels for the blanks in a template text, for example {customerName}.
+const VARIABLE_LABELS = {
+  customerName: "Customer name",
+  gymName: "Gym name",
+  receiptNumber: "Receipt number",
+  total: "Total",
+  paidAmount: "Paid amount",
+  balance: "Balance",
+  expiryDate: "Expiry date",
+  daysLeft: "Days left",
+  gymPhone: "Gym phone",
+  planType: "Plan type",
+  planPeriod: "Plan period",
+  date: "Date",
+  paymentMode: "Payment mode",
+  branchName: "Branch name",
+};
+
+// Show the template text with a labelled box for each blank.
+function TemplateText({ body }) {
+  return String(body || "")
+    .split(/(\{[A-Za-z0-9_]+\})/)
+    .map((part, i) => {
+      if (i % 2 === 0) return part;
+      const name = part.slice(1, -1);
+      return (
+        <span
+          key={i}
+          className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-xs font-semibold"
+        >
+          {VARIABLE_LABELS[name] || name}
+        </span>
+      );
+    });
+}
+
 const TEMPLATE_STATUS_META = {
   NOT_SENT: {
     label: "Not sent",
@@ -1121,6 +1157,10 @@ export default function WhatsAppConnection() {
           </p>
         ) : templates.length > 0 ? (
           <div className="space-y-3">
+            <p className="text-sm text-zinc-500" data-testid="wa-tpl-help">
+              This is the text that goes for approval. EZTRACK fills each coloured box with the
+              details of the member and your gym when it sends a message.
+            </p>
             <div className="flex flex-wrap gap-2" role="group" aria-label="Filter templates">
               {TEMPLATE_FILTERS.map((f) => (
                 <button
@@ -1182,9 +1222,9 @@ export default function WhatsAppConnection() {
                   </div>
                   <p
                     className="text-sm text-zinc-700 dark:text-zinc-300 whitespace-pre-wrap"
-                    data-testid={`wa-tpl-preview-${tpl.use}`}
+                    data-testid={`wa-tpl-body-${tpl.use}`}
                   >
-                    {tpl.preview}
+                    <TemplateText body={tpl.body} />
                   </p>
                   {tpl.status === "REJECTED" && tpl.rejectReason && (
                     <p

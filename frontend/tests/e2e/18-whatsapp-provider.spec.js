@@ -292,7 +292,8 @@ test.describe.serial('WhatsApp provider (FakeProvider)', () => {
       use,
       version: 1,
       cost: 0.25,
-      preview: `Preview ${use}`,
+      body: `Hello {customerName}, this is ${use} from {gymName}. Thank you.`,
+      preview: `Hello Rahul Sharma, this is ${use} from Sample Gym. Thank you.`,
       status,
       rejectReason: status === 'REJECTED' ? 'Bad text' : null,
       newVersionAvailable: false,
@@ -327,6 +328,13 @@ test.describe.serial('WhatsApp provider (FakeProvider)', () => {
       await expect(page.getByTestId('wa-tpl-filter-approved')).toHaveText('Approved (2)');
       await expect(page.getByTestId('wa-tpl-filter-pending')).toHaveText('Pending (0)');
       await expect(page.getByTestId('wa-tpl-filter-not-approved')).toHaveText('Not approved (5)');
+
+      // The owner sees the template text with labelled blanks, not the sample values.
+      await expect(page.getByTestId('wa-tpl-help')).toBeVisible();
+      await expect(page.getByTestId('wa-tpl-body-ADMISSION')).toHaveText(
+        'Hello Customer name, this is ADMISSION from Gym name. Thank you.'
+      );
+      await expect(page.getByTestId('wa-templates-card')).not.toContainText('Rahul Sharma');
 
       await expect(cards).toHaveCount(5);
       await expect(page.getByTestId('wa-tpl-page')).toHaveText('Page 1 of 2');

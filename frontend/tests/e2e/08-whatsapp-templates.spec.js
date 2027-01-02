@@ -85,7 +85,10 @@ test('WhatsApp settings has no text editor and the share text follows the supera
       'The manual share uses these texts now. Automatic messages need WhatsApp approval.'
     );
     // No account is connected and the list still shows.
-    await expect(page.getByTestId('wa-tpl-preview-ADMISSION')).toContainText(marker);
+    // The owner sees the text with labelled blanks, not the sample values.
+    await expect(page.getByTestId('wa-tpl-body-ADMISSION')).toHaveText(
+      `${marker}: Hi Customer name, welcome to Gym name. Stay fit.`
+    );
     await expect(page.getByRole('heading', { name: 'WhatsApp Message Templates' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Save Template' })).toHaveCount(0);
     await expect(
