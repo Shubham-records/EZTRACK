@@ -2,9 +2,13 @@
 
 Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
 
-## 0. START HERE (2027-01-02, 14:20): ready to go live, waits for the approval of the user
+## 0. START HERE (2027-01-02, 14:20): the release is live
 
-All code for this release is committed on `webapp`. **Read `git log origin/main..webapp` first: if it is empty, the release is pushed.**
+`main`, `webapp` and `mobile` were pushed at 14:15 (`4f0328a`). The new server answered at 14:17, so migrations 021 and 022 ran. The website has the new code. The new APK was built at 14:18 (live server address and release signature checked), installed on the phone A001T, and opens on the dashboard. The previous APK is in `%LOCALAPPDATA%\Temp\eztrack_prev_1ce0e44.apk`.
+
+**Not checked on the live site:** a real login, a real bill, and Render memory (no access from this computer).
+
+**Website resets:** from this computer (Roarnet broadband), many requests to `eztrack.pages.dev` stop with "Connection was reset". It started before the new version was live. Another `pages.dev` site also had it, but `www.cloudflare.com` and the API did not. The likely cause is the internet provider. Test with mobile data. An own domain can be the solution.
 
 **What is in the release**
 1. Low stock: only the gym limit decides (`87eaae5`).
@@ -20,11 +24,6 @@ All code for this release is committed on `webapp`. **Read `git log origin/main.
 **Not proven**
 - An Automatic bill that is saved **online** on the phone. Expo Go has no image module, so the window shows "Not sent on WhatsApp: this app cannot make the bill image". Only the new APK can prove it.
 - A real Fast2SMS send.
-
-**Steps that remain**
-1. **Ask the user ONE time for the approval to go live.** Then push `webapp`, merge to `main`, push `main`, and merge `main` into `mobile`. Migrations 021 and 022 run on Render by themselves (the live DB is at 020).
-2. About 1 minute after the push, check the live site: API health, the bill image send path (the route needs `Content-Length`), and Render memory.
-3. Build a new APK (section 4). The phone changes reach users only with the new APK.
 
 **On hold:** the live WhatsApp test. Start it only when the user says so. The templates are published, but the user has not sent them for approval yet. The user also enters the Fast2SMS key in Settings > WhatsApp. The balance is Rs 50; error 999 means one recharge of Rs 100 or more. The permitted numbers are in the memory file `whatsapp-test-numbers.md`.
 
