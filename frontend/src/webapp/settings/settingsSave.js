@@ -5,8 +5,11 @@ const NUMERIC_KEYS = [
     'admissionGSTPercent', 'reAdmissionGSTPercent', 'renewalGSTPercent', 'proteinGSTPercent', 'invoiceStartNumber',
     'lowStockThreshold', 'expiryWarningDays', 'expiryRange',
     'postExpiryGraceDays', 'admissionExpiryDays', 'readmissionDiscount',
-    'admissionFee', 'reAdmissionFee', 'reminderDaysBefore',
+    'admissionFee', 'reAdmissionFee', 'reminderDaysBefore', 'whatsappLowBalance',
 ];
+
+// Only an owner can change these. Send them only when they changed.
+const OWNER_KEYS = ['whatsappSendMode', 'whatsappLowBalance'];
 
 const isMissing = (value) => value === null || value === undefined;
 
@@ -30,6 +33,7 @@ const ZERO_OK_RULES = {
     admissionGSTPercent: ['Admission GST %', 100],
     reAdmissionGSTPercent: ['Re-Admission GST %', 100],
     renewalGSTPercent: ['Renewal GST %', 100],
+    whatsappLowBalance: ['Low balance warning'],
     proteinGSTPercent: ['Protein GST %', 100],
 };
 
@@ -78,6 +82,9 @@ export function prepareSettingsSave(settings, initialSettings) {
         if (!isMissing(saved) && payload[key] === saved && rangeError(key, saved)) {
             delete payload[key];
         }
+    }
+    for (const key of OWNER_KEYS) {
+        if (payload[key] === initialSettings[key]) delete payload[key];
     }
     const changed = Object.keys(payload).some((key) => payload[key] !== initialSettings[key]);
     return { payload, changed, emptiedNumber };

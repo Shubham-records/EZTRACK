@@ -5,6 +5,7 @@ import { useToast } from "@/context/ToastContext";
 import { api } from '@/lib/api';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import BillingSuccessModal from './components/BillingSuccessModal';
+import { replyGst } from './utils/autoBillSend';
 import SettingsLoadError from './components/SettingsLoadError';
 import { BillDiscountSummary, toMoney, usePaidFollow, PaidError } from './components/DiscountFields';
 import {
@@ -224,8 +225,9 @@ export default function Renewal() {
       // Receipt number comes from the invoice id (same as the Invoices page), not the member id.
       id: responseData?.latestInvoiceId || responseData?.id,
       createdBy: responseData?.latestInvoiceCreatedBy || responseData?.createdBy || null,
-      gstPercent: responseData?.latestInvoiceGstPercent ?? null,
-      gstAmount: responseData?.latestInvoiceGstAmount ?? null,
+      ...replyGst(responseData),
+      // The member lookup can leave null in formData. Only the save reply counts.
+      createdInvoiceId: responseData?.createdInvoiceId,
       customerName: formData.Name || responseData?.Name,
       customerWhatsapp: responseData?.Whatsapp || formData.Whatsapp,
       customerPhone: responseData?.Mobile || formData.Mobile,

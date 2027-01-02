@@ -7,6 +7,7 @@ import ConfirmModal from './components/ConfirmModal';
 import PassportPhotoPicker from '@/components/PassportPhotoPicker';
 import { prepareLogoFile } from './utils/logoImage';
 import WhatsAppConnection from './settings/WhatsAppConnection';
+import WhatsAppSendSettings from './settings/WhatsAppSendSettings';
 import { prepareSettingsSave, applySavedSettings, findInvalidSetting } from './settings/settingsSave';
 
 const inputStyle = "w-full bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-3 text-sm text-zinc-900 dark:text-white focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all";
@@ -928,6 +929,14 @@ export default function AdminSettings() {
                             </label>
                         </div>
                     </div>
+                    <WhatsAppSendSettings
+                        settings={settings}
+                        savedMode={initialSettings?.whatsappSendMode}
+                        onChange={handleChange}
+                        onOpenWhatsApp={() => setActiveTab('whatsapp')}
+                        inputStyle={inputStyle}
+                        labelStyle={labelStyle}
+                    />
                 </div>
                 )
             )}
@@ -962,7 +971,7 @@ export default function AdminSettings() {
                                             id="admissionGSTPercent"
                                             type="number"
                                             name="admissionGSTPercent"
-                                            min="0" max="100" value={settings.admissionGSTPercent ?? ''}
+                                            min="0" max="100" step="0.01" value={settings.admissionGSTPercent ?? ''}
                                             onChange={handleChange}
                                             className={inputStyle} onWheel={(e) => e.target.blur()} />
                                     </div>
@@ -972,7 +981,7 @@ export default function AdminSettings() {
                                             id="reAdmissionGSTPercent"
                                             type="number"
                                             name="reAdmissionGSTPercent"
-                                            min="0" max="100" value={settings.reAdmissionGSTPercent ?? ''}
+                                            min="0" max="100" step="0.01" value={settings.reAdmissionGSTPercent ?? ''}
                                             onChange={handleChange}
                                             className={inputStyle} onWheel={(e) => e.target.blur()} />
                                     </div>
@@ -982,7 +991,7 @@ export default function AdminSettings() {
                                             id="renewalGSTPercent"
                                             type="number"
                                             name="renewalGSTPercent"
-                                            min="0" max="100" value={settings.renewalGSTPercent ?? ''}
+                                            min="0" max="100" step="0.01" value={settings.renewalGSTPercent ?? ''}
                                             onChange={handleChange}
                                             className={inputStyle} onWheel={(e) => e.target.blur()} />
                                     </div>
@@ -992,7 +1001,7 @@ export default function AdminSettings() {
                                             id="proteinGSTPercent"
                                             type="number"
                                             name="proteinGSTPercent"
-                                            min="0" max="100" value={settings.proteinGSTPercent ?? ''}
+                                            min="0" max="100" step="0.01" value={settings.proteinGSTPercent ?? ''}
                                             onChange={handleChange}
                                             className={inputStyle} onWheel={(e) => e.target.blur()} />
                                     </div>

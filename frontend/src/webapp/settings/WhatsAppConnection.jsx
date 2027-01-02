@@ -1362,6 +1362,7 @@ export default function WhatsAppConnection() {
               <tr className="text-left text-xs uppercase text-zinc-500 border-b border-zinc-200 dark:border-zinc-800">
                 <th className="p-2.5">Date</th>
                 <th className="p-2.5">Template</th>
+                <th className="p-2.5">Bill</th>
                 <th className="p-2.5">Phone</th>
                 <th className="p-2.5">Status</th>
                 <th className="p-2.5">Cost</th>
@@ -1371,7 +1372,7 @@ export default function WhatsAppConnection() {
             <tbody>
               {!messagesError && messages.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="p-6 text-center text-zinc-500" data-testid="wa-no-messages">
+                  <td colSpan={7} className="p-6 text-center text-zinc-500" data-testid="wa-no-messages">
                     No messages yet.
                   </td>
                 </tr>
@@ -1390,14 +1391,25 @@ export default function WhatsAppConnection() {
                     <td className="p-2.5 font-medium text-zinc-900 dark:text-white">
                       {USE_LABELS[m.templateUse] || m.templateUse || m.templateName || "Test message"}
                     </td>
+                    <td className="p-2.5 text-xs" data-testid={`wa-msg-bill-${m.id}`}>
+                      {m.invoiceNumber && <span className="block font-mono">{m.invoiceNumber}</span>}
+                      {m.customerName && <span className="block">{m.customerName}</span>}
+                    </td>
                     <td className="p-2.5 font-mono text-xs">{m.phone}</td>
                     <td className="p-2.5 font-semibold" data-testid={`wa-msg-status-${m.id}`}>
                       {m.status}
                     </td>
                     <td className="p-2.5 whitespace-nowrap">{formatCost(cost)}</td>
-                    <td className="p-2.5 text-xs text-rose-600 dark:text-rose-400 max-w-xs truncate">
-                      {m.errorMessage || (m.errorCode ? `Error ${m.errorCode}` : "—")}
-                    </td>
+                    {["FAILED", "CANCELLED", "UNKNOWN"].includes(m.status) ? (
+                      // The full reason. It can have more than one line.
+                      <td className="p-2.5 text-xs text-rose-600 dark:text-rose-400 max-w-xs" data-testid={`wa-msg-reason-${m.id}`}>
+                        {m.reason || m.errorMessage || (m.errorCode ? `Error ${m.errorCode}` : "—")}
+                      </td>
+                    ) : (
+                      <td className="p-2.5 text-xs text-rose-600 dark:text-rose-400 max-w-xs truncate">
+                        {m.errorMessage || (m.errorCode ? `Error ${m.errorCode}` : "—")}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
