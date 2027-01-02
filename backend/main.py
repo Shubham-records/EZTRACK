@@ -53,6 +53,7 @@ from core.middleware import (
     GymReadOnlyMiddleware,
 )
 from core.csrf import CSRFMiddleware
+from core.version import APP_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +231,7 @@ async def admin_cache_flush(
 async def health_check():
     from core.config import settings
     from fastapi.responses import JSONResponse
-    result: dict = {"status": "ok"}
+    result: dict = {"status": "ok", "version": APP_VERSION}
     http_status = 200
     if not settings.is_vercel:
         try:
@@ -251,7 +252,9 @@ async def health_check():
                 http_status = 503
         except Exception as exc:
             result["audit_queue_stale"] = -1
-            result["audit_queue_error"] = str(exc)
+            # This page is public. The details go only to the log.
+            logger.error("Health check: the audit queue query failed: %s", exc)
+            result["audit_queue_error"] = "The database query failed."
         from core.audit_utils import audit_worker_stats
         result["audit_worker"] = audit_worker_stats()
         # SEC-5.3: Circuit breaker — if Aadhaar decryption failures exceed threshold,
