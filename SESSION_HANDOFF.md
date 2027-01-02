@@ -38,7 +38,17 @@ Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md`
    - Member **edit**: a number in use gives the same 409. A typed or edited number can be 0 to 999999999, so that the next numbers fit in the 32-bit column. Without the flag, a number outside this range gets the next number.
 2. **Faster server tests.** 2 min 50 s in place of 17 min. Four parts, files shared by measured time (`backend/scripts/split_tests.py`, `test_times.txt`), low password hash cost in tests only, only used tables are cleared, and connections stay open during one test.
 
-**Next:** the Playwright speed plan (section 2h), then the next steps in section 3.
+3. **Template text for the owner.** Settings > WhatsApp on the web shows the template text with labelled boxes (`Customer name`), not the sample values. The sample values go to WhatsApp only as examples for the approval, and into a test message. The superadmin screen did not change. Specs 08 and 18 pass.
+
+**Next (plan, not approved yet): one login for superadmin and gyms**
+- One page `/login` and one route `POST /api/auth/login`. `/superadmin/login` sends the user to `/login`. The server finds the role from the database. The web opens `/superadmin` or `/webapp`.
+- Put the superadmin name in `LoginIdentity`, so that no gym can take it. This needs a migration (`gymId` can be null, new superadmin column). First do a read-only check of production for a gym with the same name.
+- One session system: the same refresh tokens, logout and 401 handling. `RefreshToken` also needs a superadmin owner. The superadmin session must be shorter than a gym session.
+- Keep the access check apart: a superadmin token has no `gymId`, and gym routes refuse it. A gym token never opens a superadmin route.
+- The mobile app has no superadmin screens. The server must refuse a superadmin login from an app, also from old APKs, with a clear message.
+- Keep the lower login limit for the superadmin. Keep the old superadmin login route for one release.
+
+**Then:** the Playwright speed plan (section 2h), then the next steps in section 3.
 
 ## 1. Current state
 
