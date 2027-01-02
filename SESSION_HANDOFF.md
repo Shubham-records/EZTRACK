@@ -29,14 +29,16 @@ Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md`
 
 **User rule for approvals:** do not ask many times. Only the go-live and the live WhatsApp test need an approval.
 
-**After the release** (a new agent for each task, with a time limit)
-1. Client number fault. Cause (from the code, not run): the form sends the number that it showed, and `member_service.py:72` makes a number only when the request has none. A second save with the same number breaks the index `ix_member_gym_receipt` and gives a 400 with raw database text. Fix:
-   - Server: lock the counter row, then check the number (also deleted members). Keep a free number. Give the next number when it is empty or taken. Never return raw database text.
-   - Add an optional `clientNumberTyped` flag. With the flag, a taken number gives 409. The web `AddMemberModal.jsx` and the mobile `MembersScreen.jsx` let staff type a number, so this must stay possible.
-   - `NewAdmission.jsx` and `BillingScreen.jsx` must not send the preview number. Old apps then work without an update.
-   - Check read-only that production has the index. A duplicate in member edit (`member_service.py:483`) probably gives a 500.
-2. Server test speed. The three parts took 15.0, 10.5 and 17.1 minutes, because the script shares the files by the number of tests. Share them by time, test 4 or 5 parts, and find the slowest tests.
-3. Playwright speed plan (section 2h), then the next steps in section 3.
+**Done after the release, on `webapp` (not live until the user approves the push to `main`)**
+1. **Client number fix.** The server gives the number at the save. New Admission (web) and Billing (mobile) send null. Add Member (web and mobile) sends a number only when the user typed it, with `clientNumberTyped: true`. A taken typed number gives 409 "Client number N is already in use." and saves nothing. A taken number without the flag (old apps) gets the next number.
+   - Tests: `backend/tests/test_client_number.py` (9), Playwright spec 22 (3 of 3), phone in Expo Go (4 of 4, also offline). Specs 09, 16 and 21 pass.
+   - Limit: a number that is typed offline and is taken at the sync becomes a conflict. The user must discard the entry and type it again.
+   - The phone part needs a new APK. The APK of 14:18 does not have it, but it works with the new server.
+   - Not checked: production has the index `ix_member_gym_receipt` (read-only check).
+   - Not fixed: a duplicate number in member **edit** probably gives a 500 (`member_service.py`, `_apply_member_update`).
+2. **Faster server tests.** 2 min 50 s in place of 17 min. Four parts, files shared by measured time (`backend/scripts/split_tests.py`, `test_times.txt`), low password hash cost in tests only, only used tables are cleared, and connections stay open during one test.
+
+**Next:** the Playwright speed plan (section 2h), then the next steps in section 3.
 
 ## 1. Current state
 
@@ -250,7 +252,6 @@ Plan: `FAST2SMS_WHATSAPP_PLAN.md` (flows, edge cases, releases). It replaces the
 
 ### Known small faults (not fixed)
 
-- New Admission on the web sends the client number that it showed when the form opened. If two people open the form at the same time, the second save probably gets a 400. No wrong data is saved. Plan: the server always gives the number at the save (`services/member_service.py`). The exact error text was not recorded.
 - The bill image route sets the private `request._form` of Starlette (`routers/whatsapp.py`). `requirements.txt` has no version for FastAPI. Test the bill send again after an upgrade.
 - `backend/routers/automation.py`: the overdue bulk reminder uses the Plan Expiry Grace text ("membership ended") for unpaid bills. No screen calls it. Correct it before a button uses it.
 - `{gymPhone}` always uses the default branch.

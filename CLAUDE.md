@@ -36,7 +36,7 @@
 
 ## Testing
 
-- **Full backend suite, fast:** `backend/scripts/run_tests_fast.sh` (Git Bash). It uses a temporary Postgres on port 9432 and three parallel parts. Results: `%LOCALAPPDATA%\Temp\eztrack_fast_tests\summary.txt`.
+- **Full backend suite, fast:** `backend/scripts/run_tests_fast.sh` (Git Bash). It uses a temporary Postgres on port 9432 and four parallel parts (about 3 minutes). Do not run it two times at once. Results: `%LOCALAPPDATA%\Temp\eztrack_fast_tests\summary.txt`.
 - If tests are slow, find what uses the CPU first. An open Antigravity window used 2.5 of 4 cores. Minimize or close it, and keep the laptop on the charger.
 - Playwright: two workers must not share one test gym. The login limit is 10 in 60 seconds, so wait 60 seconds before a rerun.
 - `next start` does not work (`output: 'export'`). Use `next dev`, or a static file server for `out/`.
