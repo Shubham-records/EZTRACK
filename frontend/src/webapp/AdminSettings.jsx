@@ -954,22 +954,59 @@ export default function AdminSettings() {
 
                     {settings.enableGST && (
                         <div className="space-y-6">
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <div>
-                                    <label className={labelStyle}>Member GST %</label>
-                                    <input type="number" name="memberGSTPercent" min="0" max="100" value={settings.memberGSTPercent ?? ''} onChange={handleChange} className={inputStyle} onWheel={(e) => e.target.blur()} />
+                            <div>
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                    <div className="space-y-2">
+                                        <label htmlFor="admissionGSTPercent" className={labelStyle}>Admission GST %</label>
+                                        <input
+                                            id="admissionGSTPercent"
+                                            type="number"
+                                            name="admissionGSTPercent"
+                                            min="0" max="100" value={settings.admissionGSTPercent ?? ''}
+                                            onChange={handleChange}
+                                            className={inputStyle} onWheel={(e) => e.target.blur()} />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <label htmlFor="reAdmissionGSTPercent" className={labelStyle}>Re-Admission GST %</label>
+                                        <input
+                                            id="reAdmissionGSTPercent"
+                                            type="number"
+                                            name="reAdmissionGSTPercent"
+                                            min="0" max="100" value={settings.reAdmissionGSTPercent ?? ''}
+                                            onChange={handleChange}
+                                            className={inputStyle} onWheel={(e) => e.target.blur()} />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <label htmlFor="renewalGSTPercent" className={labelStyle}>Renewal GST %</label>
+                                        <input
+                                            id="renewalGSTPercent"
+                                            type="number"
+                                            name="renewalGSTPercent"
+                                            min="0" max="100" value={settings.renewalGSTPercent ?? ''}
+                                            onChange={handleChange}
+                                            className={inputStyle} onWheel={(e) => e.target.blur()} />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <label htmlFor="proteinGSTPercent" className={labelStyle}>Protein GST %</label>
+                                        <input
+                                            id="proteinGSTPercent"
+                                            type="number"
+                                            name="proteinGSTPercent"
+                                            min="0" max="100" value={settings.proteinGSTPercent ?? ''}
+                                            onChange={handleChange}
+                                            className={inputStyle} onWheel={(e) => e.target.blur()} />
+                                    </div>
                                 </div>
-                                <div className="space-y-2">
-                                    <label htmlFor="proteinGSTPercent" className={labelStyle}>Protein GST %</label>
-                                    <input
-                                        id="proteinGSTPercent"
-                                        type="number"
-                                        name="proteinGSTPercent"
-                                        min="0" max="100" value={settings.proteinGSTPercent ?? ''}
-                                        onChange={handleChange}
-                                        className={inputStyle} onWheel={(e) => e.target.blur()} />
-                                </div>
+                                <p className="text-xs text-zinc-500 mt-2">
+                                    GST is included in the price. The member pays the same total. 0 means no GST for that bill type. New bills use these values. Old bills do not change.
+                                </p>
                             </div>
+
+                            {!String(settings.gstin ?? '').trim() && (
+                                <p className="text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3">
+                                    Enter your GSTIN. Turn on GST only if the gym has a GST registration.
+                                </p>
+                            )}
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div className="space-y-2">
@@ -986,7 +1023,7 @@ export default function AdminSettings() {
                                         className="w-4 h-4 text-primary rounded focus:ring-primary"
                                     />
                                     <label htmlFor="showGSTBreakup" className="text-sm text-zinc-700 dark:text-zinc-300">
-                                        Show GST breakup on invoices
+                                        Show GST on bills
                                     </label>
                                 </div>
                             </div>

@@ -224,6 +224,8 @@ export default function Renewal() {
       // Receipt number comes from the invoice id (same as the Invoices page), not the member id.
       id: responseData?.latestInvoiceId || responseData?.id,
       createdBy: responseData?.latestInvoiceCreatedBy || responseData?.createdBy || null,
+      gstPercent: responseData?.latestInvoiceGstPercent ?? null,
+      gstAmount: responseData?.latestInvoiceGstAmount ?? null,
       customerName: formData.Name || responseData?.Name,
       customerWhatsapp: responseData?.Whatsapp || formData.Whatsapp,
       customerPhone: responseData?.Mobile || formData.Mobile,

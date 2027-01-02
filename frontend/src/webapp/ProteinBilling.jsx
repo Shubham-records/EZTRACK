@@ -204,6 +204,8 @@ export default function ProteinBilling() {
     paymentMode: formData.paymentMode || 'CASH',
     status: responseData?.status || 'PAID',
     createdBy: responseData?.createdBy || null,
+    gstPercent: responseData?.gstPercent ?? null,
+    gstAmount: responseData?.gstAmount ?? null,
   });
 
   const resetForm = () => {

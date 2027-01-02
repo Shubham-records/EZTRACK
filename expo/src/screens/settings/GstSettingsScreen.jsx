@@ -6,6 +6,7 @@ import { useToast } from '../../context/ToastContext';
 import { api } from '../../services/api';
 import { BILLING_CACHE_KEYS, loadBillingCache } from '../../services/billingCache';
 import Input from '../../components/Input';
+import { colors } from '../../theme/colors';
 import Button from '../../components/Button';
 import AccessDenied from '../../components/AccessDenied';
 import {
@@ -26,13 +27,23 @@ import {
 
 const pickFields = (src) => ({
   enableGST: toFieldBool(src.enableGST),
-  memberGSTPercent: toFieldText(src.memberGSTPercent),
+  admissionGSTPercent: toFieldText(src.admissionGSTPercent),
+  reAdmissionGSTPercent: toFieldText(src.reAdmissionGSTPercent),
+  renewalGSTPercent: toFieldText(src.renewalGSTPercent),
   proteinGSTPercent: toFieldText(src.proteinGSTPercent),
   gstin: toFieldText(src.gstin),
   showGSTBreakup: toFieldBool(src.showGSTBreakup),
   hsnService: toFieldText(src.hsnService),
   hsnGoods: toFieldText(src.hsnGoods),
 });
+
+// Each row is [key, label, testID].
+const PERCENT_FIELDS = [
+  ['admissionGSTPercent', 'Admission GST %', 'settings-gst-admission-percent'],
+  ['reAdmissionGSTPercent', 'Re-Admission GST %', 'settings-gst-readmission-percent'],
+  ['renewalGSTPercent', 'Renewal GST %', 'settings-gst-renewal-percent'],
+  ['proteinGSTPercent', 'Protein GST %', 'settings-gst-protein-percent'],
+];
 
 export default function GstSettingsScreen({ navigation }) {
   const { theme } = useTheme();
@@ -87,10 +98,9 @@ export default function GstSettingsScreen({ navigation }) {
   const handleSave = async () => {
     if (!(await ensureOnlineOrToast(showToast))) return;
 
-    const nextErrors = numberErrors([
-      ['memberGSTPercent', 'Member GST %', form.memberGSTPercent, 'percent'],
-      ['proteinGSTPercent', 'Protein GST %', form.proteinGSTPercent, 'percent'],
-    ]);
+    const nextErrors = numberErrors(
+      PERCENT_FIELDS.map(([key, label]) => [key, label, form[key], 'percent'])
+    );
     setErrors(nextErrors);
     const firstError = Object.values(nextErrors)[0];
     if (firstError) {
@@ -102,8 +112,7 @@ export default function GstSettingsScreen({ navigation }) {
     try {
       const payload = {
         enableGST: form.enableGST,
-        memberGSTPercent: floatOrOmit(form.memberGSTPercent),
-        proteinGSTPercent: floatOrOmit(form.proteinGSTPercent),
+        ...Object.fromEntries(PERCENT_FIELDS.map(([key]) => [key, floatOrOmit(form[key])])),
         gstin: textOrOmit(form.gstin.trim(), initialForm.gstin),
         showGSTBreakup: form.showGSTBreakup,
         hsnService: keptTextOrOmit(form.hsnService.trim()),
@@ -116,7 +125,7 @@ export default function GstSettingsScreen({ navigation }) {
         setForm(next);
         setInitialForm(next);
         showToast(
-          savedMessage('GST & tax settings saved successfully', [[form.memberGSTPercent, initialForm.memberGSTPercent], [form.proteinGSTPercent, initialForm.proteinGSTPercent], [form.hsnService, initialForm.hsnService], [form.hsnGoods, initialForm.hsnGoods]]),
+          savedMessage('GST & tax settings saved successfully', [...PERCENT_FIELDS.map(([key]) => [form[key], initialForm[key]]), [form.hsnService, initialForm.hsnService], [form.hsnGoods, initialForm.hsnGoods]]),
           'success'
         );
       } else {
@@ -173,29 +182,32 @@ export default function GstSettingsScreen({ navigation }) {
 
             {form.enableGST && (
               <>
-                <Input
-                  testID="settings-gst-member-percent"
-                  label="Member GST %"
-                  keyboardType="decimal-pad"
-                  value={form.memberGSTPercent}
-                  onChangeText={(t) => {
-                    setForm((p) => ({ ...p, memberGSTPercent: t }));
-                    setErrors((e) => ({ ...e, memberGSTPercent: undefined }));
-                  }}
-                  error={errors.memberGSTPercent}
-                />
+                {PERCENT_FIELDS.map(([key, label, testID]) => (
+                  <Input
+                    key={key}
+                    testID={testID}
+                    label={label}
+                    keyboardType="decimal-pad"
+                    value={form[key]}
+                    onChangeText={(t) => {
+                      setForm((p) => ({ ...p, [key]: t }));
+                      setErrors((e) => ({ ...e, [key]: undefined }));
+                    }}
+                    error={errors[key]}
+                  />
+                ))}
+                <Text style={[styles.help, { color: theme.colors.textMuted }]}>
+                  GST is included in the price. The member pays the same total. 0 means no GST for that bill type. New bills use these values. Old bills do not change.
+                </Text>
 
-                <Input
-                  testID="settings-gst-protein-percent"
-                  label="Protein GST %"
-                  keyboardType="decimal-pad"
-                  value={form.proteinGSTPercent}
-                  onChangeText={(t) => {
-                    setForm((p) => ({ ...p, proteinGSTPercent: t }));
-                    setErrors((e) => ({ ...e, proteinGSTPercent: undefined }));
-                  }}
-                  error={errors.proteinGSTPercent}
-                />
+                {!form.gstin.trim() && (
+                  <Text
+                    testID="settings-gst-gstin-note"
+                    style={[styles.note, { color: colors.warning, backgroundColor: colors.warningBg }]}
+                  >
+                    Enter your GSTIN. Turn on GST only if the gym has a GST registration.
+                  </Text>
+                )}
 
                 <Input
                   testID="settings-gst-gstin"
@@ -208,7 +220,7 @@ export default function GstSettingsScreen({ navigation }) {
 
                 <SettingSwitchRow
                   testID="settings-gst-show-breakup"
-                  label="Show GST breakup on invoices"
+                  label="Show GST on bills"
                   value={form.showGSTBreakup}
                   onValueChange={(val) => setForm((p) => ({ ...p, showGSTBreakup: val }))}
                 />
@@ -253,4 +265,6 @@ const styles = StyleSheet.create({
     padding: 16,
     borderWidth: 1,
   },
+  help: { fontSize: 12, marginBottom: 12 },
+  note: { fontSize: 13, padding: 12, borderRadius: 8, marginBottom: 12 },
 });

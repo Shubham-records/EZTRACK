@@ -789,6 +789,8 @@ export default function BillingScreen({ navigation, route }) {
                 res.data?.createdBy ||
                 res.data?.invoice?.createdBy ||
                 currentUserDisplayName,
+              gstPercent: res.data?.latestInvoiceGstPercent ?? null,
+              gstAmount: res.data?.latestInvoiceGstAmount ?? null,
               customerName: nameTrimmed,
               customerWhatsapp: whatsappTrimmed || res.data?.Whatsapp || null,
               customerPhone: mobileTrimmed || res.data?.Mobile || null,
@@ -1111,6 +1113,8 @@ export default function BillingScreen({ navigation, route }) {
                 res.data?.createdBy ||
                 res.data?.invoice?.createdBy ||
                 currentUserDisplayName,
+              gstPercent: res.data?.latestInvoiceGstPercent ?? null,
+              gstAmount: res.data?.latestInvoiceGstAmount ?? null,
               customerName: renewalName,
               customerWhatsapp: mergedMember.Whatsapp || null,
               customerPhone: mergedMember.Mobile || null,
@@ -1360,6 +1364,8 @@ export default function BillingScreen({ navigation, route }) {
                 createdInvoice?.createdBy ||
                 createdInvoice?.invoice?.createdBy ||
                 currentUserDisplayName,
+              gstPercent: createdInvoice?.gstPercent ?? null,
+              gstAmount: createdInvoice?.gstAmount ?? null,
               customerName: createdInvoice?.customerName || custName,
               customerWhatsapp: whatsapp || createdInvoice?.customerPhone || null,
               customerPhone: createdInvoice?.customerPhone || whatsapp || null,

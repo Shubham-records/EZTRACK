@@ -579,6 +579,8 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
                 res.data?.createdBy ||
                 res.data?.invoice?.createdBy ||
                 currentUserDisplayName,
+              gstPercent: res.data?.latestInvoiceGstPercent ?? null,
+              gstAmount: res.data?.latestInvoiceGstAmount ?? null,
               customerName: payload.Name,
               customerWhatsapp: payload.Whatsapp || mergedMember.Whatsapp || null,
               customerPhone: payload.Mobile || mergedMember.Mobile || null,

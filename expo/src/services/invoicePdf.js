@@ -107,6 +107,18 @@ function formatMoney(amount) {
   return `Rs ${num.toLocaleString('en-IN')}`;
 }
 
+// GST is included in the price. This gives the line for a bill, or null.
+// Use only the values that the bill saved. Never use a settings percent.
+export function includedGst(invoiceData, total) {
+  const percent = Number(invoiceData?.gstPercent);
+  if (!(percent > 0)) return null;
+  const saved = invoiceData.gstAmount;
+  const amount = saved === null || saved === undefined
+    ? Math.round((Number(total) * percent * 100) / (100 + percent)) / 100
+    : Number(saved);
+  return { label: `Includes GST (${Number(percent.toFixed(2))}%)`, amount };
+}
+
 function formatGender(raw) {
   if (!raw) return '';
   const s = String(raw).trim();
@@ -584,14 +596,14 @@ export function buildInvoiceHtml(invoiceData, branchDetails = {}, gymSettings = 
     summarySegments.push({ text: `Discount: -${formatMoney(discount)}`, className: '' });
   }
   if (tax > 0) {
-    // Print no percent when the rate is not known.
-    const gstRate = parseFloat(gymSettings?.memberGSTPercent);
-    summarySegments.push({
-      text: `GST${gstRate > 0 ? ` (${gstRate}%)` : ''}: ${formatMoney(tax)}`,
-      className: '',
-    });
+    summarySegments.push({ text: `GST: ${formatMoney(tax)}`, className: '' });
   }
   summarySegments.push({ text: `TOTAL: ${formatMoney(total)}`, className: 'summary-seg-total' });
+  const gst = gymSettings?.showGSTBreakup !== false ? includedGst(invoiceData, total) : null;
+  if (gst) {
+    // The total already has this GST. Do not add it.
+    summarySegments.push({ text: `${gst.label}: ${formatMoney(gst.amount)}`, className: '' });
+  }
   if (hasPaidAmount) {
     summarySegments.push({ text: `Paid: ${formatMoney(paidAmount)}`, className: '' });
   }

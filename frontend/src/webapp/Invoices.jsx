@@ -14,7 +14,7 @@ import ImportDataModal from './components/ImportDataModal';
 import ConfirmModal from './components/ConfirmModal';
 import ShareNotice from './components/ShareNotice';
 import { useBillShare } from './utils/useBillShare';
-import { generateInvoicePDF, invoiceReceiptNumber } from './utils/generateInvoicePDF';
+import { generateInvoicePDF, invoiceReceiptNumber, includedGst } from './utils/generateInvoicePDF';
 import { requireGymSettings, SETTINGS_LOAD_ERROR } from './utils/formHelpers';
 import {
     renderTemplate,
@@ -328,6 +328,12 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                                 <span className="text-zinc-900 dark:text-white">Total</span>
                                 <span className="text-zinc-900 dark:text-white">₹{total.toLocaleString()}</span>
                             </div>
+                            {includedGst(invoice, total) && (
+                                <div className="flex justify-between text-sm text-zinc-500" data-testid="invoice-detail-gst">
+                                    <span>{includedGst(invoice, total).label}</span>
+                                    <span>₹{includedGst(invoice, total).amount.toLocaleString()}</span>
+                                </div>
+                            )}
                             <div className="flex justify-between text-sm">
                                 <span className="text-zinc-500">Payment Mode</span>
                                 <span className="font-semibold text-zinc-900 dark:text-white">{invoice.paymentMode || '—'}</span>
@@ -445,6 +451,8 @@ function InvoiceDetailModal({ invoice, onClose, onNavigateToMember, onRefresh, b
                             return {
                                 ...invoice,
                                 createdBy: invoice.createdBy || null,
+                                gstPercent: invoice.gstPercent ?? null,
+                                gstAmount: invoice.gstAmount ?? null,
                                 customerName: invoice.customerName || member?.Name,
                                 customerPhone: member?.Mobile || invoice.customerPhone,
                                 customerWhatsapp: whatsappOverride || member?.Whatsapp || invoice.customerPhone,

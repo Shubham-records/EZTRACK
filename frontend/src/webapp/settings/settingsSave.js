@@ -2,7 +2,7 @@
 // Do not add defaults here.
 
 const NUMERIC_KEYS = [
-    'memberGSTPercent', 'proteinGSTPercent', 'invoiceStartNumber',
+    'admissionGSTPercent', 'reAdmissionGSTPercent', 'renewalGSTPercent', 'proteinGSTPercent', 'invoiceStartNumber',
     'lowStockThreshold', 'expiryWarningDays', 'expiryRange',
     'postExpiryGraceDays', 'admissionExpiryDays', 'readmissionDiscount',
     'admissionFee', 'reAdmissionFee', 'reminderDaysBefore',
@@ -27,7 +27,9 @@ const ZERO_OK_RULES = {
     admissionFee: ['Admission Fee'],
     reAdmissionFee: ['Re-Admission Fee'],
     readmissionDiscount: ['Readmission Discount', 100],
-    memberGSTPercent: ['Member GST %', 100],
+    admissionGSTPercent: ['Admission GST %', 100],
+    reAdmissionGSTPercent: ['Re-Admission GST %', 100],
+    renewalGSTPercent: ['Renewal GST %', 100],
     proteinGSTPercent: ['Protein GST %', 100],
 };
 
@@ -58,6 +60,8 @@ export function findInvalidSetting(payload, initialSettings) {
 // Make the PUT body from the form values and the saved values.
 export function prepareSettingsSave(settings, initialSettings) {
     const payload = { ...settings };
+    // The bill types have their own GST percent. Do not send the old single value.
+    delete payload.memberGSTPercent;
     let emptiedNumber = false;
     for (const [key, value] of Object.entries(payload)) {
         const saved = initialSettings[key];

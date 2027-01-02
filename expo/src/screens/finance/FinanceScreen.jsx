@@ -39,6 +39,7 @@ import {
 import {
   fetchInvoicePdfContext,
   generateInvoicePdf,
+  includedGst,
   invoiceReceiptNumber,
   shareInvoicePdf,
 } from '../../services/invoicePdf';
@@ -1133,6 +1134,8 @@ export default function FinanceScreen({ navigation, route }) {
           ...selectedInvoice,
           createdBy:
             selectedInvoice.createdBy || selectedInvoice.latestInvoiceCreatedBy || null,
+          gstPercent: selectedInvoice.gstPercent ?? null,
+          gstAmount: selectedInvoice.gstAmount ?? null,
         },
         {
           member,
@@ -1175,6 +1178,8 @@ export default function FinanceScreen({ navigation, route }) {
       const invoicePayload = {
         ...selectedInvoice,
         createdBy: selectedInvoice.createdBy || selectedInvoice.latestInvoiceCreatedBy || null,
+        gstPercent: selectedInvoice.gstPercent ?? null,
+        gstAmount: selectedInvoice.gstAmount ?? null,
         customerName: selectedInvoice.customerName || member?.Name,
         customerPhone: member?.Mobile || selectedInvoice.customerPhone,
         customerWhatsapp: phone,
@@ -2744,6 +2749,20 @@ export default function FinanceScreen({ navigation, route }) {
                   {formatCurrency(selectedInvoice.total)}
                 </Text>
               </View>
+
+              {includedGst(selectedInvoice, selectedInvoice.total) && (
+                <View style={styles.modalCardRow}>
+                  <Text style={[styles.modalLabel, { color: theme.colors.textMuted }]}>
+                    {includedGst(selectedInvoice, selectedInvoice.total).label}
+                  </Text>
+                  <Text
+                    testID="invoice-detail-gst"
+                    style={[styles.modalValue, { color: theme.colors.text }]}
+                  >
+                    {formatCurrency(includedGst(selectedInvoice, selectedInvoice.total).amount)}
+                  </Text>
+                </View>
+              )}
 
               <View style={styles.modalCardRow}>
                 <Text style={[styles.modalLabel, { color: theme.colors.textMuted }]}>Payment Mode</Text>
