@@ -53,32 +53,31 @@ def _claims(token: str) -> dict:
 
 async def _sa_login(client: AsyncClient, username: str, password: str):
     return await client.post(
-        "/api/superadmin/login",
-        json={"username": username, "password": password},
+        "/api/auth/login",
+        json={"identifier": username, "password": password, "client": "web"},
     )
 
 
 # ─── Auth, Bootstrap & Account Management ────────────────────────────────────
 
-async def test_superadmin_login_returns_503_when_not_configured(
+async def test_superadmin_login_returns_401_when_not_configured(
     client: AsyncClient, monkeypatch
 ):
     monkeypatch.setattr(settings, "SUPERADMIN_USERNAME", None)
     monkeypatch.setattr(settings, "SUPERADMIN_PASSWORD_HASH", None)
     r = await _sa_login(client, SA_USER, SA_PASS)
-    assert r.status_code == 503
-    assert r.json()["detail"] == "Superadmin not configured"
+    assert r.status_code == 401
 
-    # Partial configuration must also return 503
+    # Partial configuration must also return 401
     monkeypatch.setattr(settings, "SUPERADMIN_USERNAME", SA_USER)
     monkeypatch.setattr(settings, "SUPERADMIN_PASSWORD_HASH", None)
     r = await _sa_login(client, SA_USER, SA_PASS)
-    assert r.status_code == 503
+    assert r.status_code == 401
 
     monkeypatch.setattr(settings, "SUPERADMIN_USERNAME", None)
     monkeypatch.setattr(settings, "SUPERADMIN_PASSWORD_HASH", get_password_hash(SA_PASS))
     r = await _sa_login(client, SA_USER, SA_PASS)
-    assert r.status_code == 503
+    assert r.status_code == 401
 
 
 async def test_superadmin_env_bootstrap_and_me(
@@ -88,8 +87,6 @@ async def test_superadmin_env_bootstrap_and_me(
     r = await _sa_login(client, username, password)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["token_type"] == "bearer"
-    assert body["expires_in"] == 3600
     token = body["access_token"]
     assert token
 
@@ -202,11 +199,12 @@ async def test_superadmin_login_wrong_credentials_401(
 
     r_bad_pw = await _sa_login(client, username, "WrongPassword999!")
     assert r_bad_pw.status_code == 401
-    assert r_bad_pw.json()["detail"] == "Invalid credentials"
+    assert "access_token" not in r_bad_pw.text
 
     r_bad_user = await _sa_login(client, "wrong_admin", password)
     assert r_bad_user.status_code == 401
-    assert r_bad_user.json()["detail"] == "Invalid credentials"
+    # The same text for both, so that a wrong name is not visible.
+    assert r_bad_user.json()["detail"] == r_bad_pw.json()["detail"]
 
 
 # ─── Isolation & Authorization ───────────────────────────────────────────────

@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status as http_status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status as http_status
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -31,7 +31,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core import identity
-from core.audit_utils import request_ip_var
 from core.auth_tokens import (
     SUPERADMIN_REFRESH_TOKEN_EXPIRE_HOURS,
     create_refresh_token,
@@ -42,13 +41,10 @@ from core.config import settings
 from core.database import get_async_db
 from core.gym_access import invalidate_gym_access_cache
 from core.platform_settings import PLATFORM_SETTING_DEFAULTS, get_all_settings, set_setting
-from core.rate_limit import rate_limit
 from core.security import get_password_hash, verify_password_async
 from core.subscription import broadcast_plan_limit_invalidation, invalidate_plan_limit_cache
 from core.superadmin_auth import (
     SUPERADMIN_SESSION_ACCESS_EXPIRE_MINUTES,
-    SUPERADMIN_TOKEN_EXPIRE_MINUTES,
-    authenticate_superadmin,
     create_superadmin_token,
     require_superadmin,
 )
@@ -70,11 +66,6 @@ from models import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-
-
-class SuperadminLoginRequest(BaseModel):
-    username: str = Field(..., max_length=128)
-    password: str = Field(..., max_length=128)
 
 
 class SuperadminChangePasswordRequest(BaseModel):
@@ -384,40 +375,6 @@ def _validate_setting_value(key: str, value: Any) -> Any:
 
 
 # ─── Auth ────────────────────────────────────────────────────────────────────
-
-@router.post("/login")
-@router.post("/login/", include_in_schema=False)
-@rate_limit("5/minute")
-async def superadmin_login(
-    request: Request,
-    body: SuperadminLoginRequest,
-    db: AsyncSession = Depends(get_async_db),
-):
-    """Authenticate platform superadmin and issue a 60-minute Bearer token."""
-    ip_addr = request_ip_var.get() or (request.client.host if request.client else "unknown")
-    sa = await authenticate_superadmin(
-        db,
-        body.username,
-        body.password,
-        require_configured=True,
-        commit=True,
-    )
-    if sa is None:
-        logger.warning("SUPERADMIN_LOGIN_FAILED ip=%s", ip_addr)
-        raise HTTPException(
-            status_code=http_status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
-        )
-
-    access_token = create_superadmin_token(sa.id, password_hash=sa.password)
-    logger.info("SUPERADMIN_LOGIN_SUCCESS username=%s ip=%s", sa.username, ip_addr)
-
-    return {
-        "access_token": access_token,
-        "token_type": "bearer",
-        "expires_in": SUPERADMIN_TOKEN_EXPIRE_MINUTES * 60,
-    }
-
 
 @router.get("/me")
 @router.get("/me/", include_in_schema=False)

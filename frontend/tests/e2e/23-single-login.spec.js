@@ -10,8 +10,8 @@ const {
 } = require('./helpers');
 
 test('unified login, redirects, refresh, and logout work for superadmin', async ({ context, page }) => {
-  // /superadmin/login redirects to /login.
-  await page.goto('/superadmin/login');
+  // Without a session, /superadmin opens the one login page.
+  await page.goto('/superadmin');
   await expect(page).toHaveURL(/\/login$/);
 
   // Superadmin logs in from /login and opens /superadmin.

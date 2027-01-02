@@ -105,7 +105,6 @@ async def authenticate_superadmin(
     username: str,
     password: str,
     *,
-    require_configured: bool = False,
     preloaded_sa: SuperAdmin | None = None,
     any_sa_exists: bool | None = None,
     on_verified: Callable[[SuperAdmin | None], None] | None = None,
@@ -113,8 +112,7 @@ async def authenticate_superadmin(
 ) -> SuperAdmin | None:
     """Verify superadmin credentials (including env bootstrap) with constant-time bcrypt.
 
-    Runs one bcrypt check in normal paths. Raises HTTP 503 if require_configured is
-    True and neither a SuperAdmin row nor env bootstrap credentials exist.
+    Runs one bcrypt check in normal paths.
     """
     norm = identity.normalize(username) or ""
     now = datetime.now(timezone.utc)
@@ -140,11 +138,6 @@ async def authenticate_superadmin(
         return None
 
     if not is_superadmin_configured():
-        if require_configured:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Superadmin not configured",
-            )
         await verify_password_async(password, DUMMY_HASH)
         return None
 

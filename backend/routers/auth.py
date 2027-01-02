@@ -277,7 +277,6 @@ async def login_for_access_token(
         db,
         norm_identifier,
         body.password,
-        require_configured=False,
         preloaded_sa=preloaded_sa,
         any_sa_exists=any_sa_exists,
         on_verified=lambda _sa: _require_web_client(body.client),

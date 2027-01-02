@@ -40,18 +40,17 @@ Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md`
 
 3. **Template text for the owner.** Settings > WhatsApp on the web shows the template text with labelled boxes (`Customer name`), not the sample values. The sample values go to WhatsApp only as examples for the approval, and into a test message. The superadmin screen did not change. Specs 08 and 18 pass.
 
-4. **One login for superadmin and gyms** (approved by the user, also the push to `main` when all tests pass).
-   - Everyone uses `/login` and `POST /api/auth/login`. `/superadmin/login` goes to `/login`. The web opens `/superadmin` or `/webapp` from the role.
+4. **One login for superadmin and gyms** (live since 2027-01-02 16:17, commit `8821eda`, production is on `023_single_login`).
+   - Everyone uses `/login` and `POST /api/auth/login`. The page `/superadmin/login` and the route `/api/superadmin/login` are removed. The web opens `/superadmin` or `/webapp` from the role.
    - Migration `023_single_login`: the superadmin name is in `LoginIdentity`, and `RefreshToken` can belong to a superadmin. It was tried from the real old state: up, down, up, and it stops on a name conflict. Production was checked (read-only): one superadmin, no conflict.
    - Superadmin session: access token 30 minutes, refresh 12 hours from the last use. One browser holds one session.
    - A password change stops all older superadmin tokens at once (claim `pwv`).
    - A superadmin login from the mobile app gets 403 "Superadmin login works only on the website."
    - A page that closes during a refresh loses the new token. For 30 seconds, the server accepts the token directly before it one more time (`replace_lost_successor`). Gym sessions do not have this yet: a gym user can be logged out in the same case (older fault).
    - Only one tab refreshes at a time (`navigator.locks`). A network fault does not log the superadmin out.
-   - The old route `/api/superadmin/login` stays for one release. Remove it after that.
    - Do not rename the superadmin during the deploy.
 
-**Next feature (asked by the user 2027-01-02): customer search on the protein bill.** Build it after the single login, before the template fix.
+**Next feature (asked by the user 2027-01-02): customer search on the protein bill.** In work on `webapp` (migration 024, route `GET /api/khata/customer-search`).
    - Type a name, wait about 0.5 seconds, then show matches with phone and due (Khata, old protein bills, members).
    - Select one: fill the name and number. The due goes to that Khata customer. No match: "New customer".
    - **A customer is the name and the phone together** (user decision). Same name with another phone: new customer. Same phone with another name: new customer (sibling or family). Ignore capital letters and extra spaces in the name.

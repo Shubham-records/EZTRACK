@@ -67,8 +67,6 @@ CSRF_EXEMPT_PATHS = frozenset({
     # Remove together with the shim route in rollout step 4.
     "/api/auth/staff-login",
     "/api/auth/staff-login/",
-    "/api/superadmin/login",
-    "/api/superadmin/login/",
     "/",
     "/health",
     "/health/",

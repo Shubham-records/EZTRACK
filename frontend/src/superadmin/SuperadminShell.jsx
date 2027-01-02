@@ -39,9 +39,6 @@ export default function SuperadminShell({ children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isDark, setIsDark] = useState(false);
 
-  const isLoginRoute =
-    pathname === "/superadmin/login" || pathname === "/superadmin/login/";
-
   useEffect(() => {
     if (typeof document !== "undefined") {
       setIsDark(document.documentElement.classList.contains("dark"));
@@ -49,11 +46,6 @@ export default function SuperadminShell({ children }) {
   }, []);
 
   useEffect(() => {
-    if (isLoginRoute) {
-      setAuthorized(true);
-      return;
-    }
-
     const role = getSessionRole();
     if (!role) {
       setAuthorized(false);
@@ -81,10 +73,10 @@ export default function SuperadminShell({ children }) {
     return () => {
       cancelled = true;
     };
-  }, [isLoginRoute, pathname, router]);
+  }, [pathname, router]);
 
   useEffect(() => {
-    if (isLoginRoute || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
 
     const handleStorage = (e) => {
       if (e.storageArea !== window.localStorage) return;
@@ -99,7 +91,7 @@ export default function SuperadminShell({ children }) {
 
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
-  }, [isLoginRoute, router]);
+  }, [router]);
 
   const toggleTheme = () => {
     if (typeof document === "undefined") return;
@@ -112,10 +104,6 @@ export default function SuperadminShell({ children }) {
     setMobileMenuOpen(false);
     await handleUnauthorized();
   };
-
-  if (isLoginRoute) {
-    return <>{children}</>;
-  }
 
   if (!authorized) {
     return (

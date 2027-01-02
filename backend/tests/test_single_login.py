@@ -700,22 +700,15 @@ async def test_parallel_refresh_leaves_one_active_token(
     assert len(active) == 1
 
 
-async def test_legacy_superadmin_login_route_still_works(
+async def test_old_superadmin_login_route_is_gone(
     client: AsyncClient, seeded_superadmin
 ):
     r = await client.post(
         "/api/superadmin/login",
         json={"username": SA_USER, "password": SA_PASS},
     )
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["token_type"] == "bearer"
-    assert body["expires_in"] == 3600
-    claims = _claims(body["access_token"])
-    assert claims["scope"] == "superadmin"
-    assert claims["sa"] == str(seeded_superadmin.id)
-    exp_delta = datetime.fromtimestamp(claims["exp"], tz=timezone.utc) - datetime.now(timezone.utc)
-    assert timedelta(minutes=55) <= exp_delta <= timedelta(minutes=61)
+    assert r.status_code in (401, 403, 404, 405)
+    assert "access_token" not in r.text
 
 
 # ─── CLI Upsert & DB Owner Check Constraints ─────────────────────────────────
