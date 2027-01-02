@@ -59,6 +59,7 @@ class Invoice(Base):
     tax      = Column(MONEY, default=0)
     discount = Column(MONEY, default=0)
     total    = Column(MONEY, nullable=False)
+    gstPercent = Column(Numeric(5, 2), nullable=True)
 
     # FIX: paidAmount is now the ONLY source of truth for payment state.
     # editReason must NEVER encode financial data (e.g. "Paid: ₹500").

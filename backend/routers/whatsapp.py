@@ -3,14 +3,18 @@
 from typing import Any, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 from core.audit_utils import log_audit
 from core.database import get_async_db
+from core.gym_settings_defaults import effective_setting
 from core.dependencies import (
     get_caller_role,
     get_current_gym,
@@ -21,11 +25,23 @@ from core.rate_limit import rate_limit
 from core.secret_crypto import SecretDecryptionError
 from models import (
     Gym,
+    GymSettings,
+    Invoice,
+    Member,
     WhatsAppApiTemplate,
     WhatsAppConnection,
     WhatsAppMessage,
     WhatsAppRate,
     WhatsAppStandardTemplate,
+)
+from services.whatsapp.bills import (
+    MAX_IMAGE_BYTES,
+    auto_status,
+    bill_status,
+    detect_image_type,
+    get_gym_invoice,
+    queue_bill_message,
+    uploaded_image,
 )
 from services.whatsapp.provider import ProviderError
 from services.whatsapp.service import (
@@ -438,12 +454,17 @@ async def _message_templates(
 def _serialize_message(
     msg: WhatsAppMessage,
     templates: dict[UUID, tuple[str, str]],
+    bills: dict[UUID, tuple[Optional[str], Optional[str]]],
     mask: bool = True,
 ) -> dict[str, Any]:
     use, name = templates.get(msg.apiTemplateId, (None, None))
+    number, customer = bills.get(msg.id, (None, None))
     return {
         "id": str(msg.id),
         "kind": msg.kind,
+        "invoiceNumber": number,
+        "customerName": customer,
+        "reason": msg.errorMessage,
         "templateUse": use,
         "templateName": name,
         "phone": mask_phone(msg.phone) if mask else msg.phone,
@@ -460,6 +481,40 @@ def _serialize_message(
         "readAt": msg.readAt.isoformat() if msg.readAt else None,
         "failedAt": msg.failedAt.isoformat() if msg.failedAt else None,
     }
+
+
+async def _message_bills(
+    db: AsyncSession, gym_id: UUID, messages: list[WhatsAppMessage]
+) -> dict[UUID, tuple[Optional[str], Optional[str]]]:
+    """Message ID -> (bill number, customer name). Three queries for any number of messages."""
+    invoice_ids = {m.invoiceId for m in messages if m.invoiceId}
+    member_ids = {m.memberId for m in messages if m.memberId}
+    invoices, members, prefix = {}, {}, ""
+    if invoice_ids:
+        rows = await db.execute(
+            select(Invoice.id, Invoice.memberId, Invoice.customerName).where(
+                Invoice.gymId == gym_id, Invoice.id.in_(invoice_ids)
+            )
+        )
+        invoices = {row.id: row for row in rows}
+        member_ids |= {row.memberId for row in invoices.values() if row.memberId}
+        settings = (
+            await db.execute(select(GymSettings).where(GymSettings.gymId == gym_id))
+        ).scalars().first()
+        prefix = effective_setting(settings, "invoicePrefix")
+    if member_ids:
+        rows = await db.execute(
+            select(Member.id, Member.Name).where(Member.gymId == gym_id, Member.id.in_(member_ids))
+        )
+        members = {row.id: row.Name for row in rows}
+
+    result = {}
+    for msg in messages:
+        invoice = invoices.get(msg.invoiceId)
+        number = f"{prefix}{str(invoice.id)[:8].upper()}" if invoice else None
+        name = members.get(msg.memberId or (invoice.memberId if invoice else None))
+        result[msg.id] = (number, name or (invoice.customerName if invoice else None))
+    return result
 
 
 @router.get("/messages")
@@ -496,8 +551,9 @@ async def list_messages(
     ).scalars().all()
 
     templates = await _message_templates(db, rows)
+    bills = await _message_bills(db, current_gym.id, rows)
     return {
-        "items": [_serialize_message(m, templates, mask=True) for m in rows],
+        "items": [_serialize_message(m, templates, bills, mask=True) for m in rows],
         "total": total,
         "page": page,
         "limit": limit,
@@ -529,4 +585,104 @@ async def get_message(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Message not found.",
         )
-    return _serialize_message(msg, await _message_templates(db, [msg]), mask=True)
+    templates = await _message_templates(db, [msg])
+    bills = await _message_bills(db, current_gym.id, [msg])
+    return _serialize_message(msg, templates, bills, mask=True)
+
+
+# ─── Automatic bills ─────────────────────────────────────────────────────────
+# All roles can use these routes. get_caller_role refuses a staff user that is not active.
+
+
+@router.get("/auto-status")
+@router.get("/auto-status/", include_in_schema=False)
+@rate_limit("60/minute")
+async def get_auto_status(
+    request: Request,
+    current_gym: Gym = Depends(get_current_gym),
+    caller: tuple[str, str, str | None] = Depends(get_caller_role),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """Send mode, readiness and saved balance. No provider call."""
+    return await auto_status(db, current_gym.id)
+
+
+# The image plus the multipart boundary and part headers.
+_MAX_BILL_BODY = MAX_IMAGE_BYTES + 64 * 1024
+
+
+class _BillUploadRoute(APIRoute):
+    """Refuse a large body before it is read. Keep the image in memory, not in a file."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def checked(request: Request):
+            length = request.headers.get("content-length", "")
+            if not length.isdigit():
+                return JSONResponse(status_code=411, content={"detail": "Content-Length is required."})
+            if int(length) > _MAX_BILL_BODY:
+                return JSONResponse(
+                    status_code=413, content={"detail": "The bill image is larger than 5 MB."}
+                )
+            if request.headers.get("content-type", "").startswith("multipart/form-data"):
+                parser = MultiPartParser(request.headers, request.stream(), max_files=1, max_fields=1)
+                parser.spool_max_size = _MAX_BILL_BODY
+                try:
+                    request._form = await parser.parse()  # request.form() returns this value.
+                except MultiPartException as err:
+                    return JSONResponse(status_code=400, content={"detail": err.message})
+            return await handler(request)
+
+        return checked
+
+
+@rate_limit("30/minute")
+async def send_bill(
+    request: Request,
+    invoice_id: str,
+    image: UploadFile = File(...),
+    current_gym: Gym = Depends(get_current_gym),
+    caller: tuple[str, str, str | None] = Depends(get_caller_role),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """Queue the approved bill template with the bill image. The image is not stored."""
+    invoice = await get_gym_invoice(db, current_gym.id, _parse_uuid(invoice_id, "Bill"))
+    if invoice is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bill not found.")
+    data = await image.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=422, detail="The bill image is larger than 5 MB.")
+    image_type = detect_image_type(data)
+    if image_type is None:
+        raise HTTPException(status_code=422, detail="The bill image must be a PNG or JPEG file.")
+    _role, username, _uid = caller
+    media = uploaded_image(data, image_type)
+    return await queue_bill_message(db, current_gym, invoice, media, username)
+
+
+for _path, _in_schema in (("/bills/{invoice_id}/send", True), ("/bills/{invoice_id}/send/", False)):
+    router.add_api_route(
+        _path,
+        send_bill,
+        methods=["POST"],
+        include_in_schema=_in_schema,
+        route_class_override=_BillUploadRoute,
+    )
+
+
+@router.get("/bills/{invoice_id}/status")
+@router.get("/bills/{invoice_id}/status/", include_in_schema=False)
+@rate_limit("60/minute")
+async def get_bill_status(
+    request: Request,
+    invoice_id: str,
+    current_gym: Gym = Depends(get_current_gym),
+    caller: tuple[str, str, str | None] = Depends(get_caller_role),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """Status of the newest WhatsApp message of one bill."""
+    parsed_id = _parse_uuid(invoice_id, "Bill")
+    if await get_gym_invoice(db, current_gym.id, parsed_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bill not found.")
+    return await bill_status(db, current_gym.id, parsed_id)

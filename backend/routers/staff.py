@@ -50,7 +50,7 @@ def _invalidate_staff_list_cache_local(gym_id: str) -> None:
 async def broadcast_staff_invalidation(gym_id: str, db: AsyncSession | None = None) -> None:
     _invalidate_staff_list_cache_local(gym_id)
     from core.cache import broadcast_gym_changed
-    await broadcast_gym_changed("staff", gym_id, db=db)
+    await broadcast_gym_changed("staff", gym_id, db=db, commit=True)
 
 
 def _assert_staff_authz(

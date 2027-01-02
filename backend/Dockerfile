@@ -2,9 +2,10 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install system deps needed for psycopg2-binary and Pillow
+# Install system deps for psycopg2-binary and Pillow (libfribidi0 joins Hindi and Odia letters)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
+    libfribidi0 \
     gcc \
     && rm -rf /var/lib/apt/lists/*
 

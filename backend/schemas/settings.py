@@ -14,6 +14,9 @@ class GymSettingsBase(BaseModel):
     # GST
     enableGST: Optional[bool] = _D["enableGST"]
     memberGSTPercent: Optional[float] = _D["memberGSTPercent"]
+    admissionGSTPercent: Optional[float] = _D["admissionGSTPercent"]
+    reAdmissionGSTPercent: Optional[float] = _D["reAdmissionGSTPercent"]
+    renewalGSTPercent: Optional[float] = _D["renewalGSTPercent"]
     proteinGSTPercent: Optional[float] = _D["proteinGSTPercent"]
     gstin: Optional[str] = _D["gstin"]
     showGSTBreakup: Optional[bool] = _D["showGSTBreakup"]
@@ -41,6 +44,8 @@ class GymSettingsBase(BaseModel):
     # Notifications
     enableWhatsAppReminders: Optional[bool] = _D["enableWhatsAppReminders"]
     reminderDaysBefore: Optional[int] = _D["reminderDaysBefore"]
+    whatsappSendMode: Optional[str] = _D["whatsappSendMode"]
+    whatsappLowBalance: Optional[float] = _D["whatsappLowBalance"]
 
 
 class GymSettingsCreate(GymSettingsBase):

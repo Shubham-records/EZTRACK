@@ -19,6 +19,8 @@ from core.audit_utils import log_audit
 from core.rate_limit import rate_limit
 from core.queries import invoice_overdue_filters
 from core.idempotency import IdempotentRoute
+from services.whatsapp.bills import add_offline_bill_message
+from core.bill_gst import detect_invoice_type as _detect_invoice_type, included_gst
 from services.invoice_service import (
     process_invoice_creation,
     process_invoice_payment,
@@ -68,38 +70,10 @@ class PaymentRequest(BaseModel):
 
 _INVOICE_ALLOWED_FIELDS = {
     'id', 'memberId', 'customerName', 'customerPhone', 'invoiceDate', 'dueDate',
-    'subTotal', 'tax', 'discount', 'total', 'status', 'paymentMode',
+    'subTotal', 'tax', 'discount', 'total', 'gstPercent', 'status', 'paymentMode',
     'termsAndConditions', 'createdAt', 'updatedAt', 'lastEditedBy',
     'editReason', 'paidAmount',
 }
-
-
-def _detect_invoice_type(
-    edit_reason: Optional[str],
-    first_item_description: Optional[str],
-) -> str:
-    """Return the invoice type from editReason or the first item description."""
-    # Billing writes reasons that start with the type, such as "New Admission | Paid: 100".
-    # Match only the start, so a free-text reason ("Corrected admission fee") does not set the type.
-    reason = (edit_reason or "").strip().lower()
-    if reason.startswith(("re-admission", "readmission")):
-        return "Re-Admission"
-    if reason.startswith(("new admission", "admission")):
-        return "Admission"
-    if reason.startswith("renewal"):
-        return "Renewal"
-    if reason.startswith(("protein", "supplement")):
-        return "Protein"
-
-    desc = (first_item_description or "").lower()
-    if "re-admission" in desc or "readmission" in desc:
-        return "Re-Admission"
-    if "admission" in desc:
-        return "Admission"
-    if "renewal" in desc:
-        return "Renewal"
-
-    return "Other"
 
 
 def map_invoice_response(invoice: Invoice):
@@ -114,7 +88,11 @@ def map_invoice_response(invoice: Invoice):
     line_arr = invoice.lineItems if hasattr(invoice, "lineItems") and invoice.lineItems else []
 
     first_desc = line_arr[0].description if line_arr else None
-    i_dict["invoiceType"] = _detect_invoice_type(invoice.editReason, first_desc)
+    i_dict["invoiceType"] = _detect_invoice_type(
+        invoice.editReason,
+        first_desc,
+        has_protein_stock=any(li.proteinStockId for li in line_arr),
+    )
     
     i_dict["items"] = [
         {
@@ -134,6 +112,12 @@ def map_invoice_response(invoice: Invoice):
     total       = _quantize_money(_to_decimal(invoice.total))
     balance     = max(total - paid_amount, Decimal("0.00"))
 
+    raw_gst_percent = getattr(invoice, "gstPercent", None)
+    gst_percent_dec = _to_decimal(raw_gst_percent) if raw_gst_percent is not None else None
+    gst_amount = included_gst(total, gst_percent_dec)
+
+    i_dict["gstPercent"] = float(gst_percent_dec) if gst_percent_dec is not None else None
+    i_dict["gstAmount"]  = float(gst_amount)
     i_dict["paidAmount"] = float(paid_amount)
     i_dict["balance"]    = float(_quantize_money(balance))
     i_dict["createdBy"]  = invoice.lastEditedBy
@@ -268,6 +252,9 @@ async def create_invoice(
     log_audit(db, current_gym.id, "Invoice", new_invoice.id, "CREATE",
               {"customerName": data.customerName, "total": float(new_invoice.total or 0), "status": data.status},
               current_gym.username, background_tasks=background_tasks)
+    await add_offline_bill_message(
+        db, request.headers, current_gym.id, new_invoice.id, bill_creator
+    )
     await db.commit()
     # Eagerly load lineItems to prevent lazy-loading MissingGreenlet errors
     stmt = select(Invoice).options(selectinload(Invoice.lineItems)).where(Invoice.id == new_invoice.id, Invoice.gymId == current_gym.id)
@@ -537,6 +524,7 @@ async def create_pending_balance(
             paid_amount_input=Decimal("0.00"),
             edit_reason=data.notes or f"Manual pending entry for {data.entityType}",
             created_by=bill_creator,
+            apply_gst=False,  # An old balance can already include GST.
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

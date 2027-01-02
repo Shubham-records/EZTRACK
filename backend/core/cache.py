@@ -248,10 +248,15 @@ def _invalidate_local(gym_id: str) -> None:
         logger.debug("GymSettings cache invalidated locally for gym %s", gym_id)
 
 
-async def broadcast_gym_changed(event_type: str, payload_str: str, db: AsyncSession | None = None) -> None:
+async def broadcast_gym_changed(
+    event_type: str, payload_str: str, db: AsyncSession | None = None, commit: bool = False
+) -> None:
     """Unified cache invalidation broadcaster using Postgres LISTEN/NOTIFY.
     All cache syncs use the 'gym_changed' channel.
     The payload format is '<event_type>:<payload_str>'.
+
+    Postgres sends a NOTIFY only on commit. With db, set commit=True when the caller
+    already committed its data. If not, the caller must commit db after this call.
     """
     from sqlalchemy import text
     from core.database import async_engine
@@ -261,6 +266,8 @@ async def broadcast_gym_changed(event_type: str, payload_str: str, db: AsyncSess
     try:
         if db is not None:
             await db.execute(notify_sql, {"payload": payload})
+            if commit:
+                await db.commit()
         else:
             async with async_engine.connect() as conn:
                 await conn.execute(notify_sql, {"payload": payload})
@@ -272,7 +279,7 @@ async def broadcast_gym_changed(event_type: str, payload_str: str, db: AsyncSess
 
 
 async def _broadcast_invalidation(gym_id: str, db: AsyncSession | None = None) -> None:
-    await broadcast_gym_changed("settings", gym_id, db=db)
+    await broadcast_gym_changed("settings", gym_id, db=db, commit=True)
 
 
 async def invalidate_gym_settings(gym_id: str, db: AsyncSession | None = None) -> None:
@@ -320,7 +327,7 @@ async def broadcast_user_role_invalidation(user_id: str, db: AsyncSession | None
     # MED-32: Late-import instead of using removed registration global
     from core.dependencies import _invalidate_user_role_cache_local
     _invalidate_user_role_cache_local(str(user_id))
-    await broadcast_gym_changed("user_role", user_id, db=db)
+    await broadcast_gym_changed("user_role", user_id, db=db, commit=True)
 
 
 async def gym_settings_cache_listener():
@@ -487,4 +494,4 @@ async def broadcast_member_mutation(gym_id: str, db=None) -> None:
     # Also invalidate dashboard locally so the current worker doesn't need to wait for notify
     from routers.dashboard import _invalidate_dashboard_cache
     _invalidate_dashboard_cache(gym_id)
-    await broadcast_gym_changed("member_mutation", gym_id, db=db)
+    await broadcast_gym_changed("member_mutation", gym_id, db=db, commit=True)

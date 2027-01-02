@@ -30,6 +30,9 @@ class GymSettings(Base):
     # GST
     enableGST        = Column(Boolean, default=_D["enableGST"])
     memberGSTPercent = Column(Numeric(5, 2), default=_D["memberGSTPercent"])    # percentage, not currency
+    admissionGSTPercent   = Column(Numeric(5, 2), default=_D["admissionGSTPercent"])
+    reAdmissionGSTPercent = Column(Numeric(5, 2), default=_D["reAdmissionGSTPercent"])
+    renewalGSTPercent     = Column(Numeric(5, 2), default=_D["renewalGSTPercent"])
     proteinGSTPercent = Column(Numeric(5, 2), default=_D["proteinGSTPercent"])
     gstin            = Column(String, nullable=True)
     showGSTBreakup   = Column(Boolean, default=_D["showGSTBreakup"])
@@ -59,6 +62,8 @@ class GymSettings(Base):
     # Notifications
     enableWhatsAppReminders = Column(Boolean, default=_D["enableWhatsAppReminders"])
     reminderDaysBefore      = Column(Integer, default=_D["reminderDaysBefore"])
+    whatsappSendMode        = Column(String, default=_D["whatsappSendMode"])
+    whatsappLowBalance      = Column(MONEY, default=_D["whatsappLowBalance"])
 
     createdAt = Column(DateTime(timezone=True), default=func.now())
     updatedAt = Column(DateTime(timezone=True), default=func.now(), onupdate=func.now())

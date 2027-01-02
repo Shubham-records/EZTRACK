@@ -88,6 +88,9 @@ async def test_stored_zero_and_false_are_returned(
         "reAdmissionFee": 0,
         "readmissionDiscount": 0,
         "memberGSTPercent": 0,
+        "admissionGSTPercent": 0,
+        "reAdmissionGSTPercent": 0,
+        "renewalGSTPercent": 0,
         "proteinGSTPercent": 0,
         "showGSTBreakup": False,
         "enableWhatsAppReminders": False,
@@ -164,6 +167,12 @@ async def test_put_below_one_is_rejected(
         ("readmissionDiscount", 101),
         ("memberGSTPercent", -1),
         ("memberGSTPercent", 100.5),
+        ("admissionGSTPercent", -1),
+        ("admissionGSTPercent", 100.5),
+        ("reAdmissionGSTPercent", -1),
+        ("reAdmissionGSTPercent", 100.5),
+        ("renewalGSTPercent", -1),
+        ("renewalGSTPercent", 100.5),
         ("proteinGSTPercent", 101),
     ],
 )
@@ -185,6 +194,9 @@ async def test_put_accepts_limits(
         "reAdmissionFee": 0,
         "readmissionDiscount": 100,
         "memberGSTPercent": 0,
+        "admissionGSTPercent": 0,
+        "reAdmissionGSTPercent": 5,
+        "renewalGSTPercent": 12,
         "proteinGSTPercent": 100,
     }
 

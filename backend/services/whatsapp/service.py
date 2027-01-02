@@ -19,6 +19,7 @@ from core.config import settings
 from core.secret_crypto import SecretDecryptionError, decrypt_secret, encrypt_secret
 from models import (
     Gym,
+    GymSettings,
     WhatsAppApiTemplate,
     WhatsAppConnection,
     WhatsAppMessage,
@@ -81,6 +82,25 @@ def mask_phone(phone: Optional[str]) -> str:
     return ("*" * (len(digits) - 4)) + digits[-4:]
 
 
+WALLET_EMPTY_TEXT = "Fast2SMS wallet is empty. Recharge at Fast2SMS."
+WALLET_FIRST_RECHARGE_TEXT = (
+    "Fast2SMS needs one recharge of Rs 100 or more before it can send. Recharge, then try again."
+)
+
+
+def is_wallet_error(conn: WhatsAppConnection) -> bool:
+    """True when the connection is in ERROR only because the wallet is empty (416 or 999)."""
+    return conn.status == "ERROR" and conn.lastError in (
+        WALLET_EMPTY_TEXT,
+        WALLET_FIRST_RECHARGE_TEXT,
+    )
+
+
+def needs_first_recharge(conn: WhatsAppConnection) -> bool:
+    """True after error 999. A balance that covers the message is not enough to send."""
+    return conn.status == "ERROR" and conn.lastError == WALLET_FIRST_RECHARGE_TEXT
+
+
 def friendly_provider_error(err: ProviderError) -> str:
     """Convert a ProviderError into a short message in simple English."""
     if err.kind == ProviderErrorKind.AUTH:
@@ -89,8 +109,8 @@ def friendly_provider_error(err: ProviderError) -> str:
         return "API key needs WhatsApp, Webhooks, and Wallet access."
     if err.kind == ProviderErrorKind.BALANCE:
         if err.code == "999":
-            return "Recharge your Fast2SMS wallet with at least Rs 100."
-        return "Fast2SMS wallet is empty. Recharge at Fast2SMS."
+            return WALLET_FIRST_RECHARGE_TEXT
+        return WALLET_EMPTY_TEXT
     if err.kind == ProviderErrorKind.TEMPORARY:
         return "Could not reach Fast2SMS. Try again."
     if err.kind == ProviderErrorKind.UNKNOWN:
@@ -147,6 +167,15 @@ async def check_provider_account(api_key: str, provider_name: str = "FAST2SMS") 
             for n in numbers
         ],
     }
+
+
+async def _set_manual_send_mode(db: AsyncSession, gym_id: UUID) -> None:
+    """Automatic bills stop when the account is removed or replaced."""
+    await db.execute(
+        update(GymSettings)
+        .where(GymSettings.gymId == gym_id)
+        .values(whatsappSendMode="MANUAL")
+    )
 
 
 async def connect_gym_whatsapp(
@@ -231,6 +260,8 @@ async def connect_gym_whatsapp(
         )
         db.add(conn)
     else:
+        if conn.wabaId != chosen.waba_id or conn.phoneNumberId != chosen.phone_number_id:
+            await _set_manual_send_mode(db, gym_id)
         if conn.wabaId and conn.wabaId != chosen.waba_id:
             await db.execute(
                 delete(WhatsAppApiTemplate).where(WhatsAppApiTemplate.connectionId == conn.id)
@@ -370,6 +401,7 @@ async def disconnect_gym_whatsapp(db: AsyncSession, gym_id: UUID) -> None:
         )
         .values(status="CANCELLED")
     )
+    await _set_manual_send_mode(db, gym_id)
 
     webhook_id = conn.webhookId
     provider_name, encrypted = conn.provider, conn.apiKeyEncrypted

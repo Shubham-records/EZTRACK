@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import core.database as core_database
+from core.gym_access import get_gym_access_state
 from core.platform_settings import (
     WHATSAPP_JOB_KEY_PREFIX,
     get_setting,
@@ -18,6 +19,9 @@ from core.platform_settings import (
 )
 from core.secret_crypto import SecretDecryptionError, decrypt_secret
 from models import (
+    Gym,
+    GymSettings,
+    Invoice,
     PlatformSetting,
     WhatsAppApiTemplate,
     WhatsAppConnection,
@@ -33,6 +37,9 @@ from services.whatsapp.sample_image import create_sample_bill_png
 from services.whatsapp.service import (
     apply_status_update,
     friendly_provider_error,
+    is_wallet_error,
+    needs_first_recharge,
+    WALLET_FIRST_RECHARGE_TEXT,
     refresh_connection_templates,
 )
 from services.whatsapp.template_rules import build_send_components
@@ -49,6 +56,25 @@ STALE_MESSAGE_CHECK_INTERVAL_SECONDS = 60 * 60
 ALL_TEMPLATE_INTERVAL_SECONDS = 24 * 60 * 60
 JOB_CHECK_SECONDS = 60
 
+# A bill that waits longer than this is not sent.
+BILL_MAX_WAIT = timedelta(hours=48)
+# After these errors the provider can have accepted the message.
+AMBIGUOUS_ERROR_CODES = frozenset(
+    {"TIMEOUT", "NETWORK_ERROR", "PROCESSING", "WORKER_ERROR", "STALE_SENDING"}
+)
+
+
+def _is_ambiguous(code: Optional[str]) -> bool:
+    text = code or ""
+    return text in AMBIGUOUS_ERROR_CODES or (
+        len(text) == 3 and text.isdigit() and text.startswith("5")
+    )
+
+
+def _maybe_sent(msg: WhatsAppMessage) -> bool:
+    """True when an earlier try of this message can have reached the provider."""
+    return bool((msg.params or {}).get("_maybeSent")) or _is_ambiguous(msg.errorCode)
+
 
 def _get_session_factory(session_factory: Optional[Callable[[], Any]] = None):
     return session_factory or core_database.AsyncSessionLocal
@@ -60,6 +86,69 @@ async def is_sending_stopped(db: AsyncSession) -> bool:
     invalidate_platform_setting_cache("whatsapp_sending")
     val = await get_setting(db, "whatsapp_sending")
     return bool(isinstance(val, dict) and val.get("stopped"))
+
+
+async def bill_stop_reason(
+    db: AsyncSession,
+    msg: WhatsAppMessage,
+    conn: Optional[WhatsAppConnection],
+    now: datetime,
+    prepared: bool = True,
+) -> Optional[tuple[str, str]]:
+    """Check a bill message again just before the send.
+
+    None means that it can go. Else the result is (status, reason text).
+    """
+    mode = (
+        await db.execute(
+            select(GymSettings.whatsappSendMode).where(GymSettings.gymId == msg.gymId)
+        )
+    ).scalar()
+    if mode != "AUTO":
+        return "CANCELLED", "WhatsApp send mode is Manual."
+    gym = (await db.execute(select(Gym.isDeleted).where(Gym.id == msg.gymId))).first()
+    if gym is None or gym[0]:
+        return "CANCELLED", "The gym account is deleted."
+    if (await get_gym_access_state(db, msg.gymId)).get("readOnly"):
+        return "CANCELLED", "The account is read-only."
+    if msg.createdAt is not None and msg.createdAt < now - BILL_MAX_WAIT:
+        return "CANCELLED", "This bill waited more than 48 hours. Share it from the phone."
+    deleted = None
+    if msg.invoiceId is not None:
+        deleted = (
+            await db.execute(select(Invoice.isDeleted).where(Invoice.id == msg.invoiceId))
+        ).first()
+    if deleted is None or deleted[0]:
+        return "CANCELLED", "The bill is deleted."
+    if not prepared:
+        return None  # The preparation checks the connection and the template.
+    row = None
+    if msg.apiTemplateId is not None:
+        row = (
+            await db.execute(
+                select(
+                    WhatsAppApiTemplate.status,
+                    WhatsAppApiTemplate.category,
+                    WhatsAppStandardTemplate.category,
+                )
+                .join(
+                    WhatsAppStandardTemplate,
+                    WhatsAppStandardTemplate.id == WhatsAppApiTemplate.standardTemplateId,
+                )
+                .where(WhatsAppApiTemplate.id == msg.apiTemplateId)
+            )
+        ).first()
+    if row is None or row[0] != "APPROVED":
+        return "CANCELLED", "Template is not approved."
+    if row[1] == "MARKETING" and row[2] != "MARKETING":
+        return "CANCELLED", "Meta changed this template to Marketing."
+    if conn is not None and needs_first_recharge(conn):
+        return "FAILED", WALLET_FIRST_RECHARGE_TEXT
+    if conn is not None and is_wallet_error(conn):
+        return "FAILED", "Recharge at Fast2SMS"
+    if conn is None or conn.status != "CONNECTED":
+        return "CANCELLED", "WhatsApp is not connected."
+    return None
 
 
 async def requeue_stale_sending(
@@ -81,6 +170,16 @@ async def requeue_stale_sending(
         update(WhatsAppMessage)
         .where(*stale, WhatsAppMessage.attempts > len(RETRY_DELAYS_MINUTES))
         .values(status="UNKNOWN", errorMessage="Send result is not known.")
+    )
+    # A bill that stopped during a send can already be at the provider.
+    await db.execute(
+        update(WhatsAppMessage)
+        .where(
+            *stale,
+            WhatsAppMessage.kind == "BILL",
+            WhatsAppMessage.apiTemplateId.is_not(None),  # Else no send was made.
+        )
+        .values(errorCode="STALE_SENDING")
     )
     res = await db.execute(
         update(WhatsAppMessage)
@@ -132,6 +231,100 @@ async def claim_due_messages(
     return msg_ids
 
 
+async def _prepare_server_bill(
+    msg_id: UUID,
+    factory: Callable[[], Any],
+    ref_now: datetime,
+) -> Optional[str]:
+    """Make and upload the image of an offline bill.
+
+    None means that the row is ready to send. Else it is the new status.
+    """
+    # These modules use this module, so import them here.
+    from services.whatsapp import bills
+
+    async with factory() as db:
+        msg = (
+            await db.execute(select(WhatsAppMessage).where(WhatsAppMessage.id == msg_id))
+        ).scalars().first()
+        if msg is None or msg.status != "SENDING":
+            return "SKIPPED"
+        gym_id, invoice_id, attempts = msg.gymId, msg.invoiceId, msg.attempts
+        image_tries = int((msg.params or {}).get("_imageTries", 0))
+
+    ready = None
+    error: Optional[bills.BillNotSent] = None
+    image_failed = False
+    async with factory() as db:
+        try:
+            gym = (await db.execute(select(Gym).where(Gym.id == gym_id))).scalars().first()
+            invoice = await bills.get_gym_invoice(db, gym_id, invoice_id)
+            get_media = bills.server_image(factory, gym_id, invoice_id)
+            ready = await bills.prepare_bill(db, gym, invoice, get_media, own_id=msg_id)
+        except bills.BillNotSent as exc:
+            error = exc
+        except Exception as exc:
+            # No personal data in the log: the error text can contain bill values.
+            logger.error("Bill image failed for message %s: %s", msg_id, type(exc).__name__)
+            image_failed = True
+
+        # prepare_bill holds the lock on success, so write in the same transaction.
+        if ready is None:
+            await db.rollback()
+        msg = (
+            await db.execute(
+                select(WhatsAppMessage)
+                .where(WhatsAppMessage.id == msg_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars().first()
+        if msg is None or msg.status != "SENDING":
+            await db.commit()
+            return "SKIPPED"
+
+        if ready is not None:
+            msg.connectionId = ready.conn_id
+            msg.apiTemplateId = ready.api_tpl_id
+            msg.memberId = ready.member_id
+            msg.phone = ready.phone
+            msg.costEstimate = ready.cost
+            msg.params = {**ready.values, "_mediaId": ready.media_id, "imageSource": "SERVER"}
+            msg.errorCode = None
+            msg.errorMessage = None
+            msg.attempts = 1  # The send has its own retries.
+            await db.commit()
+            return None
+
+        retry_minutes = None
+        if image_failed:
+            image_tries += 1
+            msg.params = {**(msg.params or {}), "_imageTries": image_tries}
+            code, text = "IMAGE_FAILED", "The bill image could not be made. Share it from the phone."
+            if image_tries <= 2:
+                retry_minutes = RETRY_DELAYS_MINUTES[image_tries - 1]
+        else:
+            code, text = error.reason, error.message
+            if code == "LOW_CREDITS":
+                text = "Balance is too low. Recharge at Fast2SMS."
+            if code == "SENDING_STOPPED":
+                retry_minutes = 1
+                msg.attempts = max(0, attempts - 1)
+            elif code in ("BALANCE_UNKNOWN", "UPLOAD_FAILED") and attempts <= len(RETRY_DELAYS_MINUTES):
+                retry_minutes = RETRY_DELAYS_MINUTES[attempts - 1]
+
+        msg.errorCode = code
+        msg.errorMessage = text
+        if retry_minutes is None:
+            msg.status = "FAILED"
+            msg.failedAt = ref_now
+        else:
+            msg.status = "QUEUED"
+            msg.nextAttemptAt = ref_now + timedelta(minutes=retry_minutes)
+        await db.commit()
+        return msg.status
+
+
 async def process_claimed_message(
     msg_id: UUID,
     session_factory: Optional[Callable[[], Any]] = None,
@@ -168,14 +361,31 @@ async def process_claimed_message(
                 )
             ).scalars().first()
 
-        if conn is None:
+        needs_image = False
+        if msg.kind == "BILL":
+            params = msg.params or {}
+            needs_image = params.get("imageSource") == "SERVER" and not params.get("_mediaId")
+            stop = await bill_stop_reason(db, msg, conn, ref_now, prepared=not needs_image)
+            if stop:
+                status, reason = stop
+                if _maybe_sent(msg):
+                    status = "UNKNOWN"
+                    reason = f"The send result is not known. {reason}"
+                msg.status = status
+                msg.errorMessage = reason
+                if status == "FAILED":
+                    msg.failedAt = ref_now
+                await db.commit()
+                return status
+
+        if not needs_image and conn is None:
             msg.status = "FAILED"
             msg.failedAt = ref_now
             msg.errorMessage = "WhatsApp connection not found."
             await db.commit()
             return "FAILED"
 
-        if conn.status != "CONNECTED":
+        if not needs_image and conn.status != "CONNECTED":
             if msg.kind == "TEST":
                 msg.status = "FAILED"
                 msg.failedAt = ref_now
@@ -186,56 +396,65 @@ async def process_claimed_message(
             await db.commit()
             return msg.status
 
-        api_tpl = None
-        std_tpl = None
-        if msg.apiTemplateId is not None:
-            row = (
-                await db.execute(
-                    select(WhatsAppApiTemplate, WhatsAppStandardTemplate)
-                    .join(
-                        WhatsAppStandardTemplate,
-                        WhatsAppStandardTemplate.id == WhatsAppApiTemplate.standardTemplateId,
+        send_ctx = None
+        if not needs_image:
+            api_tpl = None
+            std_tpl = None
+            if msg.apiTemplateId is not None:
+                row = (
+                    await db.execute(
+                        select(WhatsAppApiTemplate, WhatsAppStandardTemplate)
+                        .join(
+                            WhatsAppStandardTemplate,
+                            WhatsAppStandardTemplate.id == WhatsAppApiTemplate.standardTemplateId,
+                        )
+                        .where(WhatsAppApiTemplate.id == msg.apiTemplateId)
                     )
-                    .where(WhatsAppApiTemplate.id == msg.apiTemplateId)
-                )
-            ).first()
-            if row:
-                api_tpl, std_tpl = row
+                ).first()
+                if row:
+                    api_tpl, std_tpl = row
 
-        if api_tpl is None or std_tpl is None or api_tpl.status != "APPROVED":
-            msg.status = "FAILED"
-            msg.failedAt = ref_now
-            msg.errorMessage = "Template is not approved."
-            await db.commit()
-            return "FAILED"
+            if api_tpl is None or std_tpl is None or api_tpl.status != "APPROVED":
+                msg.status = "FAILED"
+                msg.failedAt = ref_now
+                msg.errorMessage = "Template is not approved."
+                await db.commit()
+                return "FAILED"
 
-        try:
-            api_key = decrypt_secret(conn.apiKeyEncrypted)
-        except SecretDecryptionError:
-            conn.status = "ERROR"
-            conn.lastError = "Saved API key cannot be read. Enter your API key again."
-            msg.status = "FAILED"
-            msg.failedAt = ref_now
-            msg.errorMessage = conn.lastError
-            await db.commit()
-            return "FAILED"
+            try:
+                api_key = decrypt_secret(conn.apiKeyEncrypted)
+            except SecretDecryptionError:
+                conn.status = "ERROR"
+                conn.lastError = "Saved API key cannot be read. Enter your API key again."
+                msg.status = "FAILED"
+                msg.failedAt = ref_now
+                msg.errorMessage = conn.lastError
+                await db.commit()
+                return "FAILED"
 
-        params = dict(msg.params or {})
-        send_ctx = {
-            "provider_name": conn.provider,
-            "api_key": api_key,
-            "phone_number_id": conn.phoneNumberId,
-            "to_phone": msg.phone,
-            "template_name": std_tpl.name,
-            "language": std_tpl.language,
-            "header_type": std_tpl.headerType,
-            "variables": list(std_tpl.variables or []),
-            "params": params,
-            "duplicate_key": str(msg.id),
-            "connection_id": conn.id,
-            "attempts": msg.attempts,
-            "kind": msg.kind,
-        }
+            params = dict(msg.params or {})
+            send_ctx = {
+                "provider_name": conn.provider,
+                "api_key": api_key,
+                "phone_number_id": conn.phoneNumberId,
+                "to_phone": msg.phone,
+                "template_name": std_tpl.name,
+                "language": std_tpl.language,
+                "header_type": std_tpl.headerType,
+                "variables": list(std_tpl.variables or []),
+                "params": params,
+                "duplicate_key": str(msg.id),
+                "connection_id": conn.id,
+                "attempts": msg.attempts,
+                "kind": msg.kind,
+            }
+
+    if send_ctx is None:
+        result = await _prepare_server_bill(msg_id, factory, ref_now)
+        if result is not None:
+            return result
+        # The row now has its image. Do all the normal checks again and send it.
+        return await process_claimed_message(msg_id, session_factory=factory, now=ref_now)
 
     # Phase 2: Call provider outside any open transaction.
     provider_err: Optional[ProviderError] = None
@@ -313,6 +532,11 @@ async def process_claimed_message(
 
         assert provider_err is not None
         kind = provider_err.kind
+        maybe_sent = False
+        if msg.kind == "BILL":
+            maybe_sent = _maybe_sent(msg) or _is_ambiguous(provider_err.code)
+            if maybe_sent:
+                msg.params = {**(msg.params or {}), "_maybeSent": True}
         if kind == ProviderErrorKind.TEMPORARY:
             attempts = send_ctx["attempts"]
             if attempts <= len(RETRY_DELAYS_MINUTES):
@@ -344,7 +568,7 @@ async def process_claimed_message(
                 conn.lastError = friendly
                 conn.lastCheckedAt = ref_now
 
-            if send_ctx["kind"] == "TEST":
+            if send_ctx["kind"] in ("TEST", "BILL"):
                 msg.status = "FAILED"
                 msg.failedAt = ref_now
                 msg.errorCode = provider_err.code
@@ -363,6 +587,11 @@ async def process_claimed_message(
             msg.failedAt = ref_now
             msg.errorCode = provider_err.code
             msg.errorMessage = provider_err.message
+
+        # A FAILED bill can be sent again. Do not permit that when it can be at the provider.
+        if maybe_sent and msg.status == "FAILED":
+            msg.status = "UNKNOWN"
+            msg.failedAt = None
 
         await db.commit()
         return msg.status

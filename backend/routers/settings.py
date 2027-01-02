@@ -1,16 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import List
 
 from core.database import get_async_db
-from core.dependencies import get_current_gym, require_owner_or_manager
+from core.dependencies import get_caller_role, get_current_gym, require_owner_or_manager
 from models import Gym, GymSettings, MemberPricing, ProteinPricing, PTPricing
 from schemas.settings import GymSettingsCreate, GymSettingsUpdate, GymSettingsResponse, BulkPricingMatrixRequest, BulkProteinPricingRequest, BulkPTPricingRequest
 from core.cache import invalidate_gym_settings
 from core.gym_settings_defaults import GYM_SETTINGS_DEFAULTS, MIN_ONE_FIELDS, effective_setting
 from core.rate_limit import rate_limit
+from services.whatsapp.bills import auto_readiness
 
 router = APIRouter()
 
@@ -42,8 +44,16 @@ _FIELD_LABELS = {
     "reAdmissionFee": "Re-Admission Fee",
     "readmissionDiscount": "Readmission Discount",
     "memberGSTPercent": "Member GST %",
+    "admissionGSTPercent": "Admission GST %",
+    "reAdmissionGSTPercent": "Re-Admission GST %",
+    "renewalGSTPercent": "Renewal GST %",
     "proteinGSTPercent": "Protein GST %",
+    "whatsappSendMode": "WhatsApp Send Mode",
+    "whatsappLowBalance": "WhatsApp Low Balance Limit",
 }
+
+# The GST fields for the membership bill types.
+_BILL_GST_FIELDS = ("admissionGSTPercent", "reAdmissionGSTPercent", "renewalGSTPercent")
 
 # Fields that accept 0, with the largest permitted value.
 _ZERO_OK_MAXIMUMS = {
@@ -51,7 +61,11 @@ _ZERO_OK_MAXIMUMS = {
     "reAdmissionFee": 9999999999.99,
     "readmissionDiscount": 100,
     "memberGSTPercent": 100,
+    "admissionGSTPercent": 100,
+    "reAdmissionGSTPercent": 100,
+    "renewalGSTPercent": 100,
     "proteinGSTPercent": 100,
+    "whatsappLowBalance": 9999999999.99,  # Numeric(12, 2) column
 }
 
 
@@ -61,7 +75,9 @@ def _check_ranges(update_data: dict) -> None:
         if value is None:
             continue
         message = None
-        if key in MIN_ONE_FIELDS:
+        if key == "whatsappSendMode" and value not in ("MANUAL", "AUTO"):
+            message = "must be MANUAL or AUTO."
+        elif key in MIN_ONE_FIELDS:
             if value < 1:
                 message = "must be 1 or more."
         elif key in _ZERO_OK_MAXIMUMS:
@@ -74,6 +90,42 @@ def _check_ranges(update_data: dict) -> None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"{_FIELD_LABELS[key]} {message}",
+            )
+
+
+async def _check_whatsapp_change(
+    db: AsyncSession,
+    gym_id,
+    settings: GymSettings | None,
+    update_data: dict,
+    role: str,
+) -> None:
+    """Only an owner can change the WhatsApp fields. AUTO needs a ready account."""
+    changed = {}
+    for key in ("whatsappSendMode", "whatsappLowBalance"):
+        value = update_data.get(key)
+        if value is None:
+            continue
+        current = effective_setting(settings, key)
+        if key == "whatsappLowBalance":
+            same = Decimal(str(value)) == Decimal(str(current))
+        else:
+            same = value == current
+        if not same:
+            changed[key] = value
+    if not changed:
+        return
+    if role != "OWNER":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the owner can change the WhatsApp settings.",
+        )
+    if changed.get("whatsappSendMode") == "AUTO":
+        _conn, missing, _uses = await auto_readiness(db, gym_id)
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Automatic send is not ready. " + " ".join(missing),
             )
 
 
@@ -119,7 +171,8 @@ async def update_settings(
     request: Request,
     current_gym: Gym = Depends(get_current_gym),
     db: AsyncSession = Depends(get_async_db),
-    _rbac=Depends(require_owner_or_manager)
+    _rbac=Depends(require_owner_or_manager),
+    caller: tuple[str, str, str | None] = Depends(get_caller_role),
 ):
     """Update gym settings."""
     update_data = data.model_dump(exclude_unset=True)
@@ -129,10 +182,21 @@ async def update_settings(
     res = await db.execute(stmt)
     settings = res.scalars().first()
     
+    await _check_whatsapp_change(db, current_gym.id, settings, update_data, caller[0])
+
     if not settings:
         settings = GymSettings(gymId=current_gym.id)
         db.add(settings)
     
+    # An old app has one membership GST field. Copy a changed value to the three new fields.
+    member_gst = update_data.get("memberGSTPercent")
+    if (
+        member_gst is not None
+        and not any(key in update_data for key in _BILL_GST_FIELDS)
+        and member_gst != float(effective_setting(settings, "memberGSTPercent"))
+    ):
+        update_data.update(dict.fromkeys(_BILL_GST_FIELDS, member_gst))
+
     # Update only the fields in the request.
     # A null keeps the stored value, unless the default of the field is also null.
     for key, value in update_data.items():

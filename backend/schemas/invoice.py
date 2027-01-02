@@ -42,6 +42,8 @@ class InvoiceResponse(InvoiceBase):
     lastEditedBy: Optional[str] = None
     createdBy: Optional[str] = None
     invoiceType: Optional[str] = None
+    gstPercent: Optional[float] = None
+    gstAmount: float = 0.0
     paidAmount: Optional[float] = None
     balance: Optional[float] = None
 

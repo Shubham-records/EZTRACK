@@ -155,6 +155,8 @@ async def _apply_member_payment(
     created_by: Optional[str] = None,
 ) -> None:
     """Create a membership invoice if payment data is present on data."""
+    # The id of the bill that this request makes. The response sends it as createdInvoiceId.
+    member.created_invoice_id = None
     raw_list_price = getattr(data, 'planListPrice', None)
     # A total of 0 with a list price is a 100% discount. It also makes a bill.
     full_discount = data.LastPaymentAmount == 0 and (raw_list_price or 0) > 0
@@ -163,7 +165,7 @@ async def _apply_member_payment(
     total_amount = float(data.LastPaymentAmount)
     invoice_date = parse_date(getattr(data, 'LastPaymentDate', None)) or datetime.now().date()
     paid = float(data.paidAmount) if getattr(data, 'paidAmount', None) is not None else total_amount
-    await create_membership_invoice(
+    invoice = await create_membership_invoice(
         db=db,
         gym_id=gym_id,
         gym_username=gym_username,
@@ -184,6 +186,7 @@ async def _apply_member_payment(
         plan_list_price=raw_list_price,
         created_by=created_by,
     )
+    member.created_invoice_id = str(invoice.id)
 
 
 async def process_re_admission(
@@ -419,6 +422,10 @@ def map_member_response(member: Member, admission_expiry_days: int = GYM_SETTING
         m_dict['latestInvoiceId'] = member.latest_invoice_id
     if hasattr(member, 'latest_invoice_created_by'):
         m_dict['latestInvoiceCreatedBy'] = getattr(member, 'latest_invoice_created_by', None)
+    if hasattr(member, 'latest_invoice_gst_percent'):
+        m_dict['latestInvoiceGstPercent'] = getattr(member, 'latest_invoice_gst_percent', None)
+    if hasattr(member, 'latest_invoice_gst_amount'):
+        m_dict['latestInvoiceGstAmount'] = getattr(member, 'latest_invoice_gst_amount', None)
     # If not joined (e.g. detail view), we'll keep the current column values for now
     # or fetch them if null. For Phase 1, we prioritize the joined values.
 

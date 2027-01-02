@@ -387,6 +387,13 @@ class IdempotentRoute(APIRoute):
                         content={"detail": "Request with this Idempotency-Key is already in progress"},
                     )
 
+                # A bill from the phone outbox can still need its WhatsApp message.
+                if request.headers.get("x-ez-offline-bill") == "1":
+                    from services.whatsapp.bills import add_offline_bill_for_replay
+
+                    await add_offline_bill_for_replay(
+                        request.headers, gym_uuid, path, existing_row.responseBody
+                    )
                 return _build_replay_response(existing_row)
 
             try:

@@ -16,6 +16,9 @@ GYM_SETTINGS_DEFAULTS = MappingProxyType({
     # GST
     "enableGST": False,
     "memberGSTPercent": 18.0,
+    "admissionGSTPercent": 18.0,
+    "reAdmissionGSTPercent": 18.0,
+    "renewalGSTPercent": 18.0,
     "proteinGSTPercent": 18.0,
     "gstin": None,
     "showGSTBreakup": True,
@@ -45,6 +48,8 @@ GYM_SETTINGS_DEFAULTS = MappingProxyType({
     # Notifications
     "enableWhatsAppReminders": True,
     "reminderDaysBefore": 3,
+    "whatsappSendMode": "MANUAL",  # MANUAL or AUTO
+    "whatsappLowBalance": 50.0,  # rupees
 })
 
 # These fields are whole numbers of 1 or more. A stored value below 1 is old data.

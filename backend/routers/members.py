@@ -11,6 +11,7 @@ from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager, require_owner, get_branch_filter, get_caller_role, get_bill_creator, invalidate_member_branch_cache
 from core.format_utils import parse_date, format_date, safe_orm_to_dict, normalize_phone
 from core.cache import get_async_gym_settings, LRUTTLCache, broadcast_member_mutation
+from core.bill_gst import included_gst
 from core.gym_settings_defaults import effective_setting
 from core.aadhaar_crypto import encrypt_aadhaar, decrypt_aadhaar, hash_aadhaar, mask_aadhaar, AadhaarDecryptionError
 from models import Gym, Member, Invoice, GymSettings, PaymentEvent, GymSubscription
@@ -20,6 +21,7 @@ from core.audit_utils import log_audit
 from services.member_service import process_member_creation, process_re_admission, process_renew_member, calculate_member_status, map_member_response, _apply_member_update
 from core.rate_limit import rate_limit
 from core.idempotency import IdempotentRoute
+from services.whatsapp.bills import add_offline_bill_message
 from pydantic import field_validator
 
 logger = logging.getLogger(__name__)
@@ -64,6 +66,7 @@ async def _attach_latest_invoice(
             Invoice.total.label("latest_invoice_total"),
             Invoice.invoiceDate.label("latest_invoice_date"),
             Invoice.lastEditedBy.label("latest_invoice_created_by"),
+            Invoice.gstPercent.label("latest_invoice_gst_percent"),
         )
         .where(
             Invoice.gymId == gym_id,
@@ -80,11 +83,15 @@ async def _attach_latest_invoice(
         member.latest_invoice_date = row.latest_invoice_date
         member.latest_invoice_id = str(row.latest_invoice_id) if row.latest_invoice_id else None
         member.latest_invoice_created_by = row.latest_invoice_created_by
+        member.latest_invoice_gst_percent = float(row.latest_invoice_gst_percent) if row.latest_invoice_gst_percent is not None else None
+        member.latest_invoice_gst_amount = float(included_gst(row.latest_invoice_total, row.latest_invoice_gst_percent))
     else:
         member.latest_invoice_total = None
         member.latest_invoice_date = None
         member.latest_invoice_id = None
         member.latest_invoice_created_by = None
+        member.latest_invoice_gst_percent = None
+        member.latest_invoice_gst_amount = None
     return member
 
 
@@ -717,6 +724,7 @@ async def bulk_update_members(
 @router.post("/re-admission", status_code=status.HTTP_200_OK)
 async def re_admission(
     data: MemberCreate, 
+    request: Request,
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
     caller_info: tuple = Depends(get_caller_role),
@@ -745,6 +753,9 @@ async def re_admission(
         log_audit(db, current_gym.id, "Member", member.id, "UPDATE",
                   {"action": "Re-Admission", "PlanType": data.PlanType, "PlanPeriod": data.PlanPeriod},
                   current_gym.username, background_tasks=background_tasks)
+        await add_offline_bill_message(
+            db, request.headers, current_gym.id, member.created_invoice_id, bill_creator
+        )
         await db.commit()
     except Exception:
         await db.rollback()
@@ -761,12 +772,14 @@ async def re_admission(
         "message": "Re-instate member successfully",
         "id": member.id,
         "invoiceCreated": (data.LastPaymentAmount is not None and data.LastPaymentAmount > 0),
-        **response_data
+        **response_data,
+        "createdInvoiceId": member.created_invoice_id,
     }
 
 @router.post("/renewal", status_code=status.HTTP_200_OK)
 async def renew_member(
     data: MemberCreate, 
+    request: Request,
     current_gym: Gym = Depends(get_current_gym), 
     db: AsyncSession = Depends(get_async_db),
     caller_info: tuple = Depends(get_caller_role),
@@ -795,6 +808,9 @@ async def renew_member(
         log_audit(db, current_gym.id, "Member", member.id, "UPDATE",
                   {"action": "Renewal", "PlanType": data.PlanType, "PlanPeriod": data.PlanPeriod},
                   current_gym.username, background_tasks=background_tasks)
+        await add_offline_bill_message(
+            db, request.headers, current_gym.id, member.created_invoice_id, bill_creator
+        )
         await db.commit()
     except Exception:
         await db.rollback()
@@ -810,7 +826,8 @@ async def renew_member(
         "message": "Renewal successful",
         "id": member.id,
         "invoiceCreated": (data.LastPaymentAmount is not None and data.LastPaymentAmount > 0),
-        **response_data
+        **response_data,
+        "createdInvoiceId": member.created_invoice_id,
     }
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -846,6 +863,9 @@ async def create_member(
     log_audit(db, current_gym.id, "Member", new_member.id, "CREATE",
               {"Name": data.Name, "PlanType": data.PlanType, "PlanPeriod": data.PlanPeriod},
               current_gym.username, background_tasks=background_tasks)
+    await add_offline_bill_message(
+        db, request.headers, current_gym.id, new_member.created_invoice_id, bill_creator
+    )
     await db.commit()
     await broadcast_member_mutation(str(current_gym.id), db)
     await _attach_latest_invoice(db, current_gym.id, new_member, just_billed=True)
@@ -857,7 +877,8 @@ async def create_member(
         "message": "New admission added successfully",
         "id": new_member.id,
         "invoiceCreated": (data.LastPaymentAmount is not None and data.LastPaymentAmount > 0),
-        **response_data
+        **response_data,
+        "createdInvoiceId": new_member.created_invoice_id,
     }
 
 

@@ -100,6 +100,10 @@ class MemberResponse(MemberBase):
     computed_status: Optional[str] = None
     latestInvoiceId: Optional[str] = None
     latestInvoiceCreatedBy: Optional[str] = None
+    latestInvoiceGstPercent: Optional[float] = None
+    latestInvoiceGstAmount: Optional[float] = None
+    # Set only by create, renewal and re-admission: the bill that this request made.
+    createdInvoiceId: Optional[str] = None
     is_expired: Optional[bool] = None
     days_until_expiry: Optional[int] = None
     admission_expiry_date: Optional[str] = None

@@ -4,7 +4,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, List, Dict, Any, Union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from models import Invoice, InvoiceLineItem, PaymentEvent, Member
+from models import Invoice, InvoiceLineItem, PaymentEvent, Member, GymSettings
+from core.bill_gst import detect_invoice_type, gst_percent_for
 from schemas.khata import IST, today_ist
 from services.bill_money import bill_due, bill_paid
 
@@ -22,6 +23,16 @@ def _to_decimal(value: Any) -> Decimal:
 
 def _quantize_money(value: Decimal) -> Decimal:
     return value.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
+
+async def _read_gst_percent(db, gym_id, bill_type: str) -> Optional[Decimal]:
+    """Read the GST percent for a new bill.
+
+    Do not use the settings cache. The bill keeps this value, and the cache can be old.
+    Select the columns, so that an object in the session does not hide the database value.
+    """
+    res = await db.execute(select(GymSettings.__table__).where(GymSettings.gymId == gym_id))
+    return gst_percent_for(res.first(), bill_type)
+
 
 async def validate_protein_stock_ids(db, gym_id, ids) -> None:
     """Raise ValueError unless every non-empty id is a ProteinStock of this gym (tenant isolation)."""
@@ -197,6 +208,8 @@ async def create_membership_invoice(
     ]
 
     creator_name = created_by or gym_username
+    bill_type = detect_invoice_type(invoice_type, items[0]["description"] if items else None)
+    gst_percent = await _read_gst_percent(db, gym_id, bill_type)
 
     new_invoice = Invoice(
         gymId=gym_id,
@@ -209,6 +222,7 @@ async def create_membership_invoice(
         status=payment_status,
         paymentMode=payment_mode,
         tax=Decimal("0.00"),
+        gstPercent=gst_percent,
         discount=discount_dec,
         paidAmount=paid_dec,
         lastEditedBy=creator_name,
@@ -250,6 +264,7 @@ async def process_invoice_creation(
     invoice_type: Optional[str] = None,
     edit_reason: Optional[str] = None,
     created_by: Optional[str] = None,
+    apply_gst: bool = True,
 ) -> Invoice:
     """
     Core business logic for creating a generic invoice.
@@ -325,6 +340,15 @@ async def process_invoice_creation(
     ]
 
     creator_name = created_by or gym_username
+    first_desc = validated_items[0]["description"] if validated_items else None
+    gst_percent = None
+    if apply_gst:
+        bill_type = detect_invoice_type(
+            actual_edit_reason,
+            first_desc,
+            has_protein_stock=any(item["proteinStockId"] for item in validated_items),
+        )
+        gst_percent = await _read_gst_percent(db, gym_id, bill_type)
 
     new_invoice = Invoice(
         gymId=gym_id,
@@ -334,6 +358,7 @@ async def process_invoice_creation(
         lineItems=line_models,  # Use relational objects instead of JSON
         subTotal=sub_total,     # Server-computed
         tax=tax_dec,
+        gstPercent=gst_percent,
         discount=discount_dec,
         total=total,            # Server-computed
         status=status,
