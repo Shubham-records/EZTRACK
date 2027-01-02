@@ -385,7 +385,6 @@ async def get_dashboard_alerts(
         ProteinStock.ProductName,
         ProteinStock.Brand,
         ProteinStock.Quantity,
-        ProteinStock.StockThreshold,
     ).where(
         ProteinStock.gymId == current_gym.id,
         ProteinStock.isDeleted == False,
@@ -510,14 +509,13 @@ async def get_dashboard_stock_alerts(
         ProteinStock.ProductName,
         ProteinStock.Brand,
         ProteinStock.Flavour,
-        ProteinStock.StockThreshold,
         ProteinStock.SellingPrice.label("proteinSellingPrice"),
     ).join(
         ProteinStock, ProteinLot.proteinId == ProteinStock.id
     ).where(
         ProteinLot.gymId == current_gym.id,
         ProteinStock.isDeleted == False,
-        ProteinLot.quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold),
+        ProteinLot.quantity < default_threshold,
     ).order_by(ProteinLot.quantity).limit(50)
     res_low_stock = await db.execute(stmt_low_stock)
     low_stock_rows = res_low_stock.all()
@@ -528,11 +526,10 @@ async def get_dashboard_stock_alerts(
         seen_protein_ids.add(str(row.proteinId))
         flavor    = f" - {row.Flavour}" if row.Flavour else ""
         full_name = f"{row.ProductName or row.Brand or 'Unknown'}{flavor}"
-        threshold = row.StockThreshold or default_threshold
         low_stock_lots.append({
             "lotId": str(row.lotId), "lotNumber": row.lotNumber,
             "productName": full_name,
-            "quantity": row.quantity, "threshold": threshold,
+            "quantity": row.quantity, "threshold": default_threshold,
             "sellingPrice": row.sellingPrice or row.proteinSellingPrice or 0,
         })
 
@@ -540,7 +537,7 @@ async def get_dashboard_stock_alerts(
     stmt_stock_low = select(ProteinStock).where(
         ProteinStock.gymId == current_gym.id,
         ProteinStock.isDeleted == False,
-        ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold),
+        low_stock_predicate(default_threshold),
     ).order_by(ProteinStock.Quantity).limit(50)
     res_stock_low = await db.execute(stmt_stock_low)
     for p in res_stock_low.scalars().all():
@@ -548,11 +545,10 @@ async def get_dashboard_stock_alerts(
             continue
         flavor = f" - {p.Flavour}" if p.Flavour else ""
         full_name = f"{p.ProductName or p.Brand or 'Unknown'}{flavor}"
-        threshold = p.StockThreshold if p.StockThreshold is not None else default_threshold
         low_stock_lots.append({
             "lotId": str(p.id), "lotNumber": getattr(p, "LotNumber", None) or "Main",
             "productName": full_name,
-            "quantity": p.Quantity, "threshold": threshold,
+            "quantity": p.Quantity, "threshold": default_threshold,
             "sellingPrice": p.SellingPrice or 0,
         })
 

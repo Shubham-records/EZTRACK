@@ -96,7 +96,7 @@ def recalculate_computed_fields(protein):
 
 
 async def _gym_low_stock_threshold(gym_id, db: AsyncSession) -> int:
-    """The low stock limit of the gym, for a product that has no own limit."""
+    """Return the low stock limit of the gym."""
     settings = await get_async_gym_settings(gym_id, db)
     return effective_setting(settings, "lowStockThreshold")
 
@@ -139,9 +139,9 @@ def map_protein_response(p: ProteinStock, low_stock_threshold: int, resolve_imag
     p_dict['TotalPrice'] = round(qty * landing, 2)
     p_dict['ProfitAmount'] = round(selling - landing, 2)
 
-    # Calculate low stock indicator
-    threshold = p.StockThreshold or low_stock_threshold
-    p_dict['isLowStock'] = qty < threshold
+    # Return the gym limit so old mobile apps also use it.
+    p_dict['StockThreshold'] = low_stock_threshold
+    p_dict['isLowStock'] = qty < low_stock_threshold
     # Format ExpiryDate for JSON response
     p_dict['ExpiryDate'] = format_date(p.ExpiryDate)
     # Attach lots summary
@@ -314,11 +314,11 @@ async def get_low_stock_proteins(
     
     from sqlalchemy import func
     
-    # SEC-PERF: Filter directly in DB using coalesce
+    # Filter in DB with the gym low stock limit.
     stmt = select(ProteinStock).where(
         ProteinStock.gymId == current_gym.id,
         ProteinStock.isDeleted == False,
-        ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold)
+        low_stock_predicate(default_threshold)
     )
     proteins_res = await db.execute(stmt)
     proteins = proteins_res.scalars().all()
@@ -358,10 +358,10 @@ async def get_protein_summary(
         func.coalesce(
             func.sum(ProteinStock.Quantity * ProteinStock.SellingPrice), 0
         ).label("total_potential_revenue"),
-        # Count items where Quantity < COALESCE(StockThreshold, default_threshold)
+        # Count items below the gym low stock limit.
         func.sum(
             case(
-                (ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold), 1),
+                (low_stock_predicate(default_threshold), 1),
                 else_=0
             )
         ).label("low_stock_count"),
@@ -434,6 +434,7 @@ async def create_protein(
 ):
     """Create a new protein stock entry."""
     protein_data = data.model_dump()
+    protein_data.pop('StockThreshold', None)
     
     # Auto-calculate selling price if not provided
     if protein_data.get('LandingPrice') and not protein_data.get('SellingPrice'):
@@ -494,7 +495,6 @@ async def bulk_create_proteins(
                 LandingPrice=landing, Remark=stock_data.Remark,
                 MarginPrice=margin, OfferPrice=offer, SellingPrice=selling,
                 ExpiryDate=parse_date(stock_data.ExpiryDate),
-                StockThreshold=int(stock_data.StockThreshold or 5),
             )
             recalculate_computed_fields(protein)
             bg_db.add(protein)
@@ -585,7 +585,7 @@ async def _apply_protein_update(
     _PROTEIN_UPDATE_ALLOWLIST = frozenset({
         "Year", "Month", "Brand", "ProductName", "Flavour", "Weight", "Quantity", "MRPPrice",
         "LandingPrice", "Remark", "SellingPrice", "ProfitAmount", "ExpiryDate",
-        "MarginPrice", "OfferPrice", "StockThreshold"
+        "MarginPrice", "OfferPrice"
     })
 
     for key, value in update_dict.items():

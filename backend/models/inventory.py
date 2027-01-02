@@ -39,7 +39,7 @@ class ProteinStock(Base):
     SellingPrice = Column(MONEY, nullable=True)
     ProfitAmount = Column(MONEY, nullable=True)   # SellingPrice - LandingPrice per unit
     ExpiryDate   = Column(Date, nullable=True)
-    StockThreshold = Column(Integer, default=5)
+    StockThreshold = Column(Integer)  # Column is not used; the gym setting decides low stock.
 
     # Object storage — product image URL (Supabase / R2 / S3)
     # FIX: replaced LargeBinary imageData with a URL column

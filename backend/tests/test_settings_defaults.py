@@ -313,7 +313,7 @@ async def _add_protein(
     )
     db.add(protein)
     await db.flush()
-    # The column has its own default, so set the value after the insert.
+    # Set an old product value in the row to verify that routes ignore it.
     await db.execute(
         update(ProteinStock)
         .where(ProteinStock.id == protein.id)
@@ -324,7 +324,7 @@ async def _add_protein(
 
 @pytest.mark.parametrize(
     ("stored", "low"),
-    [(12, {"Three", "Eight"}), (None, {"Three"}), (0, {"Three"})],
+    [(12, {"Three", "Eight", "Own"}), (None, {"Three", "Own"}), (0, {"Three", "Own"})],
 )
 async def test_low_stock_routes_use_gym_threshold(
     client: AsyncClient,
@@ -336,7 +336,7 @@ async def test_low_stock_routes_use_gym_threshold(
     await _set_row(db_session, gym_a, lowStockThreshold=stored)
     await _add_protein(db_session, gym_a, "Three", 3)
     await _add_protein(db_session, gym_a, "Eight", 8)
-    # The limit of the product overrides the limit of the gym.
+    # The gym limit applies even when the row has an old product limit.
     await _add_protein(db_session, gym_a, "Own", 3, own_limit=2)
     # An archived product is not in a count or in a list.
     await _add_protein(db_session, gym_a, "Archived", 1)
@@ -371,6 +371,42 @@ async def test_low_stock_routes_use_gym_threshold(
     suggestions = await get("/api/automation/smart-suggestions")
     message = next(s["message"] for s in suggestions if s["action"] == "view_low_stock")
     assert message.startswith(f"{len(low)} product(s)")
+
+
+async def test_protein_create_and_update_ignore_stock_threshold_and_return_gym_limit(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    gym_a: GymContext,
+):
+    await _set_row(db_session, gym_a, lowStockThreshold=10)
+
+    created = await client.post(
+        "/api/proteins",
+        headers=gym_a.owner_headers,
+        json={"ProductName": "Whey", "Quantity": 7, "StockThreshold": 2},
+    )
+    assert created.status_code == 201, created.text
+    created_body = created.json()
+    assert created_body["isLowStock"] is True
+    assert created_body["StockThreshold"] == 10
+
+    updated = await client.put(
+        f"/api/proteins/{created_body['id']}",
+        headers=gym_a.owner_headers,
+        json={"StockThreshold": 1},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["StockThreshold"] == 10
+
+    row = (
+        await db_session.execute(
+            select(ProteinStock)
+            .where(ProteinStock.id == UUID(created_body["id"]))
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    assert row is not None
+    assert row.StockThreshold is None
 
 
 @pytest.mark.parametrize(

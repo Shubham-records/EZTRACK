@@ -93,7 +93,7 @@ async def get_low_stock_items(
             "productName":  p.ProductName,
             "brand":        p.Brand,
             "currentStock": p.Quantity or 0,
-            "threshold":    p.StockThreshold or default_threshold,
+            "threshold":    default_threshold,
             "sellingPrice": p.SellingPrice or p.LandingPrice,
         })
     return low_stock

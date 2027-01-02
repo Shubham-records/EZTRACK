@@ -31,6 +31,7 @@ from sqlalchemy import func, case, text, and_, cast, String
 from core.database import get_async_db
 from core.dependencies import get_current_gym, require_owner_or_manager
 from core.format_utils import parse_date as _parse_date_util
+from core.queries import low_stock_predicate
 from models import Gym, Member, Invoice, Expense, ProteinStock
 
 logger = logging.getLogger(__name__)
@@ -684,11 +685,11 @@ async def analytics_protein(
     default_threshold = effective_setting(settings, "lowStockThreshold")
     low_stock_res = await db.execute(
         select(ProteinStock.id, ProteinStock.ProductName, ProteinStock.Brand,
-               ProteinStock.Flavour, ProteinStock.Quantity, ProteinStock.StockThreshold)
+               ProteinStock.Flavour, ProteinStock.Quantity)
         .where(
             ProteinStock.gymId == gym_id,
             ProteinStock.isDeleted == False,
-            ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold),
+            low_stock_predicate(default_threshold),
         )
     )
     low_stock_rows = low_stock_res.all()
@@ -703,7 +704,7 @@ async def analytics_protein(
                 "id": str(r.id),
                 "name": f"{r.ProductName or r.Brand or 'Unknown'}{' - ' + r.Flavour if r.Flavour else ''}",
                 "quantity": r.Quantity,
-                "threshold": r.StockThreshold or default_threshold,
+                "threshold": default_threshold,
             }
             for r in low_stock_rows
         ],

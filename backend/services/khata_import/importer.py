@@ -132,7 +132,6 @@ async def execute_import(
                 OfferPrice=offer_price,
                 SellingPrice=sale_price,
                 ProfitAmount=profit,
-                StockThreshold=5,
                 isDeleted=False,
             )
         )

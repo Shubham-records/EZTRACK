@@ -1,21 +1,19 @@
 """
 Shared SQLAlchemy predicate helpers.
 
-MED-D-03: low_stock_predicate — replaces 4 copies of
-    ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold)
+MED-D-03: low_stock_predicate compares ProteinStock.Quantity against the gym limit.
 
 MED-D-04: invoice_overdue_filters — replaces 5 copies of
     status IN ('PENDING','PARTIAL') AND dueDate < today AND isDeleted = False
 """
 from datetime import date as _date
-from sqlalchemy import func
 from sqlalchemy.sql.elements import BinaryExpression
 
 
 def low_stock_predicate(default_threshold: int):
-    """Return a SQLAlchemy clause: Quantity < COALESCE(StockThreshold, default_threshold)."""
+    """Return a SQLAlchemy clause: Quantity < default_threshold."""
     from models import ProteinStock
-    return ProteinStock.Quantity < func.coalesce(ProteinStock.StockThreshold, default_threshold)
+    return ProteinStock.Quantity < default_threshold
 
 
 def invoice_overdue_filters(today: _date | None = None):

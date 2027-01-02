@@ -23,7 +23,7 @@ class ProteinBase(BaseModel):
     # Pricing fields kept for compatibility
     MarginPrice: Optional[float] = None
     OfferPrice: Optional[float] = None
-    StockThreshold: Optional[int] = 5
+    StockThreshold: Optional[int] = None
 
     # Multi-branch
     branchId: Optional[str] = None
@@ -90,7 +90,7 @@ class BulkProteinItem(BaseModel):
     SellingPrice: Optional[float] = None
     Remark: Optional[str] = None
     ExpiryDate: Optional[str] = None
-    StockThreshold: Optional[int] = 5
+    StockThreshold: Optional[int] = None
 
 
 class BulkProteinCreate(BaseModel):

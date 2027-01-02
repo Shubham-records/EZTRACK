@@ -1035,7 +1035,7 @@ export default function SupplementDetailScreen({ navigation, route }) {
                           <Badge label="ARCHIVED" type="danger" size="sm" />
                         ) : (product.Quantity || 0) <= 0 ? (
                           <Badge label="Out of Stock" type="danger" size="sm" />
-                        ) : (product.Quantity || 0) <= (lowStockLimit(product, gymSettings) ?? 0) ? (
+                        ) : (product.Quantity || 0) <= (lowStockLimit(gymSettings) ?? 0) ? (
                           <Badge label={`Low: ${product.Quantity}`} type="warning" size="sm" />
                         ) : (
                           <Badge label={`Stock: ${product.Quantity}`} type="success" size="sm" />

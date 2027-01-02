@@ -64,9 +64,8 @@ export function settingsBlockText(settings, fromCache, needs = []) {
 export const invoicePrefixOf = (settings) =>
   typeof settings?.invoicePrefix === 'string' ? settings.invoicePrefix : null;
 
-/** The low stock limit of a product: its own value, else the gym value, else null. */
-export const lowStockLimit = (product, settings) =>
-  minOne(product?.StockThreshold) ?? minOne(settings?.lowStockThreshold);
+/** The low stock limit of the gym, else null. */
+export const lowStockLimit = (settings) => minOne(settings?.lowStockThreshold);
 
 const currentGymId = async () => (await getStoredAuthScope())?.gymId ?? null;
 

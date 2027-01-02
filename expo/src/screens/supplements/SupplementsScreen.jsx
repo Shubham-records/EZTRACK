@@ -833,7 +833,7 @@ export default function SupplementsScreen({ navigation }) {
     const isSelected = !item._isPendingSync && selectedIds.includes(itemId);
     const pendingSold = pendingStockDeductions[itemId] || 0;
     const effectiveQty = Math.max(0, (Number(item.Quantity) || 0) - pendingSold);
-    const lowLimit = lowStockLimit(item, gymSettings);
+    const lowLimit = lowStockLimit(gymSettings);
     const isLowStock = lowLimit !== null && effectiveQty <= lowLimit;
     const isOutOfStock = effectiveQty <= 0;
     const weightDisplay = item.Weight
