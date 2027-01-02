@@ -353,3 +353,318 @@ async def test_preview_does_not_move_counter(
     )
     assert c2.status_code == 201, c2.text
     assert c2.json()["MembershipReceiptnumber"] == 2
+
+
+async def test_edit_to_taken_number_gives_409_and_changes_nothing(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    gid = UUID(gym_a.id)
+    m1_id = uuid4()
+    m2_id = uuid4()
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.add_all(
+        [
+            Member(
+                id=m1_id,
+                gymId=gid,
+                Name="Member One",
+                MembershipReceiptnumber=1,
+                branchId=UUID(gym_a.branch_id),
+                status_computed="Active",
+                isDeleted=False,
+            ),
+            Member(
+                id=m2_id,
+                gymId=gid,
+                Name="Member Two",
+                MembershipReceiptnumber=2,
+                branchId=UUID(gym_a.branch_id),
+                status_computed="Active",
+                isDeleted=False,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    resp = await client.put(
+        f"/api/members/{m2_id}",
+        headers=gym_a.owner_headers,
+        json={"Name": "Changed Name", "MembershipReceiptnumber": 1},
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == "Client number 1 is already in use."
+
+    db_session.expire_all()
+    await set_rls_gym(db_session, gym_a.id)
+    saved = (
+        await db_session.execute(select(Member).where(Member.id == m2_id))
+    ).scalar_one()
+    assert saved.Name == "Member Two"
+    assert saved.MembershipReceiptnumber == 2
+
+
+async def test_edit_to_soft_deleted_number_gives_409(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    gid = UUID(gym_a.id)
+    active_id = uuid4()
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.add_all(
+        [
+            Member(
+                id=uuid4(),
+                gymId=gid,
+                Name="Deleted Seven",
+                MembershipReceiptnumber=7,
+                branchId=UUID(gym_a.branch_id),
+                status_computed="Archived",
+                isDeleted=True,
+            ),
+            Member(
+                id=active_id,
+                gymId=gid,
+                Name="Active Eight",
+                MembershipReceiptnumber=8,
+                branchId=UUID(gym_a.branch_id),
+                status_computed="Active",
+                isDeleted=False,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    resp = await client.put(
+        f"/api/members/{active_id}",
+        headers=gym_a.owner_headers,
+        json={"MembershipReceiptnumber": 7},
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == "Client number 7 is already in use."
+
+    db_session.expire_all()
+    await set_rls_gym(db_session, gym_a.id)
+    saved = (
+        await db_session.execute(select(Member).where(Member.id == active_id))
+    ).scalar_one()
+    assert saved.MembershipReceiptnumber == 8
+
+
+async def test_edit_to_free_number_is_saved(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    gid = UUID(gym_a.id)
+    member_id = uuid4()
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.add(
+        Member(
+            id=member_id,
+            gymId=gid,
+            Name="Member Three",
+            MembershipReceiptnumber=3,
+            branchId=UUID(gym_a.branch_id),
+            status_computed="Active",
+            isDeleted=False,
+        )
+    )
+    await db_session.commit()
+
+    resp = await client.put(
+        f"/api/members/{member_id}",
+        headers=gym_a.owner_headers,
+        json={"MembershipReceiptnumber": 15},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["MembershipReceiptnumber"] == 15
+
+    db_session.expire_all()
+    await set_rls_gym(db_session, gym_a.id)
+    saved = (
+        await db_session.execute(select(Member).where(Member.id == member_id))
+    ).scalar_one()
+    assert saved.MembershipReceiptnumber == 15
+
+
+async def test_edit_with_same_number_gives_200_and_does_not_lock(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    gid = UUID(gym_a.id)
+    member_id = uuid4()
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.add(
+        Member(
+            id=member_id,
+            gymId=gid,
+            Name="Member Five",
+            MembershipReceiptnumber=5,
+            branchId=UUID(gym_a.branch_id),
+            status_computed="Active",
+            isDeleted=False,
+        )
+    )
+    await db_session.commit()
+
+    resp = await client.put(
+        f"/api/members/{member_id}",
+        headers=gym_a.owner_headers,
+        json={"Name": "Member Five Updated", "MembershipReceiptnumber": 5},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["MembershipReceiptnumber"] == 5
+    assert resp.json()["Name"] == "Member Five Updated"
+
+    db_session.expire_all()
+    await set_rls_gym(db_session, gym_a.id)
+    counter = (
+        await db_session.execute(
+            select(GymMemberCounter).where(GymMemberCounter.gymId == gid)
+        )
+    ).scalar_one_or_none()
+    assert counter is None
+
+
+async def test_edit_to_number_of_different_gym_is_permitted(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext, gym_b: GymContext
+):
+    gid_a = UUID(gym_a.id)
+    gid_b = UUID(gym_b.id)
+    member_a_id = uuid4()
+
+    await set_rls_gym(db_session, gym_b.id)
+    db_session.add(
+        Member(
+            id=uuid4(),
+            gymId=gid_b,
+            Name="Gym B Member",
+            MembershipReceiptnumber=42,
+            branchId=UUID(gym_b.branch_id),
+            status_computed="Active",
+            isDeleted=False,
+        )
+    )
+    await db_session.commit()
+
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.add(
+        Member(
+            id=member_a_id,
+            gymId=gid_a,
+            Name="Gym A Member",
+            MembershipReceiptnumber=10,
+            branchId=UUID(gym_a.branch_id),
+            status_computed="Active",
+            isDeleted=False,
+        )
+    )
+    await db_session.commit()
+
+    resp = await client.put(
+        f"/api/members/{member_a_id}",
+        headers=gym_a.owner_headers,
+        json={"MembershipReceiptnumber": 42},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["MembershipReceiptnumber"] == 42
+
+
+async def test_out_of_range_client_number_gives_4xx_in_create_and_edit(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    gid = UUID(gym_a.id)
+    member_id = uuid4()
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.add(
+        Member(
+            id=member_id,
+            gymId=gid,
+            Name="Existing Twelve",
+            MembershipReceiptnumber=12,
+            branchId=UUID(gym_a.branch_id),
+            status_computed="Active",
+            isDeleted=False,
+        )
+    )
+    await db_session.commit()
+
+    r_create_large = await client.post(
+        "/api/members",
+        headers=gym_a.owner_headers,
+        json=_member_payload(
+            "Too Large",
+            MembershipReceiptnumber=9999999999,
+            clientNumberTyped=True,
+        ),
+    )
+    assert r_create_large.status_code in (400, 422), r_create_large.text
+    assert "Client number is too large." in r_create_large.text
+
+    r_create_neg = await client.post(
+        "/api/members",
+        headers=gym_a.owner_headers,
+        json=_member_payload("Negative", MembershipReceiptnumber=-1, clientNumberTyped=True),
+    )
+    assert r_create_neg.status_code in (400, 422), r_create_neg.text
+    assert "Client number must be 0 or more." in r_create_neg.text
+
+    r_edit_large = await client.put(
+        f"/api/members/{member_id}",
+        headers=gym_a.owner_headers,
+        json={"MembershipReceiptnumber": 9999999999},
+    )
+    assert r_edit_large.status_code == 422, r_edit_large.text
+    assert r_edit_large.json()["detail"] == "Client number is too large."
+
+    r_edit_neg = await client.put(
+        f"/api/members/{member_id}",
+        headers=gym_a.owner_headers,
+        json={"MembershipReceiptnumber": -1},
+    )
+    assert r_edit_neg.status_code == 422, r_edit_neg.text
+    assert r_edit_neg.json()["detail"] == "Client number must be 0 or more."
+
+
+async def test_largest_number_does_not_block_the_next_admission(
+    client: AsyncClient, gym_a: GymContext
+):
+    async def add(name: str, **extra) -> int:
+        r = await client.post(
+            "/api/members", headers=gym_a.owner_headers, json=_member_payload(name, **extra)
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["MembershipReceiptnumber"]
+
+    assert await add("Largest", MembershipReceiptnumber=999999999, clientNumberTyped=True) == 999999999
+    assert await add("Next") == 1000000000
+    # An old app sends the preview number without the flag.
+    assert await add("Old App", MembershipReceiptnumber=1000000001) == 1000000001
+    assert await add("Old App Large", MembershipReceiptnumber=9999999999) == 1000000002
+
+
+async def test_edit_values_of_old_rows(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    """The web table sends the full row, so an old number must not block an edit."""
+    member_id = uuid4()
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.add(
+        Member(
+            id=member_id,
+            gymId=UUID(gym_a.id),
+            Name="Old Row",
+            MembershipReceiptnumber=-1,
+            branchId=UUID(gym_a.branch_id),
+            status_computed="Active",
+            isDeleted=False,
+        )
+    )
+    await db_session.commit()
+
+    async def edit(**body) -> dict:
+        r = await client.put(
+            f"/api/members/{member_id}", headers=gym_a.owner_headers, json=body
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert (await edit(Name="New Name", MembershipReceiptnumber=-1))["Name"] == "New Name"
+    assert (await edit(MembershipReceiptnumber=6))["MembershipReceiptnumber"] == 6
+    assert (await edit(MembershipReceiptnumber=None))["MembershipReceiptnumber"] is None

@@ -12,7 +12,7 @@ from datetime import timedelta
 from typing import Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from datetime import date, datetime
 
@@ -23,6 +23,32 @@ from core.aadhaar_crypto import encrypt_aadhaar, hash_aadhaar, decrypt_aadhaar, 
 from services.invoice_service import create_membership_invoice
 
 from core.subscription import check_plan_limit, invalidate_plan_limit_cache, broadcast_plan_limit_invalidation
+
+# The column is a 32-bit integer. Leave space, so that the next numbers also fit.
+_MAX_CLIENT_NUMBER = 999999999
+
+
+def _validate_client_number(number: int) -> None:
+    """Raise ValueError when a client number is outside the permitted range."""
+    if number < 0:
+        raise ValueError("Client number must be 0 or more.")
+    if number > _MAX_CLIENT_NUMBER:
+        raise ValueError("Client number is too large.")
+
+
+async def _lock_gym_member_counter(db: AsyncSession, gym_id: Any) -> None:
+    """Lock the gym counter row without changing nextSeq."""
+    # Use no session lock because production uses a transaction pooler.
+    await db.execute(
+        text("""
+            INSERT INTO "GymMemberCounter" ("gymId", "nextSeq")
+            VALUES (:gid, 1)
+            ON CONFLICT ("gymId") DO UPDATE
+                SET "nextSeq" = "GymMemberCounter"."nextSeq"
+        """),
+        {"gid": gym_id},
+    )
+
 
 async def check_gym_member_limit(db: AsyncSession, gym_id: str) -> bool:
     """Check if gym has reached member subscription limit. Raises HTTPException if exceeded."""
@@ -61,25 +87,19 @@ async def process_member_creation(
             
         aadhaar_encrypted = encrypt_aadhaar(raw_aadhar)
 
-    # 3. Assign MembershipReceiptnumber.
-    # Lock the gym counter row first without a change to nextSeq.
-    # Use no session lock because production uses a transaction pooler.
-    from sqlalchemy import text as _t
-    await db.execute(
-        _t("""
-            INSERT INTO "GymMemberCounter" ("gymId", "nextSeq")
-            VALUES (:gid, 1)
-            ON CONFLICT ("gymId") DO UPDATE
-                SET "nextSeq" = "GymMemberCounter"."nextSeq"
-        """),
-        {"gid": gym_id},
-    )
-
     supplied_number = getattr(data, 'MembershipReceiptnumber', None)
     client_number_typed = bool(getattr(data, 'clientNumberTyped', False))
+    if supplied_number is not None and client_number_typed:
+        _validate_client_number(supplied_number)
+
+    # 3. Assign MembershipReceiptnumber.
+    # Lock the gym counter row first without a change to nextSeq.
+    await _lock_gym_member_counter(db, gym_id)
+
     receipt_number = None
 
-    if supplied_number is not None and supplied_number > 0:
+    # Without the flag, a number outside the range gets the next number.
+    if supplied_number is not None and 0 < supplied_number <= _MAX_CLIENT_NUMBER:
         # Check in a new statement so it sees rows committed before the lock.
         # Include soft-deleted members because ix_member_gym_receipt covers all rows.
         taken_res = await db.execute(
@@ -98,7 +118,7 @@ async def process_member_creation(
 
     if receipt_number is None:
         ctr_res = await db.execute(
-            _t("""
+            text("""
                 INSERT INTO "GymMemberCounter" ("gymId", "nextSeq")
                 VALUES (
                     :gid,
@@ -508,6 +528,30 @@ async def _apply_member_update(member: Member, update_data: MemberUpdate, curren
                             member.AadhaarHash = None
                 elif key in ['Age', 'weight', 'MembershipReceiptnumber', 'RenewalReceiptNumber', 'extraDays']:
                     value = int(str(value)) if value is not None and str(value).strip() != '' else None
+                    if key == 'MembershipReceiptnumber' and value is not None:
+                        if value != member.MembershipReceiptnumber:
+                            try:
+                                _validate_client_number(value)
+                            except ValueError as exc:
+                                raise HTTPException(status_code=422, detail=str(exc)) from exc
+                            await _lock_gym_member_counter(db, current_gym.id)
+                            # Check in a new statement so it sees committed rows.
+                            # Include deleted members because ix_member_gym_receipt covers all rows.
+                            taken_res = await db.execute(
+                                select(Member.id)
+                                .where(
+                                    Member.gymId == current_gym.id,
+                                    Member.MembershipReceiptnumber == value,
+                                    Member.id != member.id,
+                                )
+                                .limit(1)
+                            )
+                            if taken_res.first() is not None:
+                                await db.rollback()
+                                raise HTTPException(
+                                    status_code=409,
+                                    detail=f"Client number {value} is already in use.",
+                                )
                 elif key in ['LastPaymentAmount']:
                     value = float(str(value)) if value is not None and str(value).strip() != '' else None
                 elif key in ['Mobile', 'Whatsapp']:

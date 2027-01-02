@@ -831,6 +831,18 @@ async def renew_member(
         "createdInvoiceId": member.created_invoice_id,
     }
 
+def _member_integrity_error(exc: IntegrityError, default_detail: str) -> HTTPException:
+    """Map Member IntegrityError constraint names to safe 409 responses."""
+    orig_msg = str(exc.orig or "")
+    if "ix_member_gym_receipt" in orig_msg:
+        detail = "This client number is already in use."
+    elif "uq_member_aadhaar_hash" in orig_msg:
+        detail = "A member with this Aadhaar number already exists in this gym."
+    else:
+        detail = default_detail
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 @router.post("/", status_code=status.HTTP_201_CREATED)
 @rate_limit("30/minute")
@@ -872,21 +884,7 @@ async def create_member(
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        orig_msg = str(exc.orig)
-        if "ix_member_gym_receipt" in orig_msg:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This client number is already in use.",
-            ) from exc
-        if "uq_member_aadhaar_hash" in orig_msg:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="A member with this Aadhaar number already exists in this gym.",
-            ) from exc
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Could not create member due to a data conflict.",
-        ) from exc
+        raise _member_integrity_error(exc, "Could not create member due to a data conflict.") from exc
     await broadcast_member_mutation(str(current_gym.id), db)
     await _attach_latest_invoice(db, current_gym.id, new_member, just_billed=True)
 
@@ -920,8 +918,16 @@ async def update_member(
     if not member:
         raise HTTPException(status_code=404, detail="Member not found")
         
-    await _apply_member_update(member, data, current_gym, db, background_tasks=background_tasks)
-    await db.commit()
+    try:
+        await _apply_member_update(member, data, current_gym, db, background_tasks=background_tasks)
+        await db.flush()
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise _member_integrity_error(exc, "Could not update member due to a data conflict.") from exc
+    except HTTPException:
+        await db.rollback()
+        raise
     await db.refresh(member)
     invalidate_member_branch_cache(str(member.id))
     await broadcast_member_mutation(str(current_gym.id), db)
