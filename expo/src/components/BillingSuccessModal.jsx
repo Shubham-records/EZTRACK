@@ -6,6 +6,8 @@ import {
   StyleSheet,
   TouchableOpacity,
   KeyboardAvoidingView,
+  Platform,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,8 +27,30 @@ import {
   sendInvoiceOnWhatsApp,
   NO_IMAGE_TEXT,
 } from '../services/whatsappShare';
+import {
+  useAutoBill,
+  autoBillRow,
+  lowBalanceBanner,
+  retryAutoBill,
+  isAutoBillRunning,
+  createdBillId,
+  removeImage,
+  SHARE_AGAIN_TEXT,
+} from '../services/autoBillSend';
+import { loadSavedSettings } from '../services/gymSettings';
+import EztrackWhatsApp from '../../modules/eztrack-whatsapp';
 import Button from './Button';
 import { colors } from '../theme/colors';
+
+const ROW_ICONS = {
+  sending: 'paper-plane-outline',
+  sent: 'checkmark',
+  delivered: 'checkmark-done',
+  failed: 'close-circle-outline',
+  unknown: 'help-circle-outline',
+  waiting: 'time-outline',
+};
+const ROW_COLORS = { green: colors.success, red: colors.danger, amber: colors.warning };
 
 export default function BillingSuccessModal({
   visible,
@@ -49,6 +73,29 @@ export default function BillingSuccessModal({
 
   const isVisible = Boolean(visible && invoicePayload);
   const isBusy = downloading || sharing;
+
+  // Only the invoice that this save made.
+  const autoId = isVisible ? createdBillId(invoicePayload, templateType === 'Protein') : null;
+  // The functions that this uses are below. The hook calls it only after a render.
+  const auto = useAutoBill(autoId, async () => {
+    // Expo Go and iPhone have no module to make the image.
+    if (Platform.OS !== 'android' || !EztrackWhatsApp?.pdfToPng) {
+      throw new Error('this app cannot make the bill image. Share from phone.');
+    }
+    const { pdfUri } = await buildPdfAndContext({ fileName: `AutoBill_${autoId}.pdf` });
+    try {
+      // The same width as the phone share.
+      return await EztrackWhatsApp.pdfToPng(pdfUri, 1600);
+    } finally {
+      removeImage(pdfUri);
+    }
+  }, async () => (await loadSavedSettings(gymId))?.whatsappSendMode);
+  const isAuto = auto.mode === 'AUTO';
+  const row = autoBillRow(auto);
+  const banner = lowBalanceBanner(auto);
+
+  // null: this save made no bill. A missing field is an old server.
+  const noBill = templateType !== 'Protein' && invoicePayload?.createdInvoiceId === null;
 
   const displayName =
     memberName || invoicePayload?.customerName || member?.Name || 'Customer';
@@ -81,7 +128,7 @@ export default function BillingSuccessModal({
   };
 
   // With pdfOptional, a PDF failure gives pdfUri null, so that the text can still go.
-  const buildPdfAndContext = async ({ pdfOptional = false } = {}) => {
+  const buildPdfAndContext = async ({ pdfOptional = false, fileName } = {}) => {
     const resolvedInvoice = await resolveInvoiceData();
     const ctx = await fetchInvoicePdfContext({
       branchId: resolvedInvoice.branchId || null,
@@ -101,6 +148,7 @@ export default function BillingSuccessModal({
       termsPoints: resolvedTerms,
       gymId,
       gymName: gymInfo?.gymName,
+      fileName,
     });
     const pdfUri = await (pdfOptional ? pdf.catch(() => null) : pdf);
     return { pdfUri, ctx, resolvedInvoice };
@@ -121,8 +169,19 @@ export default function BillingSuccessModal({
     }
   };
 
-  const handleWhatsApp = async () => {
+  const handleWhatsApp = () => {
     if (isBusy || !invoicePayload) return;
+    if (!isAutoBillRunning(auto)) {
+      shareFromPhone();
+      return;
+    }
+    Alert.alert('WhatsApp', SHARE_AGAIN_TEXT, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Share', onPress: shareFromPhone },
+    ]);
+  };
+
+  const shareFromPhone = async () => {
     setSharing(true);
     try {
       const { pdfUri, ctx, resolvedInvoice } = await buildPdfAndContext({ pdfOptional: true });
@@ -233,7 +292,9 @@ export default function BillingSuccessModal({
               <Ionicons name="checkmark-circle" size={34} color={colors.success} />
             </View>
 
-            <Text style={[styles.title, { color: theme.colors.text }]}>Bill saved</Text>
+            <Text style={[styles.title, { color: theme.colors.text }]}>
+              {noBill ? 'Member saved' : 'Bill saved'}
+            </Text>
 
             <Text style={[styles.summaryText, { color: theme.colors.textMuted }]}>
               <Text style={[styles.memberName, { color: theme.colors.text }]}>
@@ -245,38 +306,73 @@ export default function BillingSuccessModal({
               </Text>
             </Text>
 
-            <View style={styles.actionsRow}>
-              <Button
-                testID="billing-download-btn"
-                title="Download"
-                variant="outline"
-                loading={downloading}
-                disabled={isBusy}
-                onPress={handleDownload}
-                icon={
-                  <Ionicons
-                    name="download-outline"
-                    size={16}
-                    color={colors.primary}
-                  />
-                }
-                style={{ flex: 1, borderColor: colors.primary }}
-                textStyle={{ color: colors.primary }}
-              />
-              <Button
-                testID="billing-whatsapp-btn"
-                title="WhatsApp"
-                loading={sharing}
-                disabled={isBusy}
-                onPress={handleWhatsApp}
-                icon={<Ionicons name="logo-whatsapp" size={16} color={colors.white} />}
-                style={{
-                  flex: 1,
-                  backgroundColor: '#059669',
-                  borderColor: '#059669',
-                }}
-              />
-            </View>
+            {row ? (
+              <View style={styles.waRow}>
+                <Ionicons name={ROW_ICONS[row.icon]} size={18} color={ROW_COLORS[row.tone]} />
+                <Text testID="bill-wa-status" style={[styles.waStatus, { color: ROW_COLORS[row.tone] }]}>
+                  {row.text}
+                </Text>
+              </View>
+            ) : null}
+            {auto.canRetry ? (
+              <TouchableOpacity testID="bill-wa-retry" onPress={() => retryAutoBill(autoId)}>
+                <Text style={[styles.waRetry, { color: theme.colors.text }]}>Try again</Text>
+              </TouchableOpacity>
+            ) : null}
+            {banner ? (
+              <Text
+                testID="bill-wa-low-balance"
+                style={[
+                  styles.waBanner,
+                  banner.tone === 'red'
+                    ? { color: colors.danger, borderColor: colors.danger }
+                    : { color: colors.warning, borderColor: colors.warning, backgroundColor: colors.warningBg },
+                ]}
+              >
+                {banner.text}
+              </Text>
+            ) : null}
+
+            {noBill ? (
+              <Text testID="billing-no-bill" style={[styles.waStatus, styles.noBill, { color: theme.colors.text }]}>
+                Saved. No bill was made, because the total is Rs 0.
+              </Text>
+            ) : (
+              <View style={styles.actionsRow}>
+                <Button
+                  testID="billing-download-btn"
+                  title="Download"
+                  variant="outline"
+                  loading={downloading}
+                  disabled={isBusy}
+                  onPress={handleDownload}
+                  icon={
+                    <Ionicons
+                      name="download-outline"
+                      size={16}
+                      color={colors.primary}
+                    />
+                  }
+                  style={{ flex: 1, borderColor: colors.primary }}
+                  textStyle={{ color: colors.primary }}
+                />
+                <Button
+                  testID="billing-whatsapp-btn"
+                  title={isAuto ? 'Share from phone' : 'WhatsApp'}
+                  variant={isAuto ? 'outline' : undefined}
+                  loading={sharing}
+                  disabled={isBusy}
+                  onPress={handleWhatsApp}
+                  icon={<Ionicons name="logo-whatsapp" size={16} color={isAuto ? '#059669' : colors.white} />}
+                  style={
+                    isAuto
+                      ? { flex: 1, borderColor: '#059669' }
+                      : { flex: 1, backgroundColor: '#059669', borderColor: '#059669' }
+                  }
+                  textStyle={isAuto ? { color: '#059669' } : undefined}
+                />
+              </View>
+            )}
           </View>
 
           <View
@@ -308,6 +404,11 @@ export default function BillingSuccessModal({
 }
 
 const styles = StyleSheet.create({
+  waRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  waStatus: { fontSize: 14, fontWeight: '600', textAlign: 'center', flexShrink: 1 },
+  noBill: { marginTop: 16 },
+  waRetry: { fontSize: 14, fontWeight: '600', textDecorationLine: 'underline', paddingTop: 8 },
+  waBanner: { fontSize: 13, borderWidth: 1, borderRadius: 8, padding: 10, marginTop: 10, alignSelf: 'stretch' },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.7)',

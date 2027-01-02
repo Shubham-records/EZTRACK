@@ -57,6 +57,8 @@ export const ToastProvider = ({ children }) => {
 
   const getToastIcon = (type) => {
     switch (type) {
+      case 'waiting':
+        return { name: 'time-outline', color: colors.success };
       case 'success':
         return { name: 'checkmark-circle', color: colors.success };
       case 'error':
@@ -101,7 +103,7 @@ export const ToastViewport = () => {
           style={[
             styles.toastContent,
             toast.type === 'error' && styles.errorToast,
-            toast.type === 'success' && styles.successToast,
+            (toast.type === 'success' || toast.type === 'waiting') && styles.successToast,
             toast.type === 'warning' && styles.warningToast,
           ]}
           accessibilityRole="alert"
@@ -113,7 +115,11 @@ export const ToastViewport = () => {
             color={getToastIcon(toast.type).color}
             style={styles.icon}
           />
-          <Text testID="app-toast-message" style={styles.messageText} numberOfLines={3}>
+          <Text
+            testID="app-toast-message"
+            style={[styles.messageText, toast.type === 'waiting' && { color: colors.success }]}
+            numberOfLines={3}
+          >
             {toast.message}
           </Text>
           <TouchableOpacity onPress={hideToast} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>

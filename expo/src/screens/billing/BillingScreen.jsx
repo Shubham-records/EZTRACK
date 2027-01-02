@@ -46,6 +46,7 @@ import {
   SETTINGS_LOADING_TEXT,
   PRICES_FAILED_TEXT,
 } from '../../services/gymSettings';
+import { offlineSavedToast, replyGst } from '../../services/autoBillSend';
 import SettingsNeeded from '../../components/SettingsNeeded';
 import MoneySummary from '../../components/MoneySummary';
 import Header from '../../components/Header';
@@ -737,7 +738,7 @@ export default function BillingScreen({ navigation, route }) {
               'error'
             );
           } else {
-            showToast('Saved offline, will sync', 'success');
+            showToast(...(await offlineSavedToast(gymId, totalNum)), 6000);
           }
           setApplyAdmissionFee(true);
           setAdmissionPhoto(null);
@@ -789,8 +790,8 @@ export default function BillingScreen({ navigation, route }) {
                 res.data?.createdBy ||
                 res.data?.invoice?.createdBy ||
                 currentUserDisplayName,
-              gstPercent: res.data?.latestInvoiceGstPercent ?? null,
-              gstAmount: res.data?.latestInvoiceGstAmount ?? null,
+              createdInvoiceId: res.data?.createdInvoiceId,
+              ...replyGst(res.data),
               customerName: nameTrimmed,
               customerWhatsapp: whatsappTrimmed || res.data?.Whatsapp || null,
               customerPhone: mobileTrimmed || res.data?.Mobile || null,
@@ -1065,7 +1066,7 @@ export default function BillingScreen({ navigation, route }) {
               'error'
             );
           } else {
-            showToast('Saved offline, will sync', 'success');
+            showToast(...(await offlineSavedToast(gymId, totalNum)), 6000);
           }
           resetRenewalForm();
         } else {
@@ -1113,8 +1114,8 @@ export default function BillingScreen({ navigation, route }) {
                 res.data?.createdBy ||
                 res.data?.invoice?.createdBy ||
                 currentUserDisplayName,
-              gstPercent: res.data?.latestInvoiceGstPercent ?? null,
-              gstAmount: res.data?.latestInvoiceGstAmount ?? null,
+              createdInvoiceId: res.data?.createdInvoiceId,
+              ...replyGst(res.data),
               customerName: renewalName,
               customerWhatsapp: mergedMember.Whatsapp || null,
               customerPhone: mergedMember.Mobile || null,
@@ -1347,10 +1348,15 @@ export default function BillingScreen({ navigation, route }) {
       const res = await api.postGroup([invoiceStep, ...stockSteps]);
 
       if (res.ok) {
-        if (res.queued) {
-          showToast('Saved offline, will sync', 'success');
+        // The invoice can be made online when the network drops at a stock step.
+        const stockWaits = res.queued && res.partialCompletedCount >= 1;
+        if (res.queued && !stockWaits) {
+          showToast(...(await offlineSavedToast(gymId, supplementTotal)), 6000);
           resetSupplementForm();
         } else {
+          if (stockWaits) {
+            showToast('Bill saved. The stock update waits for internet.', 'warning', 6000);
+          }
           fetchSupplements();
           const createdInvoice = res.results?.[0]?.data || null;
           const resolvedTotal = createdInvoice?.total ?? supplementTotal;

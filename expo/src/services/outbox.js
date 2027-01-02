@@ -96,6 +96,26 @@ const ensureColumnExists = async (db, cols, columnName, columnDef) => {
   }
 };
 
+const BILL_PATHS = ['/api/members', '/api/members/renewal', '/api/members/re-admission'];
+
+// A saved bill tells the server to send it on WhatsApp after the sync.
+// The rule reads the row only, so rows of an older app version also count.
+const offlineBillHeaders = (item) => {
+  const path = normalizePath(item.path);
+  const isBill =
+    item.method === 'POST' &&
+    (path === '/api/invoices' ||
+      // A member with no amount has no bill.
+      (BILL_PATHS.includes(path) && Number(parseBodyField(item.body)?.LastPaymentAmount) > 0));
+  return isBill
+    ? {
+        'X-EZ-Offline-Bill': '1',
+        // An age, not a time: a wrong phone clock does not change it.
+        'X-EZ-Offline-Age': String(Math.max(0, Math.floor((Date.now() - Date.parse(item.created_at)) / 1000) || 0)),
+      }
+    : {};
+};
+
 const getDb = async () => {
   if (!dbPromise) {
     dbPromise = (async () => {
@@ -853,6 +873,7 @@ const runFlushPass = async (scopeArg, options, summary) => {
 
       const reqHeaders = {
         'Idempotency-Key': item.idempotency_key,
+        ...offlineBillHeaders(item),
       };
       const response = isMultipart
         ? await sendMultipartRequest(resolvedPath, {

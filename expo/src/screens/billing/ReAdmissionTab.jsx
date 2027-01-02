@@ -41,6 +41,7 @@ import {
   SETTINGS_LOADING_TEXT,
   PRICES_FAILED_TEXT,
 } from '../../services/gymSettings';
+import { offlineSavedToast, replyGst } from '../../services/autoBillSend';
 import SettingsNeeded from '../../components/SettingsNeeded';
 import MoneySummary from '../../components/MoneySummary';
 import Input from '../../components/Input';
@@ -531,7 +532,7 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
               'error'
             );
           } else {
-            showToast('Saved offline, will sync', 'success');
+            showToast(...(await offlineSavedToast(gymId, totalNum)), 6000);
           }
           resetForm();
         } else {
@@ -579,8 +580,8 @@ export default function ReAdmissionTab({ navigation, registerField, scrollToFirs
                 res.data?.createdBy ||
                 res.data?.invoice?.createdBy ||
                 currentUserDisplayName,
-              gstPercent: res.data?.latestInvoiceGstPercent ?? null,
-              gstAmount: res.data?.latestInvoiceGstAmount ?? null,
+              createdInvoiceId: res.data?.createdInvoiceId,
+              ...replyGst(res.data),
               customerName: payload.Name,
               customerWhatsapp: payload.Whatsapp || mergedMember.Whatsapp || null,
               customerPhone: payload.Mobile || mergedMember.Mobile || null,
