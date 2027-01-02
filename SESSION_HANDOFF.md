@@ -50,12 +50,16 @@ Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md`
    - Only one tab refreshes at a time (`navigator.locks`). A network fault does not log the superadmin out.
    - Do not rename the superadmin during the deploy.
 
-5. **Customer search on the protein bill** (server and web live since 2027-01-02 16:57, commit `6d860ce`, production is on `024_khata_name_phone`; the mobile part is in the phone test).
+5. **Customer search on the protein bill** (server and web live since 2027-01-02 16:57, commit `6d860ce`, production is on `024_khata_name_phone`; the mobile part is on `mobile`, commit `f45ea51`, and in the newest APK).
    - **A customer is the name and the phone together** (user decision). Another name with the same phone is a new customer (family). Capital letters and extra spaces do not count.
    - `GET /api/khata/customer-search?q=` is open to STAFF, with the full phone and the due (user decision). Sources: Khata, members, old bills. `GET /api/khata/customers` stays OWNER and MANAGER only.
    - `POST /api/invoices` takes `khataCustomerId`. A wrong or deleted id never stops the bill: then the name and phone rule applies.
    - Migration `024_khata_name_phone`: the unique index is now on gym, phone and name. After the first family number is saved, a downgrade stops, and the old code must not run again without a check.
    - The name rule is in `normalize_khata_name` (Python) and `normalize_khata_name_sql`. Keep both and the index the same.
+   - Phone test in Expo Go: pass (list, due, new customer, family number, add a number, offline sale). Not tested: the dark theme of the mobile form.
+   - **Newest APK:** built 2027-01-02 17:21 from `f45ea51`, installed on A001T, copy in `Download/EZTRACK-2027-01-02-v2.apk` (45 MB, live server address and release signature checked).
+   - Build command (PowerShell, in `expo/android`, with an empty `TEMP` folder and `EXPO_PUBLIC_API_URL` set to the live server): `.\gradlew.bat assembleRelease "-PreactNativeArchitectures=arm64-v8a,armeabi-v7a" -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`. Without the architecture option the APK is 88 MB. It takes about 4 minutes.
+   - If `adb` does not answer, connect the USB cable again first.
    - Screens: `CustomerPicker.jsx` in `frontend/src/webapp/components` and in `expo/src/components`. Keep the two the same.
    - Open question to the user: the import of old Khata files still matches by phone only (`khata_import/matching.py`), so the balance of a sibling can go to the wrong person. Recommended: ask "same person" or "new customer".
    - Spec 21 makes more than 10 logins. Run it in groups with a pause of 60 seconds.
