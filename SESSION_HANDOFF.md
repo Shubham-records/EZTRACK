@@ -29,13 +29,13 @@ Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md`
 
 **User rule for approvals:** do not ask many times. Only the go-live and the live WhatsApp test need an approval.
 
-**Done after the release, on `webapp` (not live until the user approves the push to `main`)**
+**Done after the release (live, pushed on 2027-01-02)**
 1. **Client number fix.** The server gives the number at the save. New Admission (web) and Billing (mobile) send null. Add Member (web and mobile) sends a number only when the user typed it, with `clientNumberTyped: true`. A taken typed number gives 409 "Client number N is already in use." and saves nothing. A taken number without the flag (old apps) gets the next number.
    - Tests: `backend/tests/test_client_number.py` (9), Playwright spec 22 (3 of 3), phone in Expo Go (4 of 4, also offline). Specs 09, 16 and 21 pass.
    - Limit: a number that is typed offline and is taken at the sync becomes a conflict. The user must discard the entry and type it again.
-   - The phone part needs a new APK. The APK of 14:18 does not have it, but it works with the new server.
+   - The newest APK has the phone part. It was built at 14:51 from `73f24c8`, is installed on A001T, and has a copy in the phone folder `Download` (`EZTRACK-2027-01-02.apk`).
    - Not checked: production has the index `ix_member_gym_receipt` (read-only check).
-   - Not fixed: a duplicate number in member **edit** probably gives a 500 (`member_service.py`, `_apply_member_update`).
+   - Member **edit**: a number in use gives the same 409. A typed or edited number can be 0 to 999999999, so that the next numbers fit in the 32-bit column. Without the flag, a number outside this range gets the next number.
 2. **Faster server tests.** 2 min 50 s in place of 17 min. Four parts, files shared by measured time (`backend/scripts/split_tests.py`, `test_times.txt`), low password hash cost in tests only, only used tables are cleared, and connections stay open during one test.
 
 **Next:** the Playwright speed plan (section 2h), then the next steps in section 3.
