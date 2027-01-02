@@ -346,6 +346,13 @@ Fix in the same work (found in `backend/routers/automation.py`):
 - Alerts go at 10:00 in the time zone of the gym. Templates are in English.
 - The live gym (RMG) uses 7 and 7.
 
+Decisions for Release 2 (2027-01-02):
+- Build automatic bills. The Manual / Automatic switch is in Settings > General. Manual is the default.
+- Check the provider balance before each automatic send. If it is too low for the message, do not send. Show the reason and the phone share.
+- The "Bill saved" window (with Download and WhatsApp) shows the send status. It shows a low balance banner when the balance is near the limit.
+- **[D]** The low balance limit is Rs 50 (about 200 bills). The owner can change it.
+- A failed balance check or a low balance never stops the save of the bill.
+
 ## 12. Setup of the gym account
 
 | Step | Who | When |

@@ -186,6 +186,14 @@ Plan: `FAST2SMS_WHATSAPP_PLAN.md` (flows, edge cases, releases). It replaces the
 2. New products get their own low-stock limit of 5, so the gym limit applies only to products with an empty limit. Suggestion: a new product uses the gym limit.
 3. The PDF download button in the window after a bill: it stays now. The user can ask to have it only on the Invoices page.
 
+### Decisions on 2027-01-02 (they replace open decisions 1 and 2)
+
+- **Low stock:** only the gym setting decides. There is no limit for each product. `ProteinStock.StockThreshold` is not used. No data change.
+- **GST:** included in the price, calculated after the discount. Each bill type has its own percent (Admission, Re-Admission, Renewal, Protein). Each bill saves its percent, so old bills do not change.
+- **Automatic bills (Release 2):** approved. See section 11 of `FAST2SMS_WHATSAPP_PLAN.md`.
+- Order of work: low stock, GST, automatic bills.
+- The new APK is on the phone A001T and opens signed in as RMG. Its WhatsApp buttons are not tested: no live member has a permitted test number.
+
 ### Known small faults (not fixed)
 
 - `backend/routers/automation.py`: the overdue bulk reminder uses the Plan Expiry Grace text ("membership ended") for unpaid bills. No screen calls it. Correct it before a button uses it.
