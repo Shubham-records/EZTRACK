@@ -32,29 +32,39 @@ from sqlalchemy.future import select
 from sqlalchemy import update, delete
 
 from core import identity
+from core.audit_utils import request_ip_var
+from core.auth_tokens import (
+    REFRESH_TOKEN_EXPIRE_HOURS,
+    SUPERADMIN_REFRESH_TOKEN_EXPIRE_HOURS,
+    create_refresh_token as _create_refresh_token,
+    replace_lost_successor,
+    hash_token as _hash_token,
+    revoke_all_refresh_tokens as _revoke_all_refresh_tokens,
+    revoke_token_family,
+    set_auth_cookies as _set_auth_cookies,
+)
 from core.database import get_async_db
 from core.dependencies import get_current_gym, get_jwt_payload
 from core.gym_access import get_gym_access_state
 from core.platform_settings import get_setting
 from core.security import verify_password, verify_password_async, create_access_token, get_password_hash, DUMMY_HASH
+from core.superadmin_auth import (
+    SUPERADMIN_SESSION_ACCESS_EXPIRE_MINUTES,
+    authenticate_superadmin,
+    create_superadmin_token,
+    is_superadmin_identifier,
+)
 from core.csrf import generate_csrf_token
 from core.config import settings
-from models import Gym, GymSubscription, Branch, PlanTier, WhatsAppTemplate, RefreshToken, User
+from models import Gym, GymSubscription, Branch, PlanTier, WhatsAppTemplate, RefreshToken, SuperAdmin, User
 from schemas.auth import LoginRequest, LoginResponse, RefreshRequest, RequestOTPRequest, VerifySignupRequest, VerifyOTPRequest, ResetPasswordRequest
 from routers.whatsapp_templates import DEFAULT_TEMPLATES
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-REFRESH_TOKEN_EXPIRE_HOURS = 6
-
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
-
-def _hash_token(raw_token: str) -> str:
-    """SHA-256 hash of refresh token (we never store the raw value)."""
-    return hashlib.sha256(raw_token.encode()).hexdigest()
-
 
 def _hash_otp_lookup(raw: str, scope: str = "") -> str:
     """Hash an OTP lookup token; use HMAC when a scope is set."""
@@ -63,86 +73,13 @@ def _hash_otp_lookup(raw: str, scope: str = "") -> str:
     return hmac.new(scope.encode(), raw.encode(), hashlib.sha256).hexdigest()
 
 
-async def _create_refresh_token(
-    db: AsyncSession,
-    gym_id: str,
-    user_id: str | None = None,
-    token_family: str | None = None,
-) -> str:
-    """Generate a refresh token, store its hash in DB, return raw token.
-    SEC-12: If token_family is provided, the new token inherits it (rotation).
-    If None, a new family is created (fresh login).
-    """
-    raw = secrets.token_urlsafe(48)
-    expires = datetime.now(tz=timezone.utc) + timedelta(hours=REFRESH_TOKEN_EXPIRE_HOURS)
-
-    rt = RefreshToken(
-        gymId=gym_id,
-        userId=user_id,
-        tokenHash=_hash_token(raw),
-        tokenFamily=token_family or str(uuid.uuid4()),
-        expiresAt=expires,
-    )
-    db.add(rt)
-    # Caller must commit
-    return raw
-
-
-async def _revoke_all_refresh_tokens(db: AsyncSession, gym_id: str, user_id: str | None = None):
-    """Revoke ALL active refresh tokens for a single account (owner or one staff user).
-
-    Called only by password reset to invalidate every active session after a
-    credential change.  Login no longer revokes existing sessions — tokens expire
-    naturally after 6 hours, and SEC-12 token-family rotation already detects
-    any replay of a stolen token.
-
-    BUG-FIX: SQLAlchemy's update().where().values().where() chains REPLACE the
-    WHERE clause on the second call instead of ANDing.  Build the full filter
-    list first, then pass them all to a single .where() call.
-    """
-    from sqlalchemy import and_
-
-    filters = [RefreshToken.gymId == gym_id, RefreshToken.isRevoked == False]
-    if user_id is not None:
-        filters.append(RefreshToken.userId == user_id)
-    else:
-        filters.append(RefreshToken.userId.is_(None))
-
-    await db.execute(
-        update(RefreshToken)
-        .where(and_(*filters))
-        .values(isRevoked=True)
-    )
-
-
-def _set_auth_cookies(response: Response, access_token: str, raw_refresh: str) -> str:
-    """Set HttpOnly refresh/access cookies plus readable CSRF cookie and return csrf_token."""
-    response.set_cookie(
-        key="refresh_token",
-        value=raw_refresh,
-        httponly=True,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=6 * 60 * 60,
-    )
-    response.set_cookie(
-        key="access_token",
-        value=access_token,
-        httponly=True,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=30 * 60,
-    )
-    csrf_token = generate_csrf_token(access_token)
-    response.set_cookie(
-        key="csrf_token",
-        value=csrf_token,
-        httponly=False,
-        secure=settings.SECURE_COOKIES,
-        samesite="none",
-        max_age=6 * 60 * 60,
-    )
-    return csrf_token
+def _require_web_client(client: str | None) -> None:
+    """Allow superadmin login only from the website."""
+    if client != "web":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superadmin login works only on the website.",
+        )
 
 
 from core.rate_limit import rate_limit
@@ -278,61 +215,106 @@ async def login_for_access_token(
     response: Response,
     db: AsyncSession = Depends(get_async_db),
 ):
-    """Unified login for gym owners and staff (username or email)."""
+    """Unified login for gym owners, staff, and superadmins."""
     from core.rate_limit import check_login_rate_limit
 
     norm_identifier = identity.normalize(body.identifier) or ""
+    # One limit for all names. A lower limit would show which name is the superadmin.
     check_login_rate_limit(request, norm_identifier)
-
     resolved = await identity.resolve(db, norm_identifier)
-    gym, user = resolved if resolved else (None, None)
 
-    # SEC-V-05: Always run a bcrypt comparison to equalize response time.
-    # If account not found/inactive, verify against DUMMY_HASH (always False).
-    account = user if user is not None else gym
-    stored_hash = account.password if account else DUMMY_HASH
-    password_ok = await verify_password_async(body.password, stored_hash)
+    if resolved is not None:
+        gym, user = resolved
+        account = user if user is not None else gym
+        password_ok = await verify_password_async(body.password, account.password)
+        if not password_ok:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid username/email or password.",
+            )
 
-    if not gym or not password_ok:
+        if user is not None:
+            role = user.role or "STAFF"
+            user_id_str = str(user.id)
+            token_data = {
+                "sub": str(gym.id),
+                "gymId": str(gym.id),
+                "userId": user_id_str,
+                "role": role,
+            }
+            raw_refresh = await _create_refresh_token(db, gym.id, user_id=user.id)
+        else:
+            role = "OWNER"
+            user_id_str = None
+            token_data = {
+                "sub": str(gym.id),
+                "gymId": str(gym.id),
+                "role": "OWNER",
+            }
+            raw_refresh = await _create_refresh_token(db, gym.id)
+
+        access_token = create_access_token(data=token_data)
+        await db.commit()
+
+        logger.info("Account logged in (gym=%s, role=%s)", gym.id, role)
+        csrf_token = _set_auth_cookies(response, access_token, raw_refresh)
+
+        return {
+            "message": "Login successful!",
+            "access_token": access_token,
+            "refresh_token": raw_refresh,
+            "csrf_token": csrf_token,
+            "gym_id": str(gym.id),
+            "role": role,
+            "user_id": user_id_str,
+        }
+
+    # No gym or staff matched; check superadmin next.
+    is_sa_name, preloaded_sa, any_sa_exists = await is_superadmin_identifier(db, norm_identifier)
+
+    ip_addr = request_ip_var.get() or (request.client.host if request.client else "unknown")
+    sa = await authenticate_superadmin(
+        db,
+        norm_identifier,
+        body.password,
+        require_configured=False,
+        preloaded_sa=preloaded_sa,
+        any_sa_exists=any_sa_exists,
+        on_verified=lambda _sa: _require_web_client(body.client),
+        commit=False,
+    )
+    if sa is None:
+        if is_sa_name:
+            logger.warning("SUPERADMIN_LOGIN_FAILED ip=%s", ip_addr)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username/email or password.",
         )
 
-    if user is not None:
-        role = user.role or "STAFF"
-        user_id_str = str(user.id)
-        token_data = {
-            "sub": str(gym.id),
-            "gymId": str(gym.id),
-            "userId": user_id_str,
-            "role": role,
-        }
-        raw_refresh = await _create_refresh_token(db, gym.id, user_id=user.id)
-    else:
-        role = "OWNER"
-        user_id_str = None
-        token_data = {
-            "sub": str(gym.id),
-            "gymId": str(gym.id),
-            "role": "OWNER",
-        }
-        raw_refresh = await _create_refresh_token(db, gym.id)
-
-    access_token = create_access_token(data=token_data)
+    access_token = create_superadmin_token(
+        sa.id,
+        expires_minutes=SUPERADMIN_SESSION_ACCESS_EXPIRE_MINUTES,
+        password_hash=sa.password,
+    )
+    raw_refresh = await _create_refresh_token(db, superadmin_id=sa.id)
     await db.commit()
 
-    logger.info("Account logged in (gym=%s, role=%s)", gym.id, role)
-    csrf_token = _set_auth_cookies(response, access_token, raw_refresh)
+    logger.info("SUPERADMIN_LOGIN_SUCCESS username=%s ip=%s", sa.username, ip_addr)
+    csrf_token = _set_auth_cookies(
+        response,
+        access_token,
+        raw_refresh,
+        refresh_max_age=SUPERADMIN_REFRESH_TOKEN_EXPIRE_HOURS * 3600,
+    )
 
     return {
         "message": "Login successful!",
         "access_token": access_token,
         "refresh_token": raw_refresh,
         "csrf_token": csrf_token,
-        "gym_id": str(gym.id),
-        "role": role,
-        "user_id": user_id_str,
+        "gym_id": None,
+        "role": "SUPERADMIN",
+        "user_id": None,
     }
 
 
@@ -384,13 +366,9 @@ async def refresh_access_token(
         )
 
     # SEC-12: If this token was already revoked, it means theft — nuke the entire family
-    if rt.isRevoked:
-        await db.execute(
-            update(RefreshToken).where(
-                RefreshToken.tokenFamily == rt.tokenFamily,
-                RefreshToken.gymId == rt.gymId,
-            ).values(isRevoked=True)
-        )
+    # A superadmin token is checked below, under the lock.
+    if rt.isRevoked and rt.superAdminId is None:
+        await revoke_token_family(db, rt)
         await db.commit()
         logger.warning(
             "SEC-12: Refresh token reuse detected (family=%s, gym=%s). "
@@ -407,6 +385,72 @@ async def refresh_access_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Refresh token has expired.",
+        )
+
+    if rt.superAdminId is not None:
+        if rt.gymId is not None or rt.userId is not None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token is invalid or expired.",
+            )
+        sa = (
+            await db.execute(
+                select(SuperAdmin)
+                .where(SuperAdmin.id == rt.superAdminId)
+                .with_for_update()
+            )
+        ).scalars().first()
+        if not sa:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Superadmin account not found.",
+            )
+
+        # Read the token again under the lock. A parallel request can have used it.
+        await db.refresh(rt)
+        if rt.isRevoked and not await replace_lost_successor(db, rt):
+            await revoke_token_family(db, rt)
+            await db.commit()
+            logger.warning(
+                "SEC-12: Refresh token reuse detected (family=%s, superadmin=%s). "
+                "All tokens in family revoked — possible theft.",
+                rt.tokenFamily, sa.id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token reuse detected. All sessions revoked — please log in again.",
+            )
+
+        rt.isRevoked = True
+        new_access = create_superadmin_token(
+            sa.id,
+            expires_minutes=SUPERADMIN_SESSION_ACCESS_EXPIRE_MINUTES,
+            password_hash=sa.password,
+        )
+        new_refresh_raw = await _create_refresh_token(
+            db,
+            superadmin_id=sa.id,
+            token_family=rt.tokenFamily,
+        )
+        await db.commit()
+
+        csrf_token = _set_auth_cookies(
+            response,
+            new_access,
+            new_refresh_raw,
+            refresh_max_age=SUPERADMIN_REFRESH_TOKEN_EXPIRE_HOURS * 3600,
+        )
+        return {
+            "access_token": new_access,
+            "refresh_token": new_refresh_raw,
+            "token_type": "bearer",
+            "csrf_token": csrf_token,
+        }
+
+    if rt.gymId is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token is invalid or expired.",
         )
 
     # SEC-LOW-REFRESH: FOR UPDATE prevents the race where the gym is soft-deleted
@@ -495,12 +539,7 @@ async def logout(
     rt = result.scalars().first()
 
     if rt:
-        await db.execute(
-            update(RefreshToken).where(
-                RefreshToken.tokenFamily == rt.tokenFamily,
-                RefreshToken.gymId == rt.gymId,
-            ).values(isRevoked=True)
-        )
+        await revoke_token_family(db, rt)
         await db.commit()
     return {"message": "Logged out successfully"}
 

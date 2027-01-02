@@ -40,13 +40,30 @@ Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md`
 
 3. **Template text for the owner.** Settings > WhatsApp on the web shows the template text with labelled boxes (`Customer name`), not the sample values. The sample values go to WhatsApp only as examples for the approval, and into a test message. The superadmin screen did not change. Specs 08 and 18 pass.
 
-**Next (plan, not approved yet): one login for superadmin and gyms**
-- One page `/login` and one route `POST /api/auth/login`. `/superadmin/login` sends the user to `/login`. The server finds the role from the database. The web opens `/superadmin` or `/webapp`.
-- Put the superadmin name in `LoginIdentity`, so that no gym can take it. This needs a migration (`gymId` can be null, new superadmin column). First do a read-only check of production for a gym with the same name.
-- One session system: the same refresh tokens, logout and 401 handling. `RefreshToken` also needs a superadmin owner. The superadmin session must be shorter than a gym session.
-- Keep the access check apart: a superadmin token has no `gymId`, and gym routes refuse it. A gym token never opens a superadmin route.
-- The mobile app has no superadmin screens. The server must refuse a superadmin login from an app, also from old APKs, with a clear message.
-- Keep the lower login limit for the superadmin. Keep the old superadmin login route for one release.
+4. **One login for superadmin and gyms** (approved by the user, also the push to `main` when all tests pass).
+   - Everyone uses `/login` and `POST /api/auth/login`. `/superadmin/login` goes to `/login`. The web opens `/superadmin` or `/webapp` from the role.
+   - Migration `023_single_login`: the superadmin name is in `LoginIdentity`, and `RefreshToken` can belong to a superadmin. It was tried from the real old state: up, down, up, and it stops on a name conflict. Production was checked (read-only): one superadmin, no conflict.
+   - Superadmin session: access token 30 minutes, refresh 12 hours from the last use. One browser holds one session.
+   - A password change stops all older superadmin tokens at once (claim `pwv`).
+   - A superadmin login from the mobile app gets 403 "Superadmin login works only on the website."
+   - A page that closes during a refresh loses the new token. For 30 seconds, the server accepts the token directly before it one more time (`replace_lost_successor`). Gym sessions do not have this yet: a gym user can be logged out in the same case (older fault).
+   - Only one tab refreshes at a time (`navigator.locks`). A network fault does not log the superadmin out.
+   - The old route `/api/superadmin/login` stays for one release. Remove it after that.
+   - Do not rename the superadmin during the deploy.
+
+**Next feature (asked by the user 2027-01-02): customer search on the protein bill.** Build it after the single login, before the template fix.
+   - Type a name, wait about 0.5 seconds, then show matches with phone and due (Khata, old protein bills, members).
+   - Select one: fill the name and number. The due goes to that Khata customer. No match: "New customer".
+   - **A customer is the name and the phone together** (user decision). Same name with another phone: new customer. Same phone with another name: new customer (sibling or family). Ignore capital letters and extra spaces in the name.
+   - Never change the old customer when the name or phone changes on the bill.
+   - Phone saved with another name: show that customer and the due, and ask "Same person" or "New customer". This stops a split due from a spelling difference.
+   - Saved customer with no number: ask "Same person, add this number" or "New customer".
+   - Search by name and by phone.
+   - Server changes: `services/khata_link.py` matches by phone only (a sibling's due goes to the wrong person today). `uq_khata_customer_gym_phone` permits a phone one time in each gym: a migration must make it name and phone. Also change `_ensure_unique_phone` in `routers/khata.py`, and check the Khata import.
+   - STAFF can see the full phone and the due in this search (user decision). `GET /api/khata/customers` stays OWNER and MANAGER only, so add a small search route.
+   - Web first, then mobile (new APK).
+
+**Next small fix: send templates for approval.** The live send took more than 60 seconds, so the web showed a timeout, but all 7 templates were sent (Pending, 2027-01-02 15:42). Send some at the same time on the server, and load the real status after a timeout.
 
 **Then:** the Playwright speed plan (section 2h), then the next steps in section 3.
 

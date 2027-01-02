@@ -39,6 +39,7 @@
 - **Full backend suite, fast:** `backend/scripts/run_tests_fast.sh` (Git Bash). It uses a temporary Postgres on port 9432 and four parallel parts (about 3 minutes). Do not run it two times at once. Results: `%LOCALAPPDATA%\Temp\eztrack_fast_tests\summary.txt`.
 - If tests are slow, find what uses the CPU first. An open Antigravity window used 2.5 of 4 cores. Minimize or close it, and keep the laptop on the charger.
 - Playwright: two workers must not share one test gym. The login limit is 10 in 60 seconds, so wait 60 seconds before a rerun.
+- To run the browser specs faster, use two stacks at the same time. Each stack needs its own database, backend port, static copy of `out/` and temp folder (`TEMP`, `TMP`), because the test state file is in the temp folder.
 - `next start` does not work (`output: 'export'`). Use `next dev`, or a static file server for `out/`.
 - Backend tests: `cd backend && TEST_DATABASE_URL=postgresql://ez:ez@localhost:5432/eztrack_test venv/Scripts/python.exe -m pytest tests -q` (local Postgres; the suite truncates tables — never point it at a real DB). Negative/adversarial suite: `tests/test_negative_auth.py`.
 ### UI testing policy: AI explores new features, scripts guard fixes
@@ -63,7 +64,8 @@
 ## Auth model (current)
 
 - Single `POST /api/auth/login {identifier, password}`; identifier = username or email. Role/gym come from the DB, never from the client. No gym slugs.
-- Every username and email is globally unique across owners and staff via the `LoginIdentity` table (`backend/core/identity.py`).
+- The superadmin uses the same login page and route. The web sends `client: "web"`; without it a superadmin gets 403. The superadmin token has `scope: superadmin` and no `gymId`. Gym routes refuse it, and superadmin routes refuse gym tokens.
+- Every username and email is globally unique across owners, staff and superadmins via the `LoginIdentity` table (`backend/core/identity.py`).
 - Authorization: gym owner = token without `userId`; users are ranked OWNER > MANAGER > STAFF and may only modify lower ranks (`routers/staff.py`). Tenant isolation is enforced in queries (`gymId` filter), not DB RLS.
 
 ## graphify

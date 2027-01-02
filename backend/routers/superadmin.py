@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status as http_status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status as http_status
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -32,17 +32,24 @@ from sqlalchemy.future import select
 
 from core import identity
 from core.audit_utils import request_ip_var
+from core.auth_tokens import (
+    SUPERADMIN_REFRESH_TOKEN_EXPIRE_HOURS,
+    create_refresh_token,
+    revoke_all_superadmin_refresh_tokens,
+    set_auth_cookies,
+)
 from core.config import settings
 from core.database import get_async_db
 from core.gym_access import invalidate_gym_access_cache
 from core.platform_settings import PLATFORM_SETTING_DEFAULTS, get_all_settings, set_setting
 from core.rate_limit import rate_limit
-from core.security import DUMMY_HASH, get_password_hash, verify_password_async
+from core.security import get_password_hash, verify_password_async
 from core.subscription import broadcast_plan_limit_invalidation, invalidate_plan_limit_cache
 from core.superadmin_auth import (
+    SUPERADMIN_SESSION_ACCESS_EXPIRE_MINUTES,
     SUPERADMIN_TOKEN_EXPIRE_MINUTES,
+    authenticate_superadmin,
     create_superadmin_token,
-    is_superadmin_configured,
     require_superadmin,
 )
 from services.gym_purge import purge_gym_data
@@ -82,8 +89,13 @@ class SuperadminMeUpdateRequest(BaseModel):
     @classmethod
     def _clean_username(cls, v: str) -> str:
         cleaned = v.strip()
-        if not cleaned or any(ch.isspace() for ch in cleaned):
-            raise ValueError("Username must be non-empty and contain no whitespace")
+        if (
+            not cleaned
+            or "@" in cleaned
+            or "\x00" in cleaned
+            or any(ch.isspace() for ch in cleaned)
+        ):
+            raise ValueError("Username must be non-empty and contain no '@' or whitespace")
         return cleaned
 
 
@@ -383,79 +395,21 @@ async def superadmin_login(
 ):
     """Authenticate platform superadmin and issue a 60-minute Bearer token."""
     ip_addr = request_ip_var.get() or (request.client.host if request.client else "unknown")
-    now = datetime.now(timezone.utc)
-
-    sa = (
-        await db.execute(select(SuperAdmin).where(SuperAdmin.username == body.username))
-    ).scalars().first()
-
-    if sa is not None:
-        password_ok = await verify_password_async(body.password, sa.password)
-        if not password_ok:
-            logger.warning("SUPERADMIN_LOGIN_FAILED ip=%s", ip_addr)
-            raise HTTPException(
-                status_code=http_status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid credentials",
-            )
-        sa.lastLoginAt = now
-        await db.commit()
-    else:
-        any_sa = (await db.execute(select(SuperAdmin.id).limit(1))).scalar()
-        if any_sa is not None:
-            # Once any SuperAdmin row exists in DB, env credentials are ignored.
-            await verify_password_async(body.password, DUMMY_HASH)
-            logger.warning("SUPERADMIN_LOGIN_FAILED ip=%s", ip_addr)
-            raise HTTPException(
-                status_code=http_status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid credentials",
-            )
-
-        if not is_superadmin_configured():
-            raise HTTPException(
-                status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Superadmin not configured",
-            )
-
-        sa_user = settings.SUPERADMIN_USERNAME or ""
-        sa_hash = settings.SUPERADMIN_PASSWORD_HASH or ""
-
-        # Run both checks unconditionally to avoid leaking username validity via timing.
-        username_ok = secrets.compare_digest(
-            body.username.encode("utf-8"),
-            sa_user.encode("utf-8"),
+    sa = await authenticate_superadmin(
+        db,
+        body.username,
+        body.password,
+        require_configured=True,
+        commit=True,
+    )
+    if sa is None:
+        logger.warning("SUPERADMIN_LOGIN_FAILED ip=%s", ip_addr)
+        raise HTTPException(
+            status_code=http_status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
         )
-        password_ok = await verify_password_async(body.password, sa_hash)
 
-        if not (username_ok and password_ok):
-            logger.warning("SUPERADMIN_LOGIN_FAILED ip=%s", ip_addr)
-            raise HTTPException(
-                status_code=http_status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid credentials",
-            )
-
-        sa = SuperAdmin(
-            username=sa_user,
-            password=sa_hash,
-            lastLoginAt=now,
-        )
-        db.add(sa)
-        try:
-            await db.commit()
-            await db.refresh(sa)
-        except IntegrityError:
-            await db.rollback()
-            sa = (
-                await db.execute(select(SuperAdmin).where(SuperAdmin.username == sa_user))
-            ).scalars().first()
-            if sa is None or not await verify_password_async(body.password, sa.password):
-                raise HTTPException(
-                    status_code=http_status.HTTP_401_UNAUTHORIZED,
-                    detail="Invalid credentials",
-                )
-            sa.lastLoginAt = now
-            await db.commit()
-
-    access_token = create_superadmin_token(sa.id)
+    access_token = create_superadmin_token(sa.id, password_hash=sa.password)
     logger.info("SUPERADMIN_LOGIN_SUCCESS username=%s ip=%s", sa.username, ip_addr)
 
     return {
@@ -481,12 +435,20 @@ async def update_superadmin_me(
     sa: SuperAdmin = Depends(require_superadmin),
     db: AsyncSession = Depends(get_async_db),
 ):
-    """Update the authenticated superadmin username."""
-    if body.username != sa.username:
+    """Update the authenticated superadmin username and its global login identity."""
+    norm_new = identity.normalize(body.username)
+    norm_old = identity.normalize(sa.username)
+
+    if norm_new != norm_old:
+        if await identity.exists(db, body.username):
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail="Username already taken",
+            )
         conflict = (
             await db.execute(
                 select(SuperAdmin.id).where(
-                    SuperAdmin.username == body.username,
+                    func.lower(SuperAdmin.username) == norm_new,
                     SuperAdmin.id != sa.id,
                 )
             )
@@ -496,8 +458,11 @@ async def update_superadmin_me(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail="Username already taken",
             )
-        sa.username = body.username
         try:
+            async with db.begin_nested():
+                await identity.release_superadmin(db, sa.id)
+                await identity.claim_superadmin(db, body.username, sa.id)
+                sa.username = body.username
             await db.commit()
             await db.refresh(sa)
         except IntegrityError as exc:
@@ -506,6 +471,12 @@ async def update_superadmin_me(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail="Username already taken",
             ) from exc
+    elif body.username != sa.username:
+        if not await identity.exists(db, body.username):
+            await identity.claim_superadmin(db, body.username, sa.id)
+        sa.username = body.username
+        await db.commit()
+        await db.refresh(sa)
 
     return {"username": sa.username}
 
@@ -514,20 +485,43 @@ async def update_superadmin_me(
 @router.post("/change-password/", include_in_schema=False)
 async def superadmin_change_password(
     body: SuperadminChangePasswordRequest,
+    response: Response,
     sa: SuperAdmin = Depends(require_superadmin),
     db: AsyncSession = Depends(get_async_db),
 ):
-    """Verify current password and update the superadmin bcrypt password hash."""
+    """Verify current password, rotate password and refresh tokens, and set cookies."""
     if not await verify_password_async(body.currentPassword, sa.password):
         raise HTTPException(
             status_code=http_status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect",
         )
 
-    sa.password = await asyncio.to_thread(get_password_hash, body.newPassword)
+    new_hash = await asyncio.to_thread(get_password_hash, body.newPassword)
+    # Lock the row first. Then a parallel refresh cannot make a token that we do not revoke.
+    await db.execute(select(SuperAdmin.id).where(SuperAdmin.id == sa.id).with_for_update())
+    sa.password = new_hash
+    await revoke_all_superadmin_refresh_tokens(db, sa.id)
+    raw_refresh = await create_refresh_token(db, superadmin_id=sa.id)
+    access_token = create_superadmin_token(
+        sa.id,
+        expires_minutes=SUPERADMIN_SESSION_ACCESS_EXPIRE_MINUTES,
+        password_hash=new_hash,
+    )
     await db.commit()
+
+    csrf_token = set_auth_cookies(
+        response,
+        access_token,
+        raw_refresh,
+        refresh_max_age=SUPERADMIN_REFRESH_TOKEN_EXPIRE_HOURS * 3600,
+    )
     logger.info("SUPERADMIN_PASSWORD_CHANGED username=%s", sa.username)
-    return {"message": "Password updated successfully"}
+    return {
+        "message": "Password updated successfully",
+        "access_token": access_token,
+        "refresh_token": raw_refresh,
+        "csrf_token": csrf_token,
+    }
 
 
 # ─── Plan Tiers CRUD ─────────────────────────────────────────────────────────

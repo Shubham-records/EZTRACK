@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { getCookie, attemptRefresh, handleUnauthorized } from "@/lib/api";
+import { attemptRefresh, getSessionRole, handleUnauthorized } from "@/lib/api";
 
 // SEC-01: stores only the exp timestamp (ms) — NOT the full JWT — so XSS cannot
 // pivot via localStorage. All other components only check key presence.
@@ -29,10 +29,21 @@ export default function ProtectedRoute({ children }) {
     const checkAndRefresh = useCallback(async () => {
         if (typeof window === "undefined") return;
 
+        if (getSessionRole() === "superadmin") {
+            setIsAuthenticated(false);
+            router.replace("/superadmin");
+            return;
+        }
+
         if (!isSessionValid()) {
             const refreshed = await attemptRefresh();
             if (!refreshed) {
                 handleUnauthorized();
+                return;
+            }
+            if (getSessionRole() === "superadmin") {
+                setIsAuthenticated(false);
+                router.replace("/superadmin");
                 return;
             }
         } else {
@@ -49,6 +60,19 @@ export default function ProtectedRoute({ children }) {
         const interval = setInterval(checkAndRefresh, CHECK_INTERVAL_MS);
         return () => clearInterval(interval);
     }, [checkAndRefresh]);
+
+    // A superadmin login in a different tab replaces this session. Leave the gym screens at
+    // once, so that a gym request does not log out the superadmin.
+    useEffect(() => {
+        const onStorage = (e) => {
+            if (e.key === "ezt_access_token" && getSessionRole() === "superadmin") {
+                setIsAuthenticated(false);
+                router.replace("/superadmin");
+            }
+        };
+        window.addEventListener("storage", onStorage);
+        return () => window.removeEventListener("storage", onStorage);
+    }, [router]);
 
     if (!isAuthenticated) {
         return null;

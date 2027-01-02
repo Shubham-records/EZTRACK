@@ -104,32 +104,54 @@ async function ownerAuthHeaders(request, owner) {
   return { Authorization: `Bearer ${body.access_token}`, 'X-CSRF-Token': body.csrf_token };
 }
 
-/** Superadmin login through the API. Returns the bearer token (60 min). */
+/** Superadmin login through the API. Returns the bearer token (30 min). */
 async function superadminToken(request, password = SA_PASSWORD) {
-  const res = await request.post(`${API_URL}/api/superadmin/login`, {
-    data: { username: SA_USERNAME, password },
+  const res = await request.post(`${API_URL}/api/auth/login`, {
+    data: { identifier: SA_USERNAME, password, client: 'web' },
   });
   expect(res.status(), 'superadmin login').toBe(200);
   return (await res.json()).access_token;
 }
 
-/** Put a superadmin token where the superadmin app reads it, so specs skip the UI login. */
+/** Put a superadmin token where the app reads it, only when no token is stored yet. */
 async function injectSuperadmin(page, token) {
   await page.addInitScript((t) => {
     try {
-      window.sessionStorage.setItem('ezt_sa_token', t);
+      if (!window.localStorage.getItem('ezt_access_token')) {
+        window.localStorage.setItem('ezt_access_token', t);
+        const part = t.split('.')[1];
+        const base64 = part.replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+        const payload = JSON.parse(atob(padded));
+        window.localStorage.setItem('eztracker_jwt_access_control_token', String((payload.exp || 0) * 1000));
+      }
     } catch (_) { /* ignore */ }
   }, token);
 }
 
-/** Superadmin login through the superadmin login form. */
+/** Superadmin login through the shared login form. */
 async function loginSuperadminUi(page, password = SA_PASSWORD) {
-  await page.goto('/superadmin/login');
-  await page.locator('#sa-username').fill(SA_USERNAME);
-  await page.locator('#sa-password').fill(password);
+  await page.goto('/login');
+  await page.getByPlaceholder('admin or you@example.com').fill(SA_USERNAME);
+  await page.getByPlaceholder('••••••••').fill(password);
   await page.getByRole('button', { name: 'Sign In' }).click();
-  await expect(page).toHaveURL(/\/superadmin$/);
+  await expect(page).toHaveURL(/\/superadmin$/, { timeout: 60_000 });
   await expect(page.getByRole('heading', { name: 'Platform Dashboard' })).toBeVisible();
+}
+
+/** Make the stored access token old, so that the next call must refresh the session. */
+async function expireAccessToken(page) {
+  return page.evaluate(() => {
+    const parts = window.localStorage.getItem('ezt_access_token').split('.');
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=')));
+    payload.exp = Math.floor(Date.now() / 1000) - 60;
+    const encoded = btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const expired = `${parts[0]}.${encoded}.${parts[2]}`;
+    window.localStorage.setItem('ezt_access_token', expired);
+    window.localStorage.setItem('eztracker_jwt_access_control_token', String(payload.exp * 1000));
+    return expired;
+  });
 }
 
 /** Gym owner login through the gym app login form. */
@@ -216,6 +238,7 @@ module.exports = {
   superadminToken,
   injectSuperadmin,
   loginSuperadminUi,
+  expireAccessToken,
   loginOwnerUi,
   getMaintenance,
   putMaintenance,

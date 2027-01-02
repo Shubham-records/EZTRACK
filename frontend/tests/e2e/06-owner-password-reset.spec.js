@@ -3,31 +3,38 @@
 const { test, expect } = require('@playwright/test');
 const { API_URL, createOwner, readState, injectSuperadmin, loginOwnerUi, OWNER_PASSWORD } = require('./helpers');
 
-test('owner password reset shows a temporary password that logs the owner in', async ({ page, request }) => {
+test('owner password reset shows a temporary password that logs the owner in', async ({ browser, page, request }) => {
   const owner = await createOwner(request, 'reset');
   const { saToken } = readState();
-  await injectSuperadmin(page, saToken);
+  let tempPassword;
 
-  await page.goto('/superadmin/gyms');
-  await page.getByPlaceholder('Search gym name, owner email, or username...').fill(owner.gymName);
-  await page.getByRole('link', { name: owner.gymName }).click();
-  await expect(page).toHaveURL(/\/superadmin\/gym\?id=/);
+  const saContext = await browser.newContext();
+  const saPage = await saContext.newPage();
+  try {
+    await injectSuperadmin(saPage, saToken);
 
-  await page.getByRole('button', { name: 'Reset Owner Password' }).click();
-  await page.getByRole('textbox', { name: owner.gymName }).fill(owner.gymName);
-  await page.getByRole('button', { name: 'Confirm Reset' }).click();
+    await saPage.goto('/superadmin/gyms');
+    await saPage.getByPlaceholder('Search gym name, owner email, or username...').fill(owner.gymName);
+    await saPage.getByRole('link', { name: owner.gymName }).click();
+    await expect(saPage).toHaveURL(/\/superadmin\/gym\?id=/);
 
-  await expect(page.getByText('Temporary Owner Password', { exact: false })).toBeVisible();
-  const bodyText = await page.locator('body').innerText();
-  const match = bodyText.match(/copy now\)\s*\n+\s*Dismiss\s*\n\s*(\S+)/);
-  expect(match, 'temporary password shown once').toBeTruthy();
-  const tempPassword = match[1];
-  expect(tempPassword).not.toBe(OWNER_PASSWORD);
+    await saPage.getByRole('button', { name: 'Reset Owner Password' }).click();
+    await saPage.getByRole('textbox', { name: owner.gymName }).fill(owner.gymName);
+    await saPage.getByRole('button', { name: 'Confirm Reset' }).click();
 
-  await page.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(saPage.getByText('Temporary Owner Password', { exact: false })).toBeVisible();
+    const bodyText = await saPage.locator('body').innerText();
+    const match = bodyText.match(/copy now\)\s*\n+\s*Dismiss\s*\n\s*(\S+)/);
+    expect(match, 'temporary password shown once').toBeTruthy();
+    tempPassword = match[1];
+    expect(tempPassword).not.toBe(OWNER_PASSWORD);
 
-  // Owner logs in with the temporary password (new browser context: no superadmin session).
-  await page.context().clearCookies();
+    await saPage.getByRole('button', { name: 'Dismiss' }).click();
+  } finally {
+    await saContext.close();
+  }
+
+  // Owner logs in with the temporary password in a clean browser context.
   await loginOwnerUi(page, owner, tempPassword);
 
   // Old password no longer works.

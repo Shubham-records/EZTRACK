@@ -66,6 +66,20 @@ export const getSessionUserId = () => {
     return payload && payload.userId ? payload.userId : null;
 };
 
+/** Return "superadmin", "gym", or null from the stored access token. */
+export const getSessionRole = () => {
+    if (typeof window === 'undefined') return null;
+    try {
+        const payload = parseJwtPayload(localStorage.getItem('ezt_access_token'));
+        if (!payload) return null;
+        if (payload.scope === 'superadmin') return 'superadmin';
+        if (payload.scope === 'gym' || payload.gymId) return 'gym';
+        return null;
+    } catch (_) {
+        return null;
+    }
+};
+
 /** Return true when the active access token belongs to the primary owner (no userId claim). */
 export const isPrimaryOwnerSession = () => {
     if (typeof window === 'undefined') return false;
@@ -137,68 +151,105 @@ export const clearSettingsCache = () => {
     }
 };
 
+/** Clear stored tokens, settings cache, and user data from browser storage. */
+export const clearClientSession = () => {
+    if (typeof window === 'undefined') return;
+    clearSettingsCache();
+    localStorage.removeItem('ezt_access_token');
+    localStorage.removeItem('ezt_refresh_token');
+    localStorage.removeItem('eztracker_jwt_access_control_token');
+    localStorage.removeItem('eztracker_user_data');
+    try {
+        sessionStorage.removeItem(CSRF_STORAGE_KEY);
+        sessionStorage.removeItem('ezt_sa_token');
+    } catch (_) { /* ignore */ }
+};
+
 export const handleUnauthorized = async () => {
     console.warn('Session expired or unauthorized. Logging out...');
-    // Revoke the HttpOnly refresh-token cookie server-side before redirecting.
-    // Without this, the refresh cookie stays alive for 7 days even after a 401
-    // (audit issue #10 / §5: refresh-token survival after XSS-triggered 401).
+    // Read refresh_token before clearing storage so server logout can revoke it even without cookies.
+    const refreshToken = typeof window !== 'undefined'
+        ? localStorage.getItem('ezt_refresh_token')
+        : null;
+    clearClientSession();
     try {
-        clearSettingsCache();
-        localStorage.removeItem('ezt_access_token');
-        localStorage.removeItem('ezt_refresh_token');
-        localStorage.removeItem('eztracker_jwt_access_control_token');
         await fetch(`${baseUrl}/api/auth/logout`, {
             method: 'POST',
             credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: refreshToken ? JSON.stringify({ refresh_token: refreshToken }) : undefined,
         });
     } catch (_) {
         // best-effort — proceed to redirect regardless
     }
-    // Clear all auth tokens (including CSRF-FIX: sessionStorage csrf token)
-    localStorage.removeItem('eztracker_jwt_access_control_token');
-    localStorage.removeItem('eztracker_user_data');
-    try { sessionStorage.removeItem('ezt_csrf_token'); } catch (_) { /* ignore */ }
-    // Redirect to login
     window.location.href = '/login';
 };
 
 let refreshPromise = null;
+const REFRESH_TIMEOUT_MS = 60 * 1000;
 
-export const attemptRefresh = async () => {
+const sendRefresh = async (refresh_token) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+    try {
+        // CSRF-FIX: Use getCsrfToken() which checks sessionStorage first so the token
+        // is found even when the backend and frontend are on different origins.
+        const csrfToken = getCsrfToken();
+        const headers = { "Content-Type": "application/json" };
+        if (csrfToken) {
+            headers["X-CSRF-Token"] = csrfToken;
+        }
+        const res = await fetch(`${baseUrl}/api/auth/refresh`, {
+            method: "POST",
+            credentials: "include",
+            headers,
+            body: JSON.stringify({ refresh_token }),
+            signal: controller.signal,
+        });
+        if (res.ok) {
+            const data = await parseResponseBody(res);
+            if (data && data.access_token) {
+                storeAuthTokens(data);
+                return 'ok';
+            }
+            return 'error';
+        }
+        return res.status === 401 || res.status === 403 ? 'denied' : 'error';
+    } catch (e) {
+        console.error('Refresh failed:', e);
+        return 'error';
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+/**
+ * Refresh the session. Returns 'ok', 'denied' (the server refused the session) or
+ * 'error' (no network or a server fault: the session can still be good).
+ */
+export const refreshSession = async () => {
     if (refreshPromise) {
         return refreshPromise;
     }
 
     refreshPromise = (async () => {
         try {
-            // CSRF-FIX: Use getCsrfToken() which checks sessionStorage first so the token
-            // is found even when the backend and frontend are on different origins.
-            const csrfToken = getCsrfToken();
-            const headers = { "Content-Type": "application/json" };
-            if (csrfToken) {
-                headers["X-CSRF-Token"] = csrfToken;
-            }
-            const refresh_token = localStorage.getItem('ezt_refresh_token');
-            if (!refresh_token) {
-                return false;
-            }
-            const res = await fetch(`${baseUrl}/api/auth/refresh`, {
-                method: "POST",
-                credentials: "include",
-                headers,
-                body: JSON.stringify({ refresh_token }),
-            });
-
-            if (res.ok) {
-                const data = await parseResponseBody(res);
-                if (data && data.access_token) {
-                    storeAuthTokens(data);
-                    return true;
-                }
-            }return false;
+            const before = localStorage.getItem('ezt_refresh_token');
+            if (!before) return 'denied';
+            const run = async () => {
+                // A different tab can have refreshed during the wait. A used token must not go again.
+                const current = localStorage.getItem('ezt_refresh_token');
+                if (!current) return 'denied';
+                if (current !== before) return 'ok';
+                return sendRefresh(current);
+            };
+            // Only one tab refreshes at a time.
+            return typeof navigator !== 'undefined' && navigator.locks
+                ? await navigator.locks.request('ezt-refresh', run)
+                : await run();
         } catch (e) {
             console.error('Refresh failed:', e);
-            return false;
+            return 'error';
         } finally {
             refreshPromise = null;
         }
@@ -206,6 +257,8 @@ export const attemptRefresh = async () => {
 
     return refreshPromise;
 };
+
+export const attemptRefresh = async () => (await refreshSession()) === 'ok';
 
 const throwIfReadOnly = (response, data) => {
     if (response.status === 423 && data && typeof data === 'object' && data.code === 'READ_ONLY') {

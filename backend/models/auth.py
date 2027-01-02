@@ -241,16 +241,23 @@ class RefreshToken(Base):
     __tablename__ = "RefreshToken"
     __table_args__ = (
         Index("ix_refresh_family",  "tokenFamily"),
+        Index("ix_refresh_token_super_admin_id", "superAdminId"),
         # SCH-01: Cleanup/revocation index for current active tokens
         Index("idx_refresh_gym_revoked", "gymId", "isRevoked",
               postgresql_where=text('"isRevoked" = false')),
         # SCH-05: cleanup queries filter on expiresAt < now() — needs index to avoid full table scan
         Index("idx_refresh_expires", "expiresAt"),
+        CheckConstraint(
+            '("gymId" IS NOT NULL AND "superAdminId" IS NULL) '
+            'OR ("gymId" IS NULL AND "superAdminId" IS NOT NULL AND "userId" IS NULL)',
+            name="ck_refresh_token_owner",
+        ),
     )
 
-    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
-    gymId      = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=False)
-    userId     = Column(UUID(as_uuid=True), ForeignKey("User.id"), nullable=True)  # null = gym owner
+    id           = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    gymId        = Column(UUID(as_uuid=True), ForeignKey("Gym.id"), nullable=True)
+    userId       = Column(UUID(as_uuid=True), ForeignKey("User.id"), nullable=True)  # null = gym owner
+    superAdminId = Column(UUID(as_uuid=True), ForeignKey("SuperAdmin.id", ondelete="CASCADE"), nullable=True)
 
     tokenHash    = Column(String(64), nullable=False)   # SHA-256 hex of the raw token
     tokenFamily  = Column(String, nullable=False, default=lambda: str(uuid4()))  # SEC-12: rotation family UUID
@@ -259,8 +266,9 @@ class RefreshToken(Base):
 
     createdAt  = Column(DateTime(timezone=True), default=func.now())
 
-    gym  = relationship("Gym")
-    user = relationship("User")
+    gym        = relationship("Gym")
+    user       = relationship("User")
+    superadmin = relationship("SuperAdmin")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -272,18 +280,26 @@ class LoginIdentity(Base):
     __tablename__ = "LoginIdentity"
     __table_args__ = (
         CheckConstraint("kind IN ('username', 'email')", name="ck_login_identity_kind"),
+        CheckConstraint(
+            '("gymId" IS NOT NULL AND "superAdminId" IS NULL) '
+            'OR ("gymId" IS NULL AND "superAdminId" IS NOT NULL AND "userId" IS NULL)',
+            name="ck_login_identity_owner",
+        ),
         Index("ix_login_identity_gym_id", "gymId"),
         Index("ix_login_identity_user_id", "userId"),
+        Index("ix_login_identity_super_admin_id", "superAdminId"),
     )
 
-    identifier = Column(String, primary_key=True)
-    kind       = Column(String(16), nullable=False)  # "username" | "email"
-    gymId      = Column(UUID(as_uuid=True), ForeignKey("Gym.id", ondelete="CASCADE"), nullable=False)
-    userId     = Column(UUID(as_uuid=True), ForeignKey("User.id", ondelete="CASCADE"), nullable=True)
-    createdAt  = Column(DateTime(timezone=True), default=func.now(), nullable=False)
+    identifier   = Column(String, primary_key=True)
+    kind         = Column(String(16), nullable=False)  # "username" | "email"
+    gymId        = Column(UUID(as_uuid=True), ForeignKey("Gym.id", ondelete="CASCADE"), nullable=True)
+    userId       = Column(UUID(as_uuid=True), ForeignKey("User.id", ondelete="CASCADE"), nullable=True)
+    superAdminId = Column(UUID(as_uuid=True), ForeignKey("SuperAdmin.id", ondelete="CASCADE"), nullable=True)
+    createdAt    = Column(DateTime(timezone=True), default=func.now(), nullable=False)
 
-    gym  = relationship("Gym")
-    user = relationship("User")
+    gym        = relationship("Gym")
+    user       = relationship("User")
+    superadmin = relationship("SuperAdmin")
 
     @validates("identifier")
     def _normalize_identifier(self, _key: str, value: str) -> str:

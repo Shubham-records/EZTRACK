@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, KeyRound, User } from "lucide-react";
+import { storeAuthTokens } from "@/lib/api";
 import { saFetch } from "./saApi";
 
 export default function AccountPage() {
@@ -94,7 +95,9 @@ export default function AccountPage() {
       const res = await saFetch("/api/superadmin/change-password", {
         method: "POST",
         body: { currentPassword, newPassword },
+        credentials: "include", // The answer replaces the session cookies.
       });
+      storeAuthTokens(res);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");

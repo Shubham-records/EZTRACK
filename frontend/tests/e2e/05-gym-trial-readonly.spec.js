@@ -36,14 +36,20 @@ test.describe.serial('gym trial ended -> read-only -> activate', () => {
     owner = await createOwner(request, 'trial');
   });
 
-  test('trial end in the past makes the gym read-only and writes are rejected', async ({ page, request }) => {
+  test('trial end in the past makes the gym read-only and writes are rejected', async ({ browser, page, request }) => {
     const { saToken } = readState();
-    await injectSuperadmin(page, saToken);
-    await openGymDetailUi(page);
+    const saContext = await browser.newContext();
+    const saPage = await saContext.newPage();
+    try {
+      await injectSuperadmin(saPage, saToken);
+      await openGymDetailUi(saPage);
 
-    await page.locator('input[type=date]').first().fill(localDate(-2));
-    await page.getByRole('button', { name: 'Save Subscription' }).click();
-    await expect(page.getByText('Subscription updated.')).toBeVisible();
+      await saPage.locator('input[type=date]').first().fill(localDate(-2));
+      await saPage.getByRole('button', { name: 'Save Subscription' }).click();
+      await expect(saPage.getByText('Subscription updated.')).toBeVisible();
+    } finally {
+      await saContext.close();
+    }
 
     await loginOwnerUi(page, owner);
     await expect(page.getByTestId('access-banner-trial_ended')).toContainText('Your free trial has ended');
@@ -77,13 +83,19 @@ test.describe.serial('gym trial ended -> read-only -> activate', () => {
     await expect(page.locator('.bg-red-600', { hasText: 'free trial has ended' })).toBeVisible({ timeout: 8_000 });
   });
 
-  test('Activate 1 month restores writes for the gym', async ({ page }) => {
+  test('Activate 1 month restores writes for the gym', async ({ browser, page }) => {
     const { saToken } = readState();
-    await injectSuperadmin(page, saToken);
-    await openGymDetailUi(page);
+    const saContext = await browser.newContext();
+    const saPage = await saContext.newPage();
+    try {
+      await injectSuperadmin(saPage, saToken);
+      await openGymDetailUi(saPage);
 
-    await page.getByRole('button', { name: 'Activate 1 month' }).click();
-    await expect(page.getByText('Activated subscription for 1 month.')).toBeVisible();
+      await saPage.getByRole('button', { name: 'Activate 1 month' }).click();
+      await expect(saPage.getByText('Activated subscription for 1 month.')).toBeVisible();
+    } finally {
+      await saContext.close();
+    }
 
     await loginOwnerUi(page, owner);
     await expect(page.getByTestId('access-banner-trial_ended')).toHaveCount(0);

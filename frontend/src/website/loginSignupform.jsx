@@ -14,7 +14,7 @@ import {
   AlertTriangle
 } from "lucide-react";
 import { useToast } from "@/context/ToastContext";
-import { attemptRefresh, storeAuthTokens } from "@/lib/api";
+import { attemptRefresh, clearClientSession, getSessionRole, storeAuthTokens } from "@/lib/api";
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL,
@@ -273,7 +273,7 @@ export function Signupform() {
   useEffect(() => {
     const token = localStorage.getItem("eztracker_jwt_access_control_token");
     if (token) {
-      router.push("/webapp");
+      router.push(getSessionRole() === "superadmin" ? "/superadmin" : "/webapp");
     }
   }, [router]);
 
@@ -525,13 +525,13 @@ export function Loginform() {
     const checkSession = async () => {
       const token = localStorage.getItem("eztracker_jwt_access_control_token");
       if (token) {
-        router.push("/webapp");
+        router.push(getSessionRole() === "superadmin" ? "/superadmin" : "/webapp");
         return;
       }
       try {
         const refreshed = await attemptRefresh();
         if (refreshed) {
-          router.push("/webapp");
+          router.push(getSessionRole() === "superadmin" ? "/superadmin" : "/webapp");
         }
       } catch (err) {
         console.error("Silent login check failed:", err);
@@ -544,16 +544,22 @@ export function Loginform() {
     e.preventDefault();
     setIsLoading(true);
     try {
-      const response = await api.post("/api/auth/login", { identifier, password });
+      const response = await api.post("/api/auth/login", {
+        identifier,
+        password,
+        client: "web",
+      });
 
       showToast(response.data.message || "Logged in successfully", "success");
 
       if (response.status === 200) {
+        // Clear old session cache and user data before saving new tokens.
+        clearClientSession();
         storeAuthTokens(response.data);
         if (!localStorage.getItem("eztracker_jwt_access_control_token")) {
           localStorage.setItem("eztracker_jwt_access_control_token", "1");
         }
-        router.push("/webapp");
+        router.push(response.data?.role === "SUPERADMIN" ? "/superadmin" : "/webapp");
       }
     } catch (err) {
       console.error("Login error:", err);
@@ -679,7 +685,7 @@ export function ForgotPassword() {
   useEffect(() => {
     const token = localStorage.getItem("eztracker_jwt_access_control_token");
     if (token) {
-      router.push("/webapp");
+      router.push(getSessionRole() === "superadmin" ? "/superadmin" : "/webapp");
     }
   }, [router]);
 

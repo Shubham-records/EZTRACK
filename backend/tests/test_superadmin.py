@@ -10,6 +10,7 @@ from jose import jwt
 from sqlalchemy import delete, select, update
 
 from conftest import GymContext
+from core import identity
 from core.config import settings
 from core.security import get_password_hash
 from core.superadmin_auth import create_superadmin_token
@@ -38,6 +39,8 @@ async def seeded_superadmin(db_session):
         password=get_password_hash(SA_PASS),
     )
     db_session.add(sa)
+    await db_session.flush()
+    await identity.claim_superadmin(db_session, SA_USER, sa.id)
     await db_session.commit()
     await db_session.refresh(sa)
     token = create_superadmin_token(sa.id)

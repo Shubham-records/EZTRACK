@@ -25,6 +25,7 @@ def _validate_username_value(v: str) -> str:
 class LoginRequest(BaseModel):
     identifier: str
     password: str = Field(..., max_length=128)
+    client: str | None = Field(default=None, max_length=16)
 
     @model_validator(mode="before")
     @classmethod

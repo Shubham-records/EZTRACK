@@ -18,7 +18,8 @@ import {
   Sun,
   Moon,
 } from "lucide-react";
-import { clearSaToken, getSaToken, saFetch } from "./saApi";
+import { getSessionRole, handleUnauthorized } from "@/lib/api";
+import { saFetch } from "./saApi";
 
 const NAV_ITEMS = [
   { name: "dashboard", label: "Dashboard", href: "/superadmin", icon: LayoutDashboard },
@@ -53,10 +54,15 @@ export default function SuperadminShell({ children }) {
       return;
     }
 
-    const token = getSaToken();
-    if (!token) {
+    const role = getSessionRole();
+    if (!role) {
       setAuthorized(false);
-      router.replace("/superadmin/login");
+      router.replace("/login");
+      return;
+    }
+    if (role !== "superadmin") {
+      setAuthorized(false);
+      router.replace("/webapp");
       return;
     }
 
@@ -77,6 +83,24 @@ export default function SuperadminShell({ children }) {
     };
   }, [isLoginRoute, pathname, router]);
 
+  useEffect(() => {
+    if (isLoginRoute || typeof window === "undefined") return;
+
+    const handleStorage = (e) => {
+      if (e.storageArea !== window.localStorage) return;
+      if (e.key !== null && e.key !== "ezt_access_token") return;
+
+      const role = getSessionRole();
+      if (role === "superadmin") return;
+
+      setAuthorized(false);
+      router.replace(role === "gym" ? "/webapp" : "/login");
+    };
+
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [isLoginRoute, router]);
+
   const toggleTheme = () => {
     if (typeof document === "undefined") return;
     const next = !document.documentElement.classList.contains("dark");
@@ -84,10 +108,9 @@ export default function SuperadminShell({ children }) {
     setIsDark(next);
   };
 
-  const handleLogout = () => {
-    clearSaToken();
+  const handleLogout = async () => {
     setMobileMenuOpen(false);
-    router.replace("/superadmin/login");
+    await handleUnauthorized();
   };
 
   if (isLoginRoute) {

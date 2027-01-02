@@ -1,40 +1,50 @@
 /**
- * Superadmin API helper — strictly Bearer-token isolated from gym auth.
- * Never uses cookies, CSRF tokens, or gym-app 401 refresh/logout handlers.
+ * Superadmin API helper.
+ * Uses the shared access token. Sends no cookies, unless a call asks for it.
  */
+import {
+  getSessionRole,
+  handleUnauthorized,
+  parseJwtPayload,
+  refreshSession,
+} from '@/lib/api';
 
 const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || '';
 const baseUrl = rawApiUrl.endsWith('/') ? rawApiUrl.slice(0, -1) : rawApiUrl;
+const REFRESH_WINDOW_MS = 60 * 1000;
 
-export const SA_TOKEN_KEY = 'ezt_sa_token';
+function removeLegacySaToken() {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem('ezt_sa_token');
+  } catch {
+    // ignore
+  }
+}
 
-export function getSaToken() {
+function getSharedAccessToken() {
   if (typeof window === 'undefined') return null;
   try {
-    return sessionStorage.getItem(SA_TOKEN_KEY);
+    return localStorage.getItem('ezt_access_token');
   } catch {
     return null;
   }
 }
 
-export function setSaToken(token) {
-  if (typeof window === 'undefined') return;
-  try {
-    if (token) {
-      sessionStorage.setItem(SA_TOKEN_KEY, token);
-    }
-  } catch {
-    // sessionStorage unavailable
-  }
+function hasLessThanOneMinuteLeft(token) {
+  const payload = parseJwtPayload(token);
+  if (!payload || typeof payload.exp !== 'number') return false;
+  return payload.exp * 1000 - Date.now() < REFRESH_WINDOW_MS;
 }
 
-export function clearSaToken() {
-  if (typeof window === 'undefined') return;
-  try {
-    sessionStorage.removeItem(SA_TOKEN_KEY);
-  } catch {
-    // ignore
+function redirectNonSuperadmin(role) {
+  if (typeof window !== 'undefined') {
+    window.location.href = role === 'gym' ? '/webapp' : '/login';
   }
+  const err = new Error('Unauthorized');
+  err.status = 401;
+  err.data = null;
+  return err;
 }
 
 export function extractSaErrorDetail(data, fallback = 'Request failed') {
@@ -58,17 +68,48 @@ export function extractSaErrorDetail(data, fallback = 'Request failed') {
 /**
  * Fetch wrapper for /api/superadmin/* endpoints.
  * Sends Authorization Bearer header + JSON body with credentials: 'omit'.
- * On 401: clears token and redirects to /superadmin/login (except on login itself).
- * Returns parsed JSON or throws Error with detail message (and .status / .data).
+ * Refreshes once when under 1 minute remains or on 401, then retries once.
+ * Calls handleUnauthorized only when the server refuses the session, not on a network fault.
+ * credentials: 'include' is for calls that set new session cookies (change password).
  */
-export async function saFetch(path, { method = 'GET', body } = {}) {
+export async function saFetch(
+  path,
+  { method = 'GET', body, credentials = 'omit' } = {},
+  _state = { refreshed: false, redirects: 0 }
+) {
+  removeLegacySaToken();
+
+  const role = getSessionRole();
+  if (role !== 'superadmin') {
+    throw redirectNonSuperadmin(role);
+  }
+
+  let didRefresh = _state.refreshed;
+  let token = getSharedAccessToken();
+  if (!token) {
+    throw redirectNonSuperadmin(null);
+  }
+
+  if (!didRefresh && hasLessThanOneMinuteLeft(token)) {
+    const result = await refreshSession();
+    // After a network fault, use the old token. The 401 rule below decides.
+    didRefresh = result === 'ok';
+    if (result === 'denied' || getSessionRole() !== 'superadmin') {
+      await handleUnauthorized();
+      const err = new Error('Unauthorized');
+      err.status = 401;
+      err.data = null;
+      throw err;
+    }
+    token = getSharedAccessToken();
+  }
+
   const fullUrl = path.startsWith('/') ? `${baseUrl}${path}` : path;
   const upperMethod = method.toUpperCase();
 
   const headers = {
     'Content-Type': 'application/json',
   };
-  const token = getSaToken();
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
@@ -76,7 +117,7 @@ export async function saFetch(path, { method = 'GET', body } = {}) {
   const fetchOptions = {
     method: upperMethod,
     headers,
-    credentials: 'omit',
+    credentials,
   };
 
   if (body !== undefined && body !== null && !['GET', 'HEAD'].includes(upperMethod)) {
@@ -85,9 +126,13 @@ export async function saFetch(path, { method = 'GET', body } = {}) {
 
   const response = await fetch(fullUrl, fetchOptions);
 
-  if (response.status === 307) {
+  if (response.status === 307 && _state.redirects < 3) {
     const redirectUrl = response.headers.get('location') || `${path}/`;
-    return saFetch(redirectUrl, { method, body });
+    return saFetch(
+      redirectUrl,
+      { method, body, credentials },
+      { refreshed: didRefresh, redirects: _state.redirects + 1 }
+    );
   }
 
   let data = null;
@@ -106,15 +151,23 @@ export async function saFetch(path, { method = 'GET', body } = {}) {
   }
 
   if (response.status === 401) {
-    clearSaToken();
-    const isLoginCall = path.includes('/api/superadmin/login');
-    if (
-      typeof window !== 'undefined' &&
-      !isLoginCall &&
-      window.location.pathname !== '/superadmin/login'
-    ) {
-      window.location.href = '/superadmin/login';
+    if (!didRefresh) {
+      const result = await refreshSession();
+      if (result === 'ok' && getSessionRole() === 'superadmin') {
+        return saFetch(
+          path,
+          { method, body, credentials },
+          { refreshed: true, redirects: _state.redirects }
+        );
+      }
+      if (result === 'error') {
+        const err = new Error('No answer from the server. Try again.');
+        err.status = 503;
+        err.data = null;
+        throw err;
+      }
     }
+    await handleUnauthorized();
     const err = new Error(extractSaErrorDetail(data, 'Unauthorized'));
     err.status = 401;
     err.data = data;

@@ -22,6 +22,8 @@ def get_rate_limit_key(request: Request) -> str:
     if token:
         try:
             payload = decode_access_token(token)
+            if payload.get("scope") == "superadmin" and payload.get("sa"):
+                return f"sa:{payload['sa']}"
             # Staff tokens carry userId — use it for per-user isolation.
             userId = payload.get("userId")
             if userId:

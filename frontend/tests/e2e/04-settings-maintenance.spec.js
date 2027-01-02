@@ -106,17 +106,22 @@ test.describe.serial('superadmin settings: reminders, maintenance notice, restri
     expect([...saved].sort((a, b) => a - b)).toEqual([...expected].sort((a, b) => a - b));
   });
 
-  test('maintenance notice shows as a blue banner in the gym app and on the login page', async ({ page, request }) => {
+  test('maintenance notice shows as a blue banner in the gym app and on the login page', async ({ browser, page, request }) => {
     const { saToken, shared } = readState();
-    await injectSuperadmin(page, saToken);
-    await saveMaintenanceUi(page, { notice: true, restrict: false });
+    const saContext = await browser.newContext();
+    const saPage = await saContext.newPage();
+    try {
+      await injectSuperadmin(saPage, saToken);
+      await saveMaintenanceUi(saPage, { notice: true, restrict: false });
+    } finally {
+      await saContext.close();
+    }
 
     const maintenance = await getMaintenance(request);
     expect(maintenance.noticeVisible).toBe(true);
     expect(maintenance.restrictInEffect).toBe(false);
 
     // Login page (no session yet).
-    await page.context().clearCookies();
     await page.goto('/login');
     await expect(page.getByText(NOTICE_MESSAGE)).toBeVisible();
 
@@ -127,10 +132,16 @@ test.describe.serial('superadmin settings: reminders, maintenance notice, restri
     await expect(page.getByTestId('access-banner-maintenance-restrict')).toHaveCount(0);
   });
 
-  test('restrict operations show the amber banner and reject writes with 423 READ_ONLY', async ({ page, request }) => {
+  test('restrict operations show the amber banner and reject writes with 423 READ_ONLY', async ({ browser, page, request }) => {
     const { saToken, shared } = readState();
-    await injectSuperadmin(page, saToken);
-    await saveMaintenanceUi(page, { notice: false, restrict: true });
+    const saContext = await browser.newContext();
+    const saPage = await saContext.newPage();
+    try {
+      await injectSuperadmin(saPage, saToken);
+      await saveMaintenanceUi(saPage, { notice: false, restrict: true });
+    } finally {
+      await saContext.close();
+    }
     expect((await getMaintenance(request)).restrictInEffect).toBe(true);
 
     await loginOwnerUi(page, shared);
@@ -160,10 +171,16 @@ test.describe.serial('superadmin settings: reminders, maintenance notice, restri
     await expect(page).toHaveURL(/\/webapp/);
   });
 
-  test('a write blocked by restrict operations shows the restriction message to the user', async ({ page, request }) => {
+  test('a write blocked by restrict operations shows the restriction message to the user', async ({ browser, page }) => {
     const { saToken, shared } = readState();
-    await injectSuperadmin(page, saToken);
-    await saveMaintenanceUi(page, { notice: false, restrict: true });
+    const saContext = await browser.newContext();
+    const saPage = await saContext.newPage();
+    try {
+      await injectSuperadmin(saPage, saToken);
+      await saveMaintenanceUi(saPage, { notice: false, restrict: true });
+    } finally {
+      await saContext.close();
+    }
 
     await loginOwnerUi(page, shared);
     await page.goto('/webapp?page=Expenses');
