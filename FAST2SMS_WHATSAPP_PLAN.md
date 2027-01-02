@@ -352,6 +352,8 @@ Decisions for Release 2 (2027-01-02):
 - The "Bill saved" window (with Download and WhatsApp) shows the send status. It shows a low balance banner when the balance is near the limit.
 - **[D]** The low balance limit is Rs 50 (about 200 bills). The owner can change it.
 - A failed balance check or a low balance never stops the save of the bill.
+- Bill image: for a bill that is saved online, the web or mobile app makes the image and uploads it. For a bill that is saved offline, the server makes the image after the sync and sends it. Nobody must open the app.
+- **[D]** An offline bill that is older than 48 hours is not sent. The owner sees it in Settings > WhatsApp > Messages.
 
 ## 12. Setup of the gym account
 

@@ -2,9 +2,48 @@
 
 Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md` and `AGENTS.md` for the rules (branches, agent roles, testing policy, ASD-STE100 writing).
 
+## 0. START HERE (2027-01-02, 14:20): ready to go live, waits for the approval of the user
+
+All code for this release is committed on `webapp`. **Read `git log origin/main..webapp` first: if it is empty, the release is pushed.**
+
+**What is in the release**
+1. Low stock: only the gym limit decides (`87eaae5`).
+2. GST included in the price, with one percent for each bill type (`40d0972`, server in `46f6c3a`).
+3. Automatic WhatsApp bills: switch in Settings > General (Manual is the default), credit check, status line and a separate low-credits banner (server `46f6c3a`, web `ba1cd8d`, mobile in the next commit).
+4. Offline bills: after the sync, the server makes the bill image and sends it.
+
+**Checks that are complete**
+- Full server test: 631 of 631 passed (2027-01-02 13:57, about 17 minutes).
+- Browser: specs 12, 16, 18, 19, 21 pass. Specs 09, 11, 13, 20 passed before the last small web edits. `next build` passes.
+- Phone (Expo Go, local server, fake provider): Manual bill, GST 12 on the bill, low-credits banner, offline bill (one invoice, one message, `imageSource` SERVER), and the save of Manual, Automatic and the limit in Settings.
+
+**Not proven**
+- An Automatic bill that is saved **online** on the phone. Expo Go has no image module, so the window shows "Not sent on WhatsApp: this app cannot make the bill image". Only the new APK can prove it.
+- A real Fast2SMS send.
+
+**Steps that remain**
+1. **Ask the user ONE time for the approval to go live.** Then push `webapp`, merge to `main`, push `main`, and merge `main` into `mobile`. Migrations 021 and 022 run on Render by themselves (the live DB is at 020).
+2. About 1 minute after the push, check the live site: API health, the bill image send path (the route needs `Content-Length`), and Render memory.
+3. Build a new APK (section 4). The phone changes reach users only with the new APK.
+
+**On hold:** the live WhatsApp test. Start it only when the user says so. The templates are published, but the user has not sent them for approval yet. The user also enters the Fast2SMS key in Settings > WhatsApp. The balance is Rs 50; error 999 means one recharge of Rs 100 or more. The permitted numbers are in the memory file `whatsapp-test-numbers.md`.
+
+**User rule for approvals:** do not ask many times. Only the go-live and the live WhatsApp test need an approval.
+
+**After the release** (a new agent for each task, with a time limit)
+1. Client number fault. Cause (from the code, not run): the form sends the number that it showed, and `member_service.py:72` makes a number only when the request has none. A second save with the same number breaks the index `ix_member_gym_receipt` and gives a 400 with raw database text. Fix:
+   - Server: lock the counter row, then check the number (also deleted members). Keep a free number. Give the next number when it is empty or taken. Never return raw database text.
+   - Add an optional `clientNumberTyped` flag. With the flag, a taken number gives 409. The web `AddMemberModal.jsx` and the mobile `MembersScreen.jsx` let staff type a number, so this must stay possible.
+   - `NewAdmission.jsx` and `BillingScreen.jsx` must not send the preview number. Old apps then work without an update.
+   - Check read-only that production has the index. A duplicate in member edit (`member_service.py:483`) probably gives a 500.
+2. Server test speed. The three parts took 15.0, 10.5 and 17.1 minutes, because the script shares the files by the number of tests. Share them by time, test 4 or 5 parts, and find the slowest tests.
+3. Playwright speed plan (section 2h), then the next steps in section 3.
+
 ## 1. Current state
 
-- **Start with section 2h (WhatsApp) and section 3 (next steps).**
+This section shows the live version, before the release in section 0.
+
+- **Start with section 0.** Section 2h has the WhatsApp details.
 - `main`, `webapp` and `mobile` have the same code (`1452148`). This handoff update is a later commit on `webapp` only.
 - Live: website on Cloudflare Pages (`https://eztrack.pages.dev`), API on Render (`https://eztrack.onrender.com`). Both had the newest code on 2027-01-02 01:42. Nobody signed in to the live site to check it.
 - Database head: `020_whatsapp_billing_templates`. It is live.
@@ -138,7 +177,7 @@ Plan: `FAST2SMS_WHATSAPP_PLAN.md` (flows, edge cases, releases). It replaces the
 | Mobile: backend settings, new share texts, no PDF on WhatsApp, 8 s start limit | Pushed (`1ce0e44`), in the new APK, APK not installed |
 | Web bill on WhatsApp as image + text | Live (`1452148`) |
 | Release 1b: proof with the real RMG account | **Not started. It waits for the user** |
-| Release 2: automatic bills | Not built |
+| Release 2: automatic bills | Built, not live (section 0) |
 | Release 3: automatic plan alerts | Not built. It needs the paid Render plan |
 | Release 4: superadmin WhatsApp for subscription alerts | Not built. It needs a second number and account |
 
@@ -194,8 +233,26 @@ Plan: `FAST2SMS_WHATSAPP_PLAN.md` (flows, edge cases, releases). It replaces the
 - Order of work: low stock, GST, automatic bills.
 - The new APK is on the phone A001T and opens signed in as RMG. Its WhatsApp buttons are not tested: no live member has a permitted test number.
 
+### Test speed (user decision, 2027-01-02)
+
+- For this release, run only the browser tests that the change affects.
+- After the release, make the Playwright suite faster on the local computer:
+  1. Log in one time and use the saved login again (`storageState`).
+  2. Run 2 or 3 workers, each with its own test gym. Keep the specs that change platform settings in one separate worker.
+  3. Run on the finished build, not on `next dev`. `next start` does not work with `output: 'export'`: use a static file server for `out/`.
+  4. Replace the fixed waits (`waitForTimeout`) with waits for an item.
+  5. Move checks that need no browser to code tests or server tests.
+  6. Measure the time before and after.
+- Do not use GitHub computers (GitHub Actions) for the tests. The user does not want them now.
+- Server tests: use `backend/scripts/run_tests_fast.sh`. It starts a separate temporary Postgres with `fsync=off` on port 9432, with one new database for each part. It needed about half the time for each test. Never change `fsync` on the main local Postgres.
+- Minimize the Antigravity window during tests. It used about 2.5 of the 4 processor cores to draw the screen.
+- Two test workers must not share one gym: spec 09 failed with 400 in a group and passed alone. The login limit (10 in 60 seconds) also stops fast reruns of spec 21.
+- Keep the laptop on the charger and awake during tests. On 2027-01-02 it went to sleep for 33 minutes.
+
 ### Known small faults (not fixed)
 
+- New Admission on the web sends the client number that it showed when the form opened. If two people open the form at the same time, the second save probably gets a 400. No wrong data is saved. Plan: the server always gives the number at the save (`services/member_service.py`). The exact error text was not recorded.
+- The bill image route sets the private `request._form` of Starlette (`routers/whatsapp.py`). `requirements.txt` has no version for FastAPI. Test the bill send again after an upgrade.
 - `backend/routers/automation.py`: the overdue bulk reminder uses the Plan Expiry Grace text ("membership ended") for unpaid bills. No screen calls it. Correct it before a button uses it.
 - `{gymPhone}` always uses the default branch.
 - `AddMemberModal.jsx`: the manual period map does not have `Quaterly` and `HalfYearly`.

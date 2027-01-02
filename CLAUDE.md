@@ -23,8 +23,23 @@
   - **Sonnet**: code review and implementation / fixes.
 - **Opus** (main session): planning, orchestration, and the final check before commit/merge.
 
+### Agent use (learned 2027-01-02)
+
+- Start a new agent for each separate task. Give it a title that says what it does. Use SendMessage only to correct or continue the same task.
+- Write a short, complete brief: goal, limits, setup details, checks, and the form of the report. Say that setup work is part of the task. An agent stopped early because a test plan was missing.
+- Do not only wait for a report. If an agent works for more than 15 minutes, look at its log and its last step. Find out why it is slow.
+- Check the free CPU and memory, then run tests and coding at the same time when they fit. Give each run its own ports, database and code copy. Hold a task only for a file conflict, a dependency or no free power.
+- Ask the user for approval only for a push to `main`, a production data change, a live message, or a step that deletes data.
+- Start agents without a question to the user. Give each brief a time limit, and check the agent every few minutes (files, database, log).
+- Expo Go has no native image module. An online automatic WhatsApp bill, and the image of a phone share, need the APK.
+- When you learn something that helps the next session, add it to this file or to `SESSION_HANDOFF.md` in the same session.
+
 ## Testing
 
+- **Full backend suite, fast:** `backend/scripts/run_tests_fast.sh` (Git Bash). It uses a temporary Postgres on port 9432 and three parallel parts. Results: `%LOCALAPPDATA%\Temp\eztrack_fast_tests\summary.txt`.
+- If tests are slow, find what uses the CPU first. An open Antigravity window used 2.5 of 4 cores. Minimize or close it, and keep the laptop on the charger.
+- Playwright: two workers must not share one test gym. The login limit is 10 in 60 seconds, so wait 60 seconds before a rerun.
+- `next start` does not work (`output: 'export'`). Use `next dev`, or a static file server for `out/`.
 - Backend tests: `cd backend && TEST_DATABASE_URL=postgresql://ez:ez@localhost:5432/eztrack_test venv/Scripts/python.exe -m pytest tests -q` (local Postgres; the suite truncates tables — never point it at a real DB). Negative/adversarial suite: `tests/test_negative_auth.py`.
 ### UI testing policy: AI explores new features, scripts guard fixes
 

@@ -16,6 +16,9 @@
 
 ## Testing policy (all agents)
 
+- Read "Agent use" and "Testing" in `CLAUDE.md` first. They have the newest speed and test rules.
+- Full backend suite: `backend/scripts/run_tests_fast.sh`.
+
 - New features: an AI agent explores with agent-browser (web) or adb on the phone (mobile), then converts that check into a script in the same change.
 - Fixes and regressions: run scripts, no AI per run: Playwright Test (frontend/tests/e2e/) for web, Maestro (expo/.maestro/) for mobile. Add a script reproducing every bug you fix.
 - Use AI only to write or repair scripts and to investigate failures. Prefer text snapshots (agent-browser snapshot, uiautomator dump) over screenshots.
