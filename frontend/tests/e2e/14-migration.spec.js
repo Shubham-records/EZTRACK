@@ -273,3 +273,56 @@ test('Migration full flow for OWNER and hidden for MANAGER', async ({ page, requ
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Import asks if a saved number with another name is the same person', async ({ page, request }) => {
+  const owner = await createOwner(request, 'migfam');
+  const auth = await ownerAuthHeaders(request, owner);
+  const saved = await request.post(`${API_URL}/api/khata/customers`, {
+    headers: auth,
+    data: { name: 'Shaswat Fam', phone: '9100000021' },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eztrack-mig-fam-'));
+  try {
+    const custPath = path.join(tmpDir, 'customers_family.xlsx');
+    fs.writeFileSync(
+      custPath,
+      buildXlsxBuffer('Customers', ['Name', 'Phone'], [
+        ['Shaswat Fam', '9100000021'],
+        ['Priya Fam', '9100000021'],
+      ])
+    );
+
+    await loginOwnerUi(page, owner);
+    await page.getByRole('button', { name: 'Migration', exact: true }).click();
+    await page.getByTestId('migration-start-btn').click();
+    await page.getByTestId('migration-file-input-customers').setInputFiles(custPath);
+    await expect(page.getByTestId('migration-step-result-customers')).toContainText('2 rows read');
+    await page.getByTestId('migration-stepper-review').click();
+
+    // Only Priya needs an answer. The import waits for it.
+    const conflicts = page.getByTestId('migration-customer-conflicts');
+    await expect(conflicts).toContainText('Customer conflicts (1)');
+    await expect(conflicts).toContainText('Priya Fam');
+    await expect(conflicts).toContainText('This number is saved for Shaswat Fam.');
+    await expect(conflicts.getByRole('button', { name: /^Same person: Shaswat Fam/ })).toBeVisible();
+    await expect(page.getByTestId('migration-import-btn')).toBeDisabled();
+    if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'import-question.png'), fullPage: true });
+
+    await conflicts.getByRole('button', { name: 'New customer', exact: true }).click();
+    await expect(conflicts).toHaveCount(0);
+    await page.getByTestId('migration-import-btn').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Import now', exact: true }).click();
+    await expect(page.getByTestId('migration-import-success')).toBeVisible();
+    await expect(page.getByTestId('migration-created-customers')).toHaveText('1');
+
+    const list = await request.get(`${API_URL}/api/khata/customer-search?q=9100000021`, { headers: auth });
+    expect(list.ok(), await list.text()).toBe(true);
+    const text = await list.text();
+    expect(text).toContain('Shaswat Fam');
+    expect(text).toContain('Priya Fam');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -672,7 +672,7 @@ export default function ReviewStep({
                                                 onClick={() => handleResolveConflict(group, payload)}
                                                 className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-primary text-xs font-semibold text-zinc-800 dark:text-zinc-200 disabled:opacity-50"
                                             >
-                                                Same customer: {cand.name || 'No name'} ({cand.phone || 'No phone'})
+                                                Same person: {cand.name || 'No name'} ({cand.phone || 'No phone'})
                                             </button>
                                         );
                                     })}

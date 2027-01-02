@@ -622,10 +622,10 @@ def test_matching_registry_by_phone_with_multiple_customers():
     assert res_old["status"] == "matched"
     assert res_old["customer"]["db_id"] == c_old.id
 
-    # Unknown name on the same phone falls back to the oldest customer (Priya Old).
+    # Another name on the same phone is a question. The phone alone never selects a customer.
     res_other = reg.resolve("Someone Else", "+919860000001", allow_create=False, is_customers_step=True)
-    assert res_other["status"] == "matched"
-    assert res_other["customer"]["db_id"] == c_old.id
+    assert res_other["status"] == "conflict"
+    assert len(res_other["candidates"]) == 2
 
 
 async def test_migration_024_upgrade_and_downgrade_checks_duplicates(

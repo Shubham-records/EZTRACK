@@ -86,6 +86,8 @@ class _CustomerRegistry:
         self.by_db_id: dict[str, dict[str, Any]] = {}
         self.by_source_key: dict[str, dict[str, Any]] = {}
         self.new_choice_cache: dict[tuple, dict[str, Any]] = {}
+        # Names that the files give for each phone. A row with no name uses this.
+        self.file_names_by_phone: dict[str, set[str]] = {}
         self._new_seq = 0
 
         for c in active_db_customers:
@@ -112,20 +114,41 @@ class _CustomerRegistry:
         if entry["source_key"]:
             self.by_source_key[entry["source_key"]] = entry
 
-    def _pick_by_phone(
+    def exact_match(
         self, phone: Optional[str], norm_name: str
     ) -> Optional[dict[str, Any]]:
-        """Pick the phone match with the same normalized name, else the oldest."""
-        if not phone:
+        """Return the by_phone entry with the same normalized name, else None."""
+        if not phone or not norm_name:
             return None
-        matches = self.by_phone.get(phone) or []
-        if not matches:
-            return None
-        if norm_name:
-            for entry in matches:
-                if entry["norm_name"] == norm_name:
-                    return entry
-        return matches[0]
+        for entry in self.by_phone.get(phone) or []:
+            if entry["norm_name"] == norm_name:
+                return entry
+        return None
+
+    @staticmethod
+    def _phone_conflict_error(phone_entries: list[dict[str, Any]]) -> str:
+        """Build the conflict question for entries that share a phone number."""
+        names = ", ".join(entry["name"] or "No name" for entry in phone_entries)
+        return f"This number is saved for {names}. Choose the same person or a new customer."
+
+    def _phone_name_conflict(
+        self, phone_entries: list[dict[str, Any]], name_cands: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Build a conflict response from phone entries and name candidates."""
+        candidates: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for entry in [*phone_entries, *name_cands]:
+            key = entry["key"]
+            if key not in seen_keys:
+                seen_keys.add(key)
+                candidates.append(_short_cust(entry))
+        return {
+            "status": "conflict",
+            "phoneCustomer": _short_cust(phone_entries[0]),
+            "nameCustomer": _short_cust(name_cands[0]) if name_cands else None,
+            "candidates": candidates,
+            "error": self._phone_conflict_error(phone_entries),
+        }
 
     def add_virtual(
         self, name: str, phone: Optional[str], key: Optional[str] = None
@@ -153,6 +176,7 @@ class _CustomerRegistry:
         allow_create: bool,
         user_resolution: dict[str, Any],
         origin_key: Optional[str] = None,
+        is_customers_step: bool = False,
     ) -> Optional[dict[str, Any]]:
         norm = normalize_name(raw_name)
         phone = raw_phone or None
@@ -180,10 +204,23 @@ class _CustomerRegistry:
         if choice == "new":
             target_name = (user_resolution.get("name") or raw_name or phone or "").strip()
             target_phone = user_resolution.get("phone") if user_resolution.get("phone") is not None else phone
-            target_phone = target_phone or None
+            requested_phone = target_phone or None
+            norm_target = normalize_name(target_name)
+            # Check cache before phone removal so rows with the same choice share one customer.
+            cache_sig = (norm_target, requested_phone)
+            cached = self.new_choice_cache.get(cache_sig)
+            if cached is not None:
+                return {"status": "matched", "customer": cached}
+
+            # The customer can exist by now, for example when the owner added it by hand.
+            exact = self.exact_match(requested_phone, norm_target)
+            if exact is not None and not is_customers_step:
+                return {"status": "matched", "customer": exact}
+
+            target_phone = requested_phone
             phone_dropped = False
             dropped_phone = None
-            if target_phone and target_phone in self.by_phone:
+            if exact is not None:
                 dropped_phone = target_phone
                 target_phone = None
                 phone_dropped = True
@@ -194,10 +231,6 @@ class _CustomerRegistry:
                     else "Customer name or phone is required."
                 )
                 return {"status": "error", "error": msg, "candidates": []}
-            cache_sig = (normalize_name(target_name), target_phone, dropped_phone)
-            cached = self.new_choice_cache.get(cache_sig)
-            if cached is not None:
-                return {"status": "matched", "customer": cached}
             if allow_create:
                 created = self.add_virtual(target_name or target_phone or "", target_phone, key=origin_key)
                 self.new_choice_cache[cache_sig] = created
@@ -213,9 +246,18 @@ class _CustomerRegistry:
         if choice == "phone":
             if not phone:
                 return {"status": "error", "error": "Row has no phone number to accept.", "candidates": []}
-            pm = self._pick_by_phone(phone, norm)
-            if pm is not None:
-                return {"status": "matched", "customer": pm}
+            exact = self.exact_match(phone, norm)
+            if exact is not None:
+                return {"status": "matched", "customer": exact}
+            phone_entries = self.by_phone.get(phone) or []
+            if len(phone_entries) == 1:
+                return {"status": "matched", "customer": phone_entries[0]}
+            if len(phone_entries) > 1:
+                return {
+                    "status": "ambiguous",
+                    "candidates": [_short_cust(m) for m in phone_entries],
+                    "error": "More than one customer uses this number. Choose one customer or create a new one.",
+                }
             cache_sig = (norm, phone)
             cached = self.new_choice_cache.get(cache_sig)
             if cached is not None:
@@ -271,6 +313,7 @@ class _CustomerRegistry:
                 allow_create=allow_create or is_customers_step,
                 user_resolution=user_resolution,
                 origin_key=origin_key,
+                is_customers_step=is_customers_step,
             )
             if resolved is not None:
                 return resolved
@@ -278,18 +321,37 @@ class _CustomerRegistry:
         if not norm and not phone:
             return {"status": "empty", "customer": None}
 
-        phone_match = self._pick_by_phone(phone, norm)
+        phone_entries = self.by_phone.get(phone, []) if phone else []
         name_matches = self.by_name.get(norm, []) if norm else []
 
-        # Customers step: two different phones mean two people; flag name match when one side has no phone.
+        if phone and not norm:
+            file_names = self.file_names_by_phone.get(phone) or set()
+            other_names = file_names - {entry["norm_name"] for entry in phone_entries}
+            if len(phone_entries) == 1 and not other_names:
+                return {"status": "matched", "customer": phone_entries[0]}
+            if phone_entries:
+                return {
+                    "status": "ambiguous",
+                    "candidates": [_short_cust(m) for m in phone_entries],
+                    "error": "More than one customer uses this number. Choose one customer or create a new one.",
+                }
+            if allow_create and not is_customers_step:
+                created = self.add_virtual(phone, phone, key=origin_key)
+                return {"status": "created", "customer": created}
+            return {"status": "missing", "customer": None}
+
+        # Customers step: match by phone and name together; flag name match when one side has no phone.
         if is_customers_step:
             if phone:
-                if phone_match is not None:
-                    return {"status": "matched", "customer": phone_match}
+                exact = self.exact_match(phone, norm)
+                if exact is not None:
+                    return {"status": "matched", "customer": exact}
                 db_no_phone = [
                     m for m in name_matches
                     if m["db_id"] is not None and m["phone"] is None
                 ]
+                if phone_entries:
+                    return self._phone_name_conflict(phone_entries, db_no_phone)
                 if db_no_phone:
                     return {
                         "status": "ambiguous",
@@ -336,27 +398,22 @@ class _CustomerRegistry:
                 }
             return {"status": "missing", "customer": None}
 
-        unique_name_match = name_matches[0] if len(name_matches) == 1 else None
-
-        if phone_match is not None:
-            if name_matches and phone_match not in name_matches:
+        if phone:
+            exact = self.exact_match(phone, norm)
+            if exact is not None:
+                return {"status": "matched", "customer": exact}
+            if phone_entries:
+                return self._phone_name_conflict(phone_entries, name_matches)
+            if name_matches:
                 return {
                     "status": "conflict",
-                    "phoneCustomer": _short_cust(phone_match),
+                    "phoneCustomer": {"id": None, "customerKey": None, "name": raw_name or phone, "phone": phone, "source": "new"},
                     "nameCustomer": _short_cust(name_matches[0]),
-                    "candidates": [_short_cust(phone_match)] + [_short_cust(m) for m in name_matches],
-                    "error": "Customer name and phone point to different customers.",
+                    "candidates": [_short_cust(m) for m in name_matches],
+                    "error": "Customer name belongs to a customer with a different phone.",
                 }
-            return {"status": "matched", "customer": phone_match}
 
-        if phone and phone_match is None and name_matches:
-            return {
-                "status": "conflict",
-                "phoneCustomer": {"id": None, "customerKey": None, "name": raw_name or phone, "phone": phone, "source": "new"},
-                "nameCustomer": _short_cust(name_matches[0]),
-                "candidates": [_short_cust(m) for m in name_matches],
-                "error": "Customer name belongs to a customer with a different phone.",
-            }
+        unique_name_match = name_matches[0] if not phone and len(name_matches) == 1 else None
 
         if not phone and len(name_matches) > 1:
             return {
@@ -494,6 +551,12 @@ async def build_preview(
     cust_give_total = _ZERO
     tx_file_balance: dict[str, Decimal] = {}
 
+    for step in ("customers", "transactions", "sales"):
+        for r in (steps_data.get(step) or {}).get("rows") or []:
+            r_name = normalize_name(r.get("customerName") if step == "sales" else r.get("name"))
+            if r.get("phone") and r_name and not r.get("skipped"):
+                registry.file_names_by_phone.setdefault(r["phone"], set()).add(r_name)
+
     for step in VALID_STEPS:
         if not steps_data.get(step):
             warnings.append(f"{step.capitalize()} step was skipped.")
@@ -514,7 +577,7 @@ async def build_preview(
             for r in cust_rows
             if not r.get("skipped") and not r.get("problem") and r.get("phone")
         }
-        seen_phones_in_file: dict[str, tuple[int, dict[str, Any]]] = {}
+        seen_phone_name_in_file: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
         seen_nameless_phone_in_file: dict[str, list[tuple[int, dict[str, Any]]]] = {}
 
         for row in cust_rows:
@@ -548,10 +611,19 @@ async def build_preview(
                 continue
 
             user_res = row.get("userResolution")
+            if (
+                user_res
+                and user_res.get("choice") == "new"
+                and phone
+                and (phone, norm) not in seen_phone_name_in_file
+                and registry.exact_match(phone, norm) is not None
+            ):
+                user_res = None  # This customer exists by now. Do not make a second one.
 
             if phone:
-                if phone in seen_phones_in_file and not user_res:
-                    first_idx, first_entry = seen_phones_in_file[phone]
+                dup_key = (phone, norm)
+                if dup_key in seen_phone_name_in_file and not user_res:
+                    first_idx, first_entry = seen_phone_name_in_file[dup_key]
                     dup_msg = f"Duplicate phone number in file (first seen on row {first_idx})."
                     c_prob += 1
                     row_issues["customers"][row_key] = dup_msg
@@ -643,7 +715,7 @@ async def build_preview(
                     and cust_entry["phone"] is None
                     and phone
                 ):
-                    if phone in registry.by_phone:
+                    if registry.exact_match(phone, cust_entry["norm_name"]) is not None:
                         warn_msg = (
                             f"Row {row_idx} ({name}): saved match without phone {phone} "
                             "because another customer already uses it."
@@ -669,7 +741,7 @@ async def build_preview(
                 c_new += 1
 
             if phone:
-                seen_phones_in_file.setdefault(phone, (row_idx, cust_entry))
+                seen_phone_name_in_file.setdefault((phone, norm), (row_idx, cust_entry))
             else:
                 seen_nameless_phone_in_file.setdefault(norm, []).append((row_idx, cust_entry))
 

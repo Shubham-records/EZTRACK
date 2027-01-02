@@ -1640,7 +1640,7 @@ async def test_customers_duplicate_in_file_conflicts_and_choices(
     assert imp1.status_code == 200
     assert imp1.json()["counts"]["customersCreated"] == 2
 
-    # Job 2: choice 'new' with an already used phone saves without phone and adds a warning.
+    # Job 2: choice 'new' with another name on a used phone keeps the phone and adds no warning.
     job2_id = await _create_draft(client, gym_a.owner_headers)
     cust2 = _fill_template_bytes(
         "customers",
@@ -1661,7 +1661,7 @@ async def test_customers_duplicate_in_file_conflicts_and_choices(
     prev2 = (await client.get(f"/api/migration/jobs/{job2_id}/preview", headers=gym_a.owner_headers)).json()
     assert prev2["canImport"] is True
     assert prev2["steps"]["customers"]["newCount"] == 2
-    assert any("without phone" in w.lower() for w in prev2["warnings"])
+    assert not any("without phone" in w.lower() for w in prev2["warnings"])
 
     imp2 = await client.post(f"/api/migration/jobs/{job2_id}/import", headers=gym_a.owner_headers)
     assert imp2.status_code == 200
@@ -1678,7 +1678,7 @@ async def test_customers_duplicate_in_file_conflicts_and_choices(
         )
     ).scalars().first()
     assert second_cust is not None
-    assert second_cust.phone is None
+    assert second_cust.phone == "+919820000010"
 
 
 async def test_skip_problem_rows_clear_phone_and_balance_check(
@@ -2146,3 +2146,369 @@ async def test_deleted_khata_customer_soft_deletes_sales_and_allows_reimport(
     imp2 = await client.post(f"/api/migration/jobs/{job2}/import", headers=gym_a.owner_headers)
     assert imp2.status_code == 200
     assert imp2.json()["counts"]["salesCreated"] == 1
+
+
+async def test_customers_saved_phone_other_name_conflict_new_and_existing(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    await set_rls_gym(db_session, gym_a.id)
+    first = KhataCustomer(
+        id=uuid4(), gymId=UUID(gym_a.id), name="Dad Saved", phone="+919860000001", isDeleted=False
+    )
+    db_session.add(first)
+    await db_session.flush()
+    db_session.add(
+        KhataEntry(
+            id=uuid4(),
+            gymId=UUID(gym_a.id),
+            customerId=first.id,
+            entryType="GAVE",
+            amount=Decimal("500.00"),
+            entryDate=date(2026, 12, 1),
+            seq=1,
+            source="MANUAL",
+            isDeleted=False,
+        )
+    )
+    first_id = first.id
+    await db_session.commit()
+
+    # Conflict blocks preview and import with 409.
+    job1 = await _create_draft(client, gym_a.owner_headers)
+    cust1 = _fill_template_bytes("customers", [["Son New", "9860000001"]], keep_examples=False)
+    assert (await _upload_step(client, gym_a.owner_headers, job1, "customers", cust1)).status_code == 200
+
+    prev1 = (await client.get(f"/api/migration/jobs/{job1}/preview", headers=gym_a.owner_headers)).json()
+    assert prev1["canImport"] is False
+    assert len(prev1["customerConflicts"]) == 1
+    assert prev1["customerConflicts"][0]["candidates"][0]["id"] == str(first_id)
+    assert "Dad Saved" in prev1["customerConflicts"][0]["error"]
+
+    blocked = await client.post(f"/api/migration/jobs/{job1}/import", headers=gym_a.owner_headers)
+    assert blocked.status_code == 409
+
+    # Choice 'new' saves a second customer with the same phone.
+    p_new = await client.patch(
+        f"/api/migration/jobs/{job1}/steps/customers/rows/c-1",
+        headers=gym_a.owner_headers,
+        json={"customerChoice": "new"},
+    )
+    assert p_new.status_code == 200
+    imp1 = await client.post(f"/api/migration/jobs/{job1}/import", headers=gym_a.owner_headers)
+    assert imp1.status_code == 200
+    assert imp1.json()["counts"]["customersCreated"] == 1
+
+    await set_rls_gym(db_session, gym_a.id)
+    same_phone = (
+        await db_session.execute(
+            select(KhataCustomer).where(
+                KhataCustomer.gymId == UUID(gym_a.id),
+                KhataCustomer.phone == "+919860000001",
+                KhataCustomer.isDeleted == False,
+            )
+        )
+    ).scalars().all()
+    assert {c.name for c in same_phone} == {"Dad Saved", "Son New"}
+
+    first_res = await client.get(f"/api/khata/customers/{first_id}", headers=gym_a.owner_headers)
+    assert first_res.status_code == 200
+    assert Decimal(str(first_res.json()["balance"])) == Decimal("500.00")
+
+    # Choice 'existing' makes no new customer.
+    job2 = await _create_draft(client, gym_a.owner_headers)
+    cust2 = _fill_template_bytes("customers", [["Alias Name", "9860000001"]], keep_examples=False)
+    assert (await _upload_step(client, gym_a.owner_headers, job2, "customers", cust2)).status_code == 200
+    p_existing = await client.patch(
+        f"/api/migration/jobs/{job2}/steps/customers/rows/c-1",
+        headers=gym_a.owner_headers,
+        json={"customerChoice": "existing", "customerId": str(first_id)},
+    )
+    assert p_existing.status_code == 200
+    imp2 = await client.post(f"/api/migration/jobs/{job2}/import", headers=gym_a.owner_headers)
+    assert imp2.status_code == 200
+    assert imp2.json()["counts"]["customersCreated"] == 0
+
+
+async def test_family_member_one_patch_resolves_customers_tx_and_sale(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    await set_rls_gym(db_session, gym_a.id)
+    saved = KhataCustomer(
+        id=uuid4(), gymId=UUID(gym_a.id), name="Dad Saved", phone="+919861000001", isDeleted=False
+    )
+    db_session.add(saved)
+    await db_session.commit()
+
+    job_id = await _create_draft(client, gym_a.owner_headers)
+    cust_bytes = _fill_template_bytes("customers", [["Son Family", "9861000001"]], keep_examples=False)
+    tx_bytes = _fill_template_bytes(
+        "transactions",
+        [
+            ["10/12/2026", "Son Family", "9861000001", 300, "", "Entry 1"],
+            ["11/12/2026", "Son Family", "9861000001", "", 100, "Entry 2"],
+        ],
+        keep_examples=False,
+    )
+    sales_bytes = _fill_template_bytes(
+        "sales",
+        [["FM-1", "10/12/2026", "Son Family", "9861000001", "Whey", 1, 300, 300, 100, "CASH"]],
+        keep_examples=False,
+    )
+    assert (await _upload_step(client, gym_a.owner_headers, job_id, "customers", cust_bytes)).status_code == 200
+    assert (await _upload_step(client, gym_a.owner_headers, job_id, "transactions", tx_bytes)).status_code == 200
+    assert (await _upload_step(client, gym_a.owner_headers, job_id, "sales", sales_bytes)).status_code == 200
+
+    prev = (await client.get(f"/api/migration/jobs/{job_id}/preview", headers=gym_a.owner_headers)).json()
+    assert prev["canImport"] is False
+    assert len(prev["customerConflicts"]) == 4
+
+    p_new = await client.patch(
+        f"/api/migration/jobs/{job_id}/steps/customers/rows/c-1",
+        headers=gym_a.owner_headers,
+        json={"customerChoice": "new", "applyToSameNameAndPhone": True},
+    )
+    assert p_new.status_code == 200
+    assert p_new.json()["updatedCount"] == 4
+
+    prev_ok = (await client.get(f"/api/migration/jobs/{job_id}/preview", headers=gym_a.owner_headers)).json()
+    assert prev_ok["canImport"] is True
+    assert prev_ok["customerConflicts"] == []
+    assert prev_ok["steps"]["customers"]["newCount"] == 1
+
+    imp = await client.post(f"/api/migration/jobs/{job_id}/import", headers=gym_a.owner_headers)
+    assert imp.status_code == 200
+    assert imp.json()["counts"] == {
+        "customersCreated": 1,
+        "stockCreated": 0,
+        "entriesCreated": 2,
+        "salesCreated": 1,
+    }
+
+    await set_rls_gym(db_session, gym_a.id)
+    son = (
+        await db_session.execute(
+            select(KhataCustomer).where(
+                KhataCustomer.gymId == UUID(gym_a.id),
+                KhataCustomer.name == "Son Family",
+            )
+        )
+    ).scalars().first()
+    assert son is not None
+    assert son.phone == "+919861000001"
+
+    entries = (
+        await db_session.execute(select(KhataEntry).where(KhataEntry.gymId == UUID(gym_a.id)))
+    ).scalars().all()
+    assert len(entries) == 2
+    assert all(e.customerId == son.id for e in entries)
+
+    sales = (
+        await db_session.execute(select(KhataSale).where(KhataSale.gymId == UUID(gym_a.id)))
+    ).scalars().all()
+    assert len(sales) == 1
+    assert sales[0].customerId == son.id
+
+
+async def test_second_import_same_customers_file_after_choice_new_has_no_conflict(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.add(
+        KhataCustomer(
+            id=uuid4(), gymId=UUID(gym_a.id), name="Dad Saved", phone="+919862000001", isDeleted=False
+        )
+    )
+    await db_session.commit()
+
+    cust_bytes = _fill_template_bytes("customers", [["Son Repeat", "9862000001"]], keep_examples=False)
+    job1 = await _create_draft(client, gym_a.owner_headers)
+    assert (await _upload_step(client, gym_a.owner_headers, job1, "customers", cust_bytes)).status_code == 200
+    assert (
+        await client.patch(
+            f"/api/migration/jobs/{job1}/steps/customers/rows/c-1",
+            headers=gym_a.owner_headers,
+            json={"customerChoice": "new"},
+        )
+    ).status_code == 200
+    imp1 = await client.post(f"/api/migration/jobs/{job1}/import", headers=gym_a.owner_headers)
+    assert imp1.status_code == 200
+    assert imp1.json()["counts"]["customersCreated"] == 1
+
+    job2 = await _create_draft(client, gym_a.owner_headers)
+    assert (await _upload_step(client, gym_a.owner_headers, job2, "customers", cust_bytes)).status_code == 200
+    prev2 = (await client.get(f"/api/migration/jobs/{job2}/preview", headers=gym_a.owner_headers)).json()
+    assert prev2["canImport"] is True
+    assert prev2["customerConflicts"] == []
+    assert prev2["steps"]["customers"]["existingCount"] == 1
+    assert prev2["steps"]["customers"]["newCount"] == 0
+
+    imp2 = await client.post(f"/api/migration/jobs/{job2}/import", headers=gym_a.owner_headers)
+    assert imp2.status_code == 200
+    assert imp2.json()["counts"]["customersCreated"] == 0
+
+
+def test_nameless_row_with_shared_phone_asks_and_can_be_new():
+    from services.khata_import.matching import _CustomerRegistry
+
+    phone = "+919863000001"
+    saved = [
+        KhataCustomer(id=uuid4(), name=name, phone=phone, isDeleted=False)
+        for name in ("Family One", "Family Two")
+    ]
+    registry = _CustomerRegistry(saved)
+
+    res = registry.resolve(None, phone)
+    assert res["status"] == "ambiguous"
+    assert {c["id"] for c in res["candidates"]} == {str(c.id) for c in saved}
+
+    # The owner can select "New customer" although the row has no name.
+    new = registry.resolve(None, phone, user_resolution={"choice": "new"})
+    assert new["status"] == "created"
+    assert new["customer"]["phone"] == phone
+    again = registry.resolve(None, phone, user_resolution={"choice": "new"})
+    assert again["status"] == "matched"
+    assert again["customer"] is new["customer"]
+
+
+def test_nameless_row_asks_when_the_file_has_another_name_for_the_phone():
+    from services.khata_import.matching import _CustomerRegistry
+
+    phone = "+919863000002"
+    registry = _CustomerRegistry([KhataCustomer(id=uuid4(), name="Only One", phone=phone, isDeleted=False)])
+    registry.file_names_by_phone = {phone: {"only one"}}
+    assert registry.resolve(None, phone)["status"] == "matched"
+    registry.file_names_by_phone = {phone: {"only one", "sister"}}
+    assert registry.resolve(None, phone)["status"] == "ambiguous"
+
+
+@pytest.mark.parametrize("step", ["customers", "transactions"])
+async def test_new_choice_uses_the_customer_that_was_added_before_the_import(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext, step: str
+):
+    await set_rls_gym(db_session, gym_a.id)
+    gid = UUID(gym_a.id)
+    phone = "+919865000001"
+    db_session.add(KhataCustomer(id=uuid4(), gymId=gid, name="First Person", phone=phone, isDeleted=False))
+    await db_session.commit()
+
+    row = ["Second Person", "9865000001"]
+    if step == "transactions":
+        row = ["10/12/2026", *row, 250, "", "Note"]
+    job_id = await _create_draft(client, gym_a.owner_headers)
+    data = _fill_template_bytes(step, [row], keep_examples=False)
+    assert (await _upload_step(client, gym_a.owner_headers, job_id, step, data)).status_code == 200
+    url = f"/api/migration/jobs/{job_id}"
+    conflict = (await client.get(f"{url}/preview", headers=gym_a.owner_headers)).json()["customerConflicts"][0]
+    patched = await client.patch(
+        f"{url}/steps/{step}/rows/{conflict['rowKey']}",
+        headers=gym_a.owner_headers,
+        json={"customerChoice": "new"},
+    )
+    assert patched.status_code == 200
+
+    # The owner adds the same person by hand before the import.
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.add(KhataCustomer(id=uuid4(), gymId=gid, name="Second Person", phone=phone, isDeleted=False))
+    await db_session.commit()
+
+    done = await client.post(f"{url}/import", headers=gym_a.owner_headers)
+    assert done.status_code == 200, done.text
+    assert done.json()["counts"]["customersCreated"] == 0
+
+
+async def test_same_name_same_phone_twice_in_file_choice_new_drops_phone_and_warns(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    job_id = await _create_draft(client, gym_a.owner_headers)
+    cust_bytes = _fill_template_bytes(
+        "customers",
+        [
+            ["Same Twin", "9864000001"],
+            ["Same Twin", "9864000001"],
+        ],
+        keep_examples=False,
+    )
+    assert (await _upload_step(client, gym_a.owner_headers, job_id, "customers", cust_bytes)).status_code == 200
+
+    prev1 = (await client.get(f"/api/migration/jobs/{job_id}/preview", headers=gym_a.owner_headers)).json()
+    assert prev1["canImport"] is False
+    assert len(prev1["customerConflicts"]) == 1
+    assert prev1["customerConflicts"][0]["rowKey"] == "c-2"
+
+    p_new = await client.patch(
+        f"/api/migration/jobs/{job_id}/steps/customers/rows/c-2",
+        headers=gym_a.owner_headers,
+        json={"customerChoice": "new"},
+    )
+    assert p_new.status_code == 200
+
+    prev2 = (await client.get(f"/api/migration/jobs/{job_id}/preview", headers=gym_a.owner_headers)).json()
+    assert prev2["canImport"] is True
+    assert prev2["steps"]["customers"]["newCount"] == 2
+    assert any("without phone" in w.lower() for w in prev2["warnings"])
+
+    imp = await client.post(f"/api/migration/jobs/{job_id}/import", headers=gym_a.owner_headers)
+    assert imp.status_code == 200
+    assert imp.json()["counts"]["customersCreated"] == 2
+
+    await set_rls_gym(db_session, gym_a.id)
+    twins = (
+        await db_session.execute(
+            select(KhataCustomer).where(
+                KhataCustomer.gymId == UUID(gym_a.id),
+                KhataCustomer.name == "Same Twin",
+                KhataCustomer.isDeleted == False,
+            )
+        )
+    ).scalars().all()
+    assert len(twins) == 2
+    assert sorted(t.phone or "" for t in twins) == ["", "+919864000001"]
+
+
+async def test_name_without_phone_and_saved_phone_other_name_adds_phone_to_existing(
+    client: AsyncClient, db_session: AsyncSession, gym_a: GymContext
+):
+    await set_rls_gym(db_session, gym_a.id)
+    rahul = KhataCustomer(
+        id=uuid4(), gymId=UUID(gym_a.id), name="Rahul", phone=None, isDeleted=False
+    )
+    other = KhataCustomer(
+        id=uuid4(), gymId=UUID(gym_a.id), name="Priya", phone="+919865000001", isDeleted=False
+    )
+    db_session.add_all([rahul, other])
+    rahul_id, other_id = rahul.id, other.id
+    await db_session.commit()
+
+    job_id = await _create_draft(client, gym_a.owner_headers)
+    cust_bytes = _fill_template_bytes("customers", [["Rahul", "9865000001"]], keep_examples=False)
+    assert (await _upload_step(client, gym_a.owner_headers, job_id, "customers", cust_bytes)).status_code == 200
+
+    prev1 = (await client.get(f"/api/migration/jobs/{job_id}/preview", headers=gym_a.owner_headers)).json()
+    assert prev1["canImport"] is False
+    assert len(prev1["customerConflicts"]) == 1
+    cands = prev1["customerConflicts"][0]["candidates"]
+    assert [c["id"] for c in cands] == [str(other_id), str(rahul_id)]
+
+    p_existing = await client.patch(
+        f"/api/migration/jobs/{job_id}/steps/customers/rows/c-1",
+        headers=gym_a.owner_headers,
+        json={"customerChoice": "existing", "customerId": str(rahul_id)},
+    )
+    assert p_existing.status_code == 200
+
+    prev2 = (await client.get(f"/api/migration/jobs/{job_id}/preview", headers=gym_a.owner_headers)).json()
+    assert prev2["canImport"] is True
+    assert prev2["steps"]["customers"]["existingCount"] == 1
+    assert prev2["steps"]["customers"]["newCount"] == 0
+
+    imp = await client.post(f"/api/migration/jobs/{job_id}/import", headers=gym_a.owner_headers)
+    assert imp.status_code == 200
+    assert imp.json()["counts"]["customersCreated"] == 0
+
+    await set_rls_gym(db_session, gym_a.id)
+    db_session.expire_all()
+    updated_rahul = (
+        await db_session.execute(select(KhataCustomer).where(KhataCustomer.id == rahul_id))
+    ).scalars().first()
+    assert updated_rahul is not None
+    assert updated_rahul.phone == "+919865000001"
