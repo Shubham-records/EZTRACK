@@ -10,7 +10,6 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import NullPool
 
 # ---------------------------------------------------------------------------
 # Environment bootstrap (must happen BEFORE importing core.config / main)
@@ -47,6 +46,7 @@ os.environ.setdefault("ENCRYPTION_KEY", "0123456789abcdef" * 4)
 os.environ.setdefault("SECURE_COOKIES", "false")
 
 import core.database as core_database  # noqa: E402
+import core.security as core_security  # noqa: E402
 from core.database import Base, get_async_db  # noqa: E402
 from core.csrf import generate_csrf_token  # noqa: E402
 from core.security import create_access_token, get_password_hash  # noqa: E402
@@ -63,6 +63,10 @@ from models import (  # noqa: E402
     User,
     UserBranchAccess,
 )
+
+# Tests only: bcrypt uses its lowest cost. A hash at the default cost takes about 0.3 s.
+# Production code does not change. A stored hash keeps its own cost, so verify still works.
+core_security.pwd_context.update(bcrypt__rounds=4)
 
 
 @dataclass
@@ -177,10 +181,15 @@ def require_test_database_url():
 
 @pytest.fixture(scope="session")
 async def test_engine(require_test_database_url):
-    """Create schema on TEST_DATABASE_URL once per session using NullPool."""
+    """Create schema on TEST_DATABASE_URL once per session.
+
+    The pool keeps connections open in one test only. The test teardown closes them,
+    because each test has its own event loop. A new Postgres connection is slow.
+    """
     engine = create_async_engine(
         _to_async_pg_url(_TEST_DB_URL),
-        poolclass=NullPool,
+        pool_size=10,
+        max_overflow=30,
         connect_args={
             "statement_cache_size": 0,
             "prepared_statement_cache_size": 0,
@@ -189,9 +198,37 @@ async def test_engine(require_test_database_url):
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
         await conn.run_sync(Base.metadata.create_all)
+    # The next user runs on a different event loop.
+    await engine.dispose()
 
     yield engine
     await engine.dispose()
+
+
+async def _empty_tables(engine) -> None:
+    """Delete all rows and restart the used sequences.
+
+    TRUNCATE of all tables makes new files for each table and index, which is slow.
+    Only a few tables have rows after a test, so delete the rows from those tables.
+    """
+    # Children first, so that no foreign key blocks a delete.
+    names = [f'"{t.name}"' for t in reversed(Base.metadata.sorted_tables)]
+    if not names:
+        return
+    has_rows = " UNION ALL ".join(
+        f"SELECT '{n}' WHERE EXISTS (SELECT 1 FROM {n})" for n in names
+    )
+    async with engine.begin() as conn:
+        used = set((await conn.execute(text(has_rows))).scalars())
+        for name in names:
+            if name in used:
+                await conn.execute(text(f"DELETE FROM {name}"))
+        await conn.execute(
+            text(
+                "SELECT setval(format('%I.%I', schemaname, sequencename)::regclass,"
+                " start_value, false) FROM pg_sequences WHERE last_value IS NOT NULL"
+            )
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -221,18 +258,14 @@ async def _isolate_test_state(test_engine, monkeypatch):
 
     app.dependency_overrides[get_async_db] = _override_get_async_db
 
-    # Truncate all application tables before each test for clean isolation
-    table_names = [f'"{t.name}"' for t in reversed(Base.metadata.sorted_tables)]
-    if table_names:
-        async with test_engine.begin() as conn:
-            await conn.execute(
-                text(f"TRUNCATE TABLE {', '.join(table_names)} RESTART IDENTITY CASCADE")
-            )
+    # Empty all application tables before each test for clean isolation
+    await _empty_tables(test_engine)
 
     yield
 
     app.dependency_overrides.pop(get_async_db, None)
     _clear_app_caches()
+    await test_engine.dispose()
 
 
 @pytest.fixture
