@@ -674,11 +674,18 @@ async def test_refresh_after_hard_delete_never_yields_owner_token(
     assert "access_token" not in r.json()
 
 
-async def test_refresh_token_reuse_revokes_family(client: AsyncClient, gym_a: GymContext):
+async def test_refresh_token_reuse_revokes_family(
+    client: AsyncClient, gym_a: GymContext, db_session
+):
     login = (await _login(client, gym_a.staff_username, gym_a.staff_password)).json()
     r1 = await client.post("/api/auth/refresh", json={"refresh_token": login["refresh_token"]})
     client.cookies.clear()
     assert r1.status_code == 200
+    # Move the tokens past the grace time.
+    await db_session.execute(
+        update(RefreshToken).values(createdAt=RefreshToken.createdAt - timedelta(seconds=60))
+    )
+    await db_session.commit()
     r2 = await client.post("/api/auth/refresh", json={"refresh_token": login["refresh_token"]})
     client.cookies.clear()
     assert r2.status_code == 401

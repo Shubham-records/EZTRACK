@@ -289,6 +289,165 @@ async def test_no_grace_time_after_logout(
         assert (await _refresh(client, token)).status_code == 401
 
 
+async def test_used_successor_gets_no_grace_time(
+    client: AsyncClient, seeded_superadmin
+):
+    first = await _superadmin_login_token(client)
+    second = (await _refresh(client, first)).json()["refresh_token"]
+    third = (await _refresh(client, second)).json()["refresh_token"]
+
+    # All tokens are new, but the second token was used.
+    assert (await _refresh(client, first)).status_code == 401
+    assert (await _refresh(client, third)).status_code == 401
+
+
+# ─── Grace Time For Gym Owner And Staff Sessions ─────────────────────────────
+
+async def _gym_login_token(client: AsyncClient, gym: GymContext, who: str) -> str:
+    r = await client.post(
+        "/api/auth/login",
+        json={
+            "identifier": getattr(gym, f"{who}_username"),
+            "password": getattr(gym, f"{who}_password"),
+            "client": "web",
+        },
+    )
+    assert r.status_code == 200, r.text
+    client.cookies.clear()
+    return r.json()["refresh_token"]
+
+
+GYM_ACCOUNTS = pytest.mark.parametrize("who", ["owner", "staff"])
+
+
+@GYM_ACCOUNTS
+async def test_gym_lost_refresh_answer_keeps_the_session(
+    client: AsyncClient, gym_a: GymContext, db_session, who
+):
+    first = await _gym_login_token(client, gym_a, who)
+    await _make_tokens_older(db_session, seconds=3600)
+    lost = await _refresh(client, first)
+    assert lost.status_code == 200
+
+    again = await _refresh(client, first)
+    assert again.status_code == 200, again.text
+    claims = _claims(again.json()["access_token"])
+    assert claims["role"] == who.upper()
+    assert claims.get("userId") == (gym_a.staff_id if who == "staff" else None)
+    assert (await _refresh(client, again.json()["refresh_token"])).status_code == 200
+
+
+@pytest.mark.parametrize("who", ["owner", "staff", "superadmin"])
+async def test_the_lost_token_itself_gets_no_grace_time(
+    client: AsyncClient, gym_a: GymContext, seeded_superadmin, who
+):
+    if who == "superadmin":
+        first = await _superadmin_login_token(client)
+    else:
+        first = await _gym_login_token(client, gym_a, who)
+    lost = (await _refresh(client, first)).json()["refresh_token"]
+    again = await _refresh(client, first)
+    assert again.status_code == 200, again.text
+
+    # A different person found the lost token. This use closes the session.
+    assert (await _refresh(client, lost)).status_code == 401
+    assert (await _refresh(client, again.json()["refresh_token"])).status_code == 401
+
+
+@GYM_ACCOUNTS
+async def test_gym_grace_time_ends(client: AsyncClient, gym_a: GymContext, db_session, who):
+    first = await _gym_login_token(client, gym_a, who)
+    second = (await _refresh(client, first)).json()["refresh_token"]
+    await _make_tokens_older(db_session, seconds=31)
+    assert (await _refresh(client, first)).status_code == 401
+    assert (await _refresh(client, second)).status_code == 401
+
+
+@GYM_ACCOUNTS
+async def test_gym_older_token_gets_no_grace_time(
+    client: AsyncClient, gym_a: GymContext, db_session, who
+):
+    stolen = await _gym_login_token(client, gym_a, who)
+    second = (await _refresh(client, stolen)).json()["refresh_token"]
+    await _make_tokens_older(db_session, seconds=1800)
+    third = (await _refresh(client, second)).json()["refresh_token"]
+    assert (await _refresh(client, stolen)).status_code == 401
+    assert (await _refresh(client, third)).status_code == 401
+
+
+@GYM_ACCOUNTS
+async def test_gym_used_successor_gets_no_grace_time(
+    client: AsyncClient, gym_a: GymContext, who
+):
+    first = await _gym_login_token(client, gym_a, who)
+    second = (await _refresh(client, first)).json()["refresh_token"]
+    third = (await _refresh(client, second)).json()["refresh_token"]
+    assert (await _refresh(client, first)).status_code == 401
+    assert (await _refresh(client, third)).status_code == 401
+
+
+@GYM_ACCOUNTS
+async def test_gym_no_grace_time_after_logout(client: AsyncClient, gym_a: GymContext, who):
+    first = await _gym_login_token(client, gym_a, who)
+    second = (await _refresh(client, first)).json()["refresh_token"]
+    await client.post("/api/auth/logout", json={"refresh_token": second})
+    client.cookies.clear()
+    for token in (first, second):
+        assert (await _refresh(client, token)).status_code == 401
+
+
+@GYM_ACCOUNTS
+async def test_gym_no_grace_time_after_password_change(
+    client: AsyncClient, gym_a: GymContext, who
+):
+    first = await _gym_login_token(client, gym_a, who)
+    second = (await _refresh(client, first)).json()["refresh_token"]
+    changed = await client.post(
+        "/api/auth/account/change-password",
+        json={
+            "currentPassword": getattr(gym_a, f"{who}_password"),
+            "newPassword": "ChangedPass1x",
+        },
+        headers=getattr(gym_a, f"{who}_headers"),
+    )
+    assert changed.status_code == 200, changed.text
+    client.cookies.clear()
+    for token in (first, second):
+        assert (await _refresh(client, token)).status_code == 401
+    # The old family stays closed. The new session stays open.
+    assert (await _refresh(client, changed.json()["refresh_token"])).status_code == 200
+
+
+async def test_gym_no_grace_time_after_staff_is_disabled(
+    client: AsyncClient, gym_a: GymContext
+):
+    first = await _gym_login_token(client, gym_a, "staff")
+    second = (await _refresh(client, first)).json()["refresh_token"]
+    r = await client.delete(f"/api/staff/{gym_a.staff_id}", headers=gym_a.owner_headers)
+    assert r.status_code == 204, r.text
+    client.cookies.clear()
+    for token in (first, second):
+        assert (await _refresh(client, token)).status_code == 401
+
+
+@GYM_ACCOUNTS
+async def test_gym_parallel_requests_leave_one_valid_token(
+    client: AsyncClient, gym_a: GymContext, db_session, who
+):
+    first = await _gym_login_token(client, gym_a, who)
+    answers = await asyncio.gather(
+        *(client.post("/api/auth/refresh", json={"refresh_token": first}) for _ in range(2))
+    )
+    client.cookies.clear()
+    assert [r.status_code for r in answers] == [200, 200]
+    active = (
+        await db_session.execute(
+            select(RefreshToken).where(RefreshToken.isRevoked == False)
+        )
+    ).scalars().all()
+    assert len(active) == 1
+
+
 async def test_superadmin_refresh_rotates_and_reuse_revokes_family(
     client: AsyncClient, seeded_superadmin, db_session
 ):

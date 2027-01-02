@@ -333,6 +333,23 @@ async def staff_login():
     raise HTTPException(status_code=status.HTTP_410_GONE, detail="Use /api/auth/login")
 
 
+async def _read_token_again(db: AsyncSession, token_hash: str) -> RefreshToken:
+    """Read the token again under the lock. A parallel request can have used or deleted it."""
+    rt = (
+        await db.execute(
+            select(RefreshToken)
+            .where(RefreshToken.tokenHash == token_hash)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().first()
+    if rt is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token is invalid or expired.",
+        )
+    return rt
+
+
 @router.post("/refresh")
 @rate_limit("30/minute")
 async def refresh_access_token(
@@ -364,23 +381,8 @@ async def refresh_access_token(
             detail="Refresh token is invalid or expired.",
         )
 
-    # SEC-12: If this token was already revoked, it means theft — nuke the entire family
-    # A superadmin token is checked below, under the lock.
-    if rt.isRevoked and rt.superAdminId is None:
-        await revoke_token_family(db, rt)
-        await db.commit()
-        logger.warning(
-            "SEC-12: Refresh token reuse detected (family=%s, gym=%s). "
-            "All tokens in family revoked — possible theft.",
-            rt.tokenFamily, rt.gymId,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token reuse detected. All sessions revoked — please log in again.",
-        )
-
-    # Token expired?
-    if rt.expiresAt < now:
+    # Token expired? A used token goes on to the reuse check below.
+    if rt.expiresAt < now and not rt.isRevoked:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Refresh token has expired.",
@@ -405,9 +407,10 @@ async def refresh_access_token(
                 detail="Superadmin account not found.",
             )
 
-        # Read the token again under the lock. A parallel request can have used it.
-        await db.refresh(rt)
-        if rt.isRevoked and not await replace_lost_successor(db, rt):
+        rt = await _read_token_again(db, token_hash)
+        if rt.isRevoked and (
+            rt.expiresAt < now or not await replace_lost_successor(db, rt)
+        ):
             await revoke_token_family(db, rt)
             await db.commit()
             logger.warning(
@@ -458,6 +461,23 @@ async def refresh_access_token(
     gym_stmt = select(Gym).where(Gym.id == rt.gymId, Gym.isDeleted == False).with_for_update()
     gym_result = await db.execute(gym_stmt)
     gym = gym_result.scalars().first()
+
+    rt = await _read_token_again(db, token_hash)
+    # SEC-12: A used token means theft, unless its answer was probably lost.
+    if rt.isRevoked and (
+        gym is None or rt.expiresAt < now or not await replace_lost_successor(db, rt)
+    ):
+        await revoke_token_family(db, rt)
+        await db.commit()
+        logger.warning(
+            "SEC-12: Refresh token reuse detected (family=%s, gym=%s). "
+            "All tokens in family revoked — possible theft.",
+            rt.tokenFamily, rt.gymId,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token reuse detected. All sessions revoked — please log in again.",
+        )
 
     if not gym:
         raise HTTPException(status_code=401, detail="Gym not found or has been deactivated.")

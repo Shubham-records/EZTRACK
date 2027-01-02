@@ -54,6 +54,9 @@ async def create_refresh_token(
         tokenHash=hash_token(raw),
         tokenFamily=token_family or str(uuid.uuid4()),
         expiresAt=expires,
+        # The time of the insert, not of the transaction start. A caller that waited for
+        # a row lock must not make a token that looks older than the token before it.
+        createdAt=func.clock_timestamp(),
     )
     db.add(rt)
     return raw
@@ -113,39 +116,40 @@ async def revoke_token_family(db: AsyncSession, rt: RefreshToken) -> None:
 
 
 async def replace_lost_successor(db: AsyncSession, rt: RefreshToken) -> bool:
-    """Permit a used superadmin token one more time when its answer was probably lost.
+    """Permit a used token one more time when its answer was probably lost.
 
-    A page that closes during a refresh never stores the new token. If the family has an
-    active token from the last seconds, revoke that one and return True. Logout and a
-    password change revoke the full family, so they never match. The caller must hold the
-    lock on the SuperAdmin row.
+    A page that closes during a refresh never stores the new token. The family must have
+    exactly one token newer than this one. That token must be active and from the last
+    seconds. Then revoke it and return True. A used successor makes a second newer token,
+    so it never matches. Logout and a password change revoke the full family, so they
+    never match. The caller must hold the lock on the SuperAdmin row or the Gym row.
     """
-    recent = func.now() - timedelta(seconds=LOST_ANSWER_GRACE_SECONDS)
-    # Only the token directly before the recent ones is permitted, not an older stolen one.
-    older_successor = (
+    # A None value becomes IS NULL. A gym token never matches a superadmin token.
+    same_owner = (
+        RefreshToken.tokenFamily == rt.tokenFamily,
+        RefreshToken.superAdminId == rt.superAdminId,
+        RefreshToken.gymId == rt.gymId,
+        RefreshToken.userId == rt.userId,
+    )
+    newer = (
         await db.execute(
             select(RefreshToken.id)
-            .where(
-                RefreshToken.tokenFamily == rt.tokenFamily,
-                RefreshToken.superAdminId == rt.superAdminId,
-                RefreshToken.createdAt > rt.createdAt,
-                RefreshToken.createdAt <= recent,
-            )
-            .limit(1)
+            .where(*same_owner, RefreshToken.createdAt > rt.createdAt)
+            .limit(2)
         )
-    ).first()
-    if older_successor is not None:
+    ).scalars().all()
+    if len(newer) != 1:
         return False
 
     result = await db.execute(
         update(RefreshToken)
         .where(
-            RefreshToken.tokenFamily == rt.tokenFamily,
-            RefreshToken.superAdminId == rt.superAdminId,
+            RefreshToken.id == newer[0],
             RefreshToken.isRevoked == False,
-            RefreshToken.createdAt > recent,
+            RefreshToken.createdAt > func.now() - timedelta(seconds=LOST_ANSWER_GRACE_SECONDS),
         )
-        .values(isRevoked=True)
+        # The past end time stops a grace for the lost token itself.
+        .values(isRevoked=True, expiresAt=func.now() - timedelta(days=1))
     )
     return result.rowcount > 0
 
