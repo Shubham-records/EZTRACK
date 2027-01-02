@@ -50,17 +50,15 @@ Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md`
    - Only one tab refreshes at a time (`navigator.locks`). A network fault does not log the superadmin out.
    - Do not rename the superadmin during the deploy.
 
-**Next feature (asked by the user 2027-01-02): customer search on the protein bill.** In work on `webapp` (migration 024, route `GET /api/khata/customer-search`).
-   - Type a name, wait about 0.5 seconds, then show matches with phone and due (Khata, old protein bills, members).
-   - Select one: fill the name and number. The due goes to that Khata customer. No match: "New customer".
-   - **A customer is the name and the phone together** (user decision). Same name with another phone: new customer. Same phone with another name: new customer (sibling or family). Ignore capital letters and extra spaces in the name.
-   - Never change the old customer when the name or phone changes on the bill.
-   - Phone saved with another name: show that customer and the due, and ask "Same person" or "New customer". This stops a split due from a spelling difference.
-   - Saved customer with no number: ask "Same person, add this number" or "New customer".
-   - Search by name and by phone.
-   - Server changes: `services/khata_link.py` matches by phone only (a sibling's due goes to the wrong person today). `uq_khata_customer_gym_phone` permits a phone one time in each gym: a migration must make it name and phone. Also change `_ensure_unique_phone` in `routers/khata.py`, and check the Khata import.
-   - STAFF can see the full phone and the due in this search (user decision). `GET /api/khata/customers` stays OWNER and MANAGER only, so add a small search route.
-   - Web first, then mobile (new APK).
+5. **Customer search on the protein bill** (server and web are on `webapp`; the push to `main` needs the approval of the user; the mobile part is in the phone test).
+   - **A customer is the name and the phone together** (user decision). Another name with the same phone is a new customer (family). Capital letters and extra spaces do not count.
+   - `GET /api/khata/customer-search?q=` is open to STAFF, with the full phone and the due (user decision). Sources: Khata, members, old bills. `GET /api/khata/customers` stays OWNER and MANAGER only.
+   - `POST /api/invoices` takes `khataCustomerId`. A wrong or deleted id never stops the bill: then the name and phone rule applies.
+   - Migration `024_khata_name_phone`: the unique index is now on gym, phone and name. After the first family number is saved, a downgrade stops, and the old code must not run again without a check.
+   - The name rule is in `normalize_khata_name` (Python) and `normalize_khata_name_sql`. Keep both and the index the same.
+   - Screens: `CustomerPicker.jsx` in `frontend/src/webapp/components` and in `expo/src/components`. Keep the two the same.
+   - Open question to the user: the import of old Khata files still matches by phone only (`khata_import/matching.py`), so the balance of a sibling can go to the wrong person. Recommended: ask "same person" or "new customer".
+   - Spec 21 makes more than 10 logins. Run it in groups with a pause of 60 seconds.
 
 **Next small fix: send templates for approval.** The live send took more than 60 seconds, so the web showed a timeout, but all 7 templates were sent (Pending, 2027-01-02 15:42). Send some at the same time on the server, and load the real status after a timeout.
 

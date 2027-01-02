@@ -265,6 +265,7 @@ async def process_invoice_creation(
     edit_reason: Optional[str] = None,
     created_by: Optional[str] = None,
     apply_gst: bool = True,
+    khata_customer_id: Optional[str] = None,
 ) -> Invoice:
     """
     Core business logic for creating a generic invoice.
@@ -286,6 +287,15 @@ async def process_invoice_creation(
         
         if not member:
             raise ValueError("Member not found")
+
+    khata_customer_uuid = None
+    if khata_customer_id is not None:
+        # A wrong or deleted customer must not stop the bill. The link checks the gym.
+        from uuid import UUID
+        try:
+            khata_customer_uuid = UUID(str(khata_customer_id))
+        except (ValueError, TypeError):
+            khata_customer_uuid = None
 
     # AUDIT-FIX (P0-2 / CLIENT-01): Server-side total recomputation.
     # Never trust client-sent total/subTotal — recompute from line items.
@@ -385,7 +395,7 @@ async def process_invoice_creation(
         db.add(payment_event)
 
     from services.khata_link import link_invoice_to_khata
-    await link_invoice_to_khata(db, new_invoice)
+    await link_invoice_to_khata(db, new_invoice, requested_khata_customer_id=khata_customer_uuid)
 
     return new_invoice
 

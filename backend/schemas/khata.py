@@ -17,6 +17,13 @@ def today_ist() -> date:
     return datetime.now(IST).date()
 
 
+def normalize_khata_name(value: Optional[str]) -> str:
+    """Trim, collapse spaces, and lowercase a customer name."""
+    if not value:
+        return ""
+    return re.sub(r"\s+", " ", str(value).strip()).lower()
+
+
 def normalize_khata_phone(value: Optional[str]) -> Optional[str]:
     """Validate and normalize a Khata customer phone number."""
     if value is None:
@@ -346,3 +353,16 @@ class KhataSaleListResponse(BaseModel):
     page: int
     pageSize: int
     totalPages: int
+
+
+class KhataCustomerSearchItem(BaseModel):
+    khataCustomerId: Optional[UUIDStr] = None
+    memberId: Optional[UUIDStr] = None
+    name: str
+    phone: Optional[str] = None
+    due: float = 0.0
+    source: Literal["KHATA", "BILL", "MEMBER"]
+
+
+class KhataCustomerSearchResponse(BaseModel):
+    data: List[KhataCustomerSearchItem]

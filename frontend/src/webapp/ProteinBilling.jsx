@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import { useToast } from "@/context/ToastContext";
 import BillingSuccessModal from './components/BillingSuccessModal';
+import CustomerPicker, { useCustomerPicker } from './components/CustomerPicker';
 import { inputStyle, labelStyle, selectStyle } from './utils/formHelpers';
 
 export default function ProteinBilling() {
@@ -18,10 +19,17 @@ export default function ProteinBilling() {
   const [formData, setFormData] = useState({
     customerName: '',
     customerPhone: '',
+    customerWhatsapp: '',
     paymentMode: 'CASH',
     paymentStatus: 'PAID',
     paidAmount: '',
     remarks: ''
+  });
+
+  const customerPicker = useCustomerPicker({
+    customerName: formData.customerName,
+    customerWhatsapp: formData.customerWhatsapp || '',
+    onFieldsChange: (patch) => setFormData((prev) => ({ ...prev, ...patch })),
   });
 
   const [termsPoints, setTermsPoints] = useState([]);
@@ -136,9 +144,13 @@ export default function ProteinBilling() {
       showToast('Please add at least one product', 'error');
       return null;
     }
+    const paidAmt = parseFloat(formData.paidAmount) || 0;
+    if (customerPicker.hasPendingChoice && paidAmt < total) {
+      showToast('Choose Same person or New customer', 'error');
+      return null;
+    }
     setLoading(true);
     try {
-      const paidAmt = parseFloat(formData.paidAmount) || 0;
       let status = 'PENDING';
       if (paidAmt >= total) status = 'PAID';
       else if (paidAmt > 0) status = 'PARTIAL';
@@ -147,6 +159,7 @@ export default function ProteinBilling() {
         customerName: formData.customerName,
         customerWhatsapp: formData.customerWhatsapp,
         customerPhone: formData.customerWhatsapp,
+        khataCustomerId: customerPicker.khataCustomerId,
         invoiceType: 'Protein',
         items: [...selectedItems.map(i => ({
           description: `${i.brand} - ${i.productName}${i.flavour ? ' (' + i.flavour + ')' : ''}${i.weight ? ' - ' + (/^\d+(\.\d+)?$/.test(i.weight) ? `${i.weight} kg` : i.weight) : ''}`,
@@ -215,6 +228,7 @@ export default function ProteinBilling() {
     setAdditionalAmount('');
     setSearchQuery('');
     setIsDropdownOpen(false);
+    customerPicker.reset();
     setFormData({
       customerName: '',
       customerPhone: '',
@@ -261,16 +275,11 @@ export default function ProteinBilling() {
           {/* LEFT COLUMN */}
           <div className="lg:col-span-3 space-y-4">
             <div className="relative">
-              <div className="grid grid-cols-1 md:grid-cols-2 mb-6 gap-6">
-                <div>
-                  <label className={labelStyle}>Customer Name <span className="text-rose-500">*</span></label>
-                  <input type="text" name="customerName" value={formData.customerName} onChange={handleChange} placeholder="Customer name" className={inputStyle} required pattern="^[A-Za-z\s]{2,50}$" title="Name must contain between 2 and 50 letters" maxLength="50" />
-                </div>
-                <div>
-                  <label className={labelStyle}>WhatsApp Number</label>
-                  <input type="tel" name="customerWhatsapp" value={formData.customerWhatsapp || ''} onChange={handleChange} placeholder="WhatsApp number" className={inputStyle} pattern="[0-9]{10}" title="WhatsApp must be exactly 10 digits" maxLength="10" />
-                </div>
-              </div>
+              <CustomerPicker
+                picker={customerPicker}
+                customerName={formData.customerName}
+                customerWhatsapp={formData.customerWhatsapp || ''}
+              />
               <label className={labelStyle}>Search & Select Product</label>
               <div className="relative">
                 <input

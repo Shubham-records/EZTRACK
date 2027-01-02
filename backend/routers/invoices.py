@@ -238,6 +238,7 @@ async def create_invoice(
             paid_amount_input=Decimal(str(data.paidAmount)) if data.paidAmount is not None else None,
             invoice_type=getattr(data, 'invoiceType', None),
             created_by=bill_creator,
+            khata_customer_id=data.khataCustomerId,
         )
     except ValueError as e:
         # Map service layer ValueError to explicit HTTP responses

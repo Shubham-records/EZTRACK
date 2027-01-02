@@ -13,6 +13,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    literal_column,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -66,9 +67,10 @@ class KhataCustomer(Base):
     __table_args__ = (
         Index("ix_khata_customer_gym_id", "gymId"),
         Index(
-            "uq_khata_customer_gym_phone",
+            "uq_khata_customer_gym_name_phone",
             "gymId",
             "phone",
+            literal_column(r"lower(btrim(regexp_replace(name, E'\\s+', ' ', 'g')))"),
             unique=True,
             postgresql_where=text('phone IS NOT NULL AND "isDeleted" = false'),
         ),

@@ -18,6 +18,7 @@ from sqlalchemy import (
     cast,
     func,
     literal,
+    literal_column,
     or_,
     outerjoin,
     union_all,
@@ -39,6 +40,8 @@ from schemas.khata import (
     KhataCustomerCreate,
     KhataCustomerListResponse,
     KhataCustomerResponse,
+    KhataCustomerSearchItem,
+    KhataCustomerSearchResponse,
     KhataCustomerUpdate,
     KhataEntryCreate,
     KhataEntryListResponse,
@@ -47,6 +50,7 @@ from schemas.khata import (
     KhataSaleItemResponse,
     KhataSaleListResponse,
     KhataSaleResponse,
+    normalize_khata_name,
     normalize_khata_phone,
     today_ist,
 )
@@ -59,7 +63,9 @@ from services.khata_link import (
     detect_invoice_type,
     format_bill_label,
     invoice_type_sql,
+    normalize_khata_name_sql,
     ordered_lines,
+    safe_norm_phone,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,6 +75,9 @@ _ZERO = Decimal("0.00")
 _TWO_PLACES = Decimal("0.01")
 _MONEY_TYPE = Numeric(12, 2)
 _VALID_BILL_PAY_MODES = frozenset({"CASH", "UPI", "CARD", "BANK"})
+_SEARCH_SOURCE_PRIORITY = {"KHATA": 0, "MEMBER": 1, "BILL": 2}
+_SEARCH_SOURCE_LIMIT = 25
+_SEARCH_MAX_RESULTS = 10
 
 
 def _quantize(value) -> Decimal:
@@ -101,6 +110,25 @@ def _normalize_customer_phone(raw_phone: Optional[str]) -> Optional[str]:
 def _escape_like(text: str) -> str:
     """Escape LIKE wildcard characters."""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _phone_digits_sql(phone_col):
+    """Strip non-digits from a phone column in SQL."""
+    return func.regexp_replace(
+        phone_col,
+        literal_column("'[^0-9]'"),
+        literal_column("''"),
+        literal_column("'g'"),
+    )
+
+
+def _phone_search_cond(phone_col, digits: str):
+    """Match phone digits containing the query digits."""
+    pd = _phone_digits_sql(phone_col)
+    clauses = [pd.like(f"%{digits}%", escape="\\")]
+    if len(digits) > 10 and digits.startswith("91") and digits[2] != "0":
+        clauses.append(pd.like(f"%{digits[2:]}%", escape="\\"))
+    return and_(phone_col.isnot(None), or_(*clauses))
 
 
 async def _get_active_customer(
@@ -330,15 +358,18 @@ async def _get_customer_summary(
 async def _ensure_unique_phone(
     db: AsyncSession,
     gym_id: UUID,
+    name: Optional[str],
     phone: Optional[str],
     exclude_customer_id: Optional[UUID] = None,
 ) -> None:
-    """Raise 409 if another active customer in the same gym has this phone."""
-    if not phone:
+    """Raise 409 if another active customer in the same gym has this name and phone."""
+    norm_name = normalize_khata_name(name)
+    if not phone or not norm_name:
         return
     stmt = select(KhataCustomer.id).where(
         KhataCustomer.gymId == gym_id,
         KhataCustomer.phone == phone,
+        normalize_khata_name_sql(KhataCustomer.name) == norm_name,
         KhataCustomer.isDeleted == False,
     )
     if exclude_customer_id is not None:
@@ -347,7 +378,7 @@ async def _ensure_unique_phone(
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A customer with this phone already exists.",
+            detail="A customer with this name and phone already exists.",
         )
 
 
@@ -412,6 +443,216 @@ def _map_entry(
         runningBalance=_quantize(running_balance) if running_balance is not None else None,
         createdAt=entry.createdAt,
         updatedAt=entry.updatedAt,
+    )
+
+
+@router.get("/customer-search", response_model=KhataCustomerSearchResponse)
+async def search_customers_for_bill(
+    q: str = "",
+    current_gym: Gym = Depends(get_current_gym),
+    db: AsyncSession = Depends(get_async_db),
+    _caller: tuple = Depends(get_caller_role),
+):
+    """Search Khata customers, gym members, and earlier bills for bill entry."""
+    trimmed = (q or "").strip()
+    if len(trimmed) > 50:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Search query must be 50 characters or fewer.",
+        )
+    if len(trimmed) < 2:
+        return KhataCustomerSearchResponse(data=[])
+
+    digits = re.sub(r"\D", "", trimmed)
+    is_phone_search = bool(re.fullmatch(r"[\d\s+\-]+", trimmed)) and len(digits) >= 4
+    if is_phone_search and len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+
+    norm_q = normalize_khata_name(trimmed)
+    prefix_pat = f"{_escape_like(norm_q)}%"
+    contains_pat = f"%{_escape_like(norm_q)}%"
+
+    # 1. Khata customers with total balance across all categories.
+    entry_agg = _build_entry_agg_subquery(current_gym.id)
+    bill_agg = _build_bill_agg_subquery(current_gym.id)
+    khata_join = outerjoin(
+        outerjoin(KhataCustomer, entry_agg, KhataCustomer.id == entry_agg.c.customer_id),
+        bill_agg,
+        KhataCustomer.id == bill_agg.c.customer_id,
+    )
+    total_bal_col = (
+        func.coalesce(entry_agg.c.supp_bal, _ZERO)
+        + func.coalesce(entry_agg.c.memb_bal, _ZERO)
+        + func.coalesce(bill_agg.c.supp_bal, _ZERO)
+        + func.coalesce(bill_agg.c.memb_bal, _ZERO)
+    )
+    kc_norm = normalize_khata_name_sql(KhataCustomer.name)
+    kc_filters = [
+        KhataCustomer.gymId == current_gym.id,
+        KhataCustomer.isDeleted == False,
+        func.btrim(KhataCustomer.name) != "",
+    ]
+    if is_phone_search:
+        kc_filters.append(_phone_search_cond(KhataCustomer.phone, digits))
+    else:
+        kc_filters.append(kc_norm.like(contains_pat, escape="\\"))
+
+    kc_stmt = (
+        select(
+            KhataCustomer.id.label("id"),
+            KhataCustomer.memberId.label("member_id"),
+            KhataCustomer.name.label("name"),
+            KhataCustomer.phone.label("phone"),
+            total_bal_col.label("due"),
+            kc_norm.label("norm_name"),
+        )
+        .select_from(khata_join)
+        .where(*kc_filters)
+        .order_by(
+            case((kc_norm.like(prefix_pat, escape="\\"), 0), else_=1).asc(),
+            kc_norm.asc(),
+            KhataCustomer.id.asc(),
+        )
+        .limit(_SEARCH_SOURCE_LIMIT)
+    )
+
+    # 2. Gym members.
+    member_phone_col = func.coalesce(
+        func.nullif(Member.Mobile, ""),
+        func.nullif(Member.Whatsapp, ""),
+    )
+    mem_norm = normalize_khata_name_sql(Member.Name)
+    mem_filters = [
+        Member.gymId == current_gym.id,
+        Member.isDeleted == False,
+        Member.Name.isnot(None),
+        func.btrim(Member.Name) != "",
+    ]
+    if is_phone_search:
+        mem_filters.append(_phone_search_cond(member_phone_col, digits))
+    else:
+        mem_filters.append(mem_norm.like(contains_pat, escape="\\"))
+
+    mem_stmt = (
+        select(
+            Member.id.label("id"),
+            Member.Name.label("name"),
+            member_phone_col.label("phone"),
+            mem_norm.label("norm_name"),
+        )
+        .where(*mem_filters)
+        .order_by(
+            case((mem_norm.like(prefix_pat, escape="\\"), 0), else_=1).asc(),
+            mem_norm.asc(),
+            Member.id.asc(),
+        )
+        .limit(_SEARCH_SOURCE_LIMIT)
+    )
+
+    # 3. Earlier bills with no memberId, deduplicated by name and phone in SQL.
+    inv_norm = normalize_khata_name_sql(Invoice.customerName)
+    inv_filters = [
+        Invoice.gymId == current_gym.id,
+        Invoice.isDeleted == False,
+        Invoice.memberId.is_(None),
+        Invoice.customerName.isnot(None),
+        func.btrim(Invoice.customerName) != "",
+    ]
+    if is_phone_search:
+        inv_filters.append(_phone_search_cond(Invoice.customerPhone, digits))
+    else:
+        inv_filters.append(inv_norm.like(contains_pat, escape="\\"))
+
+    bill_distinct = (
+        select(
+            inv_norm.label("norm_name"),
+            Invoice.customerName.label("name"),
+            Invoice.customerPhone.label("phone"),
+        )
+        .distinct(inv_norm, Invoice.customerPhone)
+        .where(*inv_filters)
+        .order_by(
+            inv_norm.asc(),
+            Invoice.customerPhone.asc(),
+            Invoice.createdAt.desc(),
+        )
+        .subquery()
+    )
+    bill_stmt = (
+        select(
+            bill_distinct.c.name,
+            bill_distinct.c.phone,
+            bill_distinct.c.norm_name,
+        )
+        .order_by(
+            case((bill_distinct.c.norm_name.like(prefix_pat, escape="\\"), 0), else_=1).asc(),
+            bill_distinct.c.norm_name.asc(),
+            bill_distinct.c.phone.asc().nulls_last(),
+        )
+        .limit(_SEARCH_SOURCE_LIMIT)
+    )
+
+    kc_rows = (await db.execute(kc_stmt)).all()
+    mem_rows = (await db.execute(mem_stmt)).all()
+    bill_rows = (await db.execute(bill_stmt)).all()
+
+    merged: dict[tuple, tuple[str, dict]] = {}
+    khata_keys: set[tuple[str, Optional[str]]] = set()
+
+    def _add_candidate(
+        source: str,
+        name: str,
+        raw_phone: Optional[str],
+        khata_id,
+        member_id,
+        due_val,
+    ) -> None:
+        norm_name = normalize_khata_name(name)
+        if not norm_name:
+            return
+        norm_phone = safe_norm_phone(raw_phone)
+        key = (norm_name, norm_phone)
+        if source == "KHATA":
+            khata_keys.add(key)
+            # Two saved customers can have one name and no phone. Show both.
+            key = (*key, khata_id)
+        elif key in khata_keys:
+            return
+        existing = merged.get(key)
+        if (
+            existing is not None
+            and _SEARCH_SOURCE_PRIORITY[existing[0]] <= _SEARCH_SOURCE_PRIORITY[source]
+        ):
+            return
+        merged[key] = (
+            source,
+            {
+                "khataCustomerId": str(khata_id) if khata_id else None,
+                "memberId": str(member_id) if member_id else None,
+                "name": name.strip(),
+                "phone": norm_phone,
+                "due": float(_quantize(due_val)),
+                "source": source,
+            },
+        )
+
+    for r in kc_rows:
+        _add_candidate("KHATA", r.name, r.phone, r.id, r.member_id, r.due)
+    for r in mem_rows:
+        _add_candidate("MEMBER", r.name, r.phone, None, r.id, _ZERO)
+    for r in bill_rows:
+        _add_candidate("BILL", r.name, r.phone, None, None, _ZERO)
+
+    items = [pair[1] for pair in merged.values()]
+    items.sort(
+        key=lambda item: (
+            0 if normalize_khata_name(item["name"]).startswith(norm_q) else 1,
+            normalize_khata_name(item["name"]),
+            item["phone"] or "",
+        )
+    )
+    return KhataCustomerSearchResponse(
+        data=[KhataCustomerSearchItem(**item) for item in items[:_SEARCH_MAX_RESULTS]]
     )
 
 
@@ -586,7 +827,7 @@ async def create_customer(
 ):
     """Create a Khata customer for the current gym."""
     phone = _normalize_customer_phone(data.phone)
-    await _ensure_unique_phone(db, current_gym.id, phone)
+    await _ensure_unique_phone(db, current_gym.id, data.name, phone)
     member_uuid = await _validate_member_id(db, current_gym.id, data.memberId)
 
     customer = KhataCustomer(
@@ -603,7 +844,7 @@ async def create_customer(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A customer with this phone already exists.",
+            detail="A customer with this name and phone already exists.",
         )
 
     log_audit(
@@ -622,7 +863,7 @@ async def create_customer(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A customer with this phone already exists.",
+            detail="A customer with this name and phone already exists.",
         )
     await db.refresh(customer)
     return _map_customer(customer, _ZERO, None, _ZERO, _ZERO)
@@ -664,18 +905,26 @@ async def update_customer(
     customer = await _get_active_customer(db, current_gym.id, cid, for_update=True)
 
     update_data = data.model_dump(exclude_unset=True)
+    new_name = customer.name
     if "name" in update_data:
         if not update_data["name"]:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Name is required",
             )
-        customer.name = update_data["name"]
+        new_name = update_data["name"]
 
+    new_phone = customer.phone
     if "phone" in update_data:
-        phone = _normalize_customer_phone(update_data["phone"])
-        await _ensure_unique_phone(db, current_gym.id, phone, exclude_customer_id=cid)
-        customer.phone = phone
+        new_phone = _normalize_customer_phone(update_data["phone"])
+
+    if "name" in update_data or "phone" in update_data:
+        await _ensure_unique_phone(
+            db, current_gym.id, new_name, new_phone, exclude_customer_id=cid
+        )
+
+    customer.name = new_name
+    customer.phone = new_phone
 
     if "notes" in update_data:
         customer.notes = update_data["notes"]
@@ -689,7 +938,7 @@ async def update_customer(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A customer with this phone already exists.",
+            detail="A customer with this name and phone already exists.",
         )
 
     audit_changes = {
@@ -712,7 +961,7 @@ async def update_customer(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A customer with this phone already exists.",
+            detail="A customer with this name and phone already exists.",
         )
     await db.refresh(customer)
     summary = await _get_customer_summary(db, current_gym.id, cid)

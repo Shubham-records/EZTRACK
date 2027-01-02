@@ -38,13 +38,22 @@ async def test_customer_create_phone_normalization_and_duplicate_409(
     assert c1["phone"] == "+919000000001"
     assert Decimal(str(c1["balance"])) == Decimal("0.00")
 
-    # Same phone in another format within the same gym returns 409.
+    # Same phone with another name within the same gym is allowed.
+    sibling = await client.post(
+        "/api/khata/customers",
+        headers=gym_a.owner_headers,
+        json={"name": "Sibling User", "phone": "+91 90000-00001"},
+    )
+    assert sibling.status_code == 201
+
+    # Same name and phone (ignoring case and extra spaces) returns 409.
     dup = await client.post(
         "/api/khata/customers",
         headers=gym_a.owner_headers,
-        json={"name": "Duplicate Phone", "phone": "+91 90000-00001"},
+        json={"name": "  test   user  ONE ", "phone": "+91 90000-00001"},
     )
     assert dup.status_code == 409
+    assert dup.json()["detail"] == "A customer with this name and phone already exists."
 
     # Same phone in a different gym is allowed.
     other_gym = await client.post(
@@ -611,11 +620,18 @@ async def test_phone_validation_leading_zero_and_db_unique_index_409(
     )
     assert bad_put.status_code == 422
 
-    # 9876543210 equals 09876543210 -> 409.
-    dup_res = await client.post(
+    # Same number with another name is allowed; same normalized name returns 409.
+    other_name = await client.post(
         "/api/khata/customers",
         headers=gym_a.owner_headers,
         json={"name": "Same Number User", "phone": "9876543210"},
+    )
+    assert other_name.status_code == 201
+
+    dup_res = await client.post(
+        "/api/khata/customers",
+        headers=gym_a.owner_headers,
+        json={"name": "  leading   zero  USER ", "phone": "9876543210"},
     )
     assert dup_res.status_code == 409
 
@@ -627,7 +643,7 @@ async def test_phone_validation_leading_zero_and_db_unique_index_409(
     idx_res = await client.post(
         "/api/khata/customers",
         headers=gym_a.owner_headers,
-        json={"name": "Race Duplicate User", "phone": "9876543210"},
+        json={"name": "  leading   zero  user ", "phone": "9876543210"},
     )
     assert idx_res.status_code == 409
 
@@ -637,7 +653,7 @@ async def test_phone_validation_leading_zero_and_db_unique_index_409(
         KhataCustomer(
             id=uuid4(),
             gymId=UUID(gym_a.id),
-            name="Direct Index Check",
+            name="  LEADING   zero user  ",
             phone="+919876543210",
             isDeleted=False,
         )

@@ -33,6 +33,7 @@ class InvoiceCreate(InvoiceBase):
     """Extends InvoiceBase with create-specific fields."""
     invoiceType: Optional[str] = None
     paidAmount: Optional[float] = None
+    khataCustomerId: Optional[str] = None
 
 class InvoiceResponse(InvoiceBase):
     id: UUIDStr

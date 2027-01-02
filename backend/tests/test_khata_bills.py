@@ -339,7 +339,7 @@ async def test_match_order_member_phone_name_create_and_walkin(
     c_phone_only = KhataCustomer(
         id=uuid4(),
         gymId=gid,
-        name="Phone Match Target",
+        name="  member   TWO ",
         phone="+919020000002",
         memberId=None,
         isDeleted=False,
@@ -552,6 +552,7 @@ async def test_no_match_across_gyms_and_two_customers_same_phone(
     assert cust_b.phone == "+919030000001"
 
     # Within Gym A: Member 2 shares phone with Member 1's KhataCustomer -> must NOT link to cust_a.
+    # Different name keeps the phone on the new customer.
     await set_rls_gym(db_session, gym_a.id)
     m2_res = await client.post(
         "/api/invoices",
@@ -573,7 +574,7 @@ async def test_no_match_across_gyms_and_two_customers_same_phone(
         await db_session.execute(select(KhataCustomer).where(KhataCustomer.id == inv_m2.khataCustomerId))
     ).scalar_one()
     assert cust_m2.memberId == m2.id
-    assert cust_m2.phone is None
+    assert cust_m2.phone == "+919030000001"
 
 
 async def test_payment_on_bill_lowers_khata_balance(

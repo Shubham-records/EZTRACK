@@ -6,14 +6,29 @@ import logging
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import String, cast, case, exists, func, literal, select, text
+from sqlalchemy import String, cast, case, exists, func, literal, literal_column, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Invoice, InvoiceLineItem, KhataCustomer, Member
-from schemas.khata import normalize_khata_phone
+from schemas.khata import normalize_khata_name, normalize_khata_phone
 from services.bill_money import bill_due
 
 logger = logging.getLogger(__name__)
+
+
+def normalize_khata_name_sql(name_col):
+    """Return the SQL expression matching normalize_khata_name."""
+    return func.lower(
+        func.btrim(
+            func.regexp_replace(
+                name_col,
+                literal_column(r"E'\\s+'"),
+                literal_column("' '"),
+                literal_column("'g'"),
+            )
+        )
+    )
+
 
 def _safe_norm_phone(raw_phone: Optional[str]) -> Optional[str]:
     """Normalize a phone string or return None if empty or invalid."""
@@ -23,6 +38,9 @@ def _safe_norm_phone(raw_phone: Optional[str]) -> Optional[str]:
         return normalize_khata_phone(raw_phone)
     except ValueError:
         return None
+
+
+safe_norm_phone = _safe_norm_phone
 
 
 def format_bill_label(invoice_id) -> str:
@@ -158,7 +176,11 @@ async def acquire_gym_khata_lock(db: AsyncSession, gym_id: UUID) -> None:
     await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": lock_key})
 
 
-async def _link_invoice_impl(db: AsyncSession, invoice: Invoice) -> Optional[UUID]:
+async def _link_invoice_impl(
+    db: AsyncSession,
+    invoice: Invoice,
+    requested_khata_customer_id: Optional[UUID] = None,
+) -> Optional[UUID]:
     """Match or create a KhataCustomer for an unpaid invoice and set khataCustomerId."""
     await acquire_gym_khata_lock(db, invoice.gymId)
 
@@ -181,13 +203,50 @@ async def _link_invoice_impl(db: AsyncSession, invoice: Invoice) -> Optional[UUI
     raw_name = (invoice.customerName or "").strip() or (
         (member.Name or "").strip() if member is not None else ""
     )
-    norm_name = raw_name.strip().lower()
+    norm_name = normalize_khata_name(raw_name)
     display_name = raw_name or "Walk-in customer"
 
     matched: Optional[KhataCustomer] = None
 
+    # 0. Use the requested Khata customer if name matches and phones do not clash.
+    if requested_khata_customer_id is not None:
+        cand = (
+            await db.execute(
+                select(KhataCustomer)
+                .where(
+                    KhataCustomer.id == requested_khata_customer_id,
+                    KhataCustomer.gymId == invoice.gymId,
+                    KhataCustomer.isDeleted == False,
+                )
+                .with_for_update(key_share=True)
+            )
+        ).scalars().first()
+        if cand is not None:
+            cand_norm_name = normalize_khata_name(cand.name)
+            cand_phone = _safe_norm_phone(cand.phone)
+            name_ok = bool(norm_name) and cand_norm_name == norm_name
+            phone_ok = not (norm_phone and cand_phone and norm_phone != cand_phone)
+            if name_ok and phone_ok:
+                matched = cand
+                if cand.phone is None and norm_phone:
+                    conflict_id = (
+                        await db.execute(
+                            select(KhataCustomer.id).where(
+                                KhataCustomer.gymId == invoice.gymId,
+                                KhataCustomer.isDeleted == False,
+                                KhataCustomer.phone == norm_phone,
+                                normalize_khata_name_sql(KhataCustomer.name) == norm_name,
+                                KhataCustomer.id != cand.id,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if conflict_id is None:
+                        cand.phone = norm_phone
+                if invoice.memberId is not None and cand.memberId is None:
+                    cand.memberId = invoice.memberId
+
     # 1. Match by memberId in the same gym.
-    if invoice.memberId is not None:
+    if matched is None and invoice.memberId is not None:
         matched = (
             await db.execute(
                 select(KhataCustomer)
@@ -202,14 +261,15 @@ async def _link_invoice_impl(db: AsyncSession, invoice: Invoice) -> Optional[UUI
             )
         ).scalars().first()
 
-    # 2. Match by normalized phone if unique and not linked to another member.
-    if matched is None and norm_phone:
+    # 2. Match by normalized phone and normalized name if unique and not linked to another member.
+    if matched is None and norm_phone and norm_name:
         p_matches = (
             await db.execute(
                 select(KhataCustomer).where(
                     KhataCustomer.gymId == invoice.gymId,
                     KhataCustomer.isDeleted == False,
                     KhataCustomer.phone == norm_phone,
+                    normalize_khata_name_sql(KhataCustomer.name) == norm_name,
                 )
                 .with_for_update(key_share=True)
             )
@@ -225,14 +285,14 @@ async def _link_invoice_impl(db: AsyncSession, invoice: Invoice) -> Optional[UUI
                 if invoice.memberId is not None and cand.memberId is None:
                     cand.memberId = invoice.memberId
 
-    # 3. Match by trimmed, case-ignored name when the bill has no phone.
+    # 3. Match by normalized name when the bill has no phone.
     if matched is None and not norm_phone and norm_name:
         n_matches = (
             await db.execute(
                 select(KhataCustomer).where(
                     KhataCustomer.gymId == invoice.gymId,
                     KhataCustomer.isDeleted == False,
-                    func.lower(func.btrim(KhataCustomer.name)) == norm_name,
+                    normalize_khata_name_sql(KhataCustomer.name) == norm_name,
                 )
                 .with_for_update(key_share=True)
             )
@@ -252,16 +312,18 @@ async def _link_invoice_impl(db: AsyncSession, invoice: Invoice) -> Optional[UUI
     if matched is None:
         insert_phone = norm_phone
         if insert_phone:
-            phone_in_use = (
+            name_phone_in_use = (
                 await db.execute(
                     select(KhataCustomer.id).where(
                         KhataCustomer.gymId == invoice.gymId,
                         KhataCustomer.isDeleted == False,
                         KhataCustomer.phone == insert_phone,
+                        normalize_khata_name_sql(KhataCustomer.name)
+                        == normalize_khata_name(display_name),
                     )
                 )
             ).scalar_one_or_none()
-            if phone_in_use is not None:
+            if name_phone_in_use is not None:
                 insert_phone = None
 
         matched = KhataCustomer(
@@ -279,7 +341,11 @@ async def _link_invoice_impl(db: AsyncSession, invoice: Invoice) -> Optional[UUI
     return matched.id
 
 
-async def link_invoice_to_khata(db: AsyncSession, invoice: Optional[Invoice]) -> Optional[UUID]:
+async def link_invoice_to_khata(
+    db: AsyncSession,
+    invoice: Optional[Invoice],
+    requested_khata_customer_id: Optional[UUID] = None,
+) -> Optional[UUID]:
     """Link an unpaid invoice to a KhataCustomer inside a savepoint.
 
     Logs errors and lets the bill save if linking fails.
@@ -298,6 +364,8 @@ async def link_invoice_to_khata(db: AsyncSession, invoice: Optional[Invoice]) ->
 
     try:
         async with db.begin_nested():
+            if requested_khata_customer_id is not None:
+                return await _link_invoice_impl(db, invoice, requested_khata_customer_id)
             return await _link_invoice_impl(db, invoice)
     except Exception:
         logger.exception("Failed to link invoice %s to Khata; keeping bill", invoice_id)

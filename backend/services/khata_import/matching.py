@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from models import KhataCustomer, KhataEntry, KhataSale, MigrationJob, ProteinStock
+from schemas.khata import normalize_khata_name
 from .templates import VALID_STEPS
 
 _ZERO = Decimal("0.00")
@@ -19,9 +20,7 @@ _TWO_PLACES = Decimal("0.01")
 
 def normalize_name(name: Optional[str]) -> str:
     """Trim, collapse spaces, and lowercase a customer or product name."""
-    if not name:
-        return ""
-    return re.sub(r"\s+", " ", str(name).strip()).lower()
+    return normalize_khata_name(name)
 
 
 def _q2(val: Decimal) -> Decimal:
@@ -82,7 +81,7 @@ class _CustomerRegistry:
     def __init__(self, active_db_customers: list[KhataCustomer]):
         self.entries: list[dict[str, Any]] = []
         self.by_key: dict[str, dict[str, Any]] = {}
-        self.by_phone: dict[str, dict[str, Any]] = {}
+        self.by_phone: dict[str, list[dict[str, Any]]] = {}
         self.by_name: dict[str, list[dict[str, Any]]] = {}
         self.by_db_id: dict[str, dict[str, Any]] = {}
         self.by_source_key: dict[str, dict[str, Any]] = {}
@@ -105,13 +104,28 @@ class _CustomerRegistry:
         self.entries.append(entry)
         self.by_key[entry["key"]] = entry
         if entry["phone"]:
-            self.by_phone[entry["phone"]] = entry
+            self.by_phone.setdefault(entry["phone"], []).append(entry)
         if entry["norm_name"]:
             self.by_name.setdefault(entry["norm_name"], []).append(entry)
         if entry["db_id"] is not None:
             self.by_db_id[str(entry["db_id"])] = entry
         if entry["source_key"]:
             self.by_source_key[entry["source_key"]] = entry
+
+    def _pick_by_phone(
+        self, phone: Optional[str], norm_name: str
+    ) -> Optional[dict[str, Any]]:
+        """Pick the phone match with the same normalized name, else the oldest."""
+        if not phone:
+            return None
+        matches = self.by_phone.get(phone) or []
+        if not matches:
+            return None
+        if norm_name:
+            for entry in matches:
+                if entry["norm_name"] == norm_name:
+                    return entry
+        return matches[0]
 
     def add_virtual(
         self, name: str, phone: Optional[str], key: Optional[str] = None
@@ -199,7 +213,7 @@ class _CustomerRegistry:
         if choice == "phone":
             if not phone:
                 return {"status": "error", "error": "Row has no phone number to accept.", "candidates": []}
-            pm = self.by_phone.get(phone)
+            pm = self._pick_by_phone(phone, norm)
             if pm is not None:
                 return {"status": "matched", "customer": pm}
             cache_sig = (norm, phone)
@@ -264,7 +278,7 @@ class _CustomerRegistry:
         if not norm and not phone:
             return {"status": "empty", "customer": None}
 
-        phone_match = self.by_phone.get(phone) if phone else None
+        phone_match = self._pick_by_phone(phone, norm)
         name_matches = self.by_name.get(norm, []) if norm else []
 
         # Customers step: two different phones mean two people; flag name match when one side has no phone.
@@ -381,10 +395,12 @@ async def build_preview(
 
     active_customers = (
         await db.execute(
-            select(KhataCustomer).where(
+            select(KhataCustomer)
+            .where(
                 KhataCustomer.gymId == gym_id,
                 KhataCustomer.isDeleted == False,
             )
+            .order_by(KhataCustomer.createdAt.asc(), KhataCustomer.id.asc())
         )
     ).scalars().all()
     all_customer_source_keys = set(
@@ -636,7 +652,7 @@ async def build_preview(
                         cust_warnings.append(warn_msg)
                     else:
                         cust_entry["phone"] = phone
-                        registry.by_phone[phone] = cust_entry
+                        registry.by_phone.setdefault(phone, []).append(cust_entry)
                         customer_phone_updates.append({
                             "customerId": cust_entry["db_id"],
                             "phone": phone,
