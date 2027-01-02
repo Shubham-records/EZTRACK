@@ -140,7 +140,7 @@ Rules: `KHATA_BILLS_PLAN.md`. The invoice is the only record of a bill. Khata ba
 5. Open points: were any of the 8 Khatabook bills with extra money skipped at the import; the branch Phone and WhatsApp fields contain two numbers each; the user checks the live GST page, bills and signatory name.
    - **Old Khata import:** it uses the same rule (name and phone together). The same number with another name asks "Same person" or "New customer". "New customer" keeps the number. Code: `_CustomerRegistry` in `backend/services/khata_import/matching.py`.
    - **WhatsApp templates:** "Send for verification" sends up to 4 templates at the same time. After a timeout, the website loads the status again for up to 90 seconds.
-   - These two changes are on `webapp`. The push to `main` needs the approval of the user. No migration and no new APK are necessary.
+   - These two changes were pushed to `main` on 2027-01-02 17:55 (`fe6ecb0`). The website has them (checked). The API answers 200, but its version is not proved: nothing in the API shows the commit. Check "Events" in Render. No migration and no new APK were necessary.
 6. Later: daily database backups, paid Render plan, Razorpay after KYC, CI, own domain.
 
 ## 2e. Phone test and mobile fixes (2026-12-30, later session)
