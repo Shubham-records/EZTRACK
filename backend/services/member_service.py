@@ -61,16 +61,42 @@ async def process_member_creation(
             
         aadhaar_encrypted = encrypt_aadhaar(raw_aadhar)
 
-    # 3. Assign MembershipReceiptnumber — HIGH-B-08: atomic counter row replaces the
-    # pg_advisory_xact_lock + MAX+1 pattern. The INSERT … ON CONFLICT UPDATE atomically
-    # increments GymMemberCounter.nextSeq and returns the assigned number; no advisory
-    # lock needed. For re-admission/renewal callers the caller may supply a specific
-    # receipt number; this path is only taken for new admissions (MembershipReceiptnumber=None).
-    #
-    # We dynamically align with MAX("MembershipReceiptnumber") + 2 (so RETURNING yields MAX+1)
-    # to handle any lagging state (e.g. following imports or manual number edits).
-    if not getattr(data, 'MembershipReceiptnumber', None):
-        from sqlalchemy import text as _t
+    # 3. Assign MembershipReceiptnumber.
+    # Lock the gym counter row first without a change to nextSeq.
+    # Use no session lock because production uses a transaction pooler.
+    from sqlalchemy import text as _t
+    await db.execute(
+        _t("""
+            INSERT INTO "GymMemberCounter" ("gymId", "nextSeq")
+            VALUES (:gid, 1)
+            ON CONFLICT ("gymId") DO UPDATE
+                SET "nextSeq" = "GymMemberCounter"."nextSeq"
+        """),
+        {"gid": gym_id},
+    )
+
+    supplied_number = getattr(data, 'MembershipReceiptnumber', None)
+    client_number_typed = bool(getattr(data, 'clientNumberTyped', False))
+    receipt_number = None
+
+    if supplied_number is not None and supplied_number > 0:
+        # Check in a new statement so it sees rows committed before the lock.
+        # Include soft-deleted members because ix_member_gym_receipt covers all rows.
+        taken_res = await db.execute(
+            select(Member.id)
+            .where(
+                Member.gymId == gym_id,
+                Member.MembershipReceiptnumber == supplied_number,
+            )
+            .limit(1)
+        )
+        if taken_res.first() is not None:
+            if client_number_typed:
+                raise ValueError(f"Client number {supplied_number} is already in use.")
+        else:
+            receipt_number = supplied_number
+
+    if receipt_number is None:
         ctr_res = await db.execute(
             _t("""
                 INSERT INTO "GymMemberCounter" ("gymId", "nextSeq")
@@ -88,8 +114,6 @@ async def process_member_creation(
             {"gid": gym_id},
         )
         receipt_number = ctr_res.scalar()
-    else:
-        receipt_number = data.MembershipReceiptnumber
 
     # 4. Create Member Record
     new_member = Member(
@@ -129,7 +153,9 @@ async def process_member_creation(
         orig_msg = str(exc.orig)
         if "uq_member_aadhaar_hash" in orig_msg:
             raise ValueError("A member with this Aadhaar number already exists in this gym.") from exc
-        raise ValueError(f"Could not create member: {exc.orig}") from exc
+        if "ix_member_gym_receipt" in orig_msg:
+            raise ValueError(f"Client number {receipt_number} is already in use.") from exc
+        raise ValueError("Could not create member due to a data conflict.") from exc
 
     # HIGH-AUDIT: removed broadcast_plan_limit_invalidation from here. 
     # It is now coalesced with dashboard invalidation in the router (member_mutation).

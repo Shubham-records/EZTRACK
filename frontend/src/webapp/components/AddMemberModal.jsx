@@ -14,6 +14,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
     const [imageFile, setImageFile] = useState(null);
     const [imagePreview, setImagePreview] = useState(null);
     const imageInputRef = useRef(null);
+    const receiptTouchedRef = useRef(false);
 
     const getInitialFormData = () => ({
         Name: '',
@@ -65,6 +66,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
 
     useEffect(() => {
         if (!isOpen) return;
+        receiptTouchedRef.current = false;
 
         // Fetch plans
         const fetchPlans = async () => {
@@ -83,7 +85,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
         const fetchClientNumber = async () => {
             try {
                 const res = await api.get('/api/members/generate-client-number');
-                if (res.ok) {
+                if (res.ok && !receiptTouchedRef.current) {
                     setFormData(prev => ({ ...prev, MembershipReceiptnumber: res.data.clientNumber }));
                 }
             } catch (e) {
@@ -138,6 +140,9 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
 
 
     const handleChange = (e) => {
+        if (e.target.name === 'MembershipReceiptnumber') {
+            receiptTouchedRef.current = true;
+        }
         setFormData({ ...formData, [e.target.name]: e.target.value });
     };
 
@@ -151,7 +156,17 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
         if (waitsForSettings) return;
         setLoading(true);
         try {
-            const response = await api.post('/api/members', formData);
+            const rawReceipt = String(formData.MembershipReceiptnumber ?? '').trim();
+            const parsedReceipt = rawReceipt === '' ? null : parseInt(rawReceipt, 10);
+            const hasTypedReceipt = receiptTouchedRef.current
+                && parsedReceipt !== null
+                && !Number.isNaN(parsedReceipt);
+            const payload = {
+                ...formData,
+                MembershipReceiptnumber: hasTypedReceipt ? parsedReceipt : null,
+                clientNumberTyped: hasTypedReceipt,
+            };
+            const response = await api.post('/api/members', payload);
 
             if (!response.ok) {
                 throw new Error(api.extractErrorMessage(response.data, 'Failed to add member'));
@@ -171,6 +186,7 @@ export default function AddMemberModal({ isOpen, onClose, onSuccess }) {
             showToast('Member added successfully', 'success');
             onSuccess();
             onClose();
+            receiptTouchedRef.current = false;
             setFormData(getInitialFormData());
             setImageFile(null);
             setImagePreview(null);

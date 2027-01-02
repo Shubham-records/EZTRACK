@@ -72,6 +72,8 @@ class MemberCreate(MemberBase):
     paidAmount: Optional[float] = None
     # Matrix list price for the selected plan and period (billing only).
     planListPrice: Optional[float] = Field(None, ge=0)
+    # True only when the user edited the client number field.
+    clientNumberTyped: Optional[bool] = False
 
 class MemberUpdate(MemberBase):
     # All fields from Base are optional by default if not '...' required, 

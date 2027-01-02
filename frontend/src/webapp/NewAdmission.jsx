@@ -176,7 +176,6 @@ export default function NewAdmission() {
       if (!response.ok) throw new Error(`Failed to generate client number`);
       const data = response.data;
       setClientNumber(data.clientNumber);
-      setFormData(prev => ({ ...prev, MembershipReceiptnumber: data.clientNumber }));
     } catch (error) {
       showToast(error.message, 'error');
     }
@@ -356,7 +355,7 @@ export default function NewAdmission() {
   const submitAdmission = async () => {
     setLoading(true);
     try {
-      const requiredFields = ['Name', 'MembershipReceiptnumber', 'Gender', 'Age', 'DateOfJoining', 'PlanPeriod', 'PlanType'];
+      const requiredFields = ['Name', 'Gender', 'Age', 'DateOfJoining', 'PlanPeriod', 'PlanType'];
       for (let field of requiredFields) {
         if (!formData[field]) throw new Error(`${field} is required.`);
       }
@@ -369,6 +368,7 @@ export default function NewAdmission() {
       const planListPrice = hasMatrixPrice ? computeBasePrice(formData, pricingMatrix) : null;
       const response = await api.post('/api/members', {
         ...formData,
+        MembershipReceiptnumber: null,
         paidAmount: toMoney(formData.paidAmount),
         admissionPrice: applyAdmissionFee ? (parseFloat(formData.admissionPrice) || 0) : 0,
         ptPlanPeriod: formData.ptPlanType ? formData.PlanPeriod : null,

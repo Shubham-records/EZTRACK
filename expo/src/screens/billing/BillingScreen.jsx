@@ -693,7 +693,7 @@ export default function BillingScreen({ navigation, route }) {
       );
       const payload = {
         Name: nameTrimmed,
-        MembershipReceiptnumber: isOnline ? (clientNumber ?? null) : null,
+        MembershipReceiptnumber: null,
         Gender: admissionForm.Gender,
         Age: ageNum,
         height: heightNum,

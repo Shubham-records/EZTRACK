@@ -775,15 +775,17 @@ export default function MembersScreen({ navigation }) {
     let persistedPhotoUri = null;
     try {
       const ageNum = newMember.Age.trim() ? parseInt(newMember.Age.trim(), 10) : null;
-      const receiptNum = newMember.MembershipReceiptnumber.trim()
-        ? parseInt(newMember.MembershipReceiptnumber.trim(), 10)
-        : null;
+      const rawReceipt = newMember.MembershipReceiptnumber.trim();
+      const parsedReceipt = rawReceipt ? parseInt(rawReceipt, 10) : null;
+      const hasTypedReceipt =
+        receiptTouchedRef.current && parsedReceipt !== null && !Number.isNaN(parsedReceipt);
       const heightNum = newMember.height.trim() ? parseFloat(newMember.height.trim()) : null;
       const weightNum = newMember.weight.trim() ? parseInt(newMember.weight.trim(), 10) : null;
 
       const payload = {
         Name: newMember.Name.trim(),
-        MembershipReceiptnumber: receiptNum,
+        MembershipReceiptnumber: hasTypedReceipt ? parsedReceipt : null,
+        clientNumberTyped: hasTypedReceipt,
         Gender: newMember.Gender || 'Male',
         Age: ageNum,
         height: heightNum,

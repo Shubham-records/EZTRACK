@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFi
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import update, delete, desc, or_, func, String, lateral, true
+from sqlalchemy.exc import IntegrityError
 from typing import List, Optional
 from datetime import datetime, date, timedelta
 
@@ -852,10 +853,11 @@ async def create_member(
             created_by=bill_creator,
         )
     except ValueError as e:
+        await db.rollback()
         error_msg = str(e)
         if "Member limit reached" in error_msg:
             raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=error_msg)
-        elif "A member with this Aadhaar" in error_msg:
+        elif "A member with this Aadhaar" in error_msg or "already in use" in error_msg:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=error_msg)
         else:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error_msg)
@@ -866,7 +868,25 @@ async def create_member(
     await add_offline_bill_message(
         db, request.headers, current_gym.id, new_member.created_invoice_id, bill_creator
     )
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        orig_msg = str(exc.orig)
+        if "ix_member_gym_receipt" in orig_msg:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This client number is already in use.",
+            ) from exc
+        if "uq_member_aadhaar_hash" in orig_msg:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A member with this Aadhaar number already exists in this gym.",
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Could not create member due to a data conflict.",
+        ) from exc
     await broadcast_member_mutation(str(current_gym.id), db)
     await _attach_latest_invoice(db, current_gym.id, new_member, just_billed=True)
 
