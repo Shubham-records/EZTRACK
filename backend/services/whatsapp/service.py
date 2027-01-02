@@ -1,5 +1,6 @@
 """Business operations for WhatsApp connections, templates, test sends, and webhooks."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import logging
@@ -492,11 +493,55 @@ async def submit_templates_for_connection(
         except ProviderError as err:
             handle_error = friendly_provider_error(err)
 
+    # Part A: make only create_template calls, at most 4 at the same time.
+    waba_id = conn.wabaId
+    sem = asyncio.Semaphore(4)
+    abort_error: Optional[ProviderError] = None
+    fatal_kinds = (
+        ProviderErrorKind.AUTH,
+        ProviderErrorKind.PERMISSION,
+        ProviderErrorKind.BALANCE,
+    )
+
+    async def _submit_one(std: WhatsAppStandardTemplate) -> Any:
+        nonlocal abort_error
+        if std.headerType == "IMAGE" and not sample_handle:
+            return None
+        async with sem:
+            if abort_error is not None:
+                return abort_error
+            try:
+                components = build_meta_components(
+                    std.body,
+                    std.samples or {},
+                    header_type=std.headerType,
+                    header_handle=sample_handle if std.headerType == "IMAGE" else None,
+                )
+                return await provider.create_template(
+                    waba_id=waba_id,
+                    name=std.name,
+                    language=std.language,
+                    category=std.category,
+                    components=components,
+                )
+            except ProviderError as err:
+                if err.kind in fatal_kinds and abort_error is None:
+                    abort_error = err
+                return err
+            except Exception as exc:
+                return exc
+
+    outcomes = await asyncio.gather(*(_submit_one(std) for std in to_submit))
+
+    # Part B: save database rows and build results in to_submit order.
     cached_provider_list: Optional[dict[str, Any]] = None
+    list_attempted = False
+    list_err_msg: Optional[str] = None
+    unexpected_error: Optional[Exception] = None
     results: list[dict[str, Any]] = []
     now = datetime.now(timezone.utc)
 
-    for std in to_submit:
+    for std, outcome in zip(to_submit, outcomes):
         if std.headerType == "IMAGE" and not sample_handle:
             results.append(
                 {
@@ -511,47 +556,45 @@ async def submit_templates_for_connection(
             )
             continue
 
-        components = build_meta_components(
-            std.body,
-            std.samples or {},
-            header_type=std.headerType,
-            header_handle=sample_handle if std.headerType == "IMAGE" else None,
-        )
-
         info = None
         err_msg: Optional[str] = None
-        try:
-            info = await provider.create_template(
-                waba_id=conn.wabaId,
-                name=std.name,
-                language=std.language,
-                category=std.category,
-                components=components,
-            )
-        except ProviderError as err:
+        if isinstance(outcome, ProviderError):
             already_exists = (
-                "already exists" in (err.message or "").lower()
-                or err.code in ("2388024", "2388023")
+                "already exists" in (outcome.message or "").lower()
+                or outcome.code in ("2388024", "2388023")
             )
             if already_exists:
-                try:
-                    if cached_provider_list is None:
-                        listed = await provider.list_templates(conn.wabaId)
+                if not list_attempted:
+                    list_attempted = True
+                    try:
+                        listed = await provider.list_templates(waba_id)
                         cached_provider_list = {item.name: item for item in listed}
+                    except ProviderError as list_err:
+                        list_err_msg = friendly_provider_error(list_err)
+                    except Exception as list_exc:
+                        if unexpected_error is None:
+                            unexpected_error = list_exc
+                        continue
+                if list_err_msg is not None:
+                    err_msg = list_err_msg
+                elif cached_provider_list is not None:
                     info = cached_provider_list.get(std.name)
                     if info is None:
-                        err_msg = friendly_provider_error(err)
-                except ProviderError as list_err:
-                    err_msg = friendly_provider_error(list_err)
+                        err_msg = friendly_provider_error(outcome)
+                else:
+                    # list_templates raised an unexpected exception on an earlier item.
+                    continue
             else:
-                err_msg = friendly_provider_error(err)
-                if err.kind in (
-                    ProviderErrorKind.AUTH,
-                    ProviderErrorKind.PERMISSION,
-                    ProviderErrorKind.BALANCE,
-                ):
+                err_msg = friendly_provider_error(outcome)
+                if outcome.kind in fatal_kinds:
                     conn.status = "ERROR"
                     conn.lastError = err_msg
+        elif isinstance(outcome, Exception):
+            if unexpected_error is None:
+                unexpected_error = outcome
+            continue
+        else:
+            info = outcome
 
         if info is not None:
             api_row = existing_by_std.get(std.id)
@@ -608,6 +651,9 @@ async def submit_templates_for_connection(
             status_code=http_status.HTTP_409_CONFLICT,
             detail="Another request changed the templates. Refresh and try again.",
         ) from exc
+
+    if unexpected_error is not None:
+        raise unexpected_error
     return results
 
 

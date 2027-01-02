@@ -30,6 +30,7 @@ from models import (
     WhatsAppStandardTemplate,
 )
 from services.gym_purge import purge_gym_data
+from services.whatsapp import service as wa_service
 from services.whatsapp.fake import FakeProvider
 from services.whatsapp.provider import (
     MessageReportResult,
@@ -37,6 +38,7 @@ from services.whatsapp.provider import (
     ProviderError,
     ProviderErrorKind,
 )
+from services.whatsapp.template_rules import TEMPLATE_USES
 from services.whatsapp.worker import (
     check_stale_messages_job,
     claim_due_messages,
@@ -965,3 +967,239 @@ async def test_webhook_secret_is_kept_when_create_answer_is_unknown(
     assert r.json()["lastError"].startswith("Webhook setup failed")
     conn = (await db_session.execute(select(WhatsAppConnection))).scalars().first()
     assert conn.webhookSecret
+
+
+async def _seed_eight_templates_and_connect(
+    client: AsyncClient,
+    gym: GymContext,
+    sa_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch,
+) -> list[str]:
+    """Publish 8 templates, extend active uses for the test, and connect the gym."""
+    for use in TEMPLATE_USES:
+        await _create_and_publish(client, sa_headers, use=use)
+
+    extra_tpl = WhatsAppStandardTemplate(
+        use="BILL",
+        version=1,
+        name="ez_bill_v1",
+        language="en",
+        category="UTILITY",
+        body="Hello {customerName}, test from {gymName}.",
+        variables=["customerName", "gymName"],
+        samples={"customerName": "Rahul", "gymName": "Iron Gym"},
+        headerType="NONE",
+        isPublished=True,
+    )
+    db_session.add(extra_tpl)
+    await db_session.commit()
+
+    all_uses = (*TEMPLATE_USES, "BILL")
+    monkeypatch.setattr(wa_service, "TEMPLATE_USES", all_uses)
+
+    r_conn = await client.put(
+        "/api/whatsapp/connection",
+        json={"apiKey": "good_key_1111", "phoneNumberId": "pn_fake_1"},
+        headers=gym.owner_headers,
+    )
+    assert r_conn.status_code == 200, r_conn.text
+    return list(all_uses)
+
+
+async def test_submit_eight_templates_concurrency_limit_and_order(
+    client: AsyncClient,
+    gym_a: GymContext,
+    sa_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch,
+):
+    expected_uses = await _seed_eight_templates_and_connect(
+        client, gym_a, sa_headers, db_session, monkeypatch
+    )
+
+    orig_create = FakeProvider.create_template
+    active = 0
+    max_active = 0
+
+    async def delayed_create(self, waba_id, name, language, category, components):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        try:
+            await asyncio.sleep(0.15 if active == 1 else 0.05)  # The first call ends last.
+            return await orig_create(self, waba_id, name, language, category, components)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(FakeProvider, "create_template", delayed_create)
+
+    r_sub = await client.post("/api/whatsapp/templates/submit", headers=gym_a.owner_headers)
+    assert r_sub.status_code == 200, r_sub.text
+    results = r_sub.json()["results"]
+
+    assert 1 < max_active <= 4
+    assert len(results) == 8
+    assert [item["use"] for item in results] == expected_uses
+    assert all(item["ok"] for item in results)
+    saved = (await db_session.execute(select(WhatsAppApiTemplate))).scalars().all()
+    assert len(saved) == 8
+
+
+async def test_submit_rejected_call_does_not_stop_others_and_lists_once(
+    client: AsyncClient,
+    gym_a: GymContext,
+    sa_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch,
+):
+    expected_uses = await _seed_eight_templates_and_connect(
+        client, gym_a, sa_headers, db_session, monkeypatch
+    )
+
+    orig_create = FakeProvider.create_template
+    orig_list = FakeProvider.list_templates
+    list_calls = 0
+
+    async def delayed_create(self, waba_id, name, language, category, components):
+        await asyncio.sleep(0.02)
+        return await orig_create(self, waba_id, name, language, category, components)
+
+    async def counted_list(self, waba_id):
+        nonlocal list_calls
+        list_calls += 1
+        return await orig_list(self, waba_id)
+
+    monkeypatch.setattr(FakeProvider, "create_template", delayed_create)
+    monkeypatch.setattr(FakeProvider, "list_templates", counted_list)
+
+    FakeProvider.queue_failure(
+        "create_template",
+        ProviderError("400", "Template rejected", ProviderErrorKind.INVALID),
+        count=1,
+    )
+    r_sub = await client.post("/api/whatsapp/templates/submit", headers=gym_a.owner_headers)
+    assert r_sub.status_code == 200, r_sub.text
+    results = r_sub.json()["results"]
+
+    assert len(results) == 8
+    assert [item["use"] for item in results] == expected_uses
+    assert sum(1 for item in results if item["ok"]) == 7
+    assert sum(1 for item in results if not item["ok"]) == 1
+
+    # Re-submit with two templates already on the provider: list_templates runs once.
+    failed_item = next(item for item in results if not item["ok"])
+    succeeded_item = next(item for item in results if item["ok"])
+    FakeProvider.set_template_status("waba_fake_1", failed_item["name"], "APPROVED")
+    FakeProvider.queue_failure(
+        "create_template",
+        ProviderError("2388024", "Template name already exists.", ProviderErrorKind.INVALID),
+        count=1,
+    )
+    await db_session.execute(
+        update(WhatsAppApiTemplate)
+        .where(
+            WhatsAppApiTemplate.standardTemplateId == UUID(succeeded_item["standardTemplateId"])
+        )
+        .values(status="REJECTED")
+    )
+    await db_session.commit()
+
+    r_sub2 = await client.post("/api/whatsapp/templates/submit", headers=gym_a.owner_headers)
+    assert r_sub2.status_code == 200, r_sub2.text
+    results2 = r_sub2.json()["results"]
+    assert list_calls == 1
+    assert [item["name"] for item in results2] == [
+        item["name"]
+        for item in results
+        if item["name"] in (failed_item["name"], succeeded_item["name"])
+    ]
+    assert all(item["ok"] for item in results2)
+
+
+async def test_submit_auth_error_stops_unstarted_calls(
+    client: AsyncClient,
+    gym_a: GymContext,
+    sa_headers: dict[str, str],
+    db_session: AsyncSession,
+    monkeypatch,
+):
+    expected_uses = await _seed_eight_templates_and_connect(
+        client, gym_a, sa_headers, db_session, monkeypatch
+    )
+
+    orig_create = FakeProvider.create_template
+    started_calls = 0
+
+    async def delayed_create(self, waba_id, name, language, category, components):
+        nonlocal started_calls
+        started_calls += 1
+        await asyncio.sleep(0.05)
+        return await orig_create(self, waba_id, name, language, category, components)
+
+    monkeypatch.setattr(FakeProvider, "create_template", delayed_create)
+    FakeProvider.queue_failure(
+        "create_template",
+        ProviderError("412", "Invalid API key.", ProviderErrorKind.AUTH),
+        count=1,
+    )
+
+    r_sub = await client.post("/api/whatsapp/templates/submit", headers=gym_a.owner_headers)
+    assert r_sub.status_code == 200, r_sub.text
+    results = r_sub.json()["results"]
+
+    assert 1 <= started_calls <= 4
+    assert len(results) == 8
+    assert [item["use"] for item in results] == expected_uses
+
+    auth_text = "Wrong API key. Check your key in Fast2SMS."
+    assert all(not item["ok"] and item["error"] == auth_text for item in results[4:])
+
+    conn = (
+        await db_session.execute(
+            select(WhatsAppConnection).where(WhatsAppConnection.gymId == UUID(gym_a.id))
+        )
+    ).scalars().first()
+    assert conn.status == "ERROR"
+    assert conn.lastError == auth_text
+
+
+async def test_submit_unexpected_exception_still_saves_good_results(
+    client: AsyncClient,
+    gym_a: GymContext,
+    sa_headers: dict[str, str],
+    db_session: AsyncSession,
+    test_engine,
+    monkeypatch,
+):
+    await _seed_eight_templates_and_connect(
+        client, gym_a, sa_headers, db_session, monkeypatch
+    )
+
+    orig_create = FakeProvider.create_template
+
+    async def failing_create(self, waba_id, name, language, category, components):
+        await asyncio.sleep(0.02)
+        if name == "ez_renewal_v1":
+            raise RuntimeError("boom")
+        return await orig_create(self, waba_id, name, language, category, components)
+
+    monkeypatch.setattr(FakeProvider, "create_template", failing_create)
+
+    conn = (
+        await db_session.execute(
+            select(WhatsAppConnection).where(WhatsAppConnection.gymId == UUID(gym_a.id))
+        )
+    ).scalars().first()
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await wa_service.submit_templates_for_connection(db_session, conn)
+
+    session_factory = _make_session_factory(test_engine)
+    async with session_factory() as verify_db:
+        saved = (
+            await verify_db.execute(
+                select(WhatsAppApiTemplate).where(WhatsAppApiTemplate.connectionId == conn.id)
+            )
+        ).scalars().all()
+    assert len(saved) == 7

@@ -156,11 +156,20 @@ test.describe.serial('WhatsApp provider (FakeProvider)', () => {
     }, FAKE_KEY);
     expect(inStorage).toBe(false);
 
-    // Send templates for verification.
+    // Send templates for verification. The server finishes, but the website gets a timeout.
+    const submitUrl = '**/api/whatsapp/templates/submit';
+    await page.route(submitUrl, async (route) => {
+      const real = await route.fetch();
+      expect(real.status()).toBe(200);
+      await route.fulfill({ status: 504, contentType: 'application/json', body: '{"detail":"Timeout"}' });
+    });
     await page.getByTestId('wa-submit-templates-btn').click();
     await expect(page.getByTestId('wa-submit-confirm-modal')).toBeVisible();
     await page.getByTestId('wa-submit-confirm').click();
-    await expect(page.getByTestId('wa-tpl-status-ADMISSION')).toHaveText('Pending');
+    await expect(page.getByText('The server needs more time.')).toBeVisible();
+    // The website loads the real status by itself.
+    await expect(page.getByTestId('wa-tpl-status-ADMISSION')).toHaveText('Pending', { timeout: 20000 });
+    await page.unroute(submitUrl);
 
     // Real refresh while FakeProvider still holds PENDING stays Pending.
     await page.getByTestId('wa-refresh-templates-btn').click();

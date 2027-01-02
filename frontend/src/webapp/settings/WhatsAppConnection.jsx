@@ -256,6 +256,7 @@ export default function WhatsAppConnection() {
   const mountedRef = useRef(true);
   const testPollTimerRef = useRef(null);
   const pollGenRef = useRef(0);
+  const submitReloadTimersRef = useRef([]);
 
   const stopTestPolling = useCallback(() => {
     pollGenRef.current += 1;
@@ -265,14 +266,20 @@ export default function WhatsAppConnection() {
     }
   }, []);
 
+  const clearSubmitReloadTimers = useCallback(() => {
+    submitReloadTimersRef.current.forEach((id) => clearTimeout(id));
+    submitReloadTimersRef.current = [];
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       setApiKey("");
       stopTestPolling();
+      clearSubmitReloadTimers();
     };
-  }, [stopTestPolling]);
+  }, [stopTestPolling, clearSubmitReloadTimers]);
 
   const loadAccessState = useCallback(async () => {
     try {
@@ -556,6 +563,7 @@ export default function WhatsAppConnection() {
       setCheckResult(null);
       setActiveTestMsg(null);
       stopTestPolling();
+      clearSubmitReloadTimers();
       showToast("WhatsApp account disconnected.", "success");
       await loadData();
     } catch (err) {
@@ -567,18 +575,69 @@ export default function WhatsAppConnection() {
     }
   };
 
+  const fetchTemplates = useCallback(async ({ showError = true } = {}) => {
+    setRefreshingTemplates(true);
+    try {
+      const res = await api.get("/api/whatsapp/templates");
+      if (!mountedRef.current) return;
+      if (res.ok && Array.isArray(res.data)) {
+        setTemplates(res.data);
+        setTemplatesError("");
+      } else if (showError) {
+        setTemplatesError(
+          api.extractErrorMessage(res.data, "Could not load templates.")
+        );
+      }
+    } catch {
+      if (mountedRef.current && showError) {
+        setTemplatesError("Could not load templates.");
+      }
+    } finally {
+      if (mountedRef.current) setRefreshingTemplates(false);
+    }
+  }, []);
+
+  const retryTemplates = useCallback(
+    () => fetchTemplates({ showError: true }),
+    [fetchTemplates]
+  );
+
+  const scheduleSubmitTemplateReloads = useCallback(() => {
+    clearSubmitReloadTimers();
+    // The server saves the status after all templates are sent. A slow send can take about a minute.
+    submitReloadTimersRef.current = [5, 15, 30, 60, 90].map((seconds) =>
+      setTimeout(() => {
+        if (mountedRef.current) {
+          fetchTemplates({ showError: false });
+        }
+      }, seconds * 1000)
+    );
+  }, [clearSubmitReloadTimers, fetchTemplates]);
+
   const handleSubmitTemplates = async () => {
     setSubmittingTemplates(true);
     try {
       const res = await api.post("/api/whatsapp/templates/submit", {});
       if (!mountedRef.current) return;
       if (!res.ok) {
+        // Status 0, 502, 504, or 524 means the server can still finish the send.
+        const offline = res.status === 0 && navigator.onLine === false;
+        if (!offline && [0, 502, 504, 524].includes(res.status)) {
+          setSubmitOpen(false);
+          showToast(
+            "The server needs more time. The status shows here when it is ready.",
+            "info"
+          );
+          scheduleSubmitTemplateReloads();
+          return;
+        }
         showToast(
           api.extractErrorMessage(res.data, "Could not send templates."),
           "error"
         );
         return;
       }
+      clearSubmitReloadTimers();
       setSubmitOpen(false);
       const results = Array.isArray(res.data?.results) ? res.data.results : [];
       const failed = results.find((r) => !r.ok);
@@ -596,28 +655,6 @@ export default function WhatsAppConnection() {
       if (mountedRef.current) setSubmittingTemplates(false);
     }
   };
-
-  const retryTemplates = useCallback(async () => {
-    setRefreshingTemplates(true);
-    try {
-      const res = await api.get("/api/whatsapp/templates");
-      if (!mountedRef.current) return;
-      if (res.ok && Array.isArray(res.data)) {
-        setTemplates(res.data);
-        setTemplatesError("");
-      } else {
-        setTemplatesError(
-          api.extractErrorMessage(res.data, "Could not load templates.")
-        );
-      }
-    } catch {
-      if (mountedRef.current) {
-        setTemplatesError("Could not load templates.");
-      }
-    } finally {
-      if (mountedRef.current) setRefreshingTemplates(false);
-    }
-  }, []);
 
   const handleRefreshTemplates = async () => {
     setRefreshingTemplates(true);
