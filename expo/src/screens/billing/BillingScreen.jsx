@@ -59,6 +59,7 @@ import Badge from '../../components/Badge';
 import Modal from '../../components/Modal';
 import MobileDrawer from '../../components/MobileDrawer';
 import BillingSuccessModal from '../../components/BillingSuccessModal';
+import CustomerPicker, { useCustomerPicker } from '../../components/CustomerPicker';
 import PendingBalancesTab from './PendingBalancesTab';
 import ReAdmissionTab from './ReAdmissionTab';
 import useScrollToField from './useScrollToField';
@@ -239,6 +240,21 @@ export default function BillingScreen({ navigation, route }) {
   const [additionalAmount, setAdditionalAmount] = useState('');
   const [supplementForm, setSupplementForm] = useState(createEmptySupplementForm);
   const [saleErrors, setSaleErrors] = useState({});
+
+  const customerPicker = useCustomerPicker({
+    customerName: supplementForm.customerName,
+    customerWhatsapp: supplementForm.customerWhatsapp,
+    onFieldsChange: (patch) => {
+      setSupplementForm((p) => ({ ...p, ...patch }));
+      if (patch.customerName !== undefined || patch.customerWhatsapp !== undefined) {
+        setSaleErrors((e) => ({
+          ...e,
+          ...(patch.customerName !== undefined ? { customerName: undefined } : {}),
+          ...(patch.customerWhatsapp !== undefined ? { customerWhatsapp: undefined } : {}),
+        }));
+      }
+    },
+  });
 
   const planTypes = useMemo(() => getPlanTypes(memberMatrix), [memberMatrix]);
   const ptPlans = useMemo(() => getPtPlans(ptMatrix), [ptMatrix]);
@@ -661,9 +677,10 @@ export default function BillingScreen({ navigation, route }) {
     setDiscount('0');
     setAdditionalAmount('');
     setSupplementSearch('');
+    customerPicker.reset();
     setSupplementForm(createEmptySupplementForm());
     setSaleErrors({});
-  }, []);
+  }, [customerPicker.reset]);
 
   const handleCloseSuccessModal = useCallback(() => {
     const modalType = successModalData?.type;
@@ -1245,7 +1262,7 @@ export default function BillingScreen({ navigation, route }) {
     if (cartItems.length === 0) errs.product = 'Please add at least one product';
     const custName = supplementForm.customerName.trim();
     if (!custName) errs.customerName = 'Customer name is required';
-    else if (!NAME_REGEX.test(custName)) {
+    else if (!customerPicker.isSavedName && !NAME_REGEX.test(custName)) {
       errs.customerName = 'Name must contain 2–50 letters only';
     }
     const whatsapp = supplementForm.customerWhatsapp.trim();
@@ -1286,6 +1303,10 @@ export default function BillingScreen({ navigation, route }) {
       supplementForm.paymentStatus === 'PAID' && supplementForm.paidAmount === ''
         ? supplementTotal
         : parseFloat(supplementForm.paidAmount) || 0;
+    if (customerPicker.hasPendingChoice && paidAmt < supplementTotal) {
+      showToast('Choose Same person or New customer', 'error');
+      return;
+    }
     let status = 'PENDING';
     if (paidAmt >= supplementTotal) status = 'PAID';
     else if (paidAmt > 0) status = 'PARTIAL';
@@ -1308,6 +1329,7 @@ export default function BillingScreen({ navigation, route }) {
         customerName: custName,
         customerWhatsapp: whatsapp || null,
         customerPhone: whatsapp || null,
+        khataCustomerId: customerPicker.khataCustomerId,
         invoiceType: 'Protein',
         items: cartItems.map((i) => ({
           description: `${i.brand} - ${i.productName}${i.flavour ? ' (' + i.flavour + ')' : ''}${
@@ -2747,40 +2769,14 @@ export default function BillingScreen({ navigation, route }) {
                 </Text>
               )}
 
-              <View style={styles.twoCol}>
-                <View ref={registerField('customerName')} collapsable={false} style={{ flex: 1, marginRight: 8 }}>
-                  <Input
-                    testID="supplement-customer-name-input"
-                    label="Customer Name"
-                    placeholder="Buyer's name"
-                    value={supplementForm.customerName}
-                    onChangeText={(t) => {
-                      setSupplementForm((p) => ({ ...p, customerName: t.slice(0, 50) }));
-                      setSaleErrors((e) => (e.customerName ? { ...e, customerName: undefined } : e));
-                    }}
-                    error={saleErrors.customerName}
-                    errorTestID="error-customer-name"
-                    required
-                  />
-                </View>
-                <View ref={registerField('customerWhatsapp')} collapsable={false} style={{ flex: 1 }}>
-                  <Input
-                    testID="supplement-whatsapp-input"
-                    label="WhatsApp Number"
-                    placeholder="10-digit number"
-                    keyboardType="phone-pad"
-                    value={supplementForm.customerWhatsapp}
-                    onChangeText={(t) => {
-                      setSupplementForm((p) => ({ ...p, customerWhatsapp: t.slice(0, 10) }));
-                      setSaleErrors((e) =>
-                        e.customerWhatsapp ? { ...e, customerWhatsapp: undefined } : e
-                      );
-                    }}
-                    error={saleErrors.customerWhatsapp}
-                    errorTestID="error-customer-whatsapp"
-                  />
-                </View>
-              </View>
+              <CustomerPicker
+                picker={customerPicker}
+                customerName={supplementForm.customerName}
+                customerWhatsapp={supplementForm.customerWhatsapp}
+                nameError={saleErrors.customerName}
+                whatsappError={saleErrors.customerWhatsapp}
+                registerField={registerField}
+              />
 
               {/* Searchable Product Picker */}
               <View ref={registerField('product')} collapsable={false}>

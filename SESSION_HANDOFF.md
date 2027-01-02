@@ -41,7 +41,7 @@ Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md`
 3. **Template text for the owner.** Settings > WhatsApp on the web shows the template text with labelled boxes (`Customer name`), not the sample values. The sample values go to WhatsApp only as examples for the approval, and into a test message. The superadmin screen did not change. Specs 08 and 18 pass.
 
 4. **One login for superadmin and gyms** (live since 2027-01-02 16:17, commit `8821eda`, production is on `023_single_login`).
-   - Everyone uses `/login` and `POST /api/auth/login`. The page `/superadmin/login` and the route `/api/superadmin/login` are removed. The web opens `/superadmin` or `/webapp` from the role.
+   - Everyone uses `/login` and `POST /api/auth/login`. The page `/superadmin/login` and the route `/api/superadmin/login` are removed. Cloudflare keeps a copy of a removed page for up to 7 days at the exact address. The user purges that copy (no redirect rule). After you remove a page, check the exact address with no query text. The web opens `/superadmin` or `/webapp` from the role.
    - Migration `023_single_login`: the superadmin name is in `LoginIdentity`, and `RefreshToken` can belong to a superadmin. It was tried from the real old state: up, down, up, and it stops on a name conflict. Production was checked (read-only): one superadmin, no conflict.
    - Superadmin session: access token 30 minutes, refresh 12 hours from the last use. One browser holds one session.
    - A password change stops all older superadmin tokens at once (claim `pwv`).
@@ -50,7 +50,7 @@ Last update: 2027-01-02. Read this file first in a new session. Read `CLAUDE.md`
    - Only one tab refreshes at a time (`navigator.locks`). A network fault does not log the superadmin out.
    - Do not rename the superadmin during the deploy.
 
-5. **Customer search on the protein bill** (server and web are on `webapp`; the push to `main` needs the approval of the user; the mobile part is in the phone test).
+5. **Customer search on the protein bill** (server and web live since 2027-01-02 16:57, commit `6d860ce`, production is on `024_khata_name_phone`; the mobile part is in the phone test).
    - **A customer is the name and the phone together** (user decision). Another name with the same phone is a new customer (family). Capital letters and extra spaces do not count.
    - `GET /api/khata/customer-search?q=` is open to STAFF, with the full phone and the due (user decision). Sources: Khata, members, old bills. `GET /api/khata/customers` stays OWNER and MANAGER only.
    - `POST /api/invoices` takes `khataCustomerId`. A wrong or deleted id never stops the bill: then the name and phone rule applies.

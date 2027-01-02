@@ -1,0 +1,56 @@
+appId: host.exp.exponent
+---
+# Supplement customer search: assumes a saved customer matching CUSTOMER_NAME exists.
+- runFlow: login_owner.yaml
+- tapOn: "Billing"
+- extendedWaitUntil:
+    visible: "Admission"
+    timeout: 10000
+- swipe:
+    from:
+      id: "billing-tab-renewal"
+    direction: LEFT
+- runFlow:
+    when:
+      notVisible:
+        id: "billing-tab-supplement"
+    commands:
+      - swipe:
+          from:
+            id: "billing-tab-pending"
+          direction: LEFT
+- tapOn:
+    id: "billing-tab-supplement"
+- extendedWaitUntil:
+    visible:
+      id: "supplement-customer-name-input"
+    timeout: 10000
+- tapOn:
+    id: "supplement-customer-name-input"
+- inputText: "${CUSTOMER_NAME}"
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: "customer-search-list"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "customer-search-option-0"
+    timeout: 5000
+- tapOn:
+    id: "customer-search-option-0"
+- extendedWaitUntil:
+    visible: ".*Existing customer.*"
+    timeout: 5000
+- assertVisible:
+    id: "customer-status"
+- tapOn:
+    id: "supplement-whatsapp-input"
+- eraseText: 20
+- inputText: "${typeof NEW_PHONE !== 'undefined' ? NEW_PHONE : '9999988888'}"
+- hideKeyboard
+- extendedWaitUntil:
+    visible: "New customer"
+    timeout: 10000
+- assertVisible:
+    id: "customer-status"
